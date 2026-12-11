@@ -20,11 +20,13 @@ try:
     from corporateFinance.fairness_opinion.premium_analysis import PremiumAnalysis
     from corporateFinance.fairness_opinion.process_quality import ProcessQualityAssessment, ProcessType
     from corporateFinance.merger_models.accretion_engine import analyze as accretion_dilution_analyze
+    from corporateFinance.synergies.synergy_valuation import SynergyValuation
 except Exception as exc:
     ExchangeRatioCalculator = EarnoutCalculator = EarnoutTranche = EarnoutMetric = None
     PaymentStructureAnalyzer = CollarMechanism = CVRValuation = None
     FairnessOpinionFramework = PremiumAnalysis = ProcessQualityAssessment = ProcessType = None
     accretion_dilution_analyze = None
+    SynergyValuation = None
     _IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
 else:
     _IMPORT_ERROR = ""
@@ -37,7 +39,7 @@ def native_mna_structuring_page():
         st.error(f"Original Fincept deal-structuring engine unavailable: {_IMPORT_ERROR}")
         return
 
-    tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs(["Exchange Ratio", "Earnout", "Cash / Stock Mix", "Collar Protection", "Contingent Value Rights (CVR)", "Valuation Range & Premium", "Sale Process Quality", "EPS Accretion / Dilution"])
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs(["Exchange Ratio", "Earnout", "Cash / Stock Mix", "Collar Protection", "Contingent Value Rights (CVR)", "Valuation Range & Premium", "Sale Process Quality", "EPS Accretion / Dilution", "Synergy DCF"])
     with tab1:
         with st.form("native_mna_exchange_ratio_form"):
             c1, c2, c3 = st.columns(3)
@@ -286,3 +288,46 @@ def native_mna_structuring_page():
                 st.dataframe(result["sensitivity"]["accretion_premium_synergies"], use_container_width=True)
             except Exception as exc:
                 st.error(f"Native merger engine: {type(exc).__name__}: {exc}")
+
+    with tab9:
+        st.caption("DCF valuation of revenue synergies, cost synergies and integration costs using Fincept's original synergy valuation engine.")
+        with st.form("native_mna_synergy_dcf_form"):
+            c1, c2 = st.columns(2)
+            with c1:
+                revenue_path = st.text_input("Annual revenue synergies (comma-separated)", "5000000,10000000,15000000,18000000,20000000")
+                cost_path = st.text_input("Annual cost synergies (comma-separated)", "8000000,12000000,15000000,15000000,15000000")
+                integration_path = st.text_input("Integration costs by year (comma-separated)", "12000000,8000000,3000000,1000000,0")
+                horizon = st.number_input("Projection years", min_value=1, max_value=10, value=5)
+            with c2:
+                wacc = st.number_input("WACC (%)", min_value=0.1, max_value=100.0, value=10.0, step=0.5)
+                terminal_growth = st.number_input("Terminal growth (%)", min_value=0.0, max_value=99.0, value=2.0, step=0.5)
+                synergy_tax = st.number_input("Tax rate (%)", min_value=0.0, max_value=99.0, value=25.0, step=1.0)
+                purchase_price = st.number_input("Purchase price for synergy multiple", min_value=0.0, value=250000000.0, step=1000000.0)
+                standalone_value = st.number_input("Standalone target value (optional; 0 to omit)", min_value=0.0, value=200000000.0, step=1000000.0)
+            run_synergy = st.form_submit_button("VALUE SYNERGIES WITH NATIVE DCF", type="primary", use_container_width=True)
+        if run_synergy:
+            try:
+                def _parse_path(raw):
+                    values = [float(x.strip()) for x in raw.split(",") if x.strip()]
+                    if any(x < 0 for x in values):
+                        raise ValueError("Projection inputs must be non-negative.")
+                    return values
+                revenue_values = _parse_path(revenue_path)
+                cost_values = _parse_path(cost_path)
+                integration_values = _parse_path(integration_path)
+                if not revenue_values or not cost_values:
+                    raise ValueError("Enter at least one revenue and cost synergy value.")
+                if wacc <= terminal_growth:
+                    raise ValueError("WACC must exceed terminal growth.")
+                engine = SynergyValuation(wacc=wacc/100, terminal_growth_rate=terminal_growth/100, tax_rate=synergy_tax/100)
+                result = engine.value_synergies_dcf(revenue_values, cost_values, integration_values, int(horizon))
+                a, b, d = st.columns(3)
+                a.metric("TOTAL SYNERGY VALUE", f'{result["total_synergy_value"]:,.2f}')
+                b.metric("EXPLICIT FORECAST PV", f'{result["explicit_forecast_pv"]:,.2f}')
+                d.metric("TERMINAL VALUE PV", f'{result["terminal_value_pv"]:,.2f}')
+                if purchase_price > 0:
+                    st.json({"synergy_multiple": engine.calculate_synergy_multiple(result["total_synergy_value"], purchase_price, standalone_value or None)}, expanded=True)
+                st.dataframe(result["yearly_projections"], use_container_width=True, hide_index=True)
+                st.json({"valuation_assumptions": result["valuation_assumptions"], "terminal_value_pct": result["terminal_value_pct"]}, expanded=True)
+            except Exception as exc:
+                st.error(f"Native synergy valuation: {type(exc).__name__}: {exc}")
