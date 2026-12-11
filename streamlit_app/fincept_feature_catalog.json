@@ -445,6 +445,12 @@
       "category": "Markets & Trading",
       "scope": "Imported trade-tape aggressor classification with explicit side, midpoint or tick-rule proxy; buy/sell volume, cumulative volume delta, trade VWAP and flow imbalance; optional five-level L2 bid/ask depth ladder, spread and book pressure; inventory-skewed indicative market-maker quote model; CSV exports; no exchange connection, queue priority, live quoting or order routing",
       "status": "partial"
+    },
+    {
+      "name": "Algo Trading Engine & Paper Execution",
+      "category": "Trading & Execution",
+      "scope": "CSV OHLCV strategy runner for moving-average crossover, RSI mean reversion and momentum; next-bar signal timing, risk-budgeted position sizing, fee/slippage assumptions, stop/take-profit rules, daily loss circuit breaker, paper order ledger, equity curve, drawdown and CSV exports; no broker connection or live execution",
+      "status": "partial"
     }
   ]
 }
