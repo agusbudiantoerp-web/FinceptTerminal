@@ -778,11 +778,167 @@ def backtest_page():
         st.write(f"Trade events: **{len(events)}** · Ending capital: **{fmt(equity.iloc[-1],0)}** · Buy & Hold return: **{fmt(bm.get('Total Return %'),2,'%')}** · Benchmark ({benchmark}) return: **{fmt(benchmark_metrics.get('Total Return %'),2,'%')}**")
         st.warning("Simulasi historis, bukan prediksi. Belum memperhitungkan slippage, pajak, likuiditas, biaya pinjam, dan corporate actions selain penyesuaian data provider.")
 
+
+@st.cache_data(ttl=900, show_spinner=False)
+def world_bank_indicator(country: str, indicator: str) -> pd.DataFrame:
+    """Fetch a public World Bank time series; no API key required."""
+    import requests
+    url = f"https://api.worldbank.org/v2/country/{country}/indicator/{indicator}"
+    try:
+        response = requests.get(url, params={"format":"json","per_page":100}, timeout=20)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, list) or len(payload) < 2 or not payload[1]:
+            return pd.DataFrame()
+        rows = [{"Year": int(x["date"]), "Value": x.get("value")} for x in payload[1] if x.get("value") is not None]
+        return pd.DataFrame(rows).sort_values("Year")
+    except Exception:
+        return pd.DataFrame()
+
+def economic_dashboard_page():
+    st.title("ECONOMIC DATA & GLOBAL INDICATORS")
+    st.caption("Public World Bank indicators. Annual frequency; latest observation can lag the current year.")
+    countries = {"Indonesia":"IDN","United States":"USA","China":"CHN","Australia":"AUS","India":"IND","Japan":"JPN","Singapore":"SGP"}
+    indicators = {
+        "GDP growth (%)":("NY.GDP.MKTP.KD.ZG","Annual GDP growth"),
+        "Inflation, consumer prices (%)":("FP.CPI.TOTL.ZG","Annual CPI inflation"),
+        "Unemployment (%)":("SL.UEM.TOTL.ZS","Unemployment, modeled ILO estimate"),
+        "Current account (% GDP)":("BN.CAB.XOKA.GD.ZS","Current account balance"),
+        "Gross savings (% GDP)":("NY.GNS.ICTR.ZS","Gross domestic savings")
+    }
+    a,b = st.columns(2)
+    with a: country_name = st.selectbox("Country",list(countries),index=0)
+    with b: indicator_name = st.selectbox("Indicator",list(indicators),index=0)
+    code, description = indicators[indicator_name]
+    data = world_bank_indicator(countries[country_name],code)
+    if data.empty:
+        st.warning("World Bank tidak mengembalikan data untuk pilihan ini. Coba indikator atau negara lain.")
+        return
+    latest = data.iloc[-1]
+    prior = data.iloc[-2] if len(data)>1 else None
+    x,y,z = st.columns(3)
+    with x: metric("LATEST OBSERVATION",fmt(latest["Value"],2,"%"),str(int(latest["Year"])))
+    with y: metric("PREVIOUS OBSERVATION",fmt(prior["Value"],2,"%") if prior is not None else "—",str(int(prior["Year"])) if prior is not None else "—")
+    with z: metric("CHANGE",fmt(latest["Value"]-prior["Value"],2," pp") if prior is not None else "—","Percentage-point change")
+    st.subheader(f"{country_name} · {description}")
+    fig=px.line(data,x="Year",y="Value",markers=True,title=indicator_name)
+    fig.update_layout(template="plotly_dark",paper_bgcolor=BG,height=420,xaxis_title="Year",yaxis_title=indicator_name)
+    st.plotly_chart(fig,use_container_width=True)
+    st.dataframe(data.sort_values("Year",ascending=False),use_container_width=True,hide_index=True)
+    st.caption("Source: World Bank Open Data API. Values are published observations, not intraday market quotes or forecasts.")
+
+def news_intelligence_page():
+    st.title("NEWS & MARKET INTELLIGENCE")
+    st.caption("Headlines retrieved from Yahoo Finance search/news endpoints. Availability and publication coverage depend on the provider.")
+    a,b = st.columns([2,1])
+    with a: query = st.text_input("Company, ticker or topic", "Indonesia market")
+    with b: max_items = st.selectbox("Headlines", [5,10,15,25],index=2)
+    if st.button("REFRESH NEWS",type="primary"):
+        st.cache_data.clear()
+    items=[]
+    try:
+        result = yf.Search(query.strip(), max_results=max_items, news_count=max_items)
+        items = result.news or []
+    except Exception:
+        try:
+            symbol = query.strip().upper()
+            items = yf.Ticker(symbol).news or []
+        except Exception:
+            items=[]
+    if not items:
+        st.info("Belum ada berita yang dapat diambil untuk kueri ini. Coba ticker seperti BBCA.JK, AAPL, atau kata kunci lain.")
+        return
+    rows=[]
+    for item in items[:max_items]:
+        content = item.get("content",item) if isinstance(item,dict) else {}
+        title = content.get("title") or item.get("title","Untitled")
+        publisher = content.get("provider",{}).get("displayName") if isinstance(content.get("provider"),dict) else content.get("publisher",item.get("publisher",""))
+        link = content.get("canonicalUrl",{}).get("url") if isinstance(content.get("canonicalUrl"),dict) else content.get("link",item.get("link",""))
+        published = content.get("pubDate") or item.get("providerPublishTime") or item.get("published")
+        rows.append({"Headline":title,"Publisher":publisher or "—","Published":str(published or "—"),"URL":link or ""})
+    frame=pd.DataFrame(rows).drop_duplicates(subset=["Headline"])
+    st.metric("ARTICLES RETURNED",len(frame))
+    st.dataframe(frame,use_container_width=True,hide_index=True,column_config={"URL":st.column_config.LinkColumn("Article",display_text="Open article")})
+    st.caption("Headlines are third-party content. This module does not reproduce full copyrighted articles or guarantee a real-time feed.")
+
+def paper_trading_page():
+    st.title("PAPER TRADING & ORDER SIMULATOR")
+    st.caption("Simulated orders using available Yahoo Finance prices. No broker connection and no real-money execution.")
+    if "paper_cash" not in st.session_state:
+        st.session_state.paper_cash = 100_000_000.0
+        st.session_state.paper_initial = 100_000_000.0
+        st.session_state.paper_positions = {}
+        st.session_state.paper_trades = []
+    with st.expander("Account settings",expanded=False):
+        st.write(f"Initial simulated capital: **{fmt(st.session_state.paper_initial,0)}**")
+        if st.button("RESET PAPER ACCOUNT",type="secondary"):
+            st.session_state.paper_cash=100_000_000.0
+            st.session_state.paper_initial=100_000_000.0
+            st.session_state.paper_positions={}
+            st.session_state.paper_trades=[]
+            st.rerun()
+    left,right=st.columns([1,1.35])
+    with left:
+        st.subheader("New simulated order")
+        with st.form("paper_order_form"):
+            symbol=st.text_input("Ticker","BBCA.JK").strip().upper()
+            side=st.selectbox("Side",["BUY","SELL"])
+            quantity=float(st.number_input("Quantity (shares)",min_value=1.0,value=100.0,step=100.0))
+            submitted=st.form_submit_button("PLACE SIMULATED ORDER",type="primary",use_container_width=True)
+        if submitted:
+            price_series=close_series(history(symbol,"5d"))
+            if price_series.empty:
+                st.error("Harga tidak tersedia. Order tidak diproses.")
+            else:
+                price=float(price_series.iloc[-1])
+                positions=st.session_state.paper_positions
+                held=float(positions.get(symbol,0.0))
+                gross=price*quantity
+                if side=="BUY" and gross>st.session_state.paper_cash:
+                    st.error("Saldo simulasi tidak mencukupi.")
+                elif side=="SELL" and quantity>held:
+                    st.error(f"Jumlah jual melebihi posisi. Tersedia: {fmt(held,0)} saham.")
+                else:
+                    if side=="BUY":
+                        st.session_state.paper_cash-=gross
+                        positions[symbol]=held+quantity
+                    else:
+                        st.session_state.paper_cash+=gross
+                        positions[symbol]=held-quantity
+                    st.session_state.paper_trades.append({"Time (UTC)":datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),"Ticker":symbol,"Side":side,"Quantity":quantity,"Reference Price":price,"Gross Value":gross})
+                    st.success(f"Simulated {side} recorded at {fmt(price)}. No broker order was sent.")
+    positions=st.session_state.paper_positions
+    active={k:v for k,v in positions.items() if v>0}
+    market_values={}
+    for ticker,qty in active.items():
+        p=close_series(history(ticker,"5d"))
+        if not p.empty: market_values[ticker]=(qty,float(p.iloc[-1]))
+    market_value=sum(q*p for q,p in market_values.values())
+    equity=st.session_state.paper_cash+market_value
+    c1,c2,c3=st.columns(3)
+    with c1: metric("CASH",fmt(st.session_state.paper_cash,0),"Simulated buying power")
+    with c2: metric("MARKET VALUE",fmt(market_value,0),"Latest available close")
+    with c3: metric("ACCOUNT EQUITY",fmt(equity,0),f"Return {fmt((equity/st.session_state.paper_initial-1)*100,2,'%')}")
+    st.subheader("Open positions")
+    holdings=[]
+    for ticker,qty in active.items():
+        price=market_values.get(ticker,(qty,np.nan))[1]
+        holdings.append({"Ticker":ticker,"Quantity":qty,"Last Price":price,"Market Value":qty*price if np.isfinite(price) else np.nan})
+    st.dataframe(pd.DataFrame(holdings,columns=["Ticker","Quantity","Last Price","Market Value"]),use_container_width=True,hide_index=True)
+    st.subheader("Order and transaction history")
+    trades=pd.DataFrame(st.session_state.paper_trades)
+    if trades.empty:
+        st.info("Belum ada transaksi simulasi.")
+    else:
+        st.dataframe(trades.sort_values("Time (UTC)",ascending=False),use_container_width=True,hide_index=True)
+        st.download_button("EXPORT TRANSACTION CSV",trades.to_csv(index=False).encode("utf-8"),"paper_trading_history.csv","text/csv")
+    st.warning("Paper account tersimpan di session aplikasi dan dapat hilang ketika sesi di-reset atau berakhir. Harga memakai data provider yang mungkin tertunda; slippage, pajak, corporate actions, dan antrean order tidak dimodelkan.")
+
 def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
-    modules=["Advanced Market Monitor","Global Market Intelligence","Advanced Equity Screener","Equity Research","Portfolio Analytics","Quant Research","Backtesting","Workspace Layout"]
+    modules=["Advanced Market Monitor","Global Market Intelligence","News & Intelligence","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Quant Research","Backtesting","Workspace Layout"]
     nav=st.columns(len(modules),gap="small")
     for i,label in enumerate(modules):
         with nav[i]:
@@ -795,6 +951,9 @@ def main():
     if page in ("Market Dashboard","Advanced Market Monitor"): market_page()
     elif page in ("Market Screener","Advanced Equity Screener"): screener_page()
     elif page=="Global Market Intelligence": global_intelligence_page()
+    elif page=="News & Intelligence": news_intelligence_page()
+    elif page=="Economic Dashboard": economic_dashboard_page()
+    elif page=="Paper Trading": paper_trading_page()
     elif page=="Equity Research": equity_page()
     elif page=="Portfolio Analytics": portfolio_page()
     elif page=="Quant Research": quant_research_page()
