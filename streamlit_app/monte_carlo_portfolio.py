@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+
+def simulate_portfolio_paths(returns: pd.DataFrame, weights, initial_value: float = 100_000_000,
+                            horizon_days: int = 252, paths: int = 10_000,
+                            method: str = "Historical Bootstrap", seed: int = 2026) -> dict:
+    """Simulate correlated daily portfolio paths from aligned historical asset returns."""
+    if not isinstance(returns, pd.DataFrame) or returns.shape[1] < 1:
+        raise ValueError("Provide a daily return DataFrame with at least one asset.")
+    frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    if len(frame) < 60 or frame.columns.has_duplicates:
+        raise ValueError("At least 60 complete daily observations and unique asset columns are required.")
+    values = frame.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= -1).any():
+        raise ValueError("Daily simple returns must be finite and greater than -100%.")
+    w = np.asarray(weights, dtype=float).reshape(-1)
+    if w.shape != (frame.shape[1],) or not np.isfinite(w).all() or (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Weights must be finite, nonnegative, and match the assets.")
+    w = w / w.sum()
+    if not np.isfinite(initial_value) or initial_value <= 0:
+        raise ValueError("Initial investment must be positive and finite.")
+    if not isinstance(horizon_days, (int, np.integer)) or not 5 <= horizon_days <= 365:
+        raise ValueError("Horizon must be between 5 and 365 trading days.")
+    if not isinstance(paths, (int, np.integer)) or not 1_000 <= paths <= 20_000:
+        raise ValueError("Number of paths must be between 1,000 and 20,000.")
+    rng = np.random.default_rng(seed)
+    if method == "Historical Bootstrap":
+        sampled_indices = rng.integers(0, len(values), size=(paths, horizon_days))
+        sampled = values[sampled_indices]
+    elif method == "Multivariate Normal":
+        mean = values.mean(axis=0)
+        cov = np.cov(values, rowvar=False) if values.shape[1] > 1 else np.array([[np.var(values[:, 0], ddof=1)]])
+        cov = np.atleast_2d(cov)
+        cov = (cov + cov.T) / 2 + np.eye(len(w)) * 1e-12
+        eigval, eigvec = np.linalg.eigh(cov)
+        cov = (eigvec * np.maximum(eigval, 1e-12)) @ eigvec.T
+        sampled = rng.multivariate_normal(mean, cov, size=(paths, horizon_days), check_valid="raise")
+        sampled = np.maximum(sampled, -0.999999)
+    else:
+        raise ValueError("Method must be Historical Bootstrap or Multivariate Normal.")
+    portfolio_returns = np.einsum("phn,n->ph", sampled, w)
+    growth = np.maximum(1.0 + portfolio_returns, 1e-12)
+    wealth = np.empty((paths, horizon_days + 1), dtype=float)
+    wealth[:, 0] = initial_value
+    wealth[:, 1:] = initial_value * np.cumprod(growth, axis=1)
+    terminal = wealth[:, -1]
+    total_returns = terminal / initial_value - 1.0
+    running_peak = np.maximum.accumulate(wealth, axis=1)
+    drawdowns = wealth / running_peak - 1.0
+    max_drawdowns = drawdowns.min(axis=1)
+    loss_distribution = initial_value - terminal
+    var95 = float(np.quantile(loss_distribution, 0.95))
+    tail = loss_distribution[loss_distribution >= var95]
+    return {
+        "wealth_paths": wealth, "terminal_values": terminal, "total_returns": total_returns,
+        "max_drawdowns": max_drawdowns, "losses": loss_distribution,
+        "mean_terminal": float(np.mean(terminal)), "median_terminal": float(np.median(terminal)),
+        "probability_loss": float(np.mean(terminal < initial_value)),
+        "var95": var95, "cvar95": float(np.mean(tail)) if len(tail) else var95,
+        "p05": float(np.quantile(terminal, 0.05)), "p25": float(np.quantile(terminal, 0.25)),
+        "p75": float(np.quantile(terminal, 0.75)), "p95": float(np.quantile(terminal, 0.95)),
+        "median_max_drawdown": float(np.median(max_drawdowns)),
+        "worst_max_drawdown_5pct": float(np.quantile(max_drawdowns, 0.05)),
+        "weights": w, "assets": list(frame.columns), "observations": len(frame),
+        "horizon_days": horizon_days, "paths": paths, "method": method, "seed": seed,
+    }
+
+
+def monte_carlo_portfolio_page():
+    st.title("MONTE CARLO PORTFOLIO SIMULATION")
+    st.caption("Correlated multi-asset scenario simulation, terminal wealth distribution, loss probability, VaR/CVaR and drawdown analysis.")
+    upload = st.file_uploader("Daily asset returns CSV (Date + ticker columns)", type=["csv"], key="ulil_mc_returns")
+    if upload is None:
+        st.info("Upload at least 60 aligned daily return observations. Use decimal returns unless the percentage option is selected.")
+        return
+    try:
+        raw = pd.read_csv(upload)
+        if "Date" not in raw:
+            raise ValueError("CSV must contain a Date column.")
+        raw["Date"] = pd.to_datetime(raw["Date"], errors="coerce")
+        if raw["Date"].isna().any() or raw["Date"].duplicated().any():
+            raise ValueError("Date values must be valid and unique.")
+        returns = raw.set_index("Date").sort_index()
+        returns.columns = [str(c).strip().upper() for c in returns.columns]
+        if returns.columns.has_duplicates or not len(returns.columns):
+            raise ValueError("Ticker columns must be unique and non-empty.")
+        if st.checkbox("Returns are entered as percentages", key="ulil_mc_pct"):
+            returns = returns / 100
+        assets = list(returns.columns)
+        st.subheader("Portfolio assumptions")
+        default_weights = np.repeat(100.0 / len(assets), len(assets))
+        weights = []
+        cols = st.columns(min(4, len(assets)))
+        for i, ticker in enumerate(assets):
+            with cols[i % len(cols)]:
+                weights.append(st.number_input(f"{ticker} weight %", min_value=0.0, max_value=100.0,
+                                               value=float(default_weights[i]), step=1.0,
+                                               key=f"ulil_mc_weight_{ticker}") / 100)
+        c1,c2,c3 = st.columns(3)
+        with c1: initial = st.number_input("Initial investment", min_value=1_000.0, value=100_000_000.0, step=1_000_000.0, key="ulil_mc_initial")
+        with c2: horizon = st.slider("Horizon (trading days)", 5, 365, 252, key="ulil_mc_horizon")
+        with c3: npaths = st.select_slider("Simulation paths", options=[1000,2500,5000,10000,15000,20000], value=10000, key="ulil_mc_paths")
+        method = st.radio("Simulation model", ["Historical Bootstrap","Multivariate Normal"], horizontal=True, key="ulil_mc_method")
+        seed = st.number_input("Random seed (reproducibility)", min_value=0, max_value=2_147_483_647, value=2026, step=1, key="ulil_mc_seed")
+        st.caption(f"Portfolio weights total {sum(weights)*100:.2f}%; the model normalizes entered weights.")
+        if st.button("RUN MONTE CARLO SIMULATION", type="primary", use_container_width=True):
+            try:
+                result = simulate_portfolio_paths(returns, weights, initial, horizon, npaths, method, int(seed))
+                st.session_state["ulil_mc_result"] = result
+                st.session_state["ulil_mc_assets"] = assets
+            except (ValueError, TypeError, np.linalg.LinAlgError) as exc:
+                st.error(str(exc))
+        result = st.session_state.get("ulil_mc_result")
+        if result and st.session_state.get("ulil_mc_assets") == assets:
+            st.subheader("Simulation results")
+            metrics = [
+                ("Mean terminal value", f"{result['mean_terminal']:,.2f}"),
+                ("Median terminal value", f"{result['median_terminal']:,.2f}"),
+                ("Probability of loss", f"{result['probability_loss']:.1%}"),
+                ("95% VaR (loss)", f"{result['var95']:,.2f}"),
+                ("95% CVaR (loss)", f"{result['cvar95']:,.2f}"),
+                ("Median max drawdown", f"{result['median_max_drawdown']:.1%}"),
+            ]
+            cols = st.columns(3)
+            for i,(label,value) in enumerate(metrics):
+                cols[i%3].metric(label,value)
+            wealth = result["wealth_paths"]
+            fan = pd.DataFrame({
+                "Trading day": np.arange(wealth.shape[1]),
+                "5th percentile": np.quantile(wealth,0.05,axis=0),
+                "25th percentile": np.quantile(wealth,0.25,axis=0),
+                "Median": np.quantile(wealth,0.50,axis=0),
+                "75th percentile": np.quantile(wealth,0.75,axis=0),
+                "95th percentile": np.quantile(wealth,0.95,axis=0),
+            })
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=fan["Trading day"],y=fan["95th percentile"],mode="lines",line={"width":0},showlegend=False))
+            fig.add_trace(go.Scatter(x=fan["Trading day"],y=fan["5th percentile"],mode="lines",line={"width":0},fill="tonexty",name="5–95% range"))
+            fig.add_trace(go.Scatter(x=fan["Trading day"],y=fan["75th percentile"],mode="lines",line={"width":0},showlegend=False))
+            fig.add_trace(go.Scatter(x=fan["Trading day"],y=fan["25th percentile"],mode="lines",line={"width":0},fill="tonexty",name="25–75% range"))
+            fig.add_trace(go.Scatter(x=fan["Trading day"],y=fan["Median"],mode="lines",name="Median"))
+            fig.update_layout(title="Portfolio wealth simulation fan chart",xaxis_title="Trading days",yaxis_title="Portfolio value")
+            st.plotly_chart(fig,use_container_width=True)
+            hist = pd.DataFrame({"Terminal portfolio value":result["terminal_values"]})
+            st.plotly_chart(px.histogram(hist,x="Terminal portfolio value",nbins=60,title="Terminal wealth distribution"),use_container_width=True)
+            st.subheader("Terminal wealth percentiles")
+            st.dataframe(pd.DataFrame([{"Percentile":"5th","Value":result["p05"]},{"Percentile":"25th","Value":result["p25"]},
+                                       {"Percentile":"Median","Value":result["median_terminal"]},{"Percentile":"75th","Value":result["p75"]},
+                                       {"Percentile":"95th","Value":result["p95"]}]),use_container_width=True,hide_index=True)
+            st.download_button("EXPORT TERMINAL SCENARIOS CSV",hist.to_csv(index=False).encode(),"ulil_monte_carlo_terminal_scenarios.csv","text/csv")
+            st.download_button("EXPORT WEALTH FAN CHART CSV",fan.to_csv(index=False).encode(),"ulil_monte_carlo_fan_chart.csv","text/csv")
+            st.caption(f"{result['paths']:,} paths · {result['horizon_days']} trading days · {result['observations']} historical observations · {result['method']} · seed {result['seed']}. Model is scenario analysis, not a forecast. Historical bootstrap preserves observed cross-asset daily co-movement but assumes sampled days are representative; multivariate normal assumes a Gaussian return distribution. Results exclude fees, taxes, liquidity, market impact, regime shifts and rebalancing unless implicit in the fixed-weight daily portfolio calculation.")
+    except (ValueError, TypeError, pd.errors.ParserError) as exc:
+        st.error(str(exc))
