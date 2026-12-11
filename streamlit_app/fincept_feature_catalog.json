@@ -313,6 +313,12 @@
       "category": "Portfolio Management",
       "scope": "Native HHI concentration, effective number of holdings, top-3/top-5 exposure and diversification score",
       "status": "partial"
+    },
+    {
+      "name": "M&A Deal Structuring",
+      "category": "Corporate Finance",
+      "scope": "Native stock-for-stock exchange ratios, fixed-value and EPS-parity analysis, share-price sensitivity and probability-weighted discounted earnout valuation",
+      "status": "partial"
     }
   ]
 }
