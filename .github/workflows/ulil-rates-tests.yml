@@ -1,0 +1,54 @@
+name: Ulil Global Rates Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/global_rates_intelligence.py"
+      - "streamlit_app/app.py"
+      - ".github/workflows/ulil-rates-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/global_rates_intelligence.py"
+      - "streamlit_app/app.py"
+      - ".github/workflows/ulil-rates-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy plotly streamlit
+      - name: Compile terminal modules
+        run: python -m compileall -q streamlit_app
+      - name: Test sovereign yield curve calculations
+        run: |
+          python - <<'PY'
+          import sys
+          import pandas as pd
+          from io import StringIO
+          sys.path.insert(0, "streamlit_app")
+          from global_rates_intelligence import normalize_curve, curve_snapshot, curve_spreads, parse_global_curve_csv
+          curve = pd.DataFrame({
+              "3M": [5.2, 5.1], "2Y": [4.8, 4.7], "10Y": [4.4, 4.5], "30Y": [4.6, 4.7]
+          }, index=pd.to_datetime(["2026-01-01", "2026-01-02"]))
+          normalized = normalize_curve(curve)
+          snap = curve_snapshot(normalized)
+          spreads = curve_spreads(snap)
+          assert len(snap) == 4
+          assert abs(spreads["10Y–2Y"] - (-20.0)) < 1e-9
+          assert abs(spreads["10Y–3M"] - (-60.0)) < 1e-9
+          assert abs(snap.loc[snap["Tenor"] == "10Y", "1D Change (bps)"].iloc[0] - 10.0) < 1e-9
+          sample = StringIO("Date,Country,Tenor,Yield (%)\\n2026-01-01,Indonesia,2Y,6.1\\n2026-01-01,Indonesia,10Y,6.4\\n")
+          parsed = parse_global_curve_csv(sample)
+          assert len(parsed) == 2 and parsed["Country"].iloc[0] == "Indonesia"
+          for bad in [pd.DataFrame(), pd.DataFrame({"2Y": ["bad"]})]:
+              try:
+                  normalize_curve(bad)
+                  raise AssertionError("Invalid curve accepted")
+              except ValueError:
+                  pass
+          print("Global rates curve tests passed")
+          PY
