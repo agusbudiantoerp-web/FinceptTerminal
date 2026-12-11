@@ -45,18 +45,21 @@ def build_adjusted_history(history: pd.DataFrame, symbol: str) -> pd.DataFrame:
         dividends = pd.to_numeric(frame["dividends"], errors="coerce").fillna(0)
     else:
         dividends = pd.Series(0.0, index=frame.index)
-    result = pd.DataFrame(index=frame.index)
-    result["Symbol"] = symbol.upper()
-    result["Raw Close"] = close
-    result["Adjusted Close"] = adj
-    result["Adjustment Factor"] = np.where(close > 0, adj / close, np.nan)
-    result["Dividend"] = dividends
-    result["Split Ratio"] = splits
-    result["Raw Return %"] = close.pct_change(fill_method=None) * 100
-    result["Total Return %"] = adj.pct_change(fill_method=None) * 100
-    result["Data Quality"] = np.where((close > 0) & (adj > 0) & np.isfinite(adj), "VALID", "CHECK")
-    result.index.name = "Date"
-    return result.reset_index()
+    date_col = next((c for c in ["date", "datetime", "timestamp"] if c in frame.columns), None)
+    dates = pd.to_datetime(frame[date_col], errors="coerce") if date_col else pd.Series(frame.index, index=frame.index)
+    result = pd.DataFrame({
+        "Date": dates.values,
+        "Symbol": symbol.upper(),
+        "Raw Close": close.values,
+        "Adjusted Close": adj.values,
+        "Adjustment Factor": np.where(close > 0, adj / close, np.nan),
+        "Dividend": dividends.values,
+        "Split Ratio": splits.values,
+        "Raw Return %": close.pct_change(fill_method=None).values * 100,
+        "Total Return %": adj.pct_change(fill_method=None).values * 100,
+        "Data Quality": np.where((close > 0) & (adj > 0) & np.isfinite(adj), "VALID", "CHECK"),
+    })
+    return result
 
 
 def fetch_corporate_history(symbol: str, period: str = "5y") -> tuple[pd.DataFrame, pd.DataFrame]:
