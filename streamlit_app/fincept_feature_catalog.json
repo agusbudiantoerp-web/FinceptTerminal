@@ -30,7 +30,7 @@
       "name": "Crypto Center",
       "category": "Crypto",
       "scope": "Wallet balances, token prices and on-chain activity",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Crypto Trading",
@@ -186,7 +186,7 @@
       "name": "Geopolitics",
       "category": "Geopolitics",
       "scope": "Conflict monitoring, sanctions, trade restrictions and maps",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Government Data",
@@ -198,7 +198,7 @@
       "name": "Maritime",
       "category": "Geopolitics",
       "scope": "Vessel tracking, port activity and shipping flows",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Prediction Markets",
