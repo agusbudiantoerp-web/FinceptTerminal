@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import requests
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+
+COUNTRIES = {
+    "Indonesia": "IDN", "United States": "USA", "China": "CHN",
+    "Australia": "AUS", "India": "IND", "Japan": "JPN",
+    "Singapore": "SGP", "Malaysia": "MYS", "Thailand": "THA",
+    "Vietnam": "VNM", "Philippines": "PHL", "Brazil": "BRA",
+    "United Kingdom": "GBR", "Germany": "DEU", "South Africa": "ZAF",
+}
+INDICATORS = {
+    "GDP growth (%)": ("NY.GDP.MKTP.KD.ZG", "Growth"),
+    "Inflation (%)": ("FP.CPI.TOTL.ZG", "Inflation"),
+    "Unemployment (%)": ("SL.UEM.TOTL.ZS", "Labour"),
+    "Current account (% GDP)": ("BN.CAB.XOKA.GD.ZS", "External"),
+    "External debt (% GNI)": ("DT.DOD.DECT.GN.ZS", "External"),
+    "Reserves (months of imports)": ("FI.RES.TOTL.MO", "Liquidity"),
+    "Government debt (% GDP)": ("GC.DOD.TOTL.GD.ZS", "Fiscal"),
+    "GDP per capita (current US$)": ("NY.GDP.PCAP.CD", "Development"),
+}
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def _world_bank_series(country: str, indicator: str) -> pd.DataFrame:
+    url = f"https://api.worldbank.org/v2/country/{country}/indicator/{indicator}"
+    try:
+        response = requests.get(url, params={"format": "json", "per_page": 100, "date": "2008:2026"}, timeout=25)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, list) or len(payload) < 2 or not payload[1]:
+            return pd.DataFrame(columns=["Year", "Value"])
+        rows = [{"Year": int(row["date"]), "Value": float(row["value"])}
+                for row in payload[1] if row.get("value") is not None]
+        return pd.DataFrame(rows).sort_values("Year") if rows else pd.DataFrame(columns=["Year", "Value"])
+    except (requests.RequestException, ValueError, TypeError, KeyError):
+        return pd.DataFrame(columns=["Year", "Value"])
+
+
+def _country_snapshot(country_code: str) -> dict:
+    snapshot = {}
+    for label, (indicator, _) in INDICATORS.items():
+        series = _world_bank_series(country_code, indicator)
+        if series.empty:
+            snapshot[label] = {"Value": None, "Year": None}
+        else:
+            latest = series.iloc[-1]
+            snapshot[label] = {"Value": float(latest["Value"]), "Year": int(latest["Year"])}
+    return snapshot
+
+
+def _risk_screen(snapshot: dict) -> tuple[float | None, str, list[str]]:
+    """Transparent screening heuristic; not an agency rating or probability of default."""
+    values = {key: item["Value"] for key, item in snapshot.items()}
+    components, notes = [], []
+    inflation = values.get("Inflation (%)")
+    current_account = values.get("Current account (% GDP)")
+    reserves = values.get("Reserves (months of imports)")
+    debt = values.get("Government debt (% GDP)")
+    growth = values.get("GDP growth (%)")
+    if inflation is not None:
+        components.append(min(100, max(0, (inflation - 2) * 5)))
+        notes.append(f"Inflation: {inflation:.1f}%")
+    if current_account is not None:
+        components.append(min(100, max(0, (2 - current_account) * 10)))
+        notes.append(f"Current account: {current_account:.1f}% GDP")
+    if reserves is not None:
+        components.append(min(100, max(0, (6 - reserves) * 12)))
+        notes.append(f"Import cover: {reserves:.1f} months")
+    if debt is not None:
+        components.append(min(100, max(0, (debt - 40) * 1.2)))
+        notes.append(f"Government debt: {debt:.1f}% GDP")
+    if growth is not None:
+        components.append(min(100, max(0, (3 - growth) * 8)))
+        notes.append(f"GDP growth: {growth:.1f}%")
+    if not components:
+        return None, "Insufficient data", notes
+    score = sum(components) / len(components)
+    label = "Lower screening risk" if score < 25 else "Moderate screening risk" if score < 50 else "Elevated screening risk"
+    return score, label, notes
+
+
+def sovereign_risk_page():
+    st.title("SOVEREIGN RISK & COUNTRY INTELLIGENCE")
+    st.caption("Cross-country macro fundamentals · External vulnerability · Fiscal capacity · World Bank annual observations")
+    left, right = st.columns([1, 2])
+    with left:
+        selected = st.selectbox("Primary country", list(COUNTRIES), index=0, key="sov_primary")
+        peers = st.multiselect("Peer comparison", [name for name in COUNTRIES if name != selected],
+                               default=["Malaysia", "Thailand", "Vietnam", "Australia"], key="sov_peers")
+        years = st.slider("Trend history (years)", min_value=5, max_value=18, value=12, key="sov_years")
+    with right:
+        st.markdown("**Screening methodology**")
+        st.write("A transparent 0–100 heuristic averages available penalties for inflation, current-account weakness, low import cover, public debt and low GDP growth. It is not a sovereign credit rating, PD model, investment recommendation or substitute for country research.")
+        st.caption("Source: World Bank Open Data API. Annual series may be revised or lag current conditions; missing indicators are excluded rather than imputed.")
+    with st.spinner("Loading country macro indicators…"):
+        snapshot = _country_snapshot(COUNTRIES[selected])
+    score, risk_label, notes = _risk_screen(snapshot)
+    a, b, c = st.columns(3)
+    a.metric("COUNTRY SCREEN", risk_label)
+    b.metric("HEURISTIC SCORE", f"{score:.1f}/100" if score is not None else "N/A")
+    latest_years = [v["Year"] for v in snapshot.values() if v["Year"] is not None]
+    c.metric("LATEST DATA YEAR", str(max(latest_years)) if latest_years else "N/A")
+    metric_rows = [{"Indicator": name, "Latest value": item["Value"], "Year": item["Year"], "Category": INDICATORS[name][1]}
+                   for name, item in snapshot.items()]
+    st.subheader(f"{selected} · macroeconomic dashboard")
+    st.dataframe(pd.DataFrame(metric_rows), use_container_width=True, hide_index=True,
+                 column_config={"Latest value": st.column_config.NumberColumn(format="%.2f")})
+    if notes:
+        st.caption("Available score inputs: " + " · ".join(notes))
+    st.download_button("EXPORT COUNTRY SNAPSHOT", pd.DataFrame(metric_rows).to_csv(index=False).encode("utf-8"),
+                       f"{COUNTRIES[selected].lower()}_sovereign_snapshot.csv", "text/csv")
+    st.divider()
+    st.subheader("Historical macro trends")
+    chosen_indicators = st.multiselect("Indicators to chart", list(INDICATORS),
+                                       default=["GDP growth (%)", "Inflation (%)", "Current account (% GDP)", "Government debt (% GDP)"],
+                                       key="sov_chart_indicators")
+    trend_frames = []
+    for indicator_name in chosen_indicators:
+        code = INDICATORS[indicator_name][0]
+        data = _world_bank_series(COUNTRIES[selected], code).tail(years).copy()
+        if not data.empty:
+            data["Indicator"] = indicator_name
+            trend_frames.append(data)
+    if trend_frames:
+        trend = pd.concat(trend_frames, ignore_index=True)
+        fig = px.line(trend, x="Year", y="Value", color="Indicator", markers=True,
+                      title=f"{selected} · annual macro history", template="plotly_dark")
+        fig.update_layout(height=440, hovermode="x unified")
+        st.plotly_chart(fig, use_container_width=True)
+    else:
+        st.info("No historical observations are available for the selected indicators.")
+    st.subheader("Peer-country screening comparison")
+    comparison = []
+    for name in [selected, *peers]:
+        peer_snapshot = snapshot if name == selected else _country_snapshot(COUNTRIES[name])
+        peer_score, peer_label, _ = _risk_screen(peer_snapshot)
+        comparison.append({"Country": name, "Screening score": peer_score, "Screening band": peer_label,
+                           "GDP growth (%)": peer_snapshot["GDP growth (%)"]["Value"],
+                           "Inflation (%)": peer_snapshot["Inflation (%)"]["Value"],
+                           "Current account (% GDP)": peer_snapshot["Current account (% GDP)"]["Value"],
+                           "Government debt (% GDP)": peer_snapshot["Government debt (% GDP)"]["Value"],
+                           "Reserves (months)": peer_snapshot["Reserves (months of imports)"]["Value"]})
+    comparison_frame = pd.DataFrame(comparison)
+    st.dataframe(comparison_frame, use_container_width=True, hide_index=True,
+                 column_config={"Screening score": st.column_config.NumberColumn(format="%.1f"),
+                                "GDP growth (%)": st.column_config.NumberColumn(format="%.2f"),
+                                "Inflation (%)": st.column_config.NumberColumn(format="%.2f"),
+                                "Current account (% GDP)": st.column_config.NumberColumn(format="%.2f"),
+                                "Government debt (% GDP)": st.column_config.NumberColumn(format="%.2f"),
+                                "Reserves (months)": st.column_config.NumberColumn(format="%.2f")})
+    valid = comparison_frame.dropna(subset=["Screening score"])
+    if not valid.empty:
+        fig = px.bar(valid.sort_values("Screening score"), x="Screening score", y="Country", color="Screening band",
+                     orientation="h", title="Relative screening score (heuristic only)", template="plotly_dark")
+        fig.update_layout(height=360)
+        st.plotly_chart(fig, use_container_width=True)
+    st.download_button("EXPORT PEER COMPARISON", comparison_frame.to_csv(index=False).encode("utf-8"),
+                       "ulil_sovereign_peer_comparison.csv", "text/csv")
