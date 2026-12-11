@@ -10,13 +10,17 @@ import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 
-st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
 
 BG, PANEL, LINE, GOLD, MUTED = "#080d13", "#101923", "#263545", "#e6a34b", "#8294a8"
 st.markdown(f"""
 <style>
 :root {{ color-scheme: dark; }}
 .stApp {{ background:{BG}; color:#dce5ef; }}
+[data-testid="stSidebar"] {{ display:none; }}
+[data-testid="stHorizontalBlock"] {{ align-items:stretch; }}
+[data-testid="stMetric"] {{ background:{PANEL}; border:1px solid {LINE}; padding:8px 10px; border-radius:5px; }}
+.stSelectbox label,.stTextInput label,.stTextArea label {{ color:{MUTED}; font-size:.72rem; }}
 [data-testid="stHeader"] {{ background:rgba(8,13,19,.96); }}
 [data-testid="stSidebar"] {{ background:#0c141d; border-right:1px solid {LINE}; }}
 .block-container {{ padding-top:.7rem; max-width:1900px; }}
@@ -122,36 +126,61 @@ def download_prices(symbols, period):
     return pd.DataFrame(cols).sort_index().ffill().dropna(how="all")
 
 def market_page():
-    st.title("MARKET OVERVIEW")
-    indices=[("S&P 500","^GSPC"),("NASDAQ","^IXIC"),("DOW JONES","^DJI"),("IDX COMPOSITE","^JKSE"),("NIKKEI 225","^N225"),("HANG SENG","^HSI")]
-    cols=st.columns(3)
+    st.markdown('<div class="section-line">GLOBAL MARKETS / LIVE WORKSPACE</div>', unsafe_allow_html=True)
+    indices=[("S&P 500","^GSPC"),("NASDAQ","^IXIC"),("DOW JONES","^DJI"),("IDX COMPOSITE","^JKSE"),("NIKKEI 225","^N225"),("HANG SENG","^HSI"),("FTSE 100","^FTSE"),("DAX","^GDAXI")]
+    quote_cols=st.columns(4)
     for i,(name,sym) in enumerate(indices):
         d=history(sym,"5d"); c=close_series(d)
-        with cols[i%3]:
+        with quote_cols[i%4]:
             if len(c)>1:
                 pct=(c.iloc[-1]/c.iloc[-2]-1)*100
-                metric(name,fmt(c.iloc[-1]),f"{pct:+.2f}% · Yahoo Finance")
+                metric(name,fmt(c.iloc[-1]),f"{pct:+.2f}% · {sym}")
             else: metric(name,"—","Quote unavailable")
-    section("Market panels · Watchlist · Price action")
-    left,right=st.columns([1.25,1])
+    st.markdown('<div class="section-line">MARKET MONITOR / MULTI-PANEL</div>', unsafe_allow_html=True)
+    layout=st.selectbox("Panel arrangement",["Balanced 3-panel","Wide chart","Watchlist focus"],horizontal=True,key="market_layout")
+    ratios={"Balanced 3-panel":[1.0,2.0,1.0],"Wide chart":[0.85,2.8,0.9],"Watchlist focus":[1.45,1.6,0.9]}[layout]
+    left,center,right=st.columns(ratios,gap="small")
+    default="BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AMRT.JK, AAPL, MSFT, NVDA, GOOGL"
     with left:
-        st.subheader("Market Watch")
-        default="BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AAPL, MSFT, NVDA, GOOGL, AMZN"
-        symbols=[x.strip().upper() for x in st.text_input("Ticker list",default).split(",") if x.strip()][:25]
-        rows=[]
+        section("Watchlist")
+        symbols=[x.strip().upper() for x in st.text_area("Instruments",default,height=105,key="market_watch_symbols").split(",") if x.strip()][:30]
+        watch=[]
         for s in symbols:
-            d=history(s,"5d"); c=close_series(d)
-            rows.append({"Ticker":s,"Last":c.iloc[-1] if len(c) else np.nan,
-                         "Change %":(c.iloc[-1]/c.iloc[-2]-1)*100 if len(c)>1 and c.iloc[-2] else np.nan,
-                         "Volume":int(d.Volume.iloc[-1]) if not d.empty and "Volume" in d else np.nan})
-        if rows: st.dataframe(pd.DataFrame(rows),use_container_width=True,hide_index=True)
+            q=close_series(history(s,"5d"))
+            if len(q)>1:
+                watch.append({"Symbol":s,"Last":q.iloc[-1],"Chg %":(q.iloc[-1]/q.iloc[-2]-1)*100})
+            else: watch.append({"Symbol":s,"Last":np.nan,"Chg %":np.nan})
+        if watch:
+            wf=pd.DataFrame(watch)
+            st.dataframe(wf,use_container_width=True,hide_index=True,height=390,
+                         column_config={"Last":st.column_config.NumberColumn(format="%.2f"),"Chg %":st.column_config.NumberColumn(format="%.2f%%")})
+        selected=st.selectbox("Selected instrument",symbols,index=0 if symbols else None,key="market_selected")
+    with center:
+        section("Price action")
+        period=st.selectbox("Chart range",["1mo","3mo","6mo","1y","2y","5y"],index=3,key="market_chart_period")
+        chart_data=history(selected,period) if selected else pd.DataFrame()
+        price_chart(chart_data,selected or "Instrument")
+        if not chart_data.empty:
+            close=close_series(chart_data)
+            tech=technical_frame(close)
+            m1,m2,m3=st.columns(3)
+            with m1: metric("LAST",fmt(close.iloc[-1]),selected)
+            with m2: metric("RSI 14",fmt(tech.RSI14.iloc[-1]),"Momentum")
+            with m3: metric("VOL. ANN.",fmt(close.pct_change().std()*np.sqrt(252)*100,1,"%"),"Historical")
     with right:
-        st.subheader("Selected instrument")
-        sym=st.text_input("Chart ticker","BBCA.JK",key="market_chart_ticker").upper().strip()
-        period=st.selectbox("Chart period",["1mo","3mo","6mo","1y","2y"],index=3,key="market_chart_period")
-        price_chart(history(sym,period),sym)
-    section("Equity heatmap · indicative daily performance")
-    universe=st.selectbox("Universe",["IDX liquid sample","US mega-cap sample"],index=0)
+        section("Instrument details")
+        inf=info(selected) if selected else {}
+        st.markdown(f"**{inf.get('longName',selected or '—')}**")
+        details=[("Exchange",inf.get("fullExchangeName") or inf.get("exchange")),
+                 ("Sector",inf.get("sector")),("Industry",inf.get("industry")),
+                 ("Currency",inf.get("currency")),("Market cap",fmt(inf.get("marketCap"),0)),
+                 ("P/E",fmt(inf.get("trailingPE"))),("P/B",fmt(inf.get("priceToBook"))),
+                 ("52W high",fmt(inf.get("fiftyTwoWeekHigh"))),("52W low",fmt(inf.get("fiftyTwoWeekLow")))]
+        for label,value in details:
+            st.markdown(f'<div style="display:flex;justify-content:space-between;border-bottom:1px solid {LINE};padding:7px 0;font-size:.78rem"><span style="color:{MUTED}">{label}</span><b>{value if value is not None else "—"}</b></div>',unsafe_allow_html=True)
+        st.caption(inf.get("shortBusinessSummary","")[:420] if inf.get("shortBusinessSummary") else "Instrument profile supplied by data provider.")
+    st.markdown('<div class="section-line">SECTOR / EQUITY HEATMAP</div>', unsafe_allow_html=True)
+    universe=st.selectbox("Universe",["IDX liquid sample","US mega-cap sample"],index=0,key="heat_universe")
     basket=["BBCA.JK","BBRI.JK","BMRI.JK","TLKM.JK","ASII.JK","AMRT.JK","ICBP.JK","INDF.JK","ANTM.JK","ADRO.JK"] if universe=="IDX liquid sample" else ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA","JPM","AVGO","WMT"]
     heat=[]
     for s in basket:
@@ -160,9 +189,9 @@ def market_page():
     if heat:
         fig=px.treemap(pd.DataFrame(heat),path=["Ticker"],values=[1]*len(heat),color="Change %",color_continuous_midpoint=0,
                        color_continuous_scale=["#b94d55","#263545","#36a477"])
-        fig.update_layout(template="plotly_dark",height=300,margin=dict(l=5,r=5,t=5,b=5),paper_bgcolor=BG)
+        fig.update_layout(template="plotly_dark",height=290,margin=dict(l=5,r=5,t=5,b=5),paper_bgcolor=BG)
         st.plotly_chart(fig,use_container_width=True)
-    st.caption("Data indikatif dari Yahoo Finance; dapat tertunda, tidak lengkap, atau tidak tersedia. Heatmap hanya mencakup sampel ticker.")
+    st.caption("Quotes may be delayed or unavailable. Heatmap is a selected sample, not the complete exchange universe.")
 
 def equity_page():
     st.title("EQUITY RESEARCH")
@@ -370,20 +399,26 @@ def backtest_page():
         st.warning("Simulasi historis, bukan prediksi. Belum memperhitungkan slippage, pajak, likuiditas, biaya pinjam, dan corporate actions selain penyesuaian data provider.")
 
 def main():
-    with st.sidebar:
-        st.markdown('<div class="brand">ULIL TERMINAL</div><div class="subbrand">FINCEPT-INSPIRED FINANCIAL WORKSPACE</div>',unsafe_allow_html=True)
-        st.markdown("---")
-        page=st.radio("WORKSPACES",["Market Dashboard","Equity Research","Portfolio Analytics","Backtesting"],label_visibility="visible")
-        st.markdown("---")
-        st.caption("DATA FEED · Yahoo Finance")
-        st.caption("CACHE · 5 minutes")
-        st.caption("MODE · Research / Simulation")
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
+    if "terminal_module" not in st.session_state:
+        st.session_state.terminal_module="Market Dashboard"
+    nav=st.columns(5,gap="small")
+    modules=["Market Dashboard","Equity Research","Portfolio Analytics","Backtesting"]
+    for i,label in enumerate(modules):
+        with nav[i]:
+            if st.button(label.upper(),key="nav_"+str(i),use_container_width=True,
+                         type="primary" if st.session_state.terminal_module==label else "secondary"):
+                st.session_state.terminal_module=label
+                st.rerun()
+    with nav[4]:
+        st.markdown('<div style="text-align:right;color:#8294a8;font-size:.68rem;padding-top:9px">DATA: YAHOO FINANCE<br>MODE: RESEARCH / SIMULATION</div>',unsafe_allow_html=True)
+    st.markdown('<div style="border-top:1px solid #263545;margin:7px 0 14px"></div>',unsafe_allow_html=True)
+    page=st.session_state.terminal_module
     if page=="Market Dashboard": market_page()
     elif page=="Equity Research": equity_page()
     elif page=="Portfolio Analytics": portfolio_page()
     else: backtest_page()
-    st.markdown("---")
-    st.caption("ULIL Financial Intelligence Terminal · Independent Streamlit adaptation · Data availability depends on Yahoo Finance. Research and educational use only; no live trading or order execution.")
+    st.markdown('<div style="border-top:1px solid #263545;margin:18px 0 8px"></div>',unsafe_allow_html=True)
+    st.caption(f"ULIL TERMINAL · {page.upper()} · Independent Streamlit adaptation · Provider-dependent market data · Research only; no trade execution.")
 
 if __name__=="__main__": main()
