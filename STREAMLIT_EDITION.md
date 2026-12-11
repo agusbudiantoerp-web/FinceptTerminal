@@ -95,3 +95,7 @@ The repository also contains the original `fincept-qt/` C++20 / Qt6 desktop sour
 
 
 - **Native Fixed-Income Analytics:** command-catalog-driven access to the original Fincept `Analytics/fixedIncome/cli.py`, including bond pricing, YTM/YTC/YTW, duration, convexity, DV01, curve bootstrapping/interpolation, credit, structured products, floating-rate instruments, sovereign analytics and portfolio calculations. The interface passes JSON parameters to the source CLI and exposes its returned results; command coverage and successful execution depend on the installed runtime dependencies and supplied market conventions.
+
+
+- **Native Statistical & Econometric Workbench:** direct command adapter to the original `Analytics/statsmodels_cli.py` for ARIMA/SARIMAX, stationarity and autocorrelation tests, OLS/GLM/logit, regression diagnostics, hypothesis tests, power analysis, PCA, KDE and LOWESS. Optional scientific dependencies must be installed in the runtime.
+- **Native Alternative Investments:** direct adapter to `Analytics/alternateInvestment/cli.py` across digital assets, hedge funds, natural resources, private capital, real estate/REITs, performance and risk, inflation-protected and high-yield bonds, preferred/convertible securities, annuities, managed futures, market-neutral funds, asset location, covered calls, SRI, leveraged funds and structured products. Inputs are supplied by the user; this adapter does not invent market data.
