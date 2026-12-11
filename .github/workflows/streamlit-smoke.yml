@@ -45,9 +45,11 @@ jobs:
           import parity
           import corporate_finance
           import derivatives_quant
+          import data_sources
           assert len(parity.load_feature_catalog()) == 48
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
+          assert callable(data_sources.data_sources_page)
           required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
           missing = [name for name in required if not callable(getattr(intelligence, name, None))]
           assert not missing, f"Missing module entry points: {missing}"
