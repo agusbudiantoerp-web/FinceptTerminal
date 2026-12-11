@@ -110,7 +110,7 @@ def native_backtesting_page():
             start = st.date_input("Start date", value=date.today() - timedelta(days=365 * 3), key="native_bt_start")
         with y:
             initial_capital = float(st.number_input("Initial capital", min_value=1000.0, value=100000.0, step=10000.0, key="native_bt_capital"))
-            end = st.date_input("End date", value=date.today() - timedelta(days=1), key="native_bt_end")
+            end = st.date_input("End date (exclusive)", value=date.today() - timedelta(days=1), key="native_bt_end")
         with z:
             benchmark = st.text_input("Benchmark symbol", "SPY", key="native_bt_benchmark").strip().upper()
             fill_timing = st.selectbox("Market order fill timing", ["next_open", "next_close", "same_close"], key="native_bt_fill")
@@ -123,11 +123,14 @@ def native_backtesting_page():
             risk_free = float(st.number_input("Risk-free rate (%)", value=0.0, step=0.25, key="native_bt_rf")) / 100
         st.subheader("Strategy parameters")
         params = {}
+        required_params = []
         for i, spec in enumerate(params_spec):
             pid = str(spec.get("id") or spec.get("name") or f"param_{i}")
             label = str(spec.get("label") or spec.get("name") or pid)
             kind = spec.get("type")
             default = spec.get("default")
+            if default is None and not spec.get("choices"):
+                required_params.append((pid, label))
             if kind == "bool":
                 params[pid] = st.checkbox(label, value=bool(default), key=f"native_bt_param_{i}")
             elif kind == "int":
@@ -155,6 +158,10 @@ def native_backtesting_page():
         symbols = list(dict.fromkeys(x.strip().upper() for x in symbols_raw.split(",") if x.strip()))[:20]
         if not symbols:
             st.error("Enter at least one symbol.")
+            return
+        missing_params = [label for pid, label in required_params if params.get(pid) in (None, "")]
+        if missing_params:
+            st.error("Required strategy parameters are missing: " + ", ".join(missing_params))
             return
         if start >= end:
             st.error("Start date must be earlier than end date.")
@@ -196,7 +203,7 @@ def native_backtesting_page():
         preferred = [
             ("Total return", stats.get("totalReturn"), "%"),
             ("CAGR", stats.get("cagr"), "%"),
-            ("Annualized volatility", stats.get("annualizedVolatility"), "%"),
+            ("Annualized volatility", stats.get("volatility"), "%"),
             ("Sharpe ratio", stats.get("sharpeRatio"), ""),
             ("Max drawdown", stats.get("maxDrawdown"), "%"),
             ("Win rate", stats.get("winRate"), "%"),
@@ -208,7 +215,7 @@ def native_backtesting_page():
             else:
                 try:
                     numeric = float(value)
-                    shown = f"{numeric*100:.2f}%" if suffix == "%" and abs(numeric) <= 1.5 else f"{numeric:.3f}{suffix}"
+                    shown = f"{numeric*100:.2f}%" if suffix == "%" else f"{numeric:.3f}"
                 except Exception:
                     shown = str(value)
             col.metric(label, shown)
