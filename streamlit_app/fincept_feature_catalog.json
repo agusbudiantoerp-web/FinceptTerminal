@@ -317,7 +317,7 @@
     {
       "name": "M&A Deal Structuring",
       "category": "Corporate Finance",
-      "scope": "Native stock-for-stock exchange ratios, fixed-value and EPS-parity analysis, share-price sensitivity and probability-weighted discounted earnout valuation",
+      "scope": "Native exchange ratios, earnout and CVR valuation, cash/stock mix, collar protection, valuation range and premium checks, sale-process quality, and three-year EPS accretion/dilution with sensitivity analysis",
       "status": "partial"
     }
   ]
