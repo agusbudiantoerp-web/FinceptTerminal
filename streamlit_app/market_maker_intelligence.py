@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+TRADE_REQUIRED = {"Timestamp", "Symbol", "Price", "Size"}
+BOOK_BASE = {"Timestamp", "Symbol"}
+
+
+def parse_trade_tape(upload) -> pd.DataFrame:
+    frame = pd.read_csv(upload)
+    missing = TRADE_REQUIRED.difference(frame.columns)
+    if missing:
+        raise ValueError("Trade tape missing: " + ", ".join(sorted(missing)))
+    frame["Timestamp"] = pd.to_datetime(frame["Timestamp"], errors="coerce")
+    frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
+    frame["Price"] = pd.to_numeric(frame["Price"], errors="coerce")
+    frame["Size"] = pd.to_numeric(frame["Size"], errors="coerce")
+    frame = frame.dropna(subset=list(TRADE_REQUIRED))
+    frame = frame[(frame["Price"] > 0) & (frame["Size"] > 0) & (frame["Symbol"] != "")]
+    if "AggressorSide" in frame:
+        frame["AggressorSide"] = frame["AggressorSide"].astype(str).str.upper().str.strip()
+        frame["AggressorSide"] = frame["AggressorSide"].replace({"B": "BUY", "S": "SELL", "1": "BUY", "-1": "SELL"})
+        frame.loc[~frame["AggressorSide"].isin(["BUY", "SELL"]), "AggressorSide"] = np.nan
+    elif {"BidPrice", "AskPrice"}.issubset(frame.columns):
+        frame["BidPrice"] = pd.to_numeric(frame["BidPrice"], errors="coerce")
+        frame["AskPrice"] = pd.to_numeric(frame["AskPrice"], errors="coerce")
+        mid = (frame["BidPrice"] + frame["AskPrice"]) / 2
+        frame["AggressorSide"] = np.where(frame["Price"] >= mid, "BUY",
+                                   np.where(frame["Price"] <= mid, "SELL", np.nan))
+    else:
+        tick = np.sign(frame["Price"].diff())
+        frame["AggressorSide"] = np.where(tick > 0, "BUY", np.where(tick < 0, "SELL", np.nan))
+        frame["AggressorMethod"] = "Tick rule proxy"
+    frame["Signed Volume"] = np.where(frame["AggressorSide"] == "BUY", frame["Size"],
+                                np.where(frame["AggressorSide"] == "SELL", -frame["Size"], 0))
+    frame["Notional"] = frame["Price"] * frame["Size"]
+    frame["Cumulative Delta"] = frame["Signed Volume"].cumsum()
+    frame["Trade VWAP"] = frame["Notional"].cumsum() / frame["Size"].cumsum()
+    frame["Trade Direction"] = frame["AggressorSide"].fillna("UNKNOWN")
+    return frame.sort_values("Timestamp").reset_index(drop=True)
+
+
+def parse_l2_book(upload, levels: int = 5) -> tuple[pd.DataFrame, pd.DataFrame]:
+    frame = pd.read_csv(upload)
+    required = BOOK_BASE | {f"{side}{field}{i}" for side in ("Bid", "Ask") for field in ("Price", "Size") for i in range(1, levels + 1)}
+    missing = required.difference(frame.columns)
+    if missing:
+        raise ValueError("L2 book missing: " + ", ".join(sorted(missing)))
+    frame["Timestamp"] = pd.to_datetime(frame["Timestamp"], errors="coerce")
+    frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
+    for col in required - BOOK_BASE:
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=["Timestamp", "Symbol", "BidPrice1", "AskPrice1"])
+    frame = frame[(frame["BidPrice1"] > 0) & (frame["AskPrice1"] >= frame["BidPrice1"])]
+    if frame.empty:
+        raise ValueError("No valid L2 snapshots.")
+    frame["Mid"] = (frame["BidPrice1"] + frame["AskPrice1"]) / 2
+    frame["Spread (bps)"] = (frame["AskPrice1"] - frame["BidPrice1"]) / frame["Mid"] * 10000
+    bid_cols = [f"BidSize{i}" for i in range(1, levels + 1)]
+    ask_cols = [f"AskSize{i}" for i in range(1, levels + 1)]
+    frame["Bid Depth"] = frame[bid_cols].fillna(0).sum(axis=1)
+    frame["Ask Depth"] = frame[ask_cols].fillna(0).sum(axis=1)
+    total = frame["Bid Depth"] + frame["Ask Depth"]
+    frame["Depth Imbalance"] = np.where(total > 0, (frame["Bid Depth"] - frame["Ask Depth"]) / total, np.nan)
+    frame["Bid Notional"] = sum(frame[f"BidPrice{i}"].fillna(0) * frame[f"BidSize{i}"].fillna(0) for i in range(1, levels + 1))
+    frame["Ask Notional"] = sum(frame[f"AskPrice{i}"].fillna(0) * frame[f"AskSize{i}"].fillna(0) for i in range(1, levels + 1))
+    depth_rows = []
+    for _, row in frame.iterrows():
+        for i in range(1, levels + 1):
+            depth_rows.extend([
+                {"Timestamp": row["Timestamp"], "Side": "Bid", "Level": i, "Price": row[f"BidPrice{i}"], "Size": row[f"BidSize{i}"]},
+                {"Timestamp": row["Timestamp"], "Side": "Ask", "Level": i, "Price": row[f"AskPrice{i}"], "Size": row[f"AskSize{i}"]},
+            ])
+    return frame.sort_values("Timestamp").reset_index(drop=True), pd.DataFrame(depth_rows)
+
+
+def flow_summary(trades: pd.DataFrame) -> dict:
+    buy = float(trades.loc[trades["AggressorSide"] == "BUY", "Size"].sum())
+    sell = float(trades.loc[trades["AggressorSide"] == "SELL", "Size"].sum())
+    known = buy + sell
+    return {
+        "Buy Volume": buy, "Sell Volume": sell, "Net Delta": buy - sell,
+        "Known-Side Imbalance": (buy - sell) / known if known else np.nan,
+        "Buy Notional": float(trades.loc[trades["AggressorSide"] == "BUY", "Notional"].sum()),
+        "Sell Notional": float(trades.loc[trades["AggressorSide"] == "SELL", "Notional"].sum()),
+        "Trade Count": int(len(trades)),
+        "Average Trade Size": float(trades["Size"].mean()),
+        "Unknown-Side Trades": int(trades["AggressorSide"].isna().sum()),
+    }
+
+
+def market_maker_quotes(mid: float, volatility_bps: float, inventory: float,
+                        risk_aversion: float, base_half_spread_bps: float,
+                        max_inventory: float) -> dict:
+    if mid <= 0 or max_inventory <= 0:
+        raise ValueError("Mid price and maximum inventory must be positive.")
+    inventory_ratio = float(np.clip(inventory / max_inventory, -1, 1))
+    half = base_half_spread_bps + max(volatility_bps, 0) * 0.5
+    reservation = mid * (1 - risk_aversion * inventory_ratio * 0.0001)
+    bid = reservation * (1 - half / 10000)
+    ask = reservation * (1 + half / 10000)
+    return {"Reservation Price": reservation, "Indicative Bid": bid, "Indicative Ask": ask,
+            "Quoted Spread (bps)": (ask - bid) / reservation * 10000,
+            "Inventory Skew (bps)": risk_aversion * inventory_ratio}
+
+
+def market_maker_intelligence_page():
+    st.title("MARKET MAKER & TRADE FLOW INTELLIGENCE")
+    st.caption("Trade-tape classification, cumulative volume delta, multi-level order-book pressure and inventory-aware indicative quoting.")
+    trade_file = st.file_uploader("Trade tape CSV", type=["csv"], key="mm_trade")
+    book_file = st.file_uploader("Optional Level-2 order book CSV (5 levels)", type=["csv"], key="mm_l2")
+    st.caption("Trade tape: Timestamp, Symbol, Price, Size; optional AggressorSide (BUY/SELL) or BidPrice/AskPrice. L2: Timestamp, Symbol, BidPrice1..5, BidSize1..5, AskPrice1..5, AskSize1..5.")
+    if trade_file is None:
+        st.info("Unggah trade tape untuk mengaktifkan trade-flow analytics.")
+        return
+    try:
+        trades_all = parse_trade_tape(trade_file)
+        symbols = sorted(trades_all["Symbol"].unique())
+        symbol = st.selectbox("Instrument", symbols, key="mm_symbol")
+        trades = trades_all[trades_all["Symbol"] == symbol].copy().sort_values("Timestamp")
+        summary = flow_summary(trades)
+        book = depth = None
+        if book_file is not None:
+            book_all, depth_all = parse_l2_book(book_file)
+            book = book_all[book_all["Symbol"] == symbol].copy()
+            depth = depth_all[depth_all["Timestamp"].isin(book["Timestamp"])].copy()
+        st.markdown("### TRADE FLOW SNAPSHOT")
+        cols = st.columns(5)
+        cols[0].metric("BUY VOLUME", f"{summary['Buy Volume']:,.2f}")
+        cols[1].metric("SELL VOLUME", f"{summary['Sell Volume']:,.2f}")
+        cols[2].metric("CUMULATIVE DELTA", f"{summary['Net Delta']:,.2f}")
+        cols[3].metric("FLOW IMBALANCE", f"{summary['Known-Side Imbalance']:.3f}" if np.isfinite(summary["Known-Side Imbalance"]) else "—")
+        cols[4].metric("TRADE COUNT", f"{summary['Trade Count']:,}")
+        tabs = st.tabs(["Trade Flow", "Level-2 Book", "Market Maker Quoting", "Export"])
+        with tabs[0]:
+            chart = go.Figure()
+            chart.add_trace(go.Scatter(x=trades["Timestamp"], y=trades["Cumulative Delta"], name="Cumulative Volume Delta", line=dict(width=2)))
+            chart.add_trace(go.Scatter(x=trades["Timestamp"], y=trades["Trade VWAP"], name="Trade VWAP", yaxis="y2"))
+            chart.update_layout(template="plotly_dark", title="Cumulative Delta & Trade VWAP",
+                                yaxis=dict(title="Cumulative signed volume"),
+                                yaxis2=dict(title="VWAP", overlaying="y", side="right"))
+            st.plotly_chart(chart, use_container_width=True)
+            st.plotly_chart(px.histogram(trades, x="Trade Direction", y="Size", color="Trade Direction",
+                                         title="Aggressor-Side Volume", template="plotly_dark"), use_container_width=True)
+            st.dataframe(trades.tail(500), use_container_width=True, hide_index=True)
+            st.caption(f"Unknown-side trades: {summary['Unknown-Side Trades']}. Tick/midpoint classification is an estimate; explicit aggressor labels are preferred.")
+        with tabs[1]:
+            if book is None or book.empty:
+                st.warning("Tidak ada L2 snapshot untuk simbol ini. Upload data lima level untuk depth ladder dan pressure.")
+            else:
+                latest = book.iloc[-1]
+                a, b, c, d = st.columns(4)
+                a.metric("BEST BID / ASK", f"{latest['BidPrice1']:,.4f} / {latest['AskPrice1']:,.4f}")
+                b.metric("SPREAD", f"{latest['Spread (bps)']:.2f} bps")
+                c.metric("TOTAL DEPTH", f"{latest['Bid Depth'] + latest['Ask Depth']:,.2f}")
+                d.metric("BOOK IMBALANCE", f"{latest['Depth Imbalance']:.3f}")
+                fig = px.bar(depth[depth["Timestamp"] == latest["Timestamp"]], x="Price", y="Size", color="Side",
+                             orientation="h", title="Latest Level-2 Depth Ladder", template="plotly_dark")
+                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(px.line(book, x="Timestamp", y=["Bid Depth", "Ask Depth", "Depth Imbalance"],
+                                        title="Depth & Imbalance History", template="plotly_dark"), use_container_width=True)
+                st.dataframe(book.tail(100), use_container_width=True, hide_index=True)
+        with tabs[2]:
+            mid = float(book.iloc[-1]["Mid"]) if book is not None and not book.empty else float(trades["Price"].iloc[-1])
+            vol = trades["Price"].pct_change().dropna().std() * 10000 if len(trades) > 2 else 0.0
+            inv_col, risk_col, spread_col, max_col = st.columns(4)
+            inventory = inv_col.number_input("Net inventory units", value=0.0, step=100.0)
+            risk = risk_col.slider("Inventory risk aversion", 0.0, 10.0, 2.0, 0.25)
+            base_spread = spread_col.number_input("Base half-spread (bps)", min_value=0.1, value=5.0, step=0.5)
+            max_inv = max_col.number_input("Maximum inventory units", min_value=1.0, value=10000.0, step=500.0)
+            q = market_maker_quotes(mid, vol, inventory, risk, base_spread, max_inv)
+            a, b, c = st.columns(3)
+            a.metric("INDICATIVE BID", f"{q['Indicative Bid']:,.5f}")
+            b.metric("RESERVATION PRICE", f"{q['Reservation Price']:,.5f}")
+            c.metric("INDICATIVE ASK", f"{q['Indicative Ask']:,.5f}")
+            st.json(q)
+            st.caption("Indicative quote model for research only. It does not connect to an exchange, submit orders, model queue priority or guarantee a market-making spread.")
+        with tabs[3]:
+            st.download_button("EXPORT TRADE FLOW", trades.to_csv(index=False).encode(), "ulil_trade_flow.csv", "text/csv")
+            if book is not None and not book.empty:
+                st.download_button("EXPORT L2 BOOK", book.to_csv(index=False).encode(), "ulil_l2_book.csv", "text/csv")
+            st.json(summary)
+    except (ValueError, KeyError, pd.errors.ParserError) as exc:
+        st.error(str(exc))
