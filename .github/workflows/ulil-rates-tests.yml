@@ -41,7 +41,7 @@ jobs:
           assert abs(spreads["10Y–2Y"] - (-20.0)) < 1e-9
           assert abs(spreads["10Y–3M"] - (-60.0)) < 1e-9
           assert abs(snap.loc[snap["Tenor"] == "10Y", "1D Change (bps)"].iloc[0] - 10.0) < 1e-9
-          sample = StringIO("Date,Country,Tenor,Yield (%)\\n2026-01-01,Indonesia,2Y,6.1\\n2026-01-01,Indonesia,10Y,6.4\\n")
+          sample = StringIO("Date,Country,Tenor,Yield (%)\n2026-01-01,Indonesia,2Y,6.1\n2026-01-01,Indonesia,10Y,6.4\n")
           parsed = parse_global_curve_csv(sample)
           assert len(parsed) == 2 and parsed["Country"].iloc[0] == "Indonesia"
           for bad in [pd.DataFrame(), pd.DataFrame({"2Y": ["bad"]})]:
