@@ -16,9 +16,13 @@ try:
     from corporateFinance.deal_structure.payment_structure import PaymentStructureAnalyzer
     from corporateFinance.deal_structure.collar_mechanisms import CollarMechanism
     from corporateFinance.deal_structure.cvr_valuation import CVRValuation
+    from corporateFinance.fairness_opinion.valuation_framework import FairnessOpinionFramework
+    from corporateFinance.fairness_opinion.premium_analysis import PremiumAnalysis
+    from corporateFinance.fairness_opinion.process_quality import ProcessQualityAssessment, ProcessType
 except Exception as exc:
     ExchangeRatioCalculator = EarnoutCalculator = EarnoutTranche = EarnoutMetric = None
     PaymentStructureAnalyzer = CollarMechanism = CVRValuation = None
+    FairnessOpinionFramework = PremiumAnalysis = ProcessQualityAssessment = ProcessType = None
     _IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
 else:
     _IMPORT_ERROR = ""
@@ -31,7 +35,7 @@ def native_mna_structuring_page():
         st.error(f"Original Fincept deal-structuring engine unavailable: {_IMPORT_ERROR}")
         return
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(["Exchange Ratio", "Earnout", "Cash / Stock Mix", "Collar Protection", "Contingent Value Rights (CVR)"])
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(["Exchange Ratio", "Earnout", "Cash / Stock Mix", "Collar Protection", "Contingent Value Rights (CVR)", "Valuation Range & Premium", "Sale Process Quality"])
     with tab1:
         with st.form("native_mna_exchange_ratio_form"):
             c1, c2, c3 = st.columns(3)
@@ -179,3 +183,43 @@ def native_mna_structuring_page():
             )
             st.metric("EXPECTED CVR VALUE", f'{result["total_expected_value"]:,.2f}')
             st.json(result, expanded=True)
+
+    with tab6:
+        with st.form("native_mna_fairness_range_form"):
+            company = st.text_input("Target company", "Target Co.")
+            offer_per_share = st.number_input("Offer price per share", min_value=0.0001, value=48.0, step=1.0)
+            unaffected_price = st.number_input("Unaffected share price", min_value=0.0001, value=40.0, step=1.0)
+            ebitda = st.number_input("Subject EBITDA / metric", min_value=0.0, value=100000000.0, step=1000000.0)
+            low_multiple = st.number_input("Low trading multiple", min_value=0.0, value=7.0, step=0.5)
+            high_multiple = st.number_input("High trading multiple", min_value=0.0, value=10.0, step=0.5)
+            run_fairness = st.form_submit_button("BUILD VALUATION RANGE CHECK", type="primary", use_container_width=True)
+        if run_fairness:
+            if high_multiple < low_multiple:
+                st.error("High multiple must be greater than or equal to low multiple.")
+            else:
+                framework = FairnessOpinionFramework(company, offer_per_share)
+                valuation = framework.calculate_trading_comps_valuation(ebitda, low_multiple, high_multiple, "EBITDA")
+                premium = PremiumAnalysis(offer_per_share).calculate_premiums({"unaffected": unaffected_price})
+                a, b, d = st.columns(3)
+                a.metric("LOW VALUATION", f'{valuation["valuation_range"]["low"]:,.2f}')
+                b.metric("MIDPOINT", f'{valuation["valuation_range"]["midpoint"]:,.2f}')
+                d.metric("OFFER PREMIUM", f'{premium["premiums"]["unaffected"]["premium_pct"]:.2f}%')
+                st.json({"valuation_range_check": valuation, "offer_premium_analysis": premium}, expanded=True)
+                st.warning("This is a valuation range check, not a formal fairness opinion. Benchmarks and inputs require transaction-specific verification.")
+
+    with tab7:
+        with st.form("native_mna_process_quality_form"):
+            process_type = st.selectbox("Sale process", [x.value for x in ProcessType])
+            parties = st.number_input("Potential bidders contacted", min_value=0, value=25)
+            ndas = st.number_input("NDAs executed", min_value=0, value=15)
+            presentations = st.number_input("Management presentations", min_value=0, value=8)
+            bids = st.number_input("Final bids received", min_value=0, value=3)
+            go_shop = st.number_input("Go-shop period (days; 0 if not applicable)", min_value=0, value=30)
+            run_process = st.form_submit_button("ASSESS SALE PROCESS", type="primary", use_container_width=True)
+        if run_process:
+            engine = ProcessQualityAssessment(ProcessType(process_type))
+            result = engine.evaluate_market_check(parties, ndas, presentations, bids, go_shop or None)
+            st.metric("PROCESS QUALITY SCORE", f'{result["quality_score"]}/100')
+            st.metric("Process assessment", "Adequate" if result["process_adequate"] else "Needs review")
+            st.json(result, expanded=True)
+            st.caption("This quantitative checklist does not replace legal advice, fiduciary analysis or an independent financial advisor's formal opinion.")
