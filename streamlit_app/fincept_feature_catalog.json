@@ -505,6 +505,24 @@
       "category": "Trading, Risk & Compliance",
       "scope": "Sequential pre-trade paper-order policy checks for order notional, cash reservation, gross exposure, symbol concentration, position sufficiency, ADV participation, restricted-symbol and optional allowlist rules; decision ledger and CSV audit; local policy only, no broker or exchange approval",
       "status": "partial"
+    },
+    {
+      "name": "Portfolio Performance Attribution",
+      "category": "Portfolio & Risk",
+      "scope": "Portfolio NAV and benchmark performance metrics, rolling volatility, drawdown, benchmark-relative risk statistics and holdings-based contribution attribution from uploaded data; no inferred cash flows or full Brinson attribution",
+      "status": "partial"
+    },
+    {
+      "name": "Portfolio Cash Flow & XIRR Analytics",
+      "category": "Portfolio & Risk",
+      "scope": "Dated external contributions/withdrawals, annualized money-weighted XIRR with multiple-root diagnostics, Modified Dietz period return, cash-flow audit and CSV exports; no inferred flows, tax or FX",
+      "status": "partial"
+    },
+    {
+      "name": "Watchlist & Price Alert Center",
+      "category": "Markets & Workflow",
+      "scope": "SQLite-backed symbol watchlists with groups and notes, Yahoo Finance reference quote refresh, above/below threshold-crossing alerts and event history; alerts are evaluated on manual refresh, not streaming or push notifications",
+      "status": "partial"
     }
   ]
 }
