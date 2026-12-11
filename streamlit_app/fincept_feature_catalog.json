@@ -451,6 +451,12 @@
       "category": "Trading & Execution",
       "scope": "CSV OHLCV strategy runner for moving-average crossover, RSI mean reversion and momentum; next-bar signal timing, risk-budgeted position sizing, fee/slippage assumptions, stop/take-profit rules, daily loss circuit breaker, paper order ledger, equity curve, drawdown and CSV exports; no broker connection or live execution",
       "status": "partial"
+    },
+    {
+      "name": "Order Management & Trade Lifecycle",
+      "category": "Trading & Execution",
+      "scope": "Paper order ticket with MARKET/LIMIT/STOP/STOP_LIMIT types, DAY/GTC/IOC/FOK time-in-force labels, validated lifecycle transitions, manual partial/full fill accounting, weighted average fill price, cancel/reject/expire controls, order blotter and session-scoped audit export; no broker acknowledgement, routing or live execution",
+      "status": "partial"
     }
   ]
 }
