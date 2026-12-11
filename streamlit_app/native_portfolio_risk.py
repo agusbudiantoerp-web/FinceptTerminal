@@ -136,6 +136,45 @@ def native_portfolio_risk_page(history_fn):
     st.subheader("Portfolio composition")
     st.dataframe(pd.DataFrame({"Symbol": list(returns.columns), "Weight": [weights[symbols.index(s)] for s in returns.columns], "Observations": [len(returns)] * len(returns.columns)}), use_container_width=True, hide_index=True)
     st.plotly_chart(px.pie(names=list(returns.columns), values=[weights[symbols.index(s)] for s in returns.columns], hole=0.45, title="Target asset allocation"), use_container_width=True)
+
+    # Reconstruct a daily rebalanced-to-target-weight performance series from the
+    # same aligned return observations used by the native Fincept analytics engine.
+    aligned_weights = pd.Series(
+        {symbol: weights[symbols.index(symbol)] for symbol in returns.columns},
+        dtype=float,
+    )
+    aligned_weights = aligned_weights / aligned_weights.sum()
+    portfolio_daily = returns[aligned_weights.index].mul(aligned_weights, axis=1).sum(axis=1)
+    portfolio_daily = portfolio_daily.replace([np.inf, -np.inf], np.nan).dropna()
+    if not portfolio_daily.empty:
+        portfolio_equity = (1.0 + portfolio_daily).cumprod() * portfolio_value
+        running_peak = portfolio_equity.cummax()
+        portfolio_drawdown = portfolio_equity.div(running_peak).sub(1.0)
+        rolling_volatility = portfolio_daily.rolling(63, min_periods=20).std() * np.sqrt(252)
+        performance = pd.DataFrame({
+            "Daily portfolio return": portfolio_daily,
+            "Portfolio value": portfolio_equity,
+            "Drawdown": portfolio_drawdown,
+            "63-day annualized volatility": rolling_volatility,
+        })
+        st.subheader("Historical portfolio performance")
+        p1, p2, p3 = st.columns(3)
+        p1.metric("PERIOD RETURN", f"{(portfolio_equity.iloc[-1] / portfolio_value - 1) * 100:.2f}%")
+        p2.metric("REALIZED MAX DRAWDOWN", f"{portfolio_drawdown.min() * 100:.2f}%")
+        p3.metric("LATEST 63D VOLATILITY", f"{rolling_volatility.dropna().iloc[-1] * 100:.2f}%" if rolling_volatility.notna().any() else "—")
+        perf_tab, dd_tab, vol_tab = st.tabs(["Equity curve", "Drawdown", "Rolling volatility"])
+        with perf_tab:
+            st.line_chart(portfolio_equity.rename("Portfolio value"), height=260)
+        with dd_tab:
+            st.area_chart(portfolio_drawdown.rename("Drawdown"), height=220)
+        with vol_tab:
+            st.line_chart(rolling_volatility.rename("63-day annualized volatility"), height=220)
+        st.download_button(
+            "EXPORT HISTORICAL PERFORMANCE CSV",
+            performance.to_csv(index_label="Date").encode("utf-8"),
+            "ulil_fincept_portfolio_performance.csv",
+            "text/csv",
+        )
     basic = portfolio.get("basic_statistics", {})
     names = basic.get("asset_names", [])
     if names:
