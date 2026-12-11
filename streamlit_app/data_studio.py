@@ -149,7 +149,7 @@ def report_builder_page():
         ", ".join(map(str, frame.columns)),
         "",
         "## Numeric summary",
-        frame.describe(include="all").transpose().to_markdown() if not frame.empty else "No data.",
+        "\\n```csv\\n" + frame.describe(include="all").transpose().to_csv() + "```" if not frame.empty else "No data.",
         "",
         "## Data limitations",
         "This report summarizes only the uploaded dataset. No external validation, source verification, or investment recommendation is provided.",
