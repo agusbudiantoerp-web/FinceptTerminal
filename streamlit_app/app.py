@@ -38,7 +38,7 @@ from asia_markets import asia_markets_page
 from dbnomics_data import dbnomics_page
 from government_data import government_data_page
 from node_editor import node_editor_page
-from relationship_map import relationship_map_page
+from ulil_relationship_map import relationship_map_page
 from prediction_markets import prediction_markets_page
 
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
