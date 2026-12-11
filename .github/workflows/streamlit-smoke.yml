@@ -106,7 +106,7 @@ jobs:
           assert callable(native_quant_lab.native_quant_lab_page)
           assert callable(native_options_analytics.native_options_analytics_page)
           assert callable(native_gex_analytics.native_gex_page)
-          from option_chain_validation import validate_option_chain
+          from option_chain_validation import group_surface_csv, validate_option_chain
           valid_chain = validate_option_chain([
               {"strike": 110, "ce_iv": 24.0, "pe_iv": 25.0},
               {"strike": 100, "ce_iv": 26.0, "pe_iv": 27.0},
@@ -116,6 +116,13 @@ jobs:
               {"strike": 100, "ce_iv": 25, "pe_iv": 26, "ce_oi": 1000, "pe_oi": 1200}
           ], require_open_interest=True)
           assert valid_gex_chain[0]["ce_oi"] == 1000
+          surface_csv = pd.DataFrame([
+              {"expiry": "2027-01-29", "days_to_expiry": 30, "strike": 100, "ce_iv": 25, "pe_iv": 27},
+              {"expiry": "2027-01-29", "days_to_expiry": 30, "strike": 110, "ce_iv": 23, "pe_iv": 26},
+              {"expiry": "2027-02-26", "days_to_expiry": 58, "strike": 100, "ce_iv": 24, "pe_iv": 26},
+          ])
+          grouped_surface = group_surface_csv(surface_csv)
+          assert len(grouped_surface) == 2 and len(grouped_surface[0]["chain"]) == 2
           for bad_chain in (
               [{"strike": 0, "ce_iv": 20, "pe_iv": 20}],
               [{"strike": 100, "ce_iv": 0, "pe_iv": 20}],
