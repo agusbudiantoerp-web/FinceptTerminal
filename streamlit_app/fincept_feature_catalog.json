@@ -475,6 +475,12 @@
       "category": "Markets & Data Infrastructure",
       "scope": "Normalized quote schema, provider routing, REST polling adapters for Yahoo Finance and Binance public ticker, quote freshness validation, ordered failover audit, CSV snapshot replay and exports; no websocket exchange stream or execution",
       "status": "partial"
+    },
+    {
+      "name": "Historical Market Data Warehouse",
+      "category": "Markets & Data Infrastructure",
+      "scope": "SQLite OHLCV historical warehouse, quote snapshot archive, Yahoo Finance history ingestion, CSV normalization and quality checks, idempotent symbol/interval/timestamp upserts, inventory, synchronized cross-asset returns and correlation; runtime-local storage unless persistent volume is configured",
+      "status": "partial"
     }
   ]
 }
