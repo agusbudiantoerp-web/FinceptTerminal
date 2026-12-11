@@ -43,12 +43,14 @@ jobs:
           sys.path.insert(0, "streamlit_app")
           import intelligence
           import parity
+          import corporate_finance
           assert len(parity.load_feature_catalog()) == 48
+          assert callable(corporate_finance.corporate_finance_page)
           required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
           missing = [name for name in required if not callable(getattr(intelligence, name, None))]
           assert not missing, f"Missing module entry points: {missing}"
           assert callable(parity.feature_coverage_page)
-          print("Intelligence modules and 48-module Fincept parity catalogue: OK")
+          print("Intelligence, corporate finance and 48-module Fincept catalogue imports: OK")
           PY
 
       - name: Start Streamlit and verify health endpoint
