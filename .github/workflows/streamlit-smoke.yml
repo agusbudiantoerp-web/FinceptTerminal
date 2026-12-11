@@ -68,6 +68,7 @@ jobs:
           import dbnomics_data
           import government_data
           import macro_intelligence
+          import fundamental_research
           import node_editor
           import ulil_relationship_map as relationship_map
           import prediction_markets
@@ -212,6 +213,28 @@ jobs:
           macro_rows = normalize_observations(macro_payload, "Indonesia", "GDP growth (%)")
           assert len(macro_rows) == 1 and macro_rows.iloc[0]["Value"] == 5.2
           assert macro_rows.iloc[0]["Year"] == 2024
+          assert callable(fundamental_research.fundamental_research_page)
+          from fundamental_research import build_fundamental_panel
+          periods = pd.to_datetime(["2024-12-31", "2023-12-31"])
+          income_test = pd.DataFrame(
+              [[1000.0, 800.0], [400.0, 320.0], [200.0, 160.0], [100.0, 80.0]],
+              index=["Total Revenue", "Gross Profit", "Operating Income", "Net Income"], columns=periods)
+          balance_test = pd.DataFrame(
+              [[2000.0, 1600.0], [1000.0, 800.0], [500.0, 400.0], [600.0, 500.0], [300.0, 250.0]],
+              index=["Total Assets", "Total Liabilities Net Minority Interest", "Stockholders Equity", "Current Assets", "Current Liabilities"],
+              columns=periods)
+          cash_test = pd.DataFrame(
+              [[150.0, 120.0], [-50.0, -40.0]],
+              index=["Operating Cash Flow", "Capital Expenditure"], columns=periods)
+          fundamentals = build_fundamental_panel(income_test, balance_test, cash_test)
+          assert len(fundamentals) == 2
+          latest_fundamental = fundamentals.iloc[0]
+          assert latest_fundamental["Gross Margin (%)"] == 40.0
+          assert latest_fundamental["Operating Margin (%)"] == 20.0
+          assert latest_fundamental["Net Margin (%)"] == 10.0
+          assert latest_fundamental["ROE (%)"] == 20.0
+          assert latest_fundamental["Current Ratio (x)"] == 2.0
+          assert latest_fundamental["Free Cash Flow"] == 100.0
           assert callable(node_editor.node_editor_page)
           assert callable(node_editor.execute_workflow)
           assert callable(relationship_map.relationship_map_page)
