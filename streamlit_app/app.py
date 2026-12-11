@@ -54,6 +54,7 @@ from trading_desk import crypto_trading_page, equity_trading_page, paper_blotter
 from market_breadth import market_breadth_page
 from market_data_hub import market_data_hub_page
 from ulil_economic_calendar import economic_calendar_page
+from sector_intelligence import sector_intelligence_page
 
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
 
@@ -1150,7 +1151,7 @@ def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
-    modules=["Advanced Market Monitor","Unified Market Data Hub","Market Breadth & Relative Strength","Global Market Intelligence","News Aggregation","AI Research Desk","AI Agents","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Advanced Quant Research","Backtesting","Fincept Feature Parity","Corporate Finance & M&A","Derivatives Quant Suite","Data Sources & Connectors","Event & Corporate Calendar","Global Economic Release Calendar","Algo Strategy Lab","Trade Visualizer","Terminal Notes & Settings","Quantitative Finance Suite","Crypto & Digital Assets","Geopolitics & Maritime","Portfolio Optimization Lab","Private Markets PE VC","Data Mapping Studio","Research Report Builder","Native Data Connectors (204)","Native Fincept Backtesting","Native AI Quant Lab","Native Financial Statement Intelligence","Native Fixed-Income Analytics","Native Statistical & Econometric Workbench","Native Alternative Investments","Native Options & Volatility Analytics","Native Gamma Exposure & OI","Native Portfolio Risk & Attribution","Native Active Management","Native Portfolio Policy & Retirement","Native Portfolio Concentration","Native M&A Deal Structuring","Workspace Layout","Asia-Pacific Markets","DBnomics Economic Data","Government Open Data","Global Macro Intelligence","Fundamental Research & Quality","Visual Node Editor","Relationship Map","Prediction Markets","Excel Workbench","File Manager","MCP Servers","Alpha Arena","Code Editor","Profile","Support","AkShare China Data","Crypto Trading","Equity Trading","Paper Trading Blotter"]
+    modules=["Advanced Market Monitor","Unified Market Data Hub","Market Breadth & Relative Strength","Global Market Intelligence","News Aggregation","AI Research Desk","AI Agents","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Advanced Quant Research","Backtesting","Fincept Feature Parity","Corporate Finance & M&A","Derivatives Quant Suite","Data Sources & Connectors","Event & Corporate Calendar","Global Economic Release Calendar","Algo Strategy Lab","Trade Visualizer","Terminal Notes & Settings","Quantitative Finance Suite","Crypto & Digital Assets","Geopolitics & Maritime","Portfolio Optimization Lab","Private Markets PE VC","Data Mapping Studio","Research Report Builder","Native Data Connectors (204)","Native Fincept Backtesting","Native AI Quant Lab","Native Financial Statement Intelligence","Native Fixed-Income Analytics","Native Statistical & Econometric Workbench","Native Alternative Investments","Native Options & Volatility Analytics","Native Gamma Exposure & OI","Native Portfolio Risk & Attribution","Native Active Management","Native Portfolio Policy & Retirement","Native Portfolio Concentration","Native M&A Deal Structuring","Workspace Layout","Asia-Pacific Markets","DBnomics Economic Data","Government Open Data","Global Macro Intelligence","Fundamental Research & Quality","Global Sector Intelligence","Visual Node Editor","Relationship Map","Prediction Markets","Excel Workbench","File Manager","MCP Servers","Alpha Arena","Code Editor","Profile","Support","AkShare China Data","Crypto Trading","Equity Trading","Paper Trading Blotter"]
     for row_index in range((len(modules)+5)//6):
         row_modules=modules[row_index*6:(row_index+1)*6]
         nav=st.columns(len(row_modules),gap="small")
@@ -1212,6 +1213,7 @@ def main():
     elif page=="Government Open Data": government_data_page()
     elif page=="Global Macro Intelligence": macro_intelligence_page()
     elif page=="Fundamental Research & Quality": fundamental_research_page()
+    elif page=="Global Sector Intelligence": sector_intelligence_page()
     elif page=="Visual Node Editor": node_editor_page()
     elif page=="Relationship Map": relationship_map_page()
     elif page=="Prediction Markets": prediction_markets_page()
