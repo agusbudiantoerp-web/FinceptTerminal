@@ -30,10 +30,11 @@ def normalize_trades(frame: pd.DataFrame, source: str) -> pd.DataFrame:
 
 def aggregate_trades(frame: pd.DataFrame, source: str) -> pd.DataFrame:
     data = normalize_trades(frame, source)
-    grouped = data.groupby(["Order ID", "Symbol", "Side"], as_index=False).agg(
-        Quantity=("Quantity", "sum"), Notional=("Notional", "sum"),
-        Fill Count=("Quantity", "size")
-    )
+    grouped = data.groupby(["Order ID", "Symbol", "Side"], as_index=False).agg(**{
+        "Quantity": ("Quantity", "sum"),
+        "Notional": ("Notional", "sum"),
+        "Fill Count": ("Quantity", "size"),
+    })
     grouped["Average Price"] = grouped["Notional"] / grouped["Quantity"]
     return grouped
 
