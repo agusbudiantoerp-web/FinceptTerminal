@@ -149,8 +149,8 @@
     {
       "name": "MCP Servers",
       "category": "AI",
-      "scope": "Model Context Protocol server management and tools",
-      "status": "missing"
+      "scope": "Remote MCP HTTP connection profiles, initialization handshake test and token-safe profile export; no local stdio process execution",
+      "status": "partial"
     },
     {
       "name": "AI Chat",
@@ -227,8 +227,8 @@
     {
       "name": "Excel",
       "category": "Tools",
-      "scope": "Spreadsheet grid, formulas and XLSX import/export",
-      "status": "missing"
+      "scope": "Multi-sheet XLSX/CSV import, editable tables, calculated columns and workbook export; not a full Excel formula engine",
+      "status": "partial"
     },
     {
       "name": "Report Builder",
@@ -251,8 +251,8 @@
     {
       "name": "File Manager",
       "category": "Tools",
-      "scope": "Project-local file browser",
-      "status": "missing"
+      "scope": "Session-isolated file upload, listing, preview, rename, delete and ZIP backup; no server filesystem access",
+      "status": "partial"
     },
     {
       "name": "Notes",
