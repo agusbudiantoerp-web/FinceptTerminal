@@ -101,10 +101,15 @@ def corporate_actions_page() -> None:
                 st.dataframe(adjusted.tail(100), use_container_width=True, hide_index=True)
                 st.line_chart(adjusted.set_index("Date")[["Raw Close", "Adjusted Close"]], use_container_width=True)
                 st.download_button("EXPORT ADJUSTED HISTORY", adjusted.to_csv(index=False).encode(), "ulil_adjusted_history.csv", "text/csv")
-                actions = normalize_actions(pd.DataFrame({
-                    "Dividends": pd.to_numeric(frame.get("Dividends", 0), errors="coerce").fillna(0).values,
-                    "Stock Splits": pd.to_numeric(frame.get("Stock Splits", 0), errors="coerce").fillna(0).values,
-                }, index=pd.to_datetime(frame.get("Date", frame.get("Datetime")), utc=True, errors="coerce")), symbol)
+                date_col = "Date" if "Date" in frame.columns else ("Datetime" if "Datetime" in frame.columns else None)
+                if date_col:
+                    event_index = pd.to_datetime(frame[date_col], utc=True, errors="coerce")
+                    dividends = pd.to_numeric(frame["Dividends"], errors="coerce").fillna(0) if "Dividends" in frame.columns else pd.Series(0.0, index=frame.index)
+                    splits = pd.to_numeric(frame["Stock Splits"], errors="coerce").fillna(0) if "Stock Splits" in frame.columns else pd.Series(0.0, index=frame.index)
+                    event_frame = pd.DataFrame({"Dividends": dividends.values, "Stock Splits": splits.values}, index=event_index)
+                    actions = normalize_actions(event_frame, symbol)
+                else:
+                    actions = pd.DataFrame(columns=["Symbol", "Date", "Action", "Value", "Source"])
                 st.subheader("Corporate action event ledger")
                 st.dataframe(actions, use_container_width=True, hide_index=True)
             except Exception as exc:
