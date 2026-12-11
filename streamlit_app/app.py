@@ -35,6 +35,8 @@ from native_portfolio_policy import native_portfolio_policy_page
 from native_concentration import native_concentration_page
 from native_mna_structuring import native_mna_structuring_page
 from asia_markets import asia_markets_page
+from dbnomics_data import dbnomics_page
+from government_data import government_data_page
 
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
 
@@ -1036,7 +1038,7 @@ def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
-    modules=["Advanced Market Monitor","Global Market Intelligence","News Aggregation","AI Research Desk","AI Agents","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Advanced Quant Research","Backtesting","Fincept Feature Parity","Corporate Finance & M&A","Derivatives Quant Suite","Data Sources & Connectors","Event & Corporate Calendar","Algo Strategy Lab","Trade Visualizer","Terminal Notes & Settings","Quantitative Finance Suite","Crypto & Digital Assets","Geopolitics & Maritime","Portfolio Optimization Lab","Private Markets PE VC","Data Mapping Studio","Research Report Builder","Native Data Connectors (204)","Native Fincept Backtesting","Native AI Quant Lab","Native Financial Statement Intelligence","Native Fixed-Income Analytics","Native Statistical & Econometric Workbench","Native Alternative Investments","Native Options & Volatility Analytics","Native Gamma Exposure & OI","Native Portfolio Risk & Attribution","Native Active Management","Native Portfolio Policy & Retirement","Native Portfolio Concentration","Native M&A Deal Structuring","Workspace Layout","Asia-Pacific Markets"]
+    modules=["Advanced Market Monitor","Global Market Intelligence","News Aggregation","AI Research Desk","AI Agents","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Advanced Quant Research","Backtesting","Fincept Feature Parity","Corporate Finance & M&A","Derivatives Quant Suite","Data Sources & Connectors","Event & Corporate Calendar","Algo Strategy Lab","Trade Visualizer","Terminal Notes & Settings","Quantitative Finance Suite","Crypto & Digital Assets","Geopolitics & Maritime","Portfolio Optimization Lab","Private Markets PE VC","Data Mapping Studio","Research Report Builder","Native Data Connectors (204)","Native Fincept Backtesting","Native AI Quant Lab","Native Financial Statement Intelligence","Native Fixed-Income Analytics","Native Statistical & Econometric Workbench","Native Alternative Investments","Native Options & Volatility Analytics","Native Gamma Exposure & OI","Native Portfolio Risk & Attribution","Native Active Management","Native Portfolio Policy & Retirement","Native Portfolio Concentration","Native M&A Deal Structuring","Workspace Layout","Asia-Pacific Markets","DBnomics Economic Data","Government Open Data"]
     for row_index in range((len(modules)+5)//6):
         row_modules=modules[row_index*6:(row_index+1)*6]
         nav=st.columns(len(row_modules),gap="small")
@@ -1091,6 +1093,8 @@ def main():
     elif page=="Native M&A Deal Structuring": native_mna_structuring_page()
     elif page=="Workspace Layout": workspace_page()
     elif page=="Asia-Pacific Markets": asia_markets_page()
+    elif page=="DBnomics Economic Data": dbnomics_page()
+    elif page=="Government Open Data": government_data_page()
     else: backtest_page()
     st.markdown('<div style="border-top:1px solid #263545;margin:18px 0 8px"></div>',unsafe_allow_html=True)
     st.caption(f"ULIL TERMINAL · {page.upper()} · Independent Streamlit adaptation · Provider-dependent market data · Research only; no trade execution.")
