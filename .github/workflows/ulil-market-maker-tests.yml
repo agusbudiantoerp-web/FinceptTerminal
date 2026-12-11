@@ -1,0 +1,48 @@
+name: Ulil Market Maker Intelligence Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/market_maker_intelligence.py"
+      - ".github/workflows/ulil-market-maker-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/market_maker_intelligence.py"
+      - ".github/workflows/ulil-market-maker-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy plotly streamlit
+      - run: python -m compileall -q streamlit_app
+      - name: Test trade flow, L2 depth and quote model
+        run: |
+          python - <<'PY'
+          import sys
+          from io import StringIO
+          import numpy as np
+          sys.path.insert(0, "streamlit_app")
+          from market_maker_intelligence import parse_trade_tape, parse_l2_book, flow_summary, market_maker_quotes
+          tape = """Timestamp,Symbol,Price,Size,AggressorSide
+          2026-01-01 09:00:00,TEST,100,10,BUY
+          2026-01-01 09:00:01,TEST,100.1,15,SELL
+          2026-01-01 09:00:02,TEST,100.2,20,BUY
+          """
+          trades = parse_trade_tape(StringIO(tape))
+          summary = flow_summary(trades)
+          assert summary["Buy Volume"] == 30 and summary["Sell Volume"] == 15
+          assert np.isclose(summary["Known-Side Imbalance"], 1/3)
+          book_csv = """Timestamp,Symbol,BidPrice1,BidSize1,AskPrice1,AskSize1,BidPrice2,BidSize2,AskPrice2,AskSize2,BidPrice3,BidSize3,AskPrice3,AskSize3,BidPrice4,BidSize4,AskPrice4,AskSize4,BidPrice5,BidSize5,AskPrice5,AskSize5
+          2026-01-01 09:00:00,TEST,100,10,101,12,99.9,20,101.1,22,99.8,30,101.2,32,99.7,40,101.3,42,99.6,50,101.4,52
+          """
+          book, depth = parse_l2_book(StringIO(book_csv))
+          assert len(depth) == 10 and book["Bid Depth"].iloc[0] == 150
+          q = market_maker_quotes(100, 20, 1000, 2, 5, 10000)
+          assert q["Indicative Bid"] < q["Reservation Price"] < q["Indicative Ask"]
+          print("Market maker intelligence tests passed")
+          PY
