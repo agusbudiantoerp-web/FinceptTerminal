@@ -55,6 +55,7 @@ jobs:
           import native_backtesting
           import native_quant_lab
           import native_options_analytics
+          import native_gex_analytics
           assert len(parity.load_feature_catalog()) == 48
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
@@ -74,6 +75,7 @@ jobs:
           assert callable(native_backtesting.native_backtesting_page)
           assert callable(native_quant_lab.native_quant_lab_page)
           assert callable(native_options_analytics.native_options_analytics_page)
+          assert callable(native_gex_analytics.native_gex_page)
           required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
           missing = [name for name in required if not callable(getattr(intelligence, name, None))]
           assert not missing, f"Missing module entry points: {missing}"
