@@ -125,6 +125,48 @@ def market_data_hub_page() -> None:
         fig = px.line(normalized, x=normalized.index, y=normalized.columns, title="Rebased close prices · first common available date = 100")
         fig.update_layout(template="plotly_dark", height=480, yaxis_title="Index (100 = start)")
         st.plotly_chart(fig, use_container_width=True)
+    st.subheader("Cross-asset risk & correlation")
+    close_matrix = bars.pivot_table(index="Date", columns="Symbol", values="Close", aggfunc="last").sort_index().ffill()
+    returns = close_matrix.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna(how="all")
+    if not returns.empty:
+        min_obs = min(20, max(5, len(returns)))
+        eligible = returns.count()
+        selected_assets = eligible[eligible >= min_obs].index.tolist()
+        if len(selected_assets) >= 2:
+            corr = returns[selected_assets].corr(min_periods=min_obs)
+            corr_fig = px.imshow(corr, text_auto=".2f", zmin=-1, zmax=1, color_continuous_scale="RdBu_r",
+                                 title=f"Daily return correlation · minimum {min_obs} common observations")
+            corr_fig.update_layout(template="plotly_dark", height=max(420, 55 * len(selected_assets)))
+            st.plotly_chart(corr_fig, use_container_width=True)
+            st.download_button("EXPORT CORRELATION MATRIX (CSV)", corr.to_csv().encode("utf-8"),
+                               "ulil_market_correlation.csv", "text/csv")
+        else:
+            st.info(f"At least two instruments need {min_obs} overlapping daily returns for correlation analysis.")
+        risk_rows = []
+        for symbol in returns.columns:
+            series = returns[symbol].dropna()
+            if len(series) < 2:
+                continue
+            wealth = (1 + series).cumprod()
+            drawdown = wealth / wealth.cummax() - 1
+            risk_rows.append({
+                "Symbol": symbol, "Observations": len(series),
+                "Annualized volatility %": float(series.std(ddof=1) * np.sqrt(252) * 100),
+                "Maximum drawdown %": float(drawdown.min() * 100),
+                "Best day %": float(series.max() * 100),
+                "Worst day %": float(series.min() * 100),
+            })
+        if risk_rows:
+            risk_frame = pd.DataFrame(risk_rows).sort_values("Annualized volatility %", ascending=False)
+            st.dataframe(risk_frame, use_container_width=True, hide_index=True, column_config={
+                "Annualized volatility %": st.column_config.NumberColumn(format="%.2f%%"),
+                "Maximum drawdown %": st.column_config.NumberColumn(format="%.2f%%"),
+                "Best day %": st.column_config.NumberColumn(format="%.2f%%"),
+                "Worst day %": st.column_config.NumberColumn(format="%.2f%%"),
+            })
+            st.download_button("EXPORT CROSS-ASSET RISK (CSV)", risk_frame.to_csv(index=False).encode("utf-8"),
+                               "ulil_cross_asset_risk.csv", "text/csv")
+    st.caption("Risk statistics use available daily close-to-close returns, 252 trading-day annualization and observed sample drawdowns. Different exchange holidays, currencies and trading hours are not normalized.")
     st.subheader("Historical bars")
     selected = st.selectbox("Inspect instrument", sorted(bars["Symbol"].unique()), key="mdh_selected")
     selected_bars = bars[bars["Symbol"] == selected].sort_values("Date", ascending=False)
