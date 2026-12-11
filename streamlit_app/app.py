@@ -173,6 +173,29 @@ def download_prices(symbols, period):
         if not c.empty: cols[s]=c
     return pd.DataFrame(cols).sort_index().ffill().dropna(how="all")
 
+def _parse_watchlist(raw: str) -> list[str]:
+    """Normalize a comma-separated watchlist, preserving order and removing duplicates."""
+    return list(dict.fromkeys(
+        token.strip().upper() for token in str(raw).split(",") if token.strip()
+    ))[:60]
+
+
+def _price_alert_status(last_price, condition: str, target_price: float) -> str:
+    """Evaluate a session-scoped threshold alert against the latest available quote."""
+    try:
+        last = float(last_price)
+        target = float(target_price)
+        if not np.isfinite(last) or not np.isfinite(target):
+            return "NO QUOTE"
+    except (TypeError, ValueError):
+        return "NO QUOTE"
+    if condition == "Above" and last >= target:
+        return "TRIGGERED"
+    if condition == "Below" and last <= target:
+        return "TRIGGERED"
+    return "ARMED"
+
+
 def market_page():
     st.markdown('<div class="section-line">GLOBAL MARKETS / LIVE WORKSPACE</div>', unsafe_allow_html=True)
     refresh_col, status_col = st.columns([1, 4])
@@ -198,18 +221,90 @@ def market_page():
     default="BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AMRT.JK, AAPL, MSFT, NVDA, GOOGL"
     with left:
         section("Watchlist")
-        symbols=[x.strip().upper() for x in st.text_area("Instruments",default,height=105,key="market_watch_symbols").split(",") if x.strip()][:30]
+        if "ulil_market_watchlist" not in st.session_state:
+            st.session_state.ulil_market_watchlist = _parse_watchlist(default)
+        saved_watchlist = st.session_state.ulil_market_watchlist
+        raw_watchlist = st.text_area(
+            "Instruments (comma-separated)",
+            value=", ".join(saved_watchlist),
+            height=105,
+            key="market_watch_symbols",
+        )
+        symbols = _parse_watchlist(raw_watchlist)
+        save_col, export_col = st.columns(2)
+        with save_col:
+            if st.button("SAVE WATCHLIST", key="save_market_watchlist", use_container_width=True):
+                st.session_state.ulil_market_watchlist = symbols
+                st.success(f"{len(symbols)} symbols saved for this session.")
+        with export_col:
+            st.download_button(
+                "EXPORT CSV",
+                pd.DataFrame({"Symbol": symbols}).to_csv(index=False).encode("utf-8"),
+                "ulil_watchlist.csv",
+                "text/csv",
+                use_container_width=True,
+            )
         watch=[]
+        latest_prices={}
         for s in symbols:
             q=close_series(history(s,"5d"))
             if len(q)>1:
-                watch.append({"Symbol":s,"Last":q.iloc[-1],"Chg %":(q.iloc[-1]/q.iloc[-2]-1)*100})
-            else: watch.append({"Symbol":s,"Last":np.nan,"Chg %":np.nan})
+                last=float(q.iloc[-1])
+                latest_prices[s]=last
+                watch.append({"Symbol":s,"Last":last,"Chg %":(last/float(q.iloc[-2])-1)*100})
+            elif len(q)==1:
+                latest_prices[s]=float(q.iloc[-1])
+                watch.append({"Symbol":s,"Last":float(q.iloc[-1]),"Chg %":np.nan})
+            else:
+                watch.append({"Symbol":s,"Last":np.nan,"Chg %":np.nan})
         if watch:
             wf=pd.DataFrame(watch)
-            st.dataframe(wf,use_container_width=True,hide_index=True,height=390,
-                         column_config={"Last":st.column_config.NumberColumn(format="%.2f"),"Chg %":st.column_config.NumberColumn(format="%.2f%%")})
-        selected=st.selectbox("Selected instrument",symbols,index=0 if symbols else None,key="market_selected")
+            st.dataframe(wf,use_container_width=True,hide_index=True,height=340,
+                         column_config={"Last":st.column_config.NumberColumn(format="%.2f"),"Chg %":st.column_config.NumberColumn(format="%+.2f%%")})
+        else:
+            st.info("Tambahkan ticker untuk membangun watchlist.")
+        options = symbols or saved_watchlist
+        selected=st.selectbox("Selected instrument",options,index=0 if options else None,key="market_selected")
+
+        with st.expander("PRICE ALERTS", expanded=False):
+            st.caption("Threshold alerts are checked when this page refreshes; they are not push notifications or continuous streaming alerts.")
+            if "ulil_market_price_alerts" not in st.session_state:
+                st.session_state.ulil_market_price_alerts = []
+            if options:
+                with st.form("market_price_alert_form"):
+                    alert_symbol=st.selectbox("Instrument",options,key="market_alert_symbol")
+                    alert_condition=st.radio("Trigger when price is",["Above","Below"],horizontal=True,key="market_alert_condition")
+                    suggested=float(latest_prices.get(alert_symbol,1000.0))
+                    if not np.isfinite(suggested) or suggested <= 0:
+                        suggested=1000.0
+                    alert_target=float(st.number_input("Target price",min_value=0.000001,value=suggested,format="%.4f",key="market_alert_target"))
+                    add_alert=st.form_submit_button("ADD PRICE ALERT",use_container_width=True)
+                if add_alert:
+                    st.session_state.ulil_market_price_alerts.append({
+                        "Ticker":alert_symbol,"Condition":alert_condition,"Target":alert_target
+                    })
+                    st.success(f"Alert added for {alert_symbol}.")
+            alerts=st.session_state.ulil_market_price_alerts
+            if alerts:
+                alert_rows=[]
+                triggered=[]
+                for idx, alert in enumerate(alerts):
+                    last=latest_prices.get(alert["Ticker"])
+                    state=_price_alert_status(last,alert["Condition"],alert["Target"])
+                    alert_rows.append({
+                        "Ticker":alert["Ticker"],"Condition":alert["Condition"],
+                        "Target":alert["Target"],"Last":last,"Status":state,
+                    })
+                    if state=="TRIGGERED":
+                        triggered.append(f'{alert["Ticker"]} {alert["Condition"].lower()} {fmt(alert["Target"])} (last {fmt(last)})')
+                st.dataframe(pd.DataFrame(alert_rows),use_container_width=True,hide_index=True)
+                if triggered:
+                    st.warning("PRICE ALERT TRIGGERED · " + " | ".join(triggered))
+                if st.button("CLEAR ALL PRICE ALERTS",key="clear_market_alerts"):
+                    st.session_state.ulil_market_price_alerts=[]
+                    st.rerun()
+            else:
+                st.info("Belum ada price alert aktif.")
     with center:
         section("Price action")
         period=st.selectbox("Chart range",["1mo","3mo","6mo","1y","2y","5y"],index=3,key="market_chart_period")
