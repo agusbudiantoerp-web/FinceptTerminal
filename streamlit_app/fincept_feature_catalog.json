@@ -343,6 +343,12 @@
       "category": "Geopolitics",
       "scope": "Interactive entity and corporate relationship graph from imported, source-attributed records with CSV export",
       "status": "partial"
+    },
+    {
+      "name": "Prediction Markets",
+      "category": "Geopolitics",
+      "scope": "Read-only public event-market snapshots with market-implied probabilities, volume filters, source links and CSV export",
+      "status": "partial"
     }
   ]
 }
