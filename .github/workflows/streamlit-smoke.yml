@@ -43,6 +43,21 @@ jobs:
           import pandas as pd
           sys.path.insert(0, "streamlit_app")
           import intelligence
+          from intelligence import classify_news_headline, enrich_news_frame
+          positive_news = classify_news_headline("Company reports strong revenue growth and profit beat")
+          assert positive_news["Sentiment"] == "Positive"
+          assert "Earnings" in positive_news["Event themes"]
+          negative_news = classify_news_headline("Bank warns of losses amid recession risk")
+          assert negative_news["Sentiment"] == "Negative"
+          news_sample = pd.DataFrame([
+              {"Headline": "Company reports profit growth", "URL": "https://example.com/a", "Source": "GDELT"},
+              {"Headline": "Company reports profit growth", "URL": "https://example.com/a", "Source": "RSS"},
+              {"Headline": "Central bank signals rate hike", "URL": "https://example.com/b", "Source": "RSS"},
+          ])
+          enriched_news = enrich_news_frame(news_sample)
+          assert len(enriched_news) == 2
+          assert "Monetary policy" in enriched_news.iloc[1]["Event themes"]
+          assert set(enriched_news["Sentiment"]).issubset({"Positive", "Negative", "Neutral / mixed"})
           import parity
           import corporate_finance
           import derivatives_quant
