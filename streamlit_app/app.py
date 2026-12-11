@@ -1012,13 +1012,15 @@ def main():
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
     modules=["Advanced Market Monitor","Global Market Intelligence","News & Intelligence","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Backtesting","Workspace Layout"]
-    nav=st.columns(len(modules),gap="small")
-    for i,label in enumerate(modules):
-        with nav[i]:
-            if st.button(label.upper(),key="nav_"+str(i),use_container_width=True,
-                         type="primary" if st.session_state.terminal_module==label else "secondary"):
-                st.session_state.terminal_module=label
-                st.rerun()
+    for row_index in range(2):
+        row_modules=modules[row_index*6:(row_index+1)*6]
+        nav=st.columns(len(row_modules),gap="small")
+        for i,label in enumerate(row_modules):
+            with nav[i]:
+                if st.button(label.upper(),key="nav_"+str(row_index*6+i),use_container_width=True,
+                             type="primary" if st.session_state.terminal_module==label else "secondary"):
+                    st.session_state.terminal_module=label
+                    st.rerun()
     st.markdown('<div style="border-top:1px solid #263545;margin:7px 0 14px"></div>',unsafe_allow_html=True)
     page=st.session_state.terminal_module
     if page in ("Market Dashboard","Advanced Market Monitor"): market_page()
