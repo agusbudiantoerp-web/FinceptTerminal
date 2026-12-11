@@ -28,6 +28,7 @@ def test_buy_sell_average_cost_realized_and_cash(tmp_path):
     assert snap["cash"] == 8450
     assert snap["positions"][0]["quantity"] == 15
     assert snap["positions"][0]["realized_pnl"] == 100
+    assert snap["realized_pnl"] == 100
 
 
 def test_prevent_oversell_and_overspend(tmp_path):
