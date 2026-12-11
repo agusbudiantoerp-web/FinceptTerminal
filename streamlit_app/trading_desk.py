@@ -52,23 +52,56 @@ def _equity_quote(symbol: str) -> float | None:
 
 def _paper_submit(asset_class: str, symbol: str, side: str, order_type: str,
                   quantity: float, reference: float, limit_price: float | None,
-                  slippage_bps: float) -> dict:
+                  slippage_bps: float, stop_loss: float | None = None,
+                  take_profit: float | None = None) -> dict:
     if quantity <= 0 or reference <= 0:
         raise ValueError("Quantity and reference price must be positive.")
+    if side not in {"BUY", "SELL"}:
+        raise ValueError("Side must be BUY or SELL.")
+    if order_type not in {"MARKET", "LIMIT"}:
+        raise ValueError("Order type must be MARKET or LIMIT.")
+    if not 0 <= float(slippage_bps) <= 10000:
+        raise ValueError("Slippage must be between 0 and 10,000 bps.")
+    for label, level in (("Stop-loss", stop_loss), ("Take-profit", take_profit)):
+        if level is not None and float(level) <= 0:
+            raise ValueError(f"{label} must be positive.")
+    if stop_loss is not None and take_profit is not None:
+        if side == "BUY" and not (stop_loss < reference < take_profit):
+            raise ValueError("For BUY, stop-loss must be below and take-profit above reference price.")
+        if side == "SELL" and not (take_profit < reference < stop_loss):
+            raise ValueError("For SELL, take-profit must be below and stop-loss above reference price.")
+    elif stop_loss is not None:
+        if (side == "BUY" and stop_loss >= reference) or (side == "SELL" and stop_loss <= reference):
+            raise ValueError("Stop-loss is on the wrong side of the reference price.")
+    elif take_profit is not None:
+        if (side == "BUY" and take_profit <= reference) or (side == "SELL" and take_profit >= reference):
+            raise ValueError("Take-profit is on the wrong side of the reference price.")
+
     market_fill = reference * (1 + slippage_bps / 10000 if side == "BUY" else 1 - slippage_bps / 10000)
     if order_type == "LIMIT":
-        crosses = (limit_price is not None and
-                   ((side == "BUY" and limit_price >= reference) or
-                    (side == "SELL" and limit_price <= reference)))
+        if limit_price is None or float(limit_price) <= 0:
+            raise ValueError("A positive limit price is required for LIMIT orders.")
+        crosses = ((side == "BUY" and limit_price >= reference) or
+                   (side == "SELL" and limit_price <= reference))
         status = "PAPER FILLED" if crosses else "PAPER OPEN"
         fill = market_fill if crosses else None
     else:
         status, fill = "PAPER FILLED", market_fill
+
+    risk_per_unit = abs(reference - float(stop_loss)) if stop_loss is not None else None
+    reward_per_unit = abs(float(take_profit) - reference) if take_profit is not None else None
+    risk_amount = quantity * risk_per_unit if risk_per_unit is not None else None
+    reward_amount = quantity * reward_per_unit if reward_per_unit is not None else None
+    risk_reward = (reward_per_unit / risk_per_unit
+                   if risk_per_unit and reward_per_unit is not None else None)
     return {
         "Timestamp UTC": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         "Asset class": asset_class, "Symbol": symbol, "Side": side,
         "Order type": order_type, "Quantity": quantity,
         "Reference price": reference, "Limit price": limit_price,
+        "Stop-loss": stop_loss, "Take-profit": take_profit,
+        "Risk amount": risk_amount, "Potential reward": reward_amount,
+        "Reward / Risk": risk_reward,
         "Paper fill price": fill, "Notional": quantity * (fill or limit_price or reference),
         "Status": status, "Execution": "SIMULATED ONLY",
     }
@@ -88,13 +121,22 @@ def _paper_order_ticket(asset_class: str, symbols: list[str], quotes: dict[str, 
             reference = float(quotes.get(symbol, 0))
             st.metric("Reference price", f"{reference:,.6f}")
             limit_price = st.number_input("Limit price (if LIMIT)", min_value=0.0, value=reference)
+        risk_col, reward_col = st.columns(2)
+        with risk_col:
+            stop_loss_input = st.number_input("Stop-loss (0 = disabled)", min_value=0.0, value=0.0, format="%.8f")
+        with reward_col:
+            take_profit_input = st.number_input("Take-profit (0 = disabled)", min_value=0.0, value=0.0, format="%.8f")
         slippage = st.slider("Paper slippage (bps)", 0, 100, 5, key=f"slip_{asset_class}")
         submit = st.form_submit_button("SUBMIT PAPER ORDER", type="primary")
     if submit:
         try:
-            order = _paper_submit(asset_class, symbol, side, order_type, float(quantity),
-                                  reference, float(limit_price) if order_type == "LIMIT" else None,
-                                  float(slippage))
+            order = _paper_submit(
+                asset_class, symbol, side, order_type, float(quantity),
+                reference, float(limit_price) if order_type == "LIMIT" else None,
+                float(slippage),
+                float(stop_loss_input) if stop_loss_input > 0 else None,
+                float(take_profit_input) if take_profit_input > 0 else None,
+            )
             st.session_state.setdefault("ulil_paper_blotter", []).insert(0, order)
             st.success(f"{order['Status']} · {order['Execution']}")
         except Exception as exc:
