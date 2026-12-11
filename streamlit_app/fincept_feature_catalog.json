@@ -331,6 +331,12 @@
       "category": "Portfolio Risk & Attribution",
       "scope": "User-supplied multi-factor OLS model with factor betas, R-squared, systematic and idiosyncratic volatility decomposition and factor variance contributions",
       "status": "partial"
+    },
+    {
+      "name": "Hierarchical Risk Parity",
+      "category": "Portfolio Management",
+      "scope": "Correlation-distance hierarchical clustering, quasi-diagonalization and recursive bisection allocation with long-only weights and optional maximum position cap",
+      "status": "partial"
     }
   ]
 }
