@@ -27,7 +27,7 @@ def test_approved_buy_reserves_cash_and_exposure():
     result, summary = evaluate([{"Symbol":"AAA","Side":"BUY","Quantity":5,"Reference Price":100,"ADV":1000}])
     assert result.iloc[0]["Decision"] == "APPROVE"
     assert summary["Approved"] == 1
-    assert summary["Ending Cash Reserved"] == 9500
+    assert summary["Ending Cash Available"] == 9500
 
 
 def test_restricted_symbol_rejected():
@@ -70,7 +70,8 @@ def test_sequential_cash_reservation_blocks_second_buy():
     result, summary = evaluate([
         {"Symbol":"AAA","Side":"BUY","Quantity":60,"Reference Price":100},
         {"Symbol":"BBB","Side":"BUY","Quantity":60,"Reference Price":100},
-    ], cash_available=7000, max_order_notional=10000, max_gross_exposure=50000)
+    ], cash_available=7000, max_order_notional=10000, max_gross_exposure=50000,
+       max_symbol_concentration_pct=100)
     assert result.iloc[0]["Decision"] == "APPROVE"
     assert result.iloc[1]["Decision"] == "REJECT"
     assert summary["Rejected"] == 1
