@@ -1,0 +1,40 @@
+name: Ulil Derivatives Intelligence Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/global_derivatives.py"
+      - ".github/workflows/ulil-derivatives-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/global_derivatives.py"
+      - ".github/workflows/ulil-derivatives-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy plotly streamlit
+      - run: python -m compileall -q streamlit_app
+      - name: Test option analytics
+        run: |
+          python - <<'PY'
+          import sys
+          from io import StringIO
+          sys.path.insert(0, "streamlit_app")
+          from global_derivatives import bs_price, implied_volatility, bs_greeks, parse_derivatives_chain, enrich_chain
+          price = bs_price(100, 100, 30, 0.04, 0.25, "Call")
+          iv = implied_volatility(price, 100, 100, 30, 0.04, "Call")
+          assert abs(iv - 0.25) < 1e-6
+          assert bs_greeks(100, 100, 30, 0.04, 0.25, "Call")["Gamma"] > 0
+          csv = "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume\\n2027-01-29,30,Call,100,25,4.9,5.1,1000,250\\n2027-01-29,30,Put,100,26,4.8,5.2,900,200\\n2027-02-26,58,Call,105,,3.2,3.6,500,100\\n"
+          chain = parse_derivatives_chain(StringIO(csv), 100, 0.04)
+          enriched = enrich_chain(chain, 100, 0.04)
+          assert len(enriched) == 3 and enriched["IV (%)"].notna().all()
+          assert enriched["Delta"].between(-1, 1).all()
+          print("Global derivatives analytics tests passed")
+          PY
