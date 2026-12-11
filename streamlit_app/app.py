@@ -137,7 +137,7 @@ def market_page():
                 metric(name,fmt(c.iloc[-1]),f"{pct:+.2f}% · {sym}")
             else: metric(name,"—","Quote unavailable")
     st.markdown('<div class="section-line">MARKET MONITOR / MULTI-PANEL</div>', unsafe_allow_html=True)
-    layout=st.selectbox("Panel arrangement",["Balanced 3-panel","Wide chart","Watchlist focus"],horizontal=True,key="market_layout")
+    layout=st.radio("Panel arrangement",["Balanced 3-panel","Wide chart","Watchlist focus"],horizontal=True,key="market_layout")
     ratios={"Balanced 3-panel":[1.0,2.0,1.0],"Wide chart":[0.85,2.8,0.9],"Watchlist focus":[1.45,1.6,0.9]}[layout]
     left,center,right=st.columns(ratios,gap="small")
     default="BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AMRT.JK, AAPL, MSFT, NVDA, GOOGL"
