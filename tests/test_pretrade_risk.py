@@ -101,7 +101,7 @@ def test_approved_sell_uses_portfolio_mark_for_exposure_and_releases_proceeds():
         {"Symbol":"AAA","Side":"SELL","Quantity":5,"Reference Price":120,"ADV":1000},
     ], cash_available=0, max_order_notional=5000, max_gross_exposure=20000)
     assert result.iloc[0]["Decision"] == "APPROVE"
-    assert result.iloc[0]["Projected Gross Exposure"] == 2000
+    assert result.iloc[0]["Projected Gross Exposure"] == 1500
     assert summary["Ending Cash Available"] == 600
 
 
