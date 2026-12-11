@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 import yfinance as yf
 
@@ -96,14 +97,21 @@ def returns_metrics(r):
 
 def price_chart(d, symbol, ma=True):
     if d.empty: st.warning("Data harga tidak tersedia untuk simbol ini."); return
-    fig=go.Figure()
-    fig.add_trace(go.Candlestick(x=d.index,open=d.Open,high=d.High,low=d.Low,close=d.Close,name=symbol))
+    fig=make_subplots(rows=2,cols=1,shared_xaxes=True,vertical_spacing=0.035,
+                      row_heights=[0.76,0.24],subplot_titles=(symbol,"VOLUME"))
+    fig.add_trace(go.Candlestick(x=d.index,open=d.Open,high=d.High,low=d.Low,close=d.Close,name=symbol),row=1,col=1)
     c=close_series(d)
     if ma:
         for n in (20,50,200):
-            if len(c)>=n: fig.add_trace(go.Scatter(x=c.index,y=c.rolling(n).mean(),name=f"MA{n}",mode="lines"))
-    fig.update_layout(template="plotly_dark",height=440,margin=dict(l=8,r=8,t=35,b=8),paper_bgcolor=BG,plot_bgcolor=BG,
+            if len(c)>=n:
+                fig.add_trace(go.Scatter(x=c.index,y=c.rolling(n).mean(),name=f"MA{n}",mode="lines"),row=1,col=1)
+    if "Volume" in d.columns:
+        fig.add_trace(go.Bar(x=d.index,y=d["Volume"],name="Volume",marker=dict(color="#536b82"),showlegend=False),row=2,col=1)
+    fig.update_layout(template="plotly_dark",height=500,margin=dict(l=8,r=8,t=42,b=8),paper_bgcolor=BG,plot_bgcolor=BG,
                       xaxis_rangeslider_visible=False,legend=dict(orientation="h",y=1.08),font=dict(color="#c4d0dc"))
+    fig.update_xaxes(showgrid=False)
+    fig.update_yaxes(title_text="Price",row=1,col=1,showgrid=True,gridcolor="#263545")
+    fig.update_yaxes(title_text="Volume",row=2,col=1,showgrid=False)
     st.plotly_chart(fig,use_container_width=True)
 
 def technical_frame(close):
