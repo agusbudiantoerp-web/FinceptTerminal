@@ -194,7 +194,7 @@ jobs:
           )
           assert synergy["total_synergy_value"] > 0 and len(synergy["yearly_projections"]) == 3
           from node_editor import execute_workflow
-          from relationship_map import _clean_edges
+          from ulil_relationship_map import _clean_edges
           source = pd.DataFrame({"Ticker": ["AAA", "BBB", "CCC"], "Price": [10.0, 20.0, 30.0], "Volume": [100, 200, 300]})
           output, log = execute_workflow(source, [
               {"operation": "Create calculated column", "left": "Price", "right": "Volume",
