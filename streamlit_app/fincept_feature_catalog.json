@@ -96,13 +96,13 @@
       "name": "F&O",
       "category": "Trading",
       "scope": "Option chains, strategy builder and open-interest analytics",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Surface Analytics",
       "category": "Research",
       "scope": "Volatility surfaces, Greeks, yield curves and correlation",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "M&A Analytics",
