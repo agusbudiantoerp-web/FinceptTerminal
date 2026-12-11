@@ -71,8 +71,19 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
             raise ValueError("Fill quantity harus lebih dari 0 dan tidak melebihi sisa order.")
         if fill_price is None or fill_price <= 0:
             raise ValueError("Fill price harus positif.")
+        tif = row.get("Time in Force", "DAY")
+        if tif == "FOK" and action != "FILL":
+            raise ValueError("FOK tidak mengizinkan partial fill; gunakan FILL untuk seluruh kuantitas.")
         if action == "FILL" and abs(fill_quantity - remaining) > 1e-9:
             raise ValueError("FILL harus mengisi seluruh remaining quantity; gunakan PARTIAL_FILL.")
+        order_type = row.get("Order Type")
+        limit_price = row.get("Limit Price")
+        if order_type in {"LIMIT", "STOP_LIMIT"} and limit_price is not None:
+            limit_price = float(limit_price)
+            if row.get("Side") == "BUY" and float(fill_price) > limit_price:
+                raise ValueError("BUY limit tidak boleh terisi di atas limit price.")
+            if row.get("Side") == "SELL" and float(fill_price) < limit_price:
+                raise ValueError("SELL limit tidak boleh terisi di bawah limit price.")
         old_notional = float(row.get("Notional Filled", 0.0))
         new_filled = filled + float(fill_quantity)
         new_notional = old_notional + float(fill_quantity) * float(fill_price)
@@ -80,7 +91,13 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
         row["Remaining Quantity"] = max(0.0, remaining - float(fill_quantity))
         row["Notional Filled"] = new_notional
         row["Average Fill Price"] = new_notional / new_filled
-        row["Status"] = "PAPER FILLED" if row["Remaining Quantity"] <= 1e-9 else "PAPER PARTIALLY FILLED"
+        if row["Remaining Quantity"] <= 1e-9:
+            row["Status"] = "PAPER FILLED"
+        elif tif == "IOC":
+            row["Status"] = "PAPER CANCELLED"
+            row["Event Note"] = "IOC_REMAINDER_CANCELLED"
+        else:
+            row["Status"] = "PAPER PARTIALLY FILLED"
     else:
         raise ValueError("Action tidak dikenal.")
     row["Updated UTC"] = _now()
