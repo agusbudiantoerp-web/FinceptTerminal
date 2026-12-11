@@ -240,7 +240,7 @@
       "name": "Data Sources",
       "category": "Tools",
       "scope": "API, database and websocket connector catalogue",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Data Mapping",
