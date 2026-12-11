@@ -117,6 +117,7 @@ def test_sequential_sell_proceeds_fund_next_buy():
     result, summary = evaluate([
         {"Symbol":"AAA","Side":"SELL","Quantity":5,"Reference Price":100,"ADV":1000},
         {"Symbol":"BBB","Side":"BUY","Quantity":5,"Reference Price":100,"ADV":1000},
-    ], cash_available=0, max_order_notional=5000, max_gross_exposure=20000)
+    ], cash_available=0, max_order_notional=5000, max_gross_exposure=20000,
+       max_symbol_concentration_pct=100)
     assert list(result["Decision"]) == ["APPROVE", "APPROVE"]
     assert summary["Ending Cash Available"] == 0
