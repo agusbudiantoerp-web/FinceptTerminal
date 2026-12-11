@@ -349,6 +349,12 @@
       "category": "Portfolio Management",
       "scope": "Market-implied equilibrium prior, user-defined relative/absolute views, confidence-scaled Omega, posterior expected returns/covariance and long-only allocation",
       "status": "partial"
+    },
+    {
+      "name": "Monte Carlo Portfolio Simulation",
+      "category": "Portfolio Management",
+      "scope": "Correlated historical bootstrap and multivariate-normal portfolio scenarios, terminal wealth distribution, probability of loss, VaR/CVaR, drawdown and percentile fan chart",
+      "status": "partial"
     }
   ]
 }
