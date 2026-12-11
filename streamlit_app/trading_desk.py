@@ -116,7 +116,9 @@ def crypto_trading_page() -> None:
         st.warning("No USDT markets were returned.")
         return
     query = st.text_input("Filter crypto symbols", "BTC, ETH, SOL")
-    view = frame[frame["Symbol"].str.contains(query.replace(",", "|"), case=False, na=False)] if query.strip() else frame
+    tokens = [x.strip() for x in query.split(",") if x.strip()]
+    pattern = "|".join(tokens)
+    view = frame[frame["Symbol"].str.contains(pattern, case=False, na=False)] if pattern else frame
     st.dataframe(view.head(100), use_container_width=True, hide_index=True,
                  column_config={"Last": st.column_config.NumberColumn(format="%.8f"),
                                 "Change 24h %": st.column_config.NumberColumn(format="%.2f%%"),
