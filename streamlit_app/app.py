@@ -53,7 +53,7 @@ from ulil_akshare_data import akshare_data_page
 from trading_desk import crypto_trading_page, equity_trading_page, paper_blotter_page
 from market_breadth import market_breadth_page
 from market_data_hub import market_data_hub_page
-from economic_calendar import economic_calendar_page
+from ulil_economic_calendar import economic_calendar_page
 
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
 
