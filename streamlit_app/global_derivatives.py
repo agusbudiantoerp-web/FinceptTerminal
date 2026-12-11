@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import math
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+
+def _cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def bs_price(spot: float, strike: float, dte: float, rate: float, vol: float, kind: str) -> float:
+    if min(spot, strike, vol) <= 0 or dte <= 0:
+        raise ValueError("Spot, strike, volatility and DTE must be positive.")
+    t = dte / 365.0
+    root = math.sqrt(t)
+    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * t) / (vol * root)
+    d2 = d1 - vol * root
+    call = spot * _cdf(d1) - strike * math.exp(-rate * t) * _cdf(d2)
+    return call if kind == "Call" else call - spot + strike * math.exp(-rate * t)
+
+
+def implied_volatility(price: float, spot: float, strike: float, dte: float, rate: float, kind: str) -> float:
+    if price <= 0 or dte <= 0 or min(spot, strike) <= 0:
+        return float("nan")
+    intrinsic = max(spot - strike, 0.0) if kind == "Call" else max(strike - spot, 0.0)
+    if price < intrinsic - 1e-8:
+        return float("nan")
+    low, high = 1e-4, 5.0
+    try:
+        if bs_price(spot, strike, dte, rate, high, kind) < price:
+            return float("nan")
+        for _ in range(100):
+            mid = (low + high) / 2
+            value = bs_price(spot, strike, dte, rate, mid, kind)
+            if value > price:
+                high = mid
+            else:
+                low = mid
+        return (low + high) / 2
+    except (ValueError, OverflowError, ZeroDivisionError):
+        return float("nan")
+
+
+def bs_greeks(spot: float, strike: float, dte: float, rate: float, vol: float, kind: str) -> dict:
+    t = dte / 365.0
+    root = math.sqrt(t)
+    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * t) / (vol * root)
+    d2 = d1 - vol * root
+    pdf = math.exp(-0.5 * d1 * d1) / math.sqrt(2 * math.pi)
+    delta = _cdf(d1) if kind == "Call" else _cdf(d1) - 1
+    gamma = pdf / (spot * vol * root)
+    vega = spot * pdf * root / 100
+    if kind == "Call":
+        theta = -(spot * pdf * vol / (2 * root) + rate * strike * math.exp(-rate * t) * _cdf(d2)) / 365
+        rho = strike * t * math.exp(-rate * t) * _cdf(d2) / 100
+    else:
+        theta = -(spot * pdf * vol / (2 * root) - rate * strike * math.exp(-rate * t) * _cdf(-d2)) / 365
+        rho = -strike * t * math.exp(-rate * t) * _cdf(-d2) / 100
+    return {"Delta": delta, "Gamma": gamma, "Vega / 1 vol pt": vega, "Theta / day": theta, "Rho / 1%": rho}
+
+
+def parse_derivatives_chain(upload, spot: float, rate: float = 0.04) -> pd.DataFrame:
+    try:
+        frame = pd.read_csv(upload)
+    except Exception as exc:
+        raise ValueError(f"Unable to read chain CSV: {exc}") from exc
+    required = {"Expiry", "DTE", "OptionType", "Strike"}
+    missing = required.difference(frame.columns)
+    if missing:
+        raise ValueError("Missing columns: " + ", ".join(sorted(missing)))
+    frame["Expiry"] = pd.to_datetime(frame["Expiry"], errors="coerce")
+    for col in ("DTE", "Strike"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    if "IV" not in frame:
+        frame["IV"] = np.nan
+    frame["IV"] = pd.to_numeric(frame["IV"], errors="coerce")
+    for col in ("Bid", "Ask", "OpenInterest", "Volume"):
+        if col not in frame:
+            frame[col] = 0 if col in ("OpenInterest", "Volume") else np.nan
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame["OptionType"] = frame["OptionType"].astype(str).str.strip().str.title()
+    frame = frame.dropna(subset=["Expiry", "DTE", "Strike"])
+    frame = frame[frame["OptionType"].isin(["Call", "Put"]) & (frame["DTE"] > 0) & (frame["Strike"] > 0)]
+    frame = frame[(frame["IV"].isna()) | ((frame["IV"] > 0) & (frame["IV"] <= 500))]
+    frame["Mid"] = np.where(frame["Bid"].notna() & frame["Ask"].notna() & (frame["Ask"] >= frame["Bid"]),
+                            (frame["Bid"] + frame["Ask"]) / 2, np.nan)
+    for idx, row in frame[frame["IV"].isna() & frame["Mid"].notna()].iterrows():
+        iv = implied_volatility(float(row["Mid"]), spot, float(row["Strike"]), float(row["DTE"]), rate, row["OptionType"])
+        frame.loc[idx, "IV"] = iv * 100 if np.isfinite(iv) else np.nan
+    frame["IV"] = frame["IV"] / 100.0
+    frame = frame.dropna(subset=["IV"])
+    frame = frame[(frame["IV"] > 0) & (frame["IV"] <= 5)]
+    if frame.empty:
+        raise ValueError("No valid option rows. Provide IV in percent (e.g. 25) or valid bid/ask mids.")
+    frame["Moneyness"] = frame["Strike"] / spot
+    return frame.sort_values(["Expiry", "Strike", "OptionType"])
+
+
+def enrich_chain(frame: pd.DataFrame, spot: float, rate: float) -> pd.DataFrame:
+    rows = []
+    for _, row in frame.iterrows():
+        vol = float(row["IV"])
+        greeks = bs_greeks(spot, float(row["Strike"]), float(row["DTE"]), rate, vol, row["OptionType"])
+        theoretical = bs_price(spot, float(row["Strike"]), float(row["DTE"]), rate, vol, row["OptionType"])
+        rows.append({**row.to_dict(), "IV (%)": vol * 100, "Theoretical": theoretical,
+                     "Model-Mid": theoretical - row["Mid"] if pd.notna(row["Mid"]) else np.nan, **greeks})
+    return pd.DataFrame(rows)
+
+
+def summarize_surface(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    surface = frame.groupby(["DTE", "Strike"], as_index=False)["IV (%)"].mean()
+    term = frame.groupby("Expiry", as_index=False).agg(
+        DTE=("DTE", "median"), **{"Mean IV (%)": ("IV (%)", "mean"),
+        "ATM IV (%)": ("IV (%)", lambda x: float(x.iloc[(frame.loc[x.index, "Moneyness"] - 1).abs().argmin()))})
+    return surface, term.sort_values("DTE")
+
+
+def derivatives_intelligence_page():
+    st.title("GLOBAL DERIVATIVES & VOLATILITY INTELLIGENCE")
+    st.caption("Option-chain analytics from user-supplied data: implied volatility, volatility surface, term structure, skew, Greeks, open interest and call/put parity checks. Not a live exchange feed.")
+    with st.sidebar:
+        spot = st.number_input("Underlying spot", min_value=0.0001, value=100.0, key="deriv_spot")
+        rate_pct = st.number_input("Risk-free rate (%)", value=4.0, step=0.25, key="deriv_rate")
+    uploaded = st.file_uploader("Upload option-chain CSV", type=["csv"], key="derivatives_chain_upload")
+    st.markdown("**Required columns:** Expiry, DTE, OptionType, Strike. Optional: IV, Bid, Ask, OpenInterest, Volume. OptionType must be Call or Put. IV is entered in percent (25 = 25%); when IV is blank, valid bid/ask mids are used to solve model IV.")
+    if uploaded is None:
+        st.info("Upload a verified option chain to build the surface and calculate market Greeks. No sample market data is fabricated.")
+        return
+    try:
+        raw = parse_derivatives_chain(uploaded, float(spot), float(rate_pct) / 100)
+        frame = enrich_chain(raw, float(spot), float(rate_pct) / 100)
+    except (ValueError, TypeError, OverflowError) as exc:
+        st.error(str(exc))
+        return
+    tabs = st.tabs(["Chain & Greeks", "Volatility Surface", "Term Structure & Skew", "Open Interest & Parity"])
+    with tabs[0]:
+        cols = st.columns(5)
+        cols[0].metric("OPTION ROWS", f"{len(frame):,}")
+        cols[1].metric("EXPIRIES", f"{frame['Expiry'].nunique():,}")
+        cols[2].metric("MEAN IV", f"{frame['IV (%)'].mean():.2f}%")
+        cols[3].metric("TOTAL OPEN INTEREST", f"{frame['OpenInterest'].sum():,.0f}")
+        cols[4].metric("TOTAL VOLUME", f"{frame['Volume'].sum():,.0f}")
+        st.dataframe(frame, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT ENRICHED OPTION CHAIN", frame.to_csv(index=False).encode(), "ulil_derivatives_chain_greeks.csv", "text/csv")
+    with tabs[1]:
+        surface, _term = summarize_surface(frame)
+        if surface["DTE"].nunique() >= 2 and surface["Strike"].nunique() >= 2:
+            piv = surface.pivot(index="DTE", columns="Strike", values="IV (%)").sort_index()
+            fig = go.Figure(data=[go.Surface(x=piv.columns.to_numpy(), y=piv.index.to_numpy(), z=piv.to_numpy(), colorbar={"title": "IV %"})])
+            fig.update_layout(template="plotly_dark", title="Implied Volatility Surface", scene={"xaxis_title": "Strike", "yaxis_title": "Days to expiry", "zaxis_title": "IV (%)"}, height=560)
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.warning("At least two expiries and two strikes are needed for a 3D surface.")
+        st.dataframe(surface, use_container_width=True, hide_index=True)
+    with tabs[2]:
+        _surface, term = summarize_surface(frame)
+        st.plotly_chart(px.line(term, x="DTE", y="Mean IV (%)", markers=True, title="Implied Volatility Term Structure", template="plotly_dark"), use_container_width=True)
+        selected_expiry = st.selectbox("Expiry for volatility skew", sorted(frame["Expiry"].dt.strftime("%Y-%m-%d").unique()), key="deriv_skew_expiry")
+        expiry_frame = frame[frame["Expiry"].dt.strftime("%Y-%m-%d") == selected_expiry]
+        skew = expiry_frame.pivot_table(index="Strike", columns="OptionType", values="IV (%)", aggfunc="mean").reset_index()
+        if "Call" in skew and "Put" in skew:
+            skew["Put-Call IV Spread (pp)"] = skew["Put"] - skew["Call"]
+        st.plotly_chart(px.line(expiry_frame, x="Moneyness", y="IV (%)", color="OptionType", markers=True, title="Volatility Skew by Moneyness", template="plotly_dark"), use_container_width=True)
+        st.dataframe(skew, use_container_width=True, hide_index=True)
+    with tabs[3]:
+        oi = frame.groupby(["Strike", "OptionType"], as_index=False).agg(OpenInterest=("OpenInterest", "sum"), Volume=("Volume", "sum"))
+        st.plotly_chart(px.bar(oi, x="Strike", y="OpenInterest", color="OptionType", barmode="group", title="Open Interest by Strike", template="plotly_dark"), use_container_width=True)
+        st.dataframe(oi, use_container_width=True, hide_index=True)
+        parity = frame.pivot_table(index=["Expiry", "DTE", "Strike"], columns="OptionType", values="Mid", aggfunc="mean").reset_index()
+        if "Call" in parity and "Put" in parity:
+            parity["Synthetic Forward (C-P+K*df)"] = parity["Call"] - parity["Put"] + parity["Strike"] * np.exp(-float(rate_pct) / 100 * parity["DTE"] / 365)
+            parity["Put-Call Mid Spread"] = parity["Call"] - parity["Put"]
+            st.caption("Put-call parity proxy assumes European options, matching strikes/expiry, continuous compounding and no dividends. Compare only synchronized, liquid bid/ask mid quotes.")
+            st.dataframe(parity, use_container_width=True, hide_index=True)
+        else:
+            st.info("Matching call and put quotes by expiry and strike are required for parity diagnostics.")
+        st.download_button("EXPORT OI SUMMARY", oi.to_csv(index=False).encode(), "ulil_derivatives_open_interest.csv", "text/csv")
+    st.caption("Black–Scholes European model with zero dividend yield. Greeks are theoretical and based on supplied or mid-implied IV. American exercise, dividends, borrow, settlement, stale quotes, bid/ask liquidity, contract multipliers and market microstructure can materially change results. No execution or broker connectivity.")
