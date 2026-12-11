@@ -1,0 +1,48 @@
+name: Ulil Global Bond Intelligence Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/global_bond_intelligence.py"
+      - ".github/workflows/ulil-bond-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/global_bond_intelligence.py"
+      - ".github/workflows/ulil-bond-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy plotly streamlit
+      - run: python -m compileall -q streamlit_app
+      - name: Test credit and sovereign bond analytics
+        run: |
+          python - <<'PY'
+          import sys
+          from io import StringIO
+          import pandas as pd
+          sys.path.insert(0, "streamlit_app")
+          from global_bond_intelligence import parse_credit_history, credit_spread_snapshot, parse_sovereign_yields, sovereign_spread_matrix, parse_sovereign_debt
+          hist = parse_credit_history(pd.DataFrame({"BAA": [1.5, 1.6], "HY": [3.2, 3.4]}, index=pd.to_datetime(["2026-01-01", "2026-01-02"])))
+          snap = credit_spread_snapshot(hist)
+          assert len(snap) == 2
+          assert abs(snap.loc[snap["Spread"] == "BAA", "1D Change (bps)"].iloc[0] - 10) < 1e-9
+          yields = parse_sovereign_yields(StringIO("Date,Country,Tenor,Yield (%)\n2026-01-02,United States,10Y,4.2\n2026-01-02,Indonesia,10Y,6.4\n2026-01-02,Japan,10Y,1.1\n"))
+          matrix = sovereign_spread_matrix(yields, "United States", "10Y")
+          indo = matrix[matrix["Country"] == "Indonesia"].iloc[0]
+          assert abs(indo["Spread (bps)"] - 220) < 1e-9
+          debt = parse_sovereign_debt(StringIO("Country,Year,Government Debt (% GDP)\nIndonesia,2025,40.1\n"))
+          assert debt.iloc[0]["Government Debt (% GDP)"] == 40.1
+          for bad in [pd.DataFrame(), pd.DataFrame({"x": [1]})]:
+              try:
+                  parse_sovereign_yields(StringIO("x\n1\n") if bad.empty else StringIO("Date,Country,Tenor,Yield (%)\n2025-01-01,AAA,10Y,150\n"))
+                  raise AssertionError("Invalid sovereign yield data accepted")
+              except ValueError:
+                  pass
+          print("Global bond intelligence tests passed")
+          PY
