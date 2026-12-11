@@ -221,8 +221,8 @@
     {
       "name": "Code Editor",
       "category": "Tools",
-      "scope": "In-app Python, SQL and shell execution",
-      "status": "missing"
+      "scope": "Read-only SQL editor for uploaded CSV tables with isolated in-memory SQLite execution, query results and CSV export; Python/shell and writes disabled",
+      "status": "partial"
     },
     {
       "name": "Excel",
