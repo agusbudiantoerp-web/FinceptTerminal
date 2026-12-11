@@ -68,7 +68,12 @@ def validate_quote_frame(frame: pd.DataFrame) -> pd.DataFrame:
 class YahooQuoteAdapter:
     name = "Yahoo Finance"
     def fetch(self, symbol: str) -> dict[str, Any]:
-        frame = yf.Ticker(symbol).history(period="5d", interval="1d", auto_adjust=False)
+        yahoo_symbol = symbol.upper().replace("/", "-")
+        if yahoo_symbol.endswith("USDT"):
+            yahoo_symbol = yahoo_symbol[:-4] + "-USD"
+        elif yahoo_symbol.endswith("BUSD"):
+            yahoo_symbol = yahoo_symbol[:-4] + "-USD"
+        frame = yf.Ticker(yahoo_symbol).history(period="5d", interval="1d", auto_adjust=False)
         if frame is None or frame.empty or "Close" not in frame:
             raise RuntimeError("Yahoo Finance returned no usable quote.")
         close = pd.to_numeric(frame["Close"], errors="coerce").dropna()
@@ -153,7 +158,7 @@ def market_feed_engine_page() -> None:
             elif provider_mode == "Binance Public only":
                 providers = ["Binance Public"]
             elif symbol.endswith("USDT") or symbol.endswith("BUSD") or "/" in symbol:
-                providers = ["Binance Public"]
+                providers = ["Binance Public", "Yahoo Finance"]
             else:
                 providers = ["Yahoo Finance"]
             adapters = [YahooQuoteAdapter() if p == "Yahoo Finance" else BinancePublicQuoteAdapter() for p in providers]
