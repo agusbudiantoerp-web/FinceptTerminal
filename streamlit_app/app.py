@@ -127,6 +127,13 @@ def download_prices(symbols, period):
 
 def market_page():
     st.markdown('<div class="section-line">GLOBAL MARKETS / LIVE WORKSPACE</div>', unsafe_allow_html=True)
+    refresh_col, status_col = st.columns([1, 4])
+    with refresh_col:
+        if st.button("↻ REFRESH MARKET DATA", key="refresh_market_data", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
+    with status_col:
+        st.caption("Data provider: Yahoo Finance · Cache refresh clears locally cached quotes and reloads the dashboard.")
     indices=[("S&P 500","^GSPC"),("NASDAQ","^IXIC"),("DOW JONES","^DJI"),("IDX COMPOSITE","^JKSE"),("NIKKEI 225","^N225"),("HANG SENG","^HSI"),("FTSE 100","^FTSE"),("DAX","^GDAXI")]
     quote_cols=st.columns(4)
     for i,(name,sym) in enumerate(indices):
