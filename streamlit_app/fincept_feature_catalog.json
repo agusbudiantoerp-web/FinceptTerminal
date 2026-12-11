@@ -23,7 +23,7 @@
     {
       "name": "News",
       "category": "Core",
-      "scope": "Global news wire, categories, sentiment and clustering",
+      "scope": "Unified GDELT and Google News RSS headline wire, query-based ticker coverage, explainable headline sentiment, event taxonomy, contemporaneous ticker price context, keyword alert rules and CSV export; no push monitoring or causal attribution",
       "status": "partial"
     },
     {
