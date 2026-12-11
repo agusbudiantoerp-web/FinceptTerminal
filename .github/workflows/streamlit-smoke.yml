@@ -75,7 +75,7 @@ jobs:
           import code_editor
           import profile_page
           import support_page
-          import akshare_data
+          import ulil_akshare_data as akshare_data
           import trading_desk
           assert len(parity.load_feature_catalog()) == 53
           assert callable(corporate_finance.corporate_finance_page)
