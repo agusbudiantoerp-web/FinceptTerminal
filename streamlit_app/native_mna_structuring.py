@@ -19,10 +19,12 @@ try:
     from corporateFinance.fairness_opinion.valuation_framework import FairnessOpinionFramework
     from corporateFinance.fairness_opinion.premium_analysis import PremiumAnalysis
     from corporateFinance.fairness_opinion.process_quality import ProcessQualityAssessment, ProcessType
+    from corporateFinance.merger_models.accretion_engine import analyze as accretion_dilution_analyze
 except Exception as exc:
     ExchangeRatioCalculator = EarnoutCalculator = EarnoutTranche = EarnoutMetric = None
     PaymentStructureAnalyzer = CollarMechanism = CVRValuation = None
     FairnessOpinionFramework = PremiumAnalysis = ProcessQualityAssessment = ProcessType = None
+    accretion_dilution_analyze = None
     _IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
 else:
     _IMPORT_ERROR = ""
@@ -35,7 +37,7 @@ def native_mna_structuring_page():
         st.error(f"Original Fincept deal-structuring engine unavailable: {_IMPORT_ERROR}")
         return
 
-    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(["Exchange Ratio", "Earnout", "Cash / Stock Mix", "Collar Protection", "Contingent Value Rights (CVR)", "Valuation Range & Premium", "Sale Process Quality"])
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs(["Exchange Ratio", "Earnout", "Cash / Stock Mix", "Collar Protection", "Contingent Value Rights (CVR)", "Valuation Range & Premium", "Sale Process Quality", "EPS Accretion / Dilution"])
     with tab1:
         with st.form("native_mna_exchange_ratio_form"):
             c1, c2, c3 = st.columns(3)
@@ -223,3 +225,64 @@ def native_mna_structuring_page():
             st.metric("Process assessment", "Adequate" if result["process_adequate"] else "Needs review")
             st.json(result, expanded=True)
             st.caption("This quantitative checklist does not replace legal advice, fiduciary analysis or an independent financial advisor's formal opinion.")
+
+    with tab8:
+        st.caption("Three-year EPS bridge and sensitivity analysis from Fincept's original merger accretion engine. Enter reported company figures; no company financials are fabricated.")
+        with st.form("native_mna_accretion_form"):
+            st.markdown("**Acquirer**")
+            a1, a2, a3 = st.columns(3)
+            with a1:
+                acq_ni = st.number_input("Acquirer net income", min_value=0.0, value=80000000.0, step=1000000.0)
+            with a2:
+                acq_shares = st.number_input("Acquirer shares", min_value=1.0, value=100000000.0, step=1000000.0)
+            with a3:
+                acq_share_price = st.number_input("Acquirer share price", min_value=0.0001, value=100.0, step=1.0)
+            st.markdown("**Target and transaction**")
+            t1, t2, t3 = st.columns(3)
+            with t1:
+                target_ni = st.number_input("Target net income", min_value=0.0, value=20000000.0, step=1000000.0)
+                deal_value = st.number_input("Equity purchase price", min_value=1.0, value=250000000.0, step=1000000.0)
+            with t2:
+                cash_mix = st.slider("Cash consideration (%)", 0, 100, 60)
+                cash_available = st.number_input("Acquirer cash used", min_value=0.0, value=100000000.0, step=1000000.0)
+            with t3:
+                premium_pct = st.number_input("Offer premium (%)", min_value=0.0, max_value=300.0, value=20.0, step=1.0)
+                synergies = st.number_input("Annual run-rate synergies", min_value=0.0, value=15000000.0, step=1000000.0)
+            st.markdown("**Financing and integration assumptions**")
+            f1, f2, f3, f4 = st.columns(4)
+            with f1:
+                debt_cost = st.number_input("Cost of new debt (%)", min_value=0.0, max_value=100.0, value=6.0, step=0.5)
+            with f2:
+                cash_yield = st.number_input("Cash yield (%)", min_value=0.0, max_value=100.0, value=3.0, step=0.5)
+            with f3:
+                tax_rate = st.number_input("Tax rate (%)", min_value=0.0, max_value=99.0, value=22.0, step=1.0)
+            with f4:
+                integration_y1 = st.number_input("Year-1 integration costs", min_value=0.0, value=10000000.0, step=1000000.0)
+            run_accretion = st.form_submit_button("RUN NATIVE 3-YEAR ACCRETION / DILUTION", type="primary", use_container_width=True)
+        if run_accretion:
+            try:
+                result = accretion_dilution_analyze({
+                    "acquirer": {"net_income": acq_ni, "shares": acq_shares, "share_price": acq_share_price},
+                    "target": {"net_income": target_ni},
+                    "deal_value": deal_value, "cash_pct": cash_mix,
+                    "cash_from_balance_sheet": cash_available, "premium": premium_pct/100,
+                    "synergies": synergies, "cost_of_debt": debt_cost/100,
+                    "cash_yield": cash_yield/100, "tax_rate": tax_rate/100,
+                    "integration_costs_y1": integration_y1,
+                    "synergy_phase": [0.5, 0.8, 1.0]
+                })
+                overview = result["accretion_dilution"]
+                x, y, z = st.columns(3)
+                x.metric("YEAR-1 STATUS", overview["status"])
+                y.metric("EPS CHANGE", f'{overview["eps_change"]:,.4f}')
+                z.metric("ACCRETION / DILUTION", f'{overview["accretion_dilution_pct"]:.2f}%' if overview["accretion_dilution_pct"] is not None else "N/A")
+                st.subheader("Three-year pro forma")
+                st.dataframe(result["years"], use_container_width=True, hide_index=True)
+                st.subheader("Year-1 EPS bridge")
+                st.dataframe(result["eps_bridge"], use_container_width=True, hide_index=True)
+                st.subheader("Deal overview and breakeven")
+                st.json({"deal_overview": result["deal_overview"], "breakeven_synergies": result["breakeven_synergies"], "max_premium_eps_neutral_pct": result["max_premium_eps_neutral_pct"], "assumptions": result["assumptions"]}, expanded=True)
+                st.subheader("Accretion sensitivity matrix")
+                st.dataframe(result["sensitivity"]["accretion_premium_synergies"], use_container_width=True)
+            except Exception as exc:
+                st.error(f"Native merger engine: {type(exc).__name__}: {exc}")
