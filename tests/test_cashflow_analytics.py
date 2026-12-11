@@ -1,6 +1,10 @@
+import sys
+from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
 
 from cashflow_analytics import prepare_external_flows, xirr, modified_dietz
 
