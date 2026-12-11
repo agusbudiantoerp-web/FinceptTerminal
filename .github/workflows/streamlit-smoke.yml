@@ -104,6 +104,13 @@ jobs:
           import earnings_intelligence
           import broker_flow_intelligence
           import advanced_factor_screener
+          from native_portfolio_risk import calculate_asset_contributions
+          attribution_returns = pd.DataFrame({"AAA": [0.01, -0.02, 0.03], "BBB": [0.02, 0.01, -0.01]})
+          attribution = calculate_asset_contributions(attribution_returns, {"AAA": 0.6, "BBB": 0.4})
+          expected_arithmetic = (attribution_returns["AAA"] * 0.6 + attribution_returns["BBB"] * 0.4).sum() * 100
+          assert abs(attribution["Arithmetic contribution %"].sum() - expected_arithmetic) < 1e-9
+          assert abs(attribution["Weight %"].sum() - 100.0) < 1e-9
+          assert attribution.iloc[0]["Symbol"] == "AAA"
           from advanced_factor_screener import calculate_factor_scores, build_factor_snapshot
           factor_sample = pd.DataFrame([
               {"Ticker": "AAA", "12M Momentum %": 20.0, "Earnings Yield %": 10.0, "ROE %": 15.0, "Annualized Volatility %": 20.0},
