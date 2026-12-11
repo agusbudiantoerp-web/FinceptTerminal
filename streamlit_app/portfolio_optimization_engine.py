@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import numpy as np
+from scipy.optimize import minimize
+
+
+def optimize_long_only(
+    expected_returns,
+    covariance,
+    risk_free_rate: float = 0.0,
+    min_weight: float = 0.0,
+    max_weight: float = 1.0,
+    candidates: int = 5000,
+    seed: int = 2026,
+):
+    """Generate feasible portfolios and solve minimum-volatility / maximum-Sharpe weights."""
+    mu = np.asarray(expected_returns, dtype=float).reshape(-1)
+    cov = np.asarray(covariance, dtype=float)
+    n = len(mu)
+    if n < 2 or cov.shape != (n, n):
+        raise ValueError("Expected returns and covariance dimensions do not match (at least two assets required).")
+    if not np.isfinite(mu).all() or not np.isfinite(cov).all():
+        raise ValueError("Expected returns and covariance must contain only finite values.")
+    if not np.isfinite([risk_free_rate, min_weight, max_weight]).all():
+        raise ValueError("Optimization assumptions must be finite.")
+    if min_weight < 0 or max_weight > 1 or min_weight > max_weight:
+        raise ValueError("Weights must satisfy 0 <= minimum <= maximum <= 1.")
+    if min_weight * n > 1 + 1e-10 or max_weight * n < 1 - 1e-10:
+        raise ValueError("Weight bounds are infeasible for the number of assets.")
+    if candidates < 100:
+        raise ValueError("At least 100 candidate portfolios are required.")
+
+    cov = (cov + cov.T) / 2.0
+    eigenvalues, eigenvectors = np.linalg.eigh(cov)
+    cov = (eigenvectors * np.maximum(eigenvalues, 1e-10)) @ eigenvectors.T
+    bounds = [(min_weight, max_weight)] * n
+    constraint = {"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)}
+    initial = np.full(n, 1.0 / n)
+    initial = np.clip(initial, min_weight, max_weight)
+    initial /= initial.sum()
+
+    def variance(w):
+        return float(w @ cov @ w)
+
+    def negative_sharpe(w):
+        vol = np.sqrt(max(variance(w), 1e-16))
+        return -float((w @ mu - risk_free_rate) / vol)
+
+    min_result = minimize(variance, initial, method="SLSQP", bounds=bounds,
+                          constraints=[constraint], options={"maxiter": 1500, "ftol": 1e-12})
+    sharpe_result = minimize(negative_sharpe, initial, method="SLSQP", bounds=bounds,
+                             constraints=[constraint], options={"maxiter": 1500, "ftol": 1e-12})
+    if not min_result.success:
+        raise RuntimeError(f"Minimum-volatility optimizer failed: {min_result.message}")
+    if not sharpe_result.success:
+        raise RuntimeError(f"Maximum-Sharpe optimizer failed: {sharpe_result.message}")
+
+    rng = np.random.default_rng(seed)
+    random_weights = rng.dirichlet(np.ones(n), size=int(candidates))
+    if min_weight > 0:
+        random_weights = min_weight + random_weights * (1.0 - n * min_weight)
+    random_weights = np.clip(random_weights, min_weight, max_weight)
+    sums = random_weights.sum(axis=1)
+    random_weights = random_weights[sums > 0] / sums[sums > 0, None]
+    feasible = np.all(random_weights >= min_weight - 1e-9, axis=1) & np.all(
+        random_weights <= max_weight + 1e-9, axis=1
+    )
+    random_weights = random_weights[feasible]
+    weights = np.vstack([random_weights, min_result.x, sharpe_result.x])
+    returns = weights @ mu
+    volatility = np.sqrt(np.maximum(0.0, np.einsum("ij,jk,ik->i", weights, cov, weights)))
+    sharpe = np.divide(returns - risk_free_rate, volatility,
+                       out=np.full_like(returns, -np.inf), where=volatility > 0)
+    return {
+        "weights": weights,
+        "returns": returns,
+        "volatility": volatility,
+        "sharpe": sharpe,
+        "minimum_volatility_index": len(weights) - 2,
+        "maximum_sharpe_index": len(weights) - 1,
+        "candidate_count": len(random_weights),
+    }
