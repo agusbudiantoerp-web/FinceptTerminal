@@ -379,6 +379,12 @@
       "category": "Derivatives & Risk",
       "scope": "Multi-leg European call/put payoff, common-expiry break-even analysis, Black–Scholes theoretical values and net/leg Greeks using user-supplied assumptions; no live option chain or broker routing",
       "status": "partial"
+    },
+    {
+      "name": "Multi-Asset Strategy Engine",
+      "category": "Portfolio Management",
+      "scope": "Multi-instrument strategy portfolio backtesting with per-asset momentum, moving-average, RSI or buy-and-hold signals, lagged execution, periodic rebalancing, turnover costs, benchmark-relative analytics and asset attribution",
+      "status": "partial"
     }
   ]
 }
