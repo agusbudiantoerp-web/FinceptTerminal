@@ -65,7 +65,7 @@ def _prepare_returns(history_fn, symbols: list[str], period: str, benchmark: str
 
 def native_portfolio_risk_page(history_fn):
     st.title("NATIVE FINCEPT PORTFOLIO & RISK WORKBENCH")
-    st.caption("Runs Fincept's original portfolio_analytics.py and risk_management.py engines. Market prices are fetched through Yahoo Finance; results depend on provider coverage and timestamps.")
+    st.caption("Runs Fincept's original portfolio_analytics.py and risk_management.py engines. Historical performance assumes daily rebalancing to target weights; benchmark comparison is shown when aligned benchmark returns are available. Market prices use Yahoo Finance and depend on provider coverage and timestamps.")
     with st.form("native_portfolio_risk_form"):
         c1, c2, c3 = st.columns(3)
         with c1:
