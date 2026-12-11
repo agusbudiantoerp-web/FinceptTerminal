@@ -313,9 +313,9 @@ def screener_page():
             "Forward P/E":st.column_config.NumberColumn(format="%.2f"),
             "P/B":st.column_config.NumberColumn(format="%.2f"),
             "Market Cap":st.column_config.NumberColumn(format="%.0f"),
-            "Profit Margin":st.column_config.NumberColumn(format="%.2%%"),
-            "ROE":st.column_config.NumberColumn(format="%.2%%"),
-            "Dividend Yield":st.column_config.NumberColumn(format="%.2%%")})
+            "Profit Margin":st.column_config.NumberColumn(format="%.2f%%"),
+            "ROE":st.column_config.NumberColumn(format="%.2f%%"),
+            "Dividend Yield":st.column_config.NumberColumn(format="%.2f%%")})
     st.download_button("DOWNLOAD SCREEN RESULTS (CSV)",filtered.to_csv(index=False).encode("utf-8"),
         file_name="ulil_advanced_equity_screener.csv",mime="text/csv",use_container_width=True)
     st.caption("P/E, P/B, margin, ROE and dividend yield use provider-reported fields. Missing values are not treated as zero fundamentals. Liquidity filter uses 20-day average share volume, not monetary turnover.")
