@@ -113,11 +113,13 @@ def enrich_chain(frame: pd.DataFrame, spot: float, rate: float) -> pd.DataFrame:
 
 def summarize_surface(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     surface = frame.groupby(["DTE", "Strike"], as_index=False)["IV (%)"].mean()
-    term = frame.groupby("Expiry", as_index=False).agg(
-        DTE=("DTE", "median"), **{"Mean IV (%)": ("IV (%)", "mean"),
-        "ATM IV (%)": ("IV (%)", lambda x: float(x.iloc[(frame.loc[x.index, "Moneyness"] - 1).abs().argmin()))})
-    return surface, term.sort_values("DTE")
-
+    term_rows = []
+    for expiry, group in frame.groupby("Expiry"):
+        atm_row = group.iloc[(group["Moneyness"] - 1).abs().argmin()]
+        term_rows.append({"Expiry": expiry, "DTE": float(group["DTE"].median()),
+                          "Mean IV (%)": float(group["IV (%)"].mean()),
+                          "ATM IV (%)": float(atm_row["IV (%)"])})
+    return surface, pd.DataFrame(term_rows).sort_values("DTE")
 
 def derivatives_intelligence_page():
     st.title("GLOBAL DERIVATIVES & VOLATILITY INTELLIGENCE")
