@@ -337,6 +337,12 @@
       "category": "Tools",
       "scope": "Visual tabular-data workflow builder with ordered processing nodes, execution log, reusable JSON configuration and CSV output",
       "status": "partial"
+    },
+    {
+      "name": "Relationship Map",
+      "category": "Geopolitics",
+      "scope": "Interactive entity and corporate relationship graph from imported, source-attributed records with CSV export",
+      "status": "partial"
     }
   ]
 }
