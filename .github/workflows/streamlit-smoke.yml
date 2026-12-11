@@ -594,3 +594,35 @@ jobs:
               pass
           print("Rolling VaR backtest tests passed")
           PY
+
+      - name: Test portfolio risk budgeting engine
+        run: |
+          python - <<'PY'
+          import sys
+          import numpy as np
+          import pandas as pd
+          sys.path.insert(0, "streamlit_app")
+          from risk_budgeting import risk_contribution, optimize_risk_budget, risk_budgeting_page
+          rng = np.random.default_rng(42)
+          common = rng.normal(0.0003, 0.008, 320)
+          returns = pd.DataFrame({
+              "AAA": common + rng.normal(0, 0.004, 320),
+              "BBB": 0.5 * common + rng.normal(0, 0.006, 320),
+              "CCC": rng.normal(0.0002, 0.015, 320),
+          })
+          optimized = optimize_risk_budget(returns, [0.4, 0.35, 0.25])
+          weights = optimized["weights"]
+          assert np.isfinite(weights).all() and (weights >= 0).all()
+          assert abs(weights.sum() - 1.0) < 1e-8
+          assert abs(optimized["achieved_budgets"].sum() - 1.0) < 1e-8
+          report = risk_contribution(returns, weights)
+          assert abs(report["contributions"]["Component Risk Contribution %"].sum() - 100.0) < 1e-7
+          assert abs(report["contributions"]["Weight %"].sum() - 100.0) < 1e-7
+          assert callable(risk_budgeting_page)
+          try:
+              optimize_risk_budget(returns.iloc[:20], [0.4, 0.35, 0.25])
+              raise AssertionError("Insufficient history was accepted")
+          except ValueError:
+              pass
+          print("Portfolio risk budgeting tests passed")
+          PY
