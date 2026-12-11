@@ -397,6 +397,12 @@
       "category": "Macro & Research",
       "scope": "World Bank annual macro fundamentals for 15 countries; GDP growth, inflation, unemployment, current account, external debt, import-cover reserves, government debt and GDP per capita; historical trend charts, peer comparison, CSV exports and a transparent heuristic screening score (not an agency rating or probability of default)",
       "status": "partial"
+    },
+    {
+      "name": "Global FX & Currency Intelligence",
+      "category": "Markets",
+      "scope": "15 major and Asia-Pacific currency pairs; Yahoo Finance daily reference history, period and daily returns, annualized historical volatility, drawdown, normalized performance, correlation matrix, peer risk profile and CSV exports; no executable interbank prices, forwards, NDFs, swaps or execution",
+      "status": "partial"
     }
   ]
 }
