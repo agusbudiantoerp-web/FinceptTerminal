@@ -104,6 +104,11 @@ jobs:
           import earnings_intelligence
           import broker_flow_intelligence
           import advanced_factor_screener
+          import native_fixed_income
+          assert callable(native_fixed_income.native_fixed_income_page)
+          assert callable(native_fixed_income._render_curve_studio)
+          assert callable(native_fixed_income._render_bond_risk_studio)
+          assert callable(native_fixed_income._render_credit_studio)
           from native_portfolio_risk import calculate_asset_contributions
           attribution_returns = pd.DataFrame({"AAA": [0.01, -0.02, 0.03], "BBB": [0.02, 0.01, -0.01]})
           attribution = calculate_asset_contributions(attribution_returns, {"AAA": 0.6, "BBB": 0.4})
