@@ -319,6 +319,18 @@
       "category": "Corporate Finance",
       "scope": "Native exchange ratios, earnout and CVR valuation, cash/stock mix, collar protection, valuation range and premium checks, sale-process quality, three-year EPS accretion/dilution, sensitivity analysis and synergy DCF valuation",
       "status": "partial"
+    },
+    {
+      "name": "DBnomics",
+      "category": "Economics",
+      "scope": "Search and retrieve cross-provider macroeconomic time series with charts, metadata context and CSV export",
+      "status": "partial"
+    },
+    {
+      "name": "Government Data",
+      "category": "Geopolitics",
+      "scope": "Search official government open-data catalogues and retrieve fiscal and macroeconomic series",
+      "status": "partial"
     }
   ]
 }
