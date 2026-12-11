@@ -1,6 +1,7 @@
 """Pre-trade risk controls and compliance gate for paper-order workflows."""
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -12,8 +13,9 @@ def _numeric(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     out = frame.copy()
     for column in columns:
         out[column] = pd.to_numeric(out[column], errors="coerce")
-    if out[columns].isna().any().any():
-        raise ValueError("Kolom numerik berisi nilai kosong atau non-numerik.")
+    values = out[columns].to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("Kolom numerik berisi nilai kosong, non-numerik, atau tidak finite.")
     if (out[columns] < 0).any().any():
         raise ValueError("Nilai numerik tidak boleh negatif.")
     return out
@@ -44,10 +46,13 @@ def validate_orders(frame: pd.DataFrame) -> pd.DataFrame:
     if (d[["Quantity", "Reference Price"]] <= 0).any().any():
         raise ValueError("Quantity dan Reference Price order harus lebih besar dari nol.")
     if "ADV" not in d:
-        d["ADV"] = float("nan")
+        d["ADV"] = np.nan
     else:
         d["ADV"] = pd.to_numeric(d["ADV"], errors="coerce")
-        if (d["ADV"].dropna() <= 0).any():
+        provided = d["ADV"].notna()
+        if not np.isfinite(d.loc[provided, "ADV"].to_numpy(dtype=float)).all():
+            raise ValueError("ADV yang diisi harus finite.")
+        if (d.loc[provided, "ADV"] <= 0).any():
             raise ValueError("ADV yang diisi harus lebih besar dari nol.")
     return d
 
@@ -58,20 +63,28 @@ def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
                       max_adv_participation_pct: float = 10.0,
                       restricted_symbols: list[str] | None = None,
                       allowed_symbols: list[str] | None = None) -> tuple[pd.DataFrame, dict]:
-    """Evaluate sequential hypothetical orders; this function never routes or executes them."""
+    """Evaluate hypothetical orders sequentially; never routes or executes them."""
     h = validate_holdings(holdings)
     o = validate_orders(orders)
-    limits = [cash_available, max_order_notional, max_gross_exposure]
-    if any(pd.isna(x) or float(x) < 0 for x in limits):
-        raise ValueError("Cash dan batas eksposur harus bernilai non-negatif.")
+    limits = np.asarray([cash_available, max_order_notional, max_gross_exposure], dtype=float)
+    if not np.isfinite(limits).all() or (limits < 0).any():
+        raise ValueError("Cash dan batas eksposur harus finite dan non-negatif.")
     if not 0 <= max_symbol_concentration_pct <= 100:
         raise ValueError("Batas konsentrasi harus berada pada 0–100%.")
     if not 0 < max_adv_participation_pct <= 100:
         raise ValueError("Batas partisipasi ADV harus berada pada (0, 100].")
 
-    positions = (h.assign(Market_Value=h["Quantity"] * h["Market Price"])
-                   .groupby("Symbol")["Market_Value"].sum().to_dict())
-    quantities = h.groupby("Symbol")["Quantity"].sum().to_dict()
+    # Aggregate duplicate holding rows and retain a quantity-weighted mark per symbol.
+    h = h.assign(Market_Value=h["Quantity"] * h["Market Price"])
+    grouped = h.groupby("Symbol", sort=False).agg(
+        Quantity=("Quantity", "sum"), Market_Value=("Market_Value", "sum")
+    )
+    quantities = grouped["Quantity"].to_dict()
+    positions = grouped["Market_Value"].to_dict()
+    marks = {
+        symbol: (positions[symbol] / quantities[symbol] if quantities[symbol] > 0 else 0.0)
+        for symbol in positions
+    }
     gross = float(sum(positions.values()))
     cash = float(cash_available)
     restricted = {str(x).strip().upper() for x in (restricted_symbols or []) if str(x).strip()}
@@ -89,7 +102,8 @@ def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
             reasons.append("RESTRICTED_SYMBOL")
         if allowed and symbol not in allowed:
             reasons.append("NOT_ON_ALLOWLIST")
-        if side == "SELL" and qty > float(quantities.get(symbol, 0.0)):
+        current_qty = float(quantities.get(symbol, 0.0))
+        if side == "SELL" and qty > current_qty:
             reasons.append("INSUFFICIENT_POSITION")
         adv = order.get("ADV")
         if pd.notna(adv) and qty / float(adv) * 100 > max_adv_participation_pct:
@@ -97,9 +111,18 @@ def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
         elif pd.isna(adv):
             warnings.append("ADV_NOT_PROVIDED")
 
-        signed = notional if side == "BUY" else -notional
-        projected_symbol = max(0.0, float(positions.get(symbol, 0.0)) + signed)
-        projected_gross = max(0.0, gross + signed)
+        # Exposure uses the portfolio mark for existing shares, not the order limit price.
+        current_symbol_value = float(positions.get(symbol, 0.0))
+        if side == "BUY":
+            projected_symbol = current_symbol_value + qty * price
+            projected_gross = gross + qty * price
+            projected_cash = cash - notional
+        else:
+            mark = float(marks.get(symbol, price))
+            projected_symbol = max(0.0, current_symbol_value - qty * mark)
+            projected_gross = max(0.0, gross - qty * mark)
+            projected_cash = cash + notional
+
         concentration = projected_symbol / projected_gross * 100 if projected_gross > 0 else 0.0
         if projected_gross > max_gross_exposure:
             reasons.append("GROSS_EXPOSURE_LIMIT")
@@ -114,23 +137,30 @@ def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
             "Reference Price": price, "Order Notional": notional,
             "Projected Gross Exposure": projected_gross,
             "Projected Symbol Concentration %": concentration,
+            "Projected Available Cash": projected_cash,
             "Decision": decision, "Reasons": "; ".join(reasons),
             "Warnings": "; ".join(warnings),
         })
-        # Conservative sequential reservation: only approved orders alter subsequent projected state.
+        # Only fully approved orders reserve cash and update the next order's portfolio state.
         if decision == "APPROVE":
             positions[symbol] = projected_symbol
             gross = projected_gross
-            quantities[symbol] = float(quantities.get(symbol, 0.0)) + (qty if side == "BUY" else -qty)
+            quantities[symbol] = current_qty + (qty if side == "BUY" else -qty)
             if side == "BUY":
                 cash -= notional
+            else:
+                cash += notional
+            if quantities[symbol] <= 0:
+                quantities[symbol] = 0.0
+                positions[symbol] = 0.0
+                marks[symbol] = 0.0
 
     report = {
         "Orders Reviewed": len(rows),
         "Approved": sum(r["Decision"] == "APPROVE" for r in rows),
         "Warnings": sum(r["Decision"] == "WARNING" for r in rows),
         "Rejected": sum(r["Decision"] == "REJECT" for r in rows),
-        "Ending Cash Reserved": cash,
+        "Ending Cash Available": cash,
         "Projected Gross Exposure": gross,
     }
     return pd.DataFrame(rows), report
@@ -154,8 +184,12 @@ def pretrade_risk_page() -> None:
     with c2:
         st.download_button("ORDERS CSV TEMPLATE", order_template.to_csv(index=False).encode(), "ulil_pretrade_orders_template.csv", "text/csv")
         orders_file = st.file_uploader("Upload proposed orders CSV", type=["csv"], key="pretrade_orders")
-    holdings = pd.read_csv(holdings_file) if holdings_file else hold_template
-    orders = pd.read_csv(orders_file) if orders_file else order_template
+    try:
+        holdings = pd.read_csv(holdings_file) if holdings_file else hold_template
+        orders = pd.read_csv(orders_file) if orders_file else order_template
+    except Exception as exc:
+        st.error(f"CSV tidak dapat dibaca: {exc}")
+        return
     st.subheader("Policy limits")
     a, b, c = st.columns(3)
     cash = a.number_input("Available cash", min_value=0.0, value=25_000_000.0, step=1_000_000.0)
@@ -168,9 +202,9 @@ def pretrade_risk_page() -> None:
     allow_text = st.text_input("Optional allowlist (blank = unrestricted)", "")
     st.subheader("Input review")
     st.write("Holdings")
-    st.dataframe(holdings, use_container_width=True, hide_index=True)
+    st.dataframe(holdings, use_container_width=True)
     st.write("Proposed orders")
-    st.dataframe(orders, use_container_width=True, hide_index=True)
+    st.dataframe(orders, use_container_width=True)
     if st.button("RUN PRE-TRADE RISK CHECK", type="primary"):
         try:
             restricted = [x.strip() for x in restricted_text.split(",") if x.strip()]
