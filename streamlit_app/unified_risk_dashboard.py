@@ -101,7 +101,7 @@ def calculate_var_cvar(returns: pd.Series, confidence: float = 0.95) -> dict[str
     losses = -values
     var_hist = float(np.quantile(losses, confidence))
     tail = losses[losses >= var_hist]
-    cvar_hist = float(tail.mean()) if len(tail) else var_hist
+    cvar_hist = max(var_hist, float(tail.mean())) if len(tail) else var_hist
     mu = float(values.mean())
     sigma = float(values.std(ddof=1))
     z = {0.90: 1.2815515655, 0.95: 1.6448536270, 0.99: 2.3263478740}[confidence]
