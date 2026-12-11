@@ -11,57 +11,57 @@ ROOT = APP_DIR.parent
 LOCAL_CATALOG_PATH = APP_DIR / "fincept_feature_catalog.json"
 UPSTREAM_CATALOG_PATH = ROOT / "fincept-qt" / "resources" / "component_catalog.json"
 
-# The aliases connect upstream Fincept component IDs to the closest Ulil web
-# navigation/workspace. A mapped menu is evidence of a port attempt, not proof
-# of complete behavioural parity.
-ALIASES = {
-    "markets": ["Advanced Market Monitor", "Global Market Intelligence"],
-    "watchlist": ["Advanced Market Monitor"],
-    "news": ["News Aggregation"],
-    "crypto_center": ["Crypto & Digital Assets"],
-    "crypto_trading": ["Crypto Trading"],
-    "equity_trading": ["Equity Trading"],
-    "algo_trading": ["Algo Strategy Lab"],
-    "backtesting": ["Backtesting", "Native Fincept Backtesting"],
-    "trade_viz": ["Trade Visualizer"],
-    "portfolio": ["Portfolio Analytics", "Portfolio Optimization Lab"],
-    "equity_research": ["Equity Research"],
-    "screener": ["Advanced Equity Screener"],
-    "calendars": ["Event & Corporate Calendar"],
-    "derivatives": ["Derivatives & Fixed Income", "Derivatives Quant Suite"],
-    "fno": ["Native Options & Volatility Analytics"],
-    "surface_analytics": ["Native Options & Volatility Analytics", "Native Gamma Exposure & OI"],
-    "ma_analytics": ["Corporate Finance & M&A", "Native M&A Deal Structuring"],
-    "alt_investments": ["Native Alternative Investments", "Private Markets PE VC"],
-    "quantlib": ["Quantitative Finance Suite"],
-    "ai_quant_lab": ["Native AI Quant Lab", "Advanced Quant Research"],
-    "alpha_arena": ["Alpha Arena"],
-    "agent_config": ["AI Agents"],
-    "agent_workbench": ["AI Agents"],
-    "mcp_servers": ["MCP Servers"],
-    "ai_chat": ["AI Research Desk"],
-    "economics": ["Economic Dashboard"],
-    "dbnomics": ["DBnomics Economic Data"],
-    "akshare": ["AkShare China Data"],
-    "asia_markets": ["Asia-Pacific Markets"],
-    "geopolitics": ["Geopolitics & Maritime"],
-    "gov_data": ["Government Open Data"],
-    "maritime": ["Geopolitics & Maritime"],
-    "polymarket": ["Prediction Markets"],
-    "relationship_map": ["Relationship Map"],
-    "node_editor": ["Visual Node Editor"],
-    "code_editor": ["Code Editor"],
-    "excel": ["Excel Workbench"],
-    "report_builder": ["Research Report Builder"],
-    "data_sources": ["Data Sources & Connectors", "Native Data Connectors (204)"],
-    "data_mapping": ["Data Mapping Studio"],
-    "file_manager": ["File Manager"],
-    "notes": ["Terminal Notes & Settings"],
-    "profile": ["Profile"],
-    "settings": ["Terminal Notes & Settings"],
-    "support": ["Support"],
-    "docs": [],
-    "about": [],
+# Human-readable web routes. These labels are intentionally separate from the
+# catalogue names used to determine whether a capability has an implementation.
+WEB_ROUTES = {
+    "dashboard": "Advanced Market Monitor",
+    "markets": "Advanced Market Monitor · Global Market Intelligence",
+    "watchlist": "Advanced Market Monitor",
+    "news": "News Aggregation",
+    "crypto_center": "Crypto & Digital Assets",
+    "crypto_trading": "Crypto Trading",
+    "equity_trading": "Equity Trading",
+    "algo_trading": "Algo Strategy Lab",
+    "backtesting": "Backtesting · Native Fincept Backtesting",
+    "trade_viz": "Trade Visualizer",
+    "portfolio": "Portfolio Analytics · Portfolio Optimization Lab",
+    "equity_research": "Equity Research",
+    "screener": "Advanced Equity Screener",
+    "calendars": "Event & Corporate Calendar",
+    "derivatives": "Derivatives & Fixed Income · Derivatives Quant Suite",
+    "fno": "Native Options & Volatility Analytics",
+    "surface_analytics": "Native Options & Volatility Analytics · Native Gamma Exposure & OI",
+    "ma_analytics": "Corporate Finance & M&A · Native M&A Deal Structuring",
+    "alt_investments": "Native Alternative Investments · Private Markets PE VC",
+    "quantlib": "Quantitative Finance Suite",
+    "ai_quant_lab": "Native AI Quant Lab · Advanced Quant Research",
+    "alpha_arena": "Alpha Arena",
+    "agent_config": "AI Agents",
+    "agent_workbench": "AI Agents",
+    "mcp_servers": "MCP Servers",
+    "ai_chat": "AI Research Desk",
+    "economics": "Economic Dashboard",
+    "dbnomics": "DBnomics Economic Data",
+    "akshare": "AkShare China Data",
+    "asia_markets": "Asia-Pacific Markets",
+    "geopolitics": "Geopolitics & Maritime",
+    "gov_data": "Government Open Data",
+    "maritime": "Geopolitics & Maritime",
+    "polymarket": "Prediction Markets",
+    "relationship_map": "Relationship Map",
+    "node_editor": "Visual Node Editor",
+    "code_editor": "Code Editor",
+    "excel": "Excel Workbench",
+    "report_builder": "Research Report Builder",
+    "data_sources": "Data Sources & Connectors · Native Data Connectors (204)",
+    "data_mapping": "Data Mapping Studio",
+    "file_manager": "File Manager",
+    "notes": "Terminal Notes & Settings",
+    "profile": "Profile",
+    "settings": "Terminal Notes & Settings",
+    "support": "Support",
+    "docs": "Not yet mapped",
+    "about": "Not yet mapped",
 }
 
 
@@ -70,11 +70,9 @@ def _load_json(path: Path) -> dict:
 
 
 def load_feature_catalog() -> pd.DataFrame:
-    """Load the full upstream Fincept component list and map local coverage."""
+    """Compare every upstream component with the local implementation register."""
     local_payload = _load_json(LOCAL_CATALOG_PATH)
     local = pd.DataFrame(local_payload.get("modules", []))
-    if local.empty:
-        local = pd.DataFrame(columns=["name", "category", "scope", "status"])
     local_by_name = {
         str(row.get("name", "")).casefold(): row
         for row in local.to_dict("records")
@@ -84,7 +82,7 @@ def load_feature_catalog() -> pd.DataFrame:
         upstream = _load_json(UPSTREAM_CATALOG_PATH)
         components = upstream.get("components", [])
     else:
-        # Keep the page usable in deployments that package only streamlit_app.
+        # Fallback for deployments that package only the Streamlit application.
         components = [
             {
                 "id": str(row.get("name", "")).casefold().replace(" ", "_"),
@@ -99,32 +97,31 @@ def load_feature_catalog() -> pd.DataFrame:
     for component in components:
         component_id = str(component.get("id", ""))
         title = str(component.get("title") or component_id)
-        aliases = ALIASES.get(component_id, [title])
-        mapped = [local_by_name[name.casefold()] for name in aliases if name.casefold() in local_by_name]
-        # A mapped menu can still be only partial; use the most conservative status.
-        status = "missing"
-        if mapped:
-            statuses = {str(item.get("status", "partial")) for item in mapped}
-            status = "complete" if statuses == {"complete"} else "partial"
+        local_item = local_by_name.get(title.casefold())
+        status = str(local_item.get("status", "partial")) if local_item else "missing"
         rows.append({
             "id": component_id,
             "name": title,
             "category": component.get("category", "Other"),
             "expected_capability": component.get("description", ""),
-            "ulil_menu": ", ".join(aliases) if mapped else "Not mapped",
-            "ulil_status": status,
-            "mapping_note": "Menu mapped; validate workflow and data parity" if mapped else "No Ulil web implementation mapped",
+            "ulil_menu": WEB_ROUTES.get(component_id, "Not mapped"),
+            "ulil_status": status if local_item else "missing",
+            "ulil_scope": local_item.get("scope", "") if local_item else "",
+            "mapping_note": (
+                "Ulil implementation registered; workflow parity remains partial"
+                if local_item else "No Ulil implementation registered"
+            ),
         })
     return pd.DataFrame(rows)
 
 
 def feature_coverage_page() -> None:
-    """Transparent comparison against the actual upstream component catalogue."""
+    """Transparent parity tracker grounded in the actual upstream component list."""
     st.title("FINCEPT FEATURE PARITY")
     st.caption(
         "Reference inventory is loaded from fincept-qt/resources/component_catalog.json "
-        "inside this repository. A mapped Ulil menu does not mean the upstream desktop "
-        "workflow has been fully reproduced."
+        "in this repository. A mapped Ulil route or registered module is not proof "
+        "that the full upstream desktop workflow has been reproduced."
     )
     frame = load_feature_catalog()
     total = len(frame)
@@ -136,7 +133,7 @@ def feature_coverage_page() -> None:
     a.metric("UPSTREAM COMPONENTS", total)
     b.metric("COMPLETE", complete)
     c.metric("PARTIAL", partial)
-    d.metric("NOT MAPPED", missing)
+    d.metric("NOT REGISTERED", missing)
 
     status_filter = st.multiselect(
         "Implementation status",
@@ -145,7 +142,7 @@ def feature_coverage_page() -> None:
         format_func=lambda value: {
             "complete": "Complete",
             "partial": "Partially implemented",
-            "missing": "Not yet mapped",
+            "missing": "Not yet implemented",
         }[value],
         key="parity_status_filter",
     )
@@ -164,6 +161,7 @@ def feature_coverage_page() -> None:
             "expected_capability": "Upstream capability",
             "ulil_menu": "Ulil menu / workspace",
             "ulil_status": "Ulil status",
+            "ulil_scope": "Registered Ulil scope",
             "mapping_note": "Parity note",
         }).drop(columns=["id"]),
         use_container_width=True,
@@ -171,6 +169,7 @@ def feature_coverage_page() -> None:
         column_config={
             "Upstream capability": st.column_config.TextColumn(width="large"),
             "Ulil menu / workspace": st.column_config.TextColumn(width="large"),
+            "Registered Ulil scope": st.column_config.TextColumn(width="large"),
             "Parity note": st.column_config.TextColumn(width="large"),
         },
     )
@@ -187,19 +186,31 @@ def feature_coverage_page() -> None:
     extras = local[~local["name"].astype(str).str.casefold().isin(upstream_names)].copy()
     if not extras.empty:
         st.subheader("Ulil-specific extensions")
-        st.caption("These modules extend the web edition and are not separate entries in the upstream desktop component catalogue.")
+        st.caption("Additional Ulil modules beyond the upstream desktop component inventory.")
         st.dataframe(
-            extras.rename(columns={"name": "Ulil extension", "category": "Category", "scope": "Implemented scope", "status": "Status"}),
+            extras.rename(columns={
+                "name": "Ulil extension",
+                "category": "Category",
+                "scope": "Registered scope",
+                "status": "Status",
+            }),
             use_container_width=True,
             hide_index=True,
         )
 
     st.warning(
-        "Parity is not complete. A web adaptation cannot reproduce the native Qt docking "
-        "runtime by adding menus alone. Broker execution, wallet signing, full MCP runtime, "
-        "and some provider-specific services require separate secure integrations."
+        "Parity is not complete. The Streamlit web edition cannot reproduce the native Qt "
+        "docking runtime through menu changes alone. Broker execution, wallet signing, full "
+        "MCP runtime, persistent multi-user storage and provider-specific services require "
+        "separate secure integrations."
     )
     st.caption(
         "Upstream reference: Fincept-Corporation/FinceptTerminal, "
-        "fincept-qt/resources/component_catalog.json. AGPL-3.0-or-later notices and attribution remain applicable."
+        "fincept-qt/resources/component_catalog.json. AGPL-3.0-or-later attribution and obligations remain applicable."
     )
+
+
+if __name__ == "__main__":
+    # A small local check useful to CI and developers without starting Streamlit.
+    catalog = load_feature_catalog()
+    assert len(catalog) > 0
