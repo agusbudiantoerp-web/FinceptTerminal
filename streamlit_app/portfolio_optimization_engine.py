@@ -35,9 +35,15 @@ def optimize_long_only(
     cov = (eigenvectors * np.maximum(eigenvalues, 1e-10)) @ eigenvectors.T
     bounds = [(min_weight, max_weight)] * n
     constraint = {"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)}
-    initial = np.full(n, 1.0 / n)
-    initial = np.clip(initial, min_weight, max_weight)
-    initial /= initial.sum()
+    initial = np.full(n, min_weight, dtype=float)
+    remaining = 1.0 - float(initial.sum())
+    while remaining > 1e-12:
+        active = np.where(initial < max_weight - 1e-12)[0]
+        if not len(active):
+            raise ValueError("Weight bounds do not admit a fully invested portfolio.")
+        addition = min(remaining / len(active), max_weight - float(initial[active].max()))
+        initial[active] += addition
+        remaining = 1.0 - float(initial.sum())
 
     def variance(w):
         return float(w @ cov @ w)
