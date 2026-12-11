@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+from typing import Iterable
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+import yfinance as yf
+
+
+def _db_path() -> Path:
+    return Path(os.environ.get("ULIL_WATCHLIST_DB", ".ulil_watchlist/watchlist.sqlite3"))
+
+
+def _connect(db_path: str | Path | None = None) -> sqlite3.Connection:
+    path = Path(db_path) if db_path is not None else _db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path), timeout=15)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    con.executescript("""
+        CREATE TABLE IF NOT EXISTS watchlist (
+            symbol TEXT PRIMARY KEY,
+            group_name TEXT NOT NULL DEFAULT 'Default',
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS price_alerts (
+            alert_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            direction TEXT NOT NULL CHECK(direction IN ('ABOVE','BELOW')),
+            threshold REAL NOT NULL CHECK(threshold > 0),
+            enabled INTEGER NOT NULL DEFAULT 1,
+            last_price REAL,
+            last_state INTEGER,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(symbol) REFERENCES watchlist(symbol) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS alert_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            alert_id INTEGER NOT NULL,
+            symbol TEXT NOT NULL,
+            direction TEXT NOT NULL,
+            threshold REAL NOT NULL,
+            observed_price REAL NOT NULL,
+            event_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(alert_id) REFERENCES price_alerts(alert_id) ON DELETE CASCADE
+        );
+    """)
+    return con
+
+
+def add_symbol(symbol: str, group_name: str = "Default", notes: str = "",
+               db_path: str | Path | None = None) -> bool:
+    symbol = str(symbol).strip().upper()
+    group_name = str(group_name).strip() or "Default"
+    if not symbol or len(symbol) > 40 or any(ch.isspace() for ch in symbol):
+        raise ValueError("Symbol must be non-empty, at most 40 characters, and contain no spaces.")
+    if len(group_name) > 60 or len(str(notes)) > 500:
+        raise ValueError("Group name or notes exceed the allowed length.")
+    with _connect(db_path) as con:
+        cur = con.execute("INSERT OR IGNORE INTO watchlist(symbol,group_name,notes) VALUES(?,?,?)",
+                          (symbol, group_name, str(notes).strip()))
+        return cur.rowcount == 1
+
+
+def remove_symbol(symbol: str, db_path: str | Path | None = None) -> bool:
+    with _connect(db_path) as con:
+        cur = con.execute("DELETE FROM watchlist WHERE symbol=?", (str(symbol).strip().upper(),))
+        return cur.rowcount == 1
+
+
+def get_watchlist(db_path: str | Path | None = None) -> pd.DataFrame:
+    with _connect(db_path) as con:
+        rows = con.execute("SELECT symbol AS Symbol, group_name AS Group, notes AS Notes, created_at AS Added FROM watchlist ORDER BY group_name,symbol").fetchall()
+    return pd.DataFrame([dict(r) for r in rows], columns=["Symbol", "Group", "Notes", "Added"])
+
+
+def add_price_alert(symbol: str, direction: str, threshold: float,
+                    db_path: str | Path | None = None) -> int:
+    symbol = str(symbol).strip().upper()
+    direction = str(direction).strip().upper()
+    threshold = float(threshold)
+    if direction not in {"ABOVE", "BELOW"}:
+        raise ValueError("Alert direction must be ABOVE or BELOW.")
+    if not np.isfinite(threshold) or threshold <= 0:
+        raise ValueError("Alert threshold must be finite and greater than zero.")
+    with _connect(db_path) as con:
+        if not con.execute("SELECT 1 FROM watchlist WHERE symbol=?", (symbol,)).fetchone():
+            raise ValueError("Add the symbol to the watchlist before creating an alert.")
+        cur = con.execute("INSERT INTO price_alerts(symbol,direction,threshold) VALUES(?,?,?)",
+                          (symbol, direction, threshold))
+        return int(cur.lastrowid)
+
+
+def remove_price_alert(alert_id: int, db_path: str | Path | None = None) -> bool:
+    with _connect(db_path) as con:
+        cur = con.execute("DELETE FROM price_alerts WHERE alert_id=?", (int(alert_id),))
+        return cur.rowcount == 1
+
+
+def get_price_alerts(db_path: str | Path | None = None) -> pd.DataFrame:
+    with _connect(db_path) as con:
+        rows = con.execute("""SELECT alert_id AS 'Alert ID', symbol AS Symbol,
+            direction AS Condition, threshold AS Threshold, enabled AS Enabled,
+            last_price AS 'Last Observed Price' FROM price_alerts ORDER BY alert_id DESC""").fetchall()
+    return pd.DataFrame([dict(r) for r in rows],
+                        columns=["Alert ID", "Symbol", "Condition", "Threshold", "Enabled", "Last Observed Price"])
+
+
+def evaluate_price_alerts(prices: dict[str, float], db_path: str | Path | None = None) -> pd.DataFrame:
+    """Record threshold crossings once per transition; call only on an explicit quote refresh."""
+    events = []
+    with _connect(db_path) as con:
+        con.execute("BEGIN IMMEDIATE")
+        rows = con.execute("SELECT * FROM price_alerts WHERE enabled=1 ORDER BY alert_id").fetchall()
+        for alert in rows:
+            symbol = alert["symbol"]
+            raw = prices.get(symbol)
+            try:
+                price = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if not np.isfinite(price) or price <= 0:
+                continue
+            state = price >= alert["threshold"] if alert["direction"] == "ABOVE" else price <= alert["threshold"]
+            previous = alert["last_state"]
+            crossed = state and (previous is None or int(previous) == 0)
+            con.execute("UPDATE price_alerts SET last_price=?,last_state=? WHERE alert_id=?",
+                        (price, int(state), alert["alert_id"]))
+            if crossed:
+                con.execute("""INSERT INTO alert_events(alert_id,symbol,direction,threshold,observed_price)
+                               VALUES(?,?,?,?,?)""",
+                            (alert["alert_id"], symbol, alert["direction"], alert["threshold"], price))
+                events.append({"Alert ID": alert["alert_id"], "Symbol": symbol,
+                               "Condition": alert["direction"], "Threshold": alert["threshold"],
+                               "Observed Price": price})
+    return pd.DataFrame(events, columns=["Alert ID", "Symbol", "Condition", "Threshold", "Observed Price"])
+
+
+def get_alert_history(limit: int = 200, db_path: str | Path | None = None) -> pd.DataFrame:
+    limit = max(1, min(int(limit), 1000))
+    with _connect(db_path) as con:
+        rows = con.execute("""SELECT event_id AS 'Event ID', symbol AS Symbol,
+            direction AS Condition, threshold AS Threshold, observed_price AS 'Observed Price',
+            event_time AS 'Event Time UTC' FROM alert_events ORDER BY event_id DESC LIMIT ?""",
+                           (limit,)).fetchall()
+    return pd.DataFrame([dict(r) for r in rows],
+                        columns=["Event ID", "Symbol", "Condition", "Threshold", "Observed Price", "Event Time UTC"])
+
+
+@st.cache_data(ttl=180, show_spinner=False)
+def _download_quote(symbol: str) -> dict:
+    try:
+        frame = yf.download(symbol, period="5d", interval="1d", auto_adjust=True,
+                            progress=False, threads=False)
+        if frame is None or frame.empty or "Close" not in frame:
+            return {"Symbol": symbol, "Last": np.nan, "Change %": np.nan, "Quote date": None, "Status": "NO_DATA"}
+        close = frame["Close"]
+        if isinstance(close, pd.DataFrame):
+            close = close.iloc[:, 0]
+        close = pd.to_numeric(close, errors="coerce").dropna()
+        if close.empty:
+            return {"Symbol": symbol, "Last": np.nan, "Change %": np.nan, "Quote date": None, "Status": "NO_DATA"}
+        last = float(close.iloc[-1])
+        change = float((last / close.iloc[-2] - 1) * 100) if len(close) > 1 and close.iloc[-2] else np.nan
+        return {"Symbol": symbol, "Last": last, "Change %": change,
+                "Quote date": str(close.index[-1]), "Status": "REFERENCE"}
+    except Exception:
+        return {"Symbol": symbol, "Last": np.nan, "Change %": np.nan, "Quote date": None, "Status": "PROVIDER_ERROR"}
+
+
+def watchlist_page() -> None:
+    st.title("WATCHLIST & PRICE ALERT CENTER")
+    st.caption("Persistent symbol lists, grouped watchlists, reference quotes and threshold-crossing alerts.")
+    st.info("Quotes are fetched on manual refresh from Yahoo Finance and may be delayed or unavailable. Alerts are evaluated only when you refresh quotes; this is not a streaming or push-alert service.")
+    with st.expander("Add symbol to watchlist", expanded=False):
+        with st.form("ulil_watchlist_add_form"):
+            a, b, c = st.columns([1, 1, 2])
+            symbol = a.text_input("Symbol", placeholder="BBCA.JK")
+            group = b.text_input("Group", value="Default")
+            notes = c.text_input("Notes")
+            submitted = st.form_submit_button("ADD SYMBOL", type="primary")
+        if submitted:
+            try:
+                added = add_symbol(symbol, group, notes)
+                st.success("Symbol added." if added else "Symbol already exists.")
+            except ValueError as exc:
+                st.error(str(exc))
+    items = get_watchlist()
+    if items.empty:
+        st.warning("Watchlist is empty. Add a symbol to begin.")
+        return
+    st.subheader("Tracked instruments")
+    st.dataframe(items, use_container_width=True, hide_index=True)
+    with st.form("ulil_watchlist_remove_form"):
+        a, b = st.columns([2, 1])
+        selected_remove = a.selectbox("Remove symbol", items["Symbol"].tolist())
+        remove = b.form_submit_button("REMOVE")
+    if remove:
+        remove_symbol(selected_remove)
+        st.rerun()
+    symbols = items["Symbol"].tolist()
+    with st.form("ulil_price_alert_add_form"):
+        a, b, c = st.columns([1, 1, 1])
+        alert_symbol = a.selectbox("Alert symbol", symbols)
+        direction = b.selectbox("Trigger when price is", ["ABOVE", "BELOW"])
+        threshold = c.number_input("Threshold price", min_value=0.000001, value=100.0, step=1.0, format="%.6f")
+        create = st.form_submit_button("CREATE PRICE ALERT", type="primary")
+    if create:
+        try:
+            add_price_alert(alert_symbol, direction, threshold)
+            st.success("Price alert created.")
+        except ValueError as exc:
+            st.error(str(exc))
+    st.subheader("Reference quotes")
+    if st.button("REFRESH QUOTES & EVALUATE ALERTS", type="primary", use_container_width=True):
+        quotes = pd.DataFrame([_download_quote(s) for s in symbols])
+        prices = dict(zip(quotes["Symbol"], quotes["Last"]))
+        events = evaluate_price_alerts(prices)
+        st.session_state["ulil_watchlist_quotes"] = quotes
+        st.session_state["ulil_watchlist_events"] = events
+        st.cache_data.clear()
+    quotes = st.session_state.get("ulil_watchlist_quotes")
+    if isinstance(quotes, pd.DataFrame) and not quotes.empty:
+        st.dataframe(quotes, use_container_width=True, hide_index=True)
+        valid = quotes.dropna(subset=["Last"])
+        if not valid.empty:
+            st.plotly_chart(px.bar(valid, x="Symbol", y="Change %", title="Latest available daily change (%)"),
+                            use_container_width=True)
+        events = st.session_state.get("ulil_watchlist_events")
+        if isinstance(events, pd.DataFrame) and not events.empty:
+            st.success(f"{len(events)} price alert(s) crossed on this refresh.")
+            st.dataframe(events, use_container_width=True, hide_index=True)
+        else:
+            st.caption("No new threshold crossings on this refresh.")
+    alerts = get_price_alerts()
+    st.subheader("Active price alerts")
+    if alerts.empty:
+        st.caption("No price alerts configured.")
+    else:
+        st.dataframe(alerts, use_container_width=True, hide_index=True)
+        with st.form("ulil_price_alert_remove_form"):
+            alert_id = st.selectbox("Delete alert ID", alerts["Alert ID"].tolist())
+            delete = st.form_submit_button("DELETE ALERT")
+        if delete:
+            remove_price_alert(int(alert_id))
+            st.rerun()
+    history = get_alert_history()
+    st.subheader("Alert event history")
+    if history.empty:
+        st.caption("No alert events recorded yet.")
+    else:
+        st.dataframe(history, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT ALERT HISTORY CSV", history.to_csv(index=False).encode(),
+                           "ulil_watchlist_alert_history.csv", "text/csv")
+    st.caption("SQLite persistence uses ULIL_WATCHLIST_DB or the local .ulil_watchlist folder. Streamlit Cloud filesystems may be ephemeral unless a persistent disk is configured. No broker routing, exchange-native alerts, websocket stream, or order execution.")
