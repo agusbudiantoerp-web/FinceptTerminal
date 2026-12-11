@@ -79,6 +79,68 @@ def calculate_portfolio_risk(
     }
 
 
+
+def backtest_historical_var(
+    returns: pd.DataFrame,
+    weights: dict[str, float],
+    confidence: float = 0.95,
+    window: int = 250,
+) -> dict:
+    """One-step-ahead rolling historical VaR backtest with Kupiec POF diagnostic."""
+    if not isinstance(window, int) or window < 30:
+        raise ValueError("Backtest window must be an integer of at least 30 observations.")
+    if not 0.90 <= float(confidence) <= 0.99:
+        raise ValueError("Confidence must be between 90% and 99%.")
+    if set(returns.columns) != set(weights):
+        raise ValueError("Weights must match return columns exactly.")
+    w = pd.Series({str(k): float(v) for k, v in weights.items()}).reindex(returns.columns)
+    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Weights must be finite, non-negative, and have a positive sum.")
+    w = w / w.sum()
+    frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna(how="any")
+    if len(frame) <= window:
+        raise ValueError(f"At least {window + 1} complete observations are required for this backtest.")
+    portfolio = frame.mul(w, axis=1).sum(axis=1).reset_index(drop=True)
+    alpha = 1.0 - float(confidence)
+    forecasts, realized, dates = [], [], []
+    for i in range(window, len(portfolio)):
+        history = portfolio.iloc[i-window:i]
+        threshold = float(history.quantile(alpha, interpolation="linear"))
+        forecasts.append(max(0.0, -threshold))
+        realized.append(float(portfolio.iloc[i]))
+        dates.append(frame.index[i])
+    forecast = np.asarray(forecasts, dtype=float)
+    actual = np.asarray(realized, dtype=float)
+    exceptions = actual < -forecast
+    n = int(len(actual))
+    x = int(exceptions.sum())
+    observed = x / n
+    eps = 1e-12
+    p = min(max(observed, eps), 1 - eps)
+    likelihood_ratio = -2.0 * (
+        (n-x) * np.log(max(1-alpha, eps)) + x * np.log(max(alpha, eps))
+        - (n-x) * np.log(1-p) - x * np.log(p)
+    )
+    likelihood_ratio = max(0.0, float(likelihood_ratio))
+    p_value = float(np.math.erfc(np.sqrt(likelihood_ratio / 2.0))) if hasattr(np, "math") else float(__import__("math").erfc(np.sqrt(likelihood_ratio / 2.0)))
+    detail = pd.DataFrame({
+        "Date": dates,
+        "Forecast Historical VaR %": forecast * 100,
+        "Realized Portfolio Return %": actual * 100,
+        "Exception": exceptions,
+    })
+    return {
+        "observations": n,
+        "exceptions": x,
+        "expected_exceptions": n * alpha,
+        "exception_rate": observed,
+        "confidence": float(confidence),
+        "kupiec_lr": likelihood_ratio,
+        "kupiec_p_value": p_value,
+        "detail": detail,
+    }
+
+
 def institutional_risk_page():
     st.title("INSTITUTIONAL RISK MANAGEMENT")
     st.caption("Historical and Gaussian Value-at-Risk, Expected Shortfall, and portfolio risk decomposition. Upload actual aligned daily returns; no returns are fabricated.")
