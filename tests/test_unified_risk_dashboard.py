@@ -1,7 +1,12 @@
+import sys
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
-from streamlit_app.unified_risk_dashboard import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
+
+from unified_risk_dashboard import (
     build_risk_snapshot, concentration_metrics, stress_test, calculate_var_cvar,
 )
 
