@@ -9,6 +9,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from option_chain_validation import validate_option_chain
+
 ROOT = Path(__file__).resolve().parents[1]
 OPTIONS = ROOT / "fincept-qt" / "scripts" / "Analytics" / "options"
 
@@ -53,6 +55,7 @@ def native_options_analytics_page():
             expiry = st.text_input("Expiry label", "30JAN27")
             dte = int(st.number_input("Days to expiry", min_value=1, max_value=3650, value=30))
             raw = st.text_area("Option chain JSON", json.dumps(sample, indent=2), height=220)
+            uploaded_chain = st.file_uploader("Or upload option-chain CSV", type=["csv"], key="iv_smile_chain_csv")
         else:
             expiries = [
                 {"expiry": "30JAN27", "days_to_expiry": 30, "chain": sample},
@@ -60,15 +63,17 @@ def native_options_analytics_page():
                 {"expiry": "27MAR27", "days_to_expiry": 86, "chain": [{**r, "ce_iv": r["ce_iv"] - 1.7, "pe_iv": r["pe_iv"] - 1.3} for r in sample]},
             ]
             raw = st.text_area("Expiry chains JSON", json.dumps(expiries, indent=2), height=330)
+            uploaded_chain = None
         run = st.form_submit_button("RUN ORIGINAL FINCEPT VOLATILITY ENGINE", type="primary", use_container_width=True)
     if not run:
         st.info("Masukkan data option chain dari sumber yang Anda percaya, lalu jalankan analisis.")
         return
     try:
-        data = json.loads(raw)
+        data = pd.read_csv(uploaded_chain).to_dict(orient="records") if uploaded_chain is not None else json.loads(raw)
         if not isinstance(data, list) or not data:
-            raise ValueError("Input harus berupa JSON array yang tidak kosong.")
+            raise ValueError("Input harus berupa JSON array atau CSV yang tidak kosong.")
         if mode.startswith("IV Smile"):
+            data = validate_option_chain(data)
             payload = {"spot": spot, "expiry": expiry, "days_to_expiry": dte, "interest_rate": rate, "chain": data}
             result = _run_native("iv_smile.py", payload)
         else:
