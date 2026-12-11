@@ -1,0 +1,47 @@
+name: Ulil Order Management Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/order_management.py"
+      - ".github/workflows/ulil-order-management-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/order_management.py"
+      - ".github/workflows/ulil-order-management-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas streamlit
+      - run: python -m compileall -q streamlit_app
+      - name: Test order lifecycle and fill accounting
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "streamlit_app")
+          from order_management import create_order, transition_order
+          order = create_order("BBCA.JK", "BUY", "LIMIT", 100, 1000, limit_price=995)
+          order, event = transition_order(order, "PARTIAL_FILL", 40, 994)
+          assert order["Status"] == "PAPER PARTIALLY FILLED"
+          assert order["Remaining Quantity"] == 60
+          order, event = transition_order(order, "FILL", 60, 993)
+          assert order["Status"] == "PAPER FILLED"
+          assert order["Filled Quantity"] == 100
+          assert abs(order["Average Fill Price"] - 993.4) < 1e-9
+          try:
+              transition_order(order, "CANCEL")
+              raise AssertionError("terminal order should not transition")
+          except ValueError:
+              pass
+          stop = create_order("TLKM.JK", "SELL", "STOP", 10, 3000, stop_price=2950)
+          stop, _ = transition_order(stop, "TRIGGER")
+          stop, _ = transition_order(stop, "FILL", 10, 2948)
+          assert stop["Status"] == "PAPER FILLED"
+          print("Order management tests passed")
+          PY
