@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
 
+from oms_persistence import append_event, database_path, load_state, save_order
+
 
 ACTIVE = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
 TERMINAL = {"PAPER FILLED", "PAPER CANCELLED", "PAPER REJECTED", "PAPER EXPIRED"}
@@ -112,6 +114,11 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
 
 
 def order_management_page() -> None:
+    if not st.session_state.get("ulil_oms_persistence_loaded"):
+        stored_orders, stored_events = load_state()
+        st.session_state.setdefault("ulil_oms_orders", stored_orders)
+        st.session_state.setdefault("ulil_oms_events", stored_events)
+        st.session_state["ulil_oms_persistence_loaded"] = True
     st.title("ORDER MANAGEMENT & TRADE LIFECYCLE")
     st.caption("Order ticket, state transitions, partial-fill accounting, time-in-force and audit trail. All orders are simulated paper records.")
     st.subheader("Create paper order")
@@ -133,12 +140,15 @@ def order_management_page() -> None:
             order = create_order(symbol, side, order_type, float(qty), float(ref),
                                  float(limit_price) if limit_price > 0 else None,
                                  float(stop_price) if stop_price > 0 else None, tif)
+            save_order(order)
             st.session_state.setdefault("ulil_oms_orders", []).insert(0, order)
-            st.session_state.setdefault("ulil_oms_events", []).append({
+            created_event = {
                 "Timestamp UTC": _now(), "Order ID": order["Order ID"], "Action": "CREATE",
                 "Previous Status": None, "New Status": order["Status"],
                 "Fill Quantity": 0.0, "Fill Price": None,
-                "Remaining Quantity": order["Remaining Quantity"]})
+                "Remaining Quantity": order["Remaining Quantity"]}
+            append_event(created_event)
+            st.session_state.setdefault("ulil_oms_events", []).append(created_event)
             st.success(f"Created {order['Order ID']} · PAPER ONLY")
         except (ValueError, TypeError) as exc:
             st.error(str(exc))
@@ -173,6 +183,8 @@ def order_management_page() -> None:
         if st.button("APPLY ORDER ACTION", type="primary"):
             try:
                 updated, event = transition_order(order, action, float(fill_qty), float(fill_price))
+                save_order(updated)
+                append_event(event)
                 existing[selected] = updated
                 st.session_state["ulil_oms_orders"] = existing
                 st.session_state.setdefault("ulil_oms_events", []).append(event)
@@ -190,4 +202,5 @@ def order_management_page() -> None:
         st.dataframe(events, use_container_width=True, hide_index=True)
         st.download_button("EXPORT ORDER AUDIT CSV", events.to_csv(index=False).encode(), "ulil_order_audit.csv", "text/csv")
     st.download_button("EXPORT ORDER BLOTTER CSV", frame.to_csv(index=False).encode(), "ulil_order_management.csv", "text/csv")
-    st.caption("Paper lifecycle only: fills are manually simulated at entered prices. No exchange acknowledgement, broker routing, queue position, persistence across sessions or real-money execution.")
+    st.caption(f"OMS database: {database_path()} · SQLite persistence with append-only event records. On Streamlit Cloud, durable storage requires a persistent mounted volume and ULIL_OMS_DB path.")
+    st.caption("Paper lifecycle only: fills are manually simulated at entered prices. No exchange acknowledgement, broker routing, queue position or real-money execution.")
