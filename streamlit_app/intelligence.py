@@ -40,6 +40,34 @@ def _intel_close(data: pd.DataFrame) -> pd.Series:
     return data["Close"].astype(float).dropna()
 
 
+@st.cache_data(ttl=1800, show_spinner=False)
+def _statement_snapshot(symbol: str) -> dict:
+    fields = {
+        "income_statement": ["Total Revenue", "Gross Profit", "Operating Income", "EBITDA", "Net Income"],
+        "balance_sheet": ["Total Assets", "Total Liabilities Net Minority Interest", "Stockholders Equity",
+                          "Cash And Cash Equivalents", "Total Debt", "Current Assets", "Current Liabilities"],
+        "cash_flow": ["Operating Cash Flow", "Free Cash Flow", "Capital Expenditure"],
+    }
+    try:
+        ticker = yf.Ticker(symbol)
+        statements = {"income_statement": ticker.income_stmt,
+                      "balance_sheet": ticker.balance_sheet,
+                      "cash_flow": ticker.cashflow}
+        output = {}
+        for name, rows in fields.items():
+            frame = statements.get(name)
+            block = {}
+            if frame is not None and not frame.empty:
+                for row in rows:
+                    if row in frame.index:
+                        block[row] = {str(col): (float(frame.loc[row, col]) if pd.notna(frame.loc[row, col]) else None)
+                                      for col in list(frame.columns[:3])}
+            output[name] = block
+        return output
+    except Exception:
+        return {"income_statement": {}, "balance_sheet": {}, "cash_flow": {}}
+
+
 def _ai_credentials():
     key = ""
     model = "llama-3.3-70b-versatile"
@@ -125,6 +153,7 @@ def ai_research_desk_page():
         "revenue_growth": info.get("revenueGrowth"), "earnings_growth": info.get("earningsGrowth"),
         "dividend_yield": info.get("dividendYield"), "trailing_eps": info.get("trailingEps"),
         "business_summary": (info.get("longBusinessSummary") or "")[:1800],
+        "financial_statement_snapshot": _statement_snapshot(symbol),
     }
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("LAST AVAILABLE", f"{last:,.2f}", f"{ret_1d:+.2f}% daily" if np.isfinite(ret_1d) else "—")
@@ -201,6 +230,8 @@ def ai_agents_page():
             "period_return_pct": float((prices.iloc[-1] / prices.iloc[0] - 1) * 100) if len(prices) > 1 else None,
             "annualized_vol_pct": float(returns.std() * np.sqrt(252) * 100) if len(returns) > 1 else None,
             "max_drawdown_pct": float(((1 + returns).cumprod() / (1 + returns).cumprod().cummax() - 1).min() * 100) if len(returns) else None,
+            "financial_statement_snapshot": _statement_snapshot(symbol) if symbol else {},
+            "recent_news_headlines": (st.session_state.get("aggregated_news", pd.DataFrame())[["Headline", "Publisher", "Published"]].head(12).to_dict("records") if isinstance(st.session_state.get("aggregated_news"), pd.DataFrame) and not st.session_state.get("aggregated_news").empty else []),
         }
         outputs = []
         system = ("You are one specialist in a multi-agent financial research team. Use only supplied context; "
