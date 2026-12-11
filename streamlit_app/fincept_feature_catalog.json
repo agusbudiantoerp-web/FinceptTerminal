@@ -499,6 +499,12 @@
       "category": "Markets & Data Infrastructure",
       "scope": "Multi-symbol OHLCV validation; prior-window robust-Z anomaly detection for returns, volume and intraday range; large-gap flags; alert ledger, price chart and CSV exports; statistical alerts only, no proof of manipulation or exchange surveillance certification",
       "status": "partial"
+    },
+    {
+      "name": "Pre-Trade Risk Controls & Compliance Gate",
+      "category": "Trading, Risk & Compliance",
+      "scope": "Sequential pre-trade paper-order policy checks for order notional, cash reservation, gross exposure, symbol concentration, position sufficiency, ADV participation, restricted-symbol and optional allowlist rules; decision ledger and CSV audit; local policy only, no broker or exchange approval",
+      "status": "partial"
     }
   ]
 }
