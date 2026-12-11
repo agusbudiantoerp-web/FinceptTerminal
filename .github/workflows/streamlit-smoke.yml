@@ -66,7 +66,7 @@ jobs:
           import dbnomics_data
           import government_data
           import node_editor
-          import relationship_map
+          import ulil_relationship_map as relationship_map
           import prediction_markets
           assert len(parity.load_feature_catalog()) == 58
           assert callable(corporate_finance.corporate_finance_page)
