@@ -157,6 +157,12 @@ def native_portfolio_risk_page(history_fn):
             "Drawdown": portfolio_drawdown,
             "63-day annualized volatility": rolling_volatility,
         })
+        benchmark_equity = None
+        if market_returns is not None and len(market_returns) == len(portfolio_daily):
+            benchmark_daily = pd.Series(market_returns, index=portfolio_daily.index, dtype=float)
+            benchmark_daily = benchmark_daily.replace([np.inf, -np.inf], np.nan).fillna(0.0)
+            benchmark_equity = (1.0 + benchmark_daily).cumprod() * portfolio_value
+            performance["Benchmark value"] = benchmark_equity
         st.subheader("Historical portfolio performance")
         p1, p2, p3 = st.columns(3)
         p1.metric("PERIOD RETURN", f"{(portfolio_equity.iloc[-1] / portfolio_value - 1) * 100:.2f}%")
@@ -164,7 +170,10 @@ def native_portfolio_risk_page(history_fn):
         p3.metric("LATEST 63D VOLATILITY", f"{rolling_volatility.dropna().iloc[-1] * 100:.2f}%" if rolling_volatility.notna().any() else "—")
         perf_tab, dd_tab, vol_tab = st.tabs(["Equity curve", "Drawdown", "Rolling volatility"])
         with perf_tab:
-            st.line_chart(portfolio_equity.rename("Portfolio value"), height=260)
+            curve = pd.DataFrame({"Portfolio value": portfolio_equity})
+            if benchmark_equity is not None:
+                curve["Benchmark value"] = benchmark_equity
+            st.line_chart(curve, height=260)
         with dd_tab:
             st.area_chart(portfolio_drawdown.rename("Drawdown"), height=220)
         with vol_tab:
