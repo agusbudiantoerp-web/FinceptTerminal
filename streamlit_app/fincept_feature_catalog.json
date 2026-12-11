@@ -439,6 +439,12 @@
       "category": "Markets & Trading",
       "scope": "Uploaded OHLCV volume profile and point of control, Amihud illiquidity, realized volatility and intraday range, volume spikes and VWAP deviation; optional timestamped top-of-book bid/ask spread, depth, microprice and order-book imbalance; scenario-based liquidity stress and square-root impact sensitivity; CSV exports; no fabricated depth, signed trade flow, live order book or execution",
       "status": "partial"
+    },
+    {
+      "name": "Market Maker & Trade Flow Intelligence",
+      "category": "Markets & Trading",
+      "scope": "Imported trade-tape aggressor classification with explicit side, midpoint or tick-rule proxy; buy/sell volume, cumulative volume delta, trade VWAP and flow imbalance; optional five-level L2 bid/ask depth ladder, spread and book pressure; inventory-skewed indicative market-maker quote model; CSV exports; no exchange connection, queue priority, live quoting or order routing",
+      "status": "partial"
     }
   ]
 }
