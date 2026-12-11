@@ -24,6 +24,7 @@ from data_studio import data_mapping_page, report_builder_page
 from native_connectors import native_data_connectors_page
 from native_backtesting import native_backtesting_page
 from native_quant_lab import native_quant_lab_page
+from financial_statement_intelligence import financial_statement_intelligence_page
 
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
 
@@ -1025,7 +1026,7 @@ def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
-    modules=["Advanced Market Monitor","Global Market Intelligence","News Aggregation","AI Research Desk","AI Agents","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Advanced Quant Research","Backtesting","Fincept Feature Parity","Corporate Finance & M&A","Derivatives Quant Suite","Data Sources & Connectors","Event & Corporate Calendar","Algo Strategy Lab","Trade Visualizer","Terminal Notes & Settings","Quantitative Finance Suite","Crypto & Digital Assets","Geopolitics & Maritime","Portfolio Optimization Lab","Private Markets PE VC","Data Mapping Studio","Research Report Builder","Native Data Connectors (204)","Native Fincept Backtesting","Native AI Quant Lab","Workspace Layout"]
+    modules=["Advanced Market Monitor","Global Market Intelligence","News Aggregation","AI Research Desk","AI Agents","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Advanced Quant Research","Backtesting","Fincept Feature Parity","Corporate Finance & M&A","Derivatives Quant Suite","Data Sources & Connectors","Event & Corporate Calendar","Algo Strategy Lab","Trade Visualizer","Terminal Notes & Settings","Quantitative Finance Suite","Crypto & Digital Assets","Geopolitics & Maritime","Portfolio Optimization Lab","Private Markets PE VC","Data Mapping Studio","Research Report Builder","Native Data Connectors (204)","Native Fincept Backtesting","Native AI Quant Lab","Native Financial Statement Intelligence","Workspace Layout"]
     for row_index in range((len(modules)+5)//6):
         row_modules=modules[row_index*6:(row_index+1)*6]
         nav=st.columns(len(row_modules),gap="small")
@@ -1067,6 +1068,7 @@ def main():
     elif page=="Native Data Connectors (204)": native_data_connectors_page()
     elif page=="Native Fincept Backtesting": native_backtesting_page()
     elif page=="Native AI Quant Lab": native_quant_lab_page(history)
+    elif page=="Native Financial Statement Intelligence": financial_statement_intelligence_page()
     elif page=="Workspace Layout": workspace_page()
     else: backtest_page()
     st.markdown('<div style="border-top:1px solid #263545;margin:18px 0 8px"></div>',unsafe_allow_html=True)
