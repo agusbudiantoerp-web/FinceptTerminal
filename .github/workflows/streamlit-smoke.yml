@@ -58,7 +58,8 @@ jobs:
           import native_gex_analytics
           import native_portfolio_risk
           import native_active_management
-          assert len(parity.load_feature_catalog()) == 50
+          import native_portfolio_policy
+          assert len(parity.load_feature_catalog()) == 51
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
           assert callable(data_sources.data_sources_page)
@@ -80,11 +81,12 @@ jobs:
           assert callable(native_gex_analytics.native_gex_page)
           assert callable(native_portfolio_risk.native_portfolio_risk_page)
           assert callable(native_active_management.native_active_management_page)
+          assert callable(native_portfolio_policy.native_portfolio_policy_page)
           required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
           missing = [name for name in required if not callable(getattr(intelligence, name, None))]
           assert not missing, f"Missing module entry points: {missing}"
           assert callable(parity.feature_coverage_page)
-          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer private markets, data mapping, report builder 200+ native connector catalog and native Fincept backtesting, AI Quant Lab and options volatility, portfolio, risk and active-management modules and 50-module Fincept catalogue imports: OK")
+          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer private markets, data mapping, report builder 200+ native connector catalog and native Fincept backtesting, AI Quant Lab and options volatility, portfolio, risk and active-management modules and 51-module Fincept catalogue imports: OK")
           PY
 
       - name: Execute native portfolio, risk and active-management engines
@@ -94,6 +96,8 @@ jobs:
           sys.path.insert(0, "streamlit_app")
           from native_portfolio_risk import _run_engine, PORTFOLIO_ENGINE, RISK_ENGINE
           from native_active_management import _run_active
+          from native_portfolio_policy import _run as run_policy
+          from native_portfolio_policy import PORTFOLIO as POLICY_ENGINE, PLANNING as RETIREMENT_ENGINE
           a = [0.0015 * math.sin(i * 0.31) + 0.0002 for i in range(90)]
           b = [0.0011 * math.cos(i * 0.23) + 0.0001 for i in range(90)]
           market = [0.0013 * math.sin(i * 0.27) for i in range(90)]
@@ -115,7 +119,19 @@ jobs:
           })
           assert not active.get("error"), active
           assert isinstance(active, dict) and active
-          print("Native Fincept portfolio, risk and active-management CLI calculations: OK")
+          policy = run_policy(POLICY_ENGINE, "comprehensive_management_analysis", {
+              "investor_data": {"type": "individual", "objective": "total_return",
+                                "risk_tolerance": "moderate", "age": 40, "time_horizon": 15,
+                                "liquidity_needs": 0.1, "marginal_tax_rate": 0.22,
+                                "investment_amount": 1000000}
+          })
+          assert not policy.get("error"), policy
+          retirement = run_policy(RETIREMENT_ENGINE, "retirement_planning", {
+              "current_age": 35, "retirement_age": 60, "current_savings": 100000,
+              "annual_contribution": 10000, "expected_return": 0.07, "inflation": 0.03
+          })
+          assert not retirement.get("error") and retirement.get("projected_savings", 0) > 0, retirement
+          print("Native Fincept portfolio, risk, active-management, policy and retirement CLI calculations: OK")
           PY
 
       - name: Start Streamlit and verify health endpoint
