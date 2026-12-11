@@ -120,7 +120,7 @@
       "name": "QuantLib Suite",
       "category": "QuantLib",
       "scope": "Quantitative models, curves, calibration and risk solvers",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "AI Quant Lab",
