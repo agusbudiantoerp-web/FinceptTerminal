@@ -66,7 +66,8 @@ jobs:
           import government_data
           import node_editor
           import relationship_map
-          assert len(parity.load_feature_catalog()) == 57
+          import prediction_markets
+          assert len(parity.load_feature_catalog()) == 58
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
           assert callable(data_sources.data_sources_page)
@@ -98,6 +99,8 @@ jobs:
           assert callable(node_editor.execute_workflow)
           assert callable(relationship_map.relationship_map_page)
           assert callable(relationship_map._clean_edges)
+          assert callable(prediction_markets.prediction_markets_page)
+          assert callable(prediction_markets.load_polymarket_markets)
           assert callable(dbnomics_data.search_dbnomics)
           assert callable(government_data.search_data_gov)
           assert callable(government_data.treasury_debt_series)
