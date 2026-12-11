@@ -12,6 +12,7 @@ from typing import Callable
 import pandas as pd
 import requests
 import streamlit as st
+from urllib.parse import urlsplit
 
 
 @dataclass
@@ -98,9 +99,10 @@ class IBKRAdapter(BrokerAdapter):
 
     def check(self) -> ConnectionResult:
         base = os.getenv("IBKR_GATEWAY_URL", "https://127.0.0.1:5000").rstrip("/")
-        if not (base.startswith("https://") or base.startswith("http://")):
-            return ConnectionResult(self.provider, "INVALID CONFIG",
-                                    "IBKR_GATEWAY_URL must be an http(s) gateway URL.",
+        parsed = urlsplit(base)
+        if parsed.scheme not in ("https", "http") or parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+            return ConnectionResult(self.provider, "BLOCKED",
+                                    "Only a loopback Client Portal Gateway URL is allowed; remote gateway URLs are blocked.",
                                     self.mode, self.capabilities)
         try:
             response = self.session.get(base + "/v1/api/iserver/auth/status",
