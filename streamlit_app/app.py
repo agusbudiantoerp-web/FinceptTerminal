@@ -242,58 +242,335 @@ def market_page():
 
 
 def screener_page():
-    st.title("MARKET SCREENER")
-    st.caption("Pemindaian harga, momentum, volume, dan valuasi untuk daftar instrumen yang dipilih.")
-    a,b=st.columns([2,1])
-    with a:
-        raw=st.text_area("Ticker universe (pisahkan dengan koma)",
-            "BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AMRT.JK, ANTM.JK, ADRO.JK, AAPL, MSFT, NVDA, GOOGL",
+    st.title("ADVANCED EQUITY SCREENER")
+    st.caption("Fundamental, technical, valuation and liquidity filters. Provider fields may be unavailable for some IDX / US instruments.")
+    with st.expander("Universe and filters",expanded=True):
+        raw=st.text_area("Ticker universe (comma-separated)",
+            "BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AMRT.JK, ANTM.JK, ADRO.JK, AAPL, MSFT, NVDA, GOOGL, AMZN, META",
             height=85,key="screener_universe")
-    with b:
-        period=st.selectbox("Lookback data",["5d","1mo","3mo","6mo","1y"],index=2,key="screener_period")
-        minimum_change=st.slider("Minimum daily change (%)",-15.0,15.0,-15.0,0.5,key="screener_min_change")
-    symbols=list(dict.fromkeys(x.strip().upper() for x in raw.split(",") if x.strip()))[:40]
+        c1,c2,c3,c4=st.columns(4)
+        with c1: period=st.selectbox("History",["3mo","6mo","1y","2y"],index=2,key="screener_period")
+        with c2: min_market_cap=st.number_input("Minimum market cap",min_value=0,value=0,step=1000000000,key="scr_min_cap")
+        with c3: max_pe=st.number_input("Maximum P/E (0 = ignore)",min_value=0.0,value=0.0,step=1.0,key="scr_max_pe")
+        with c4: min_avg_volume=st.number_input("Minimum average volume",min_value=0,value=0,step=10000,key="scr_min_volume")
+        c5,c6,c7,c8=st.columns(4)
+        with c5: min_change=st.number_input("Minimum daily change %",value=-100.0,step=1.0,key="scr_min_change")
+        with c6: max_change=st.number_input("Maximum daily change %",value=100.0,step=1.0,key="scr_max_change")
+        with c7: rsi_floor=st.number_input("RSI minimum",min_value=0.0,max_value=100.0,value=0.0,step=5.0,key="scr_rsi_floor")
+        with c8: rsi_ceiling=st.number_input("RSI maximum",min_value=0.0,max_value=100.0,value=100.0,step=5.0,key="scr_rsi_ceiling")
+        trend_filter=st.selectbox("Trend filter",["All","Close above MA50","Close below MA50"],key="scr_trend")
+    symbols=list(dict.fromkeys(x.strip().upper() for x in raw.split(",") if x.strip()))[:60]
     if not symbols:
-        st.info("Masukkan setidaknya satu ticker untuk memulai screening.")
-        return
-    if st.button("RUN SCREENER",type="primary",key="run_screener"):
+        st.info("Masukkan ticker untuk memulai screening."); return
+    if st.button("RUN ADVANCED SCREENER",type="primary",key="run_screener"):
         rows=[]
-        progress=st.progress(0.0,text="Mengambil data instrumen…")
+        progress=st.progress(0.0,text="Scanning market universe…")
         for i,symbol in enumerate(symbols):
-            d=history(symbol,period)
-            close=close_series(d)
+            d=history(symbol,period); close=close_series(d)
             if len(close)>=2:
-                inf=info(symbol)
-                tech=technical_frame(close)
-                rows.append({"Ticker":symbol,"Last":float(close.iloc[-1]),
-                    "Change %":float((close.iloc[-1]/close.iloc[-2]-1)*100),
+                inf=info(symbol); tech=technical_frame(close)
+                last=float(close.iloc[-1]); prev=float(close.iloc[-2])
+                avg_vol=float(d["Volume"].tail(20).mean()) if "Volume" in d and d["Volume"].notna().any() else np.nan
+                rows.append({
+                    "Ticker":symbol,"Last":last,"Change %":(last/prev-1)*100,
                     "RSI 14":float(tech["RSI14"].iloc[-1]) if pd.notna(tech["RSI14"].iloc[-1]) else np.nan,
-                    "Volume":float(d["Volume"].iloc[-1]) if "Volume" in d and pd.notna(d["Volume"].iloc[-1]) else np.nan,
-                    "P/E":inf.get("trailingPE"),"Market Cap":inf.get("marketCap")})
-            progress.progress((i+1)/len(symbols),text=f"Memproses {symbol} · {i+1}/{len(symbols)}")
+                    "MA20":float(tech["MA20"].iloc[-1]) if pd.notna(tech["MA20"].iloc[-1]) else np.nan,
+                    "MA50":float(tech["MA50"].iloc[-1]) if pd.notna(tech["MA50"].iloc[-1]) else np.nan,
+                    "Avg Volume 20D":avg_vol,"P/E":inf.get("trailingPE"),
+                    "Forward P/E":inf.get("forwardPE"),"P/B":inf.get("priceToBook"),
+                    "Market Cap":inf.get("marketCap"),"Profit Margin":inf.get("profitMargins"),
+                    "ROE":inf.get("returnOnEquity"),"Debt/Equity":inf.get("debtToEquity"),
+                    "Dividend Yield":inf.get("dividendYield")})
+            progress.progress((i+1)/len(symbols),text=f"Scanning {symbol} · {i+1}/{len(symbols)}")
         progress.empty()
         st.session_state["screener_results"]=pd.DataFrame(rows)
     results=st.session_state.get("screener_results",pd.DataFrame())
     if results.empty:
-        st.info("Tekan RUN SCREENER untuk mengambil dan menghitung data.")
-        return
-    shown=results[results["Change %"]>=minimum_change].sort_values("Change %",ascending=False)
-    up=int((results["Change %"]>0).sum()); down=int((results["Change %"]<0).sum())
+        st.info("Tekan RUN ADVANCED SCREENER untuk mengambil data."); return
+    filtered=results.copy()
+    filtered=filtered[(filtered["Change %"]>=min_change)&(filtered["Change %"]<=max_change)]
+    filtered=filtered[(filtered["RSI 14"].fillna(-1)>=rsi_floor)&(filtered["RSI 14"].fillna(101)<=rsi_ceiling)]
+    if min_market_cap>0: filtered=filtered[filtered["Market Cap"].fillna(0)>=min_market_cap]
+    if max_pe>0: filtered=filtered[filtered["P/E"].notna()&(filtered["P/E"]>0)&(filtered["P/E"]<=max_pe)]
+    if min_avg_volume>0: filtered=filtered[filtered["Avg Volume 20D"].fillna(0)>=min_avg_volume]
+    if trend_filter=="Close above MA50": filtered=filtered[filtered["Last"]>filtered["MA50"]]
+    elif trend_filter=="Close below MA50": filtered=filtered[filtered["Last"]<filtered["MA50"]]
+    filtered=filtered.sort_values("Change %",ascending=False)
     k=st.columns(4)
-    with k[0]: metric("SCANNED",len(results),"Instruments with data")
-    with k[1]: metric("ADVANCERS",up,"Daily change > 0%")
-    with k[2]: metric("DECLINERS",down,"Daily change < 0%")
-    with k[3]: metric("AVG CHANGE",fmt(results["Change %"].mean(),2,"%"),"Universe average")
-    st.dataframe(shown,use_container_width=True,hide_index=True,
-        column_config={"Last":st.column_config.NumberColumn(format="%,.2f"),
-          "Change %":st.column_config.NumberColumn(format="%+.2f%%"),
-          "RSI 14":st.column_config.NumberColumn(format="%.1f"),
-          "Volume":st.column_config.NumberColumn(format="%.0f"),
-          "P/E":st.column_config.NumberColumn(format="%.2f"),
-          "Market Cap":st.column_config.NumberColumn(format="%,.0f")})
-    st.download_button("DOWNLOAD SCREEN RESULTS (CSV)",shown.to_csv(index=False).encode("utf-8"),
-        file_name="ulil_market_screener.csv",mime="text/csv",use_container_width=True)
-    st.caption("Screening uses Yahoo Finance fields where available. Missing provider fields remain blank; this is a research filter, not a trading signal.")
+    with k[0]: metric("SCANNED",len(results),"With price history")
+    with k[1]: metric("MATCHED",len(filtered),"After active filters")
+    with k[2]: metric("ADVANCERS",int((results["Change %"]>0).sum()),"Daily change > 0%")
+    with k[3]: metric("AVG CHANGE",fmt(results["Change %"].mean(),2,"%"),"Original universe")
+    st.dataframe(filtered,use_container_width=True,hide_index=True,
+        column_config={
+            "Last":st.column_config.NumberColumn(format="%.2f"),
+            "Change %":st.column_config.NumberColumn(format="%+.2f%%"),
+            "RSI 14":st.column_config.NumberColumn(format="%.1f"),
+            "MA20":st.column_config.NumberColumn(format="%.2f"),
+            "MA50":st.column_config.NumberColumn(format="%.2f"),
+            "Avg Volume 20D":st.column_config.NumberColumn(format="%.0f"),
+            "P/E":st.column_config.NumberColumn(format="%.2f"),
+            "Forward P/E":st.column_config.NumberColumn(format="%.2f"),
+            "P/B":st.column_config.NumberColumn(format="%.2f"),
+            "Market Cap":st.column_config.NumberColumn(format="%.0f"),
+            "Profit Margin":st.column_config.NumberColumn(format="%.2%%"),
+            "ROE":st.column_config.NumberColumn(format="%.2%%"),
+            "Dividend Yield":st.column_config.NumberColumn(format="%.2%%")})
+    st.download_button("DOWNLOAD SCREEN RESULTS (CSV)",filtered.to_csv(index=False).encode("utf-8"),
+        file_name="ulil_advanced_equity_screener.csv",mime="text/csv",use_container_width=True)
+    st.caption("P/E, P/B, margin, ROE and dividend yield use provider-reported fields. Missing values are not treated as zero fundamentals. Liquidity filter uses 20-day average share volume, not monetary turnover.")
+
+
+def global_intelligence_page():
+    st.title("GLOBAL MARKET INTELLIGENCE")
+    st.caption("Cross-asset monitor · Provider-dependent quotes · Refresh data before use.")
+    if st.button("↻ REFRESH GLOBAL DATA",key="refresh_global"):
+        st.cache_data.clear(); st.rerun()
+    tabs=st.tabs(["Global Indices","FX Monitor","Bond Monitor","Commodities","Economic Calendar"])
+    index_list=[("S&P 500","^GSPC"),("NASDAQ Composite","^IXIC"),("Dow Jones","^DJI"),("Russell 2000","^RUT"),
+                ("IDX Composite","^JKSE"),("Nikkei 225","^N225"),("Hang Seng","^HSI"),("Shanghai Composite","000001.SS"),
+                ("FTSE 100","^FTSE"),("DAX","^GDAXI"),("CAC 40","^FCHI"),("Euro Stoxx 50","^STOXX50E"),
+                ("Nifty 50","^NSEI"),("KOSPI","^KS11"),("ASX 200","^AXJO")]
+    with tabs[0]:
+        section("Global equity indices")
+        rows=[]
+        for name,sym in index_list:
+            c=close_series(history(sym,"5d"))
+            if len(c)>1: rows.append({"Index":name,"Ticker":sym,"Last":c.iloc[-1],"Change %":(c.iloc[-1]/c.iloc[-2]-1)*100})
+            else: rows.append({"Index":name,"Ticker":sym,"Last":np.nan,"Change %":np.nan})
+        idf=pd.DataFrame(rows)
+        st.dataframe(idf,use_container_width=True,hide_index=True,column_config={
+            "Last":st.column_config.NumberColumn(format="%.2f"),
+            "Change %":st.column_config.NumberColumn(format="%+.2f%%")})
+        valid=idf.dropna(subset=["Change %"])
+        if not valid.empty:
+            fig=px.bar(valid.sort_values("Change %"),x="Change %",y="Index",orientation="h",color="Change %",color_continuous_scale="RdYlGn")
+            fig.update_layout(template="plotly_dark",paper_bgcolor=BG,plot_bgcolor=BG,height=480)
+            st.plotly_chart(fig,use_container_width=True)
+    with tabs[1]:
+        section("Major FX pairs")
+        fx=[("EUR/USD","EURUSD=X"),("GBP/USD","GBPUSD=X"),("USD/JPY","JPY=X"),("USD/CHF","CHF=X"),
+            ("AUD/USD","AUDUSD=X"),("USD/CAD","CAD=X"),("USD/IDR","IDR=X"),("USD/CNY","CNY=X"),
+            ("USD/SGD","SGD=X"),("USD/HKD","HKD=X")]
+        rows=[]
+        for name,sym in fx:
+            c=close_series(history(sym,"5d"))
+            rows.append({"Pair":name,"Provider symbol":sym,"Last":c.iloc[-1] if len(c) else np.nan,
+                         "Change %":(c.iloc[-1]/c.iloc[-2]-1)*100 if len(c)>1 else np.nan})
+        st.dataframe(pd.DataFrame(rows),use_container_width=True,hide_index=True,
+            column_config={"Last":st.column_config.NumberColumn(format="%.5f"),"Change %":st.column_config.NumberColumn(format="%+.3f%%")})
+        st.caption("FX quotes are indicative provider data. Pair conventions and availability can vary by symbol.")
+    with tabs[2]:
+        section("Rates and fixed-income proxies")
+        rate_symbols=[("US 13-week Treasury yield","^IRX","Index yield quote"),
+                      ("US 5-year Treasury yield","^FVX","Index yield quote"),
+                      ("US 10-year Treasury yield","^TNX","Index yield quote"),
+                      ("US 30-year Treasury yield","^TYX","Index yield quote"),
+                      ("US 7–10Y Treasury ETF","IEF","Bond ETF price proxy"),
+                      ("US 20+Y Treasury ETF","TLT","Bond ETF price proxy"),
+                      ("Short Treasury ETF","SHY","Bond ETF price proxy"),
+                      ("USD emerging-market bond ETF","EMB","Bond ETF price proxy")]
+        rows=[]
+        for name,sym,note in rate_symbols:
+            c=close_series(history(sym,"5d"))
+            rows.append({"Instrument":name,"Ticker":sym,"Last":c.iloc[-1] if len(c) else np.nan,
+                         "Change %":(c.iloc[-1]/c.iloc[-2]-1)*100 if len(c)>1 else np.nan,"Type":note})
+        st.dataframe(pd.DataFrame(rows),use_container_width=True,hide_index=True,
+            column_config={"Last":st.column_config.NumberColumn(format="%.4f"),"Change %":st.column_config.NumberColumn(format="%+.3f%%")})
+        st.caption("Treasury index symbols quote yields; ETFs quote market prices and are not yields. No Indonesian government bond yield feed is connected.")
+    with tabs[3]:
+        section("Commodities")
+        commodities=[("Gold","GC=F","Futures"),("Silver","SI=F","Futures"),("Crude Oil WTI","CL=F","Futures"),
+                     ("Brent Crude","BZ=F","Futures"),("Natural Gas","NG=F","Futures"),("Copper","HG=F","Futures"),
+                     ("Corn","ZC=F","Futures"),("Wheat","ZW=F","Futures"),("Soybeans","ZS=F","Futures")]
+        rows=[]
+        for name,sym,kind in commodities:
+            c=close_series(history(sym,"5d"))
+            rows.append({"Commodity":name,"Ticker":sym,"Last":c.iloc[-1] if len(c) else np.nan,
+                         "Change %":(c.iloc[-1]/c.iloc[-2]-1)*100 if len(c)>1 else np.nan,"Instrument":kind})
+        st.dataframe(pd.DataFrame(rows),use_container_width=True,hide_index=True,
+            column_config={"Last":st.column_config.NumberColumn(format="%.3f"),"Change %":st.column_config.NumberColumn(format="%+.3f%%")})
+        st.caption("Coal and LME nickel are not represented by reliable standard Yahoo Finance spot symbols in this module; they are deliberately not replaced with invented prices.")
+        custom=st.text_input("Optional additional Yahoo Finance commodity ticker","",key="custom_commodity").strip().upper()
+        if custom:
+            c=close_series(history(custom,"1mo"))
+            if len(c): metric(custom,fmt(c.iloc[-1]),f"{(c.iloc[-1]/c.iloc[-2]-1)*100:+.2f}% · provider quote")
+            else: st.warning("No quote returned for this custom symbol.")
+    with tabs[4]:
+        section("Economic calendar")
+        st.info("Tidak ada live economic-calendar feed yang terhubung. Unggah CSV dari sumber resmi/penyedia data Anda; aplikasi tidak membuat jadwal atau tingkat dampak sendiri.")
+        template=pd.DataFrame(columns=["Date","Country","Event","Impact","Actual","Forecast","Previous","Source"])
+        st.download_button("DOWNLOAD CSV TEMPLATE",template.to_csv(index=False).encode("utf-8"),
+            file_name="economic_calendar_template.csv",mime="text/csv")
+        uploaded=st.file_uploader("Import economic calendar CSV",type=["csv"],key="economic_calendar_upload")
+        if uploaded is not None:
+            try:
+                cal=pd.read_csv(uploaded)
+                required=["Date","Country","Event","Impact"]
+                missing=[x for x in required if x not in cal.columns]
+                if missing: st.error("Kolom wajib tidak ditemukan: "+", ".join(missing))
+                else:
+                    cal["Date"]=pd.to_datetime(cal["Date"],errors="coerce")
+                    cal=cal.dropna(subset=["Date"]).sort_values("Date")
+                    impact=st.multiselect("Impact filter",sorted(cal["Impact"].dropna().astype(str).unique().tolist()),
+                                          default=sorted(cal["Impact"].dropna().astype(str).unique().tolist()))
+                    view=cal[cal["Impact"].astype(str).isin(impact)]
+                    st.dataframe(view,use_container_width=True,hide_index=True)
+                    st.download_button("EXPORT FILTERED CALENDAR",view.to_csv(index=False).encode("utf-8"),
+                        file_name="economic_calendar_filtered.csv",mime="text/csv")
+            except Exception as exc: st.error(f"CSV tidak dapat dibaca: {exc}")
+        st.caption("Gunakan kalender dari sumber resmi seperti bank sentral atau lembaga statistik; cantumkan kolom Source untuk jejak data.")
+
+def quant_research_page():
+    st.title("QUANT RESEARCH")
+    st.caption("Time-series diagnostics, technical indicators, volatility and strategy analytics.")
+    a,b,c=st.columns([1.2,1,1])
+    with a: symbols_raw=st.text_input("Instruments (comma-separated)","BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK",key="quant_symbols")
+    with b: period=st.selectbox("Research window",["3mo","6mo","1y","2y","5y"],index=2,key="quant_period")
+    with c: benchmark=st.text_input("Benchmark","^JKSE",key="quant_benchmark").strip().upper()
+    symbols=list(dict.fromkeys(x.strip().upper() for x in symbols_raw.split(",") if x.strip()))[:20]
+    if not symbols: st.info("Masukkan minimal satu ticker."); return
+    tabs=st.tabs(["Technical Matrix","Correlation","Volatility & Risk","Strategy Diagnostics"])
+    with tabs[0]:
+        selected=st.selectbox("Instrument",symbols,key="quant_selected")
+        close=close_series(history(selected,period))
+        if close.empty: st.warning("Price history unavailable.")
+        else:
+            tech=technical_frame(close)
+            last=tech.iloc[-1]
+            k=st.columns(5)
+            with k[0]: metric("RSI 14",fmt(last["RSI14"]),"Momentum oscillator")
+            with k[1]: metric("MACD",fmt(last["MACD"]),"EMA12 − EMA26")
+            with k[2]: metric("MA20",fmt(last["MA20"]),"Trend")
+            with k[3]: metric("MA50",fmt(last["MA50"]),"Trend")
+            with k[4]: metric("BB WIDTH",fmt((last["BB Upper"]-last["BB Lower"])/last["BB Middle"]*100 if pd.notna(last["BB Middle"]) and last["BB Middle"] else np.nan,2,"%"),"20D Bollinger width")
+            fig=go.Figure()
+            fig.add_trace(go.Scatter(x=tech.index,y=tech["Close"],name="Close"))
+            fig.add_trace(go.Scatter(x=tech.index,y=tech["MA20"],name="MA20"))
+            fig.add_trace(go.Scatter(x=tech.index,y=tech["MA50"],name="MA50"))
+            fig.update_layout(template="plotly_dark",paper_bgcolor=BG,plot_bgcolor=BG,height=370)
+            st.plotly_chart(fig,use_container_width=True)
+            st.line_chart(tech[["RSI14","MACD","MACD Signal"]].tail(180),use_container_width=True)
+            st.dataframe(tech.tail(20).sort_index(ascending=False),use_container_width=True)
+    with tabs[1]:
+        prices=download_prices(symbols,period)
+        rets=prices.pct_change().dropna(how="all")
+        if len(rets.columns)>=2 and not rets.empty:
+            corr=rets.corr()
+            fig=px.imshow(corr,text_auto=".2f",zmin=-1,zmax=1,color_continuous_scale="RdYlGn",aspect="auto")
+            fig.update_layout(template="plotly_dark",paper_bgcolor=BG,height=max(400,35*len(corr)))
+            st.plotly_chart(fig,use_container_width=True)
+            st.dataframe(corr,use_container_width=True)
+            st.caption(f"Pairwise correlation uses {len(rets)} aligned daily return observations; correlations are historical, not causal.")
+        else: st.warning("Minimal dua instrumen dengan data return yang beririsan diperlukan.")
+    with tabs[2]:
+        prices=download_prices(symbols,period)
+        rets=prices.pct_change().dropna(how="all")
+        if not rets.empty:
+            rows=[]
+            for sym in rets:
+                r=rets[sym].dropna()
+                rows.append({"Ticker":sym,"Ann. Volatility %":r.std()*np.sqrt(252)*100,
+                    "Downside Volatility %":r[r<0].std()*np.sqrt(252)*100 if len(r[r<0])>1 else np.nan,
+                    "Max Drawdown %":((1+r).cumprod()/(1+r).cumprod().cummax()-1).min()*100,
+                    "VaR 95% Daily %":r.quantile(.05)*100,"CVaR 95% Daily %":r[r<=r.quantile(.05)].mean()*100})
+            risk=pd.DataFrame(rows).sort_values("Ann. Volatility %",ascending=False)
+            st.dataframe(risk,use_container_width=True,hide_index=True)
+            fig=px.bar(risk,x="Ticker",y="Ann. Volatility %",color="Ann. Volatility %",color_continuous_scale="RdYlGn_r")
+            fig.update_layout(template="plotly_dark",paper_bgcolor=BG,height=350)
+            st.plotly_chart(fig,use_container_width=True)
+            st.caption("VaR/CVaR dihitung secara historis dari return harian; tidak menjamin batas kerugian masa depan.")
+        else: st.warning("Tidak ada data return yang cukup.")
+    with tabs[3]:
+        selected=st.selectbox("Strategy instrument",symbols,key="quant_strategy_symbol")
+        fast=int(st.number_input("Fast moving average",min_value=2,max_value=100,value=20,key="quant_fast"))
+        slow=int(st.number_input("Slow moving average",min_value=5,max_value=300,value=50,key="quant_slow"))
+        cost=float(st.number_input("One-way transaction cost (%)",min_value=0.0,max_value=2.0,value=0.10,step=0.05,key="quant_cost"))
+        close=close_series(history(selected,period))
+        if len(close)<slow+5: st.warning("Insufficient history for selected windows.")
+        else:
+            signal=(close.rolling(fast).mean()>close.rolling(slow).mean()).astype(float)
+            position=signal.shift(1).fillna(0)
+            asset_ret=close.pct_change().fillna(0)
+            turnover=position.diff().abs().fillna(position.abs())
+            strategy_ret=position*asset_ret-turnover*cost/100
+            bh=asset_ret
+            sm=returns_metrics(strategy_ret); bm=returns_metrics(bh)
+            k=st.columns(4)
+            with k[0]: metric("STRATEGY",fmt(sm.get("Total Return %"),2,"%"),"MA crossover")
+            with k[1]: metric("BUY & HOLD",fmt(bm.get("Total Return %"),2,"%"),"Same instrument")
+            with k[2]: metric("STRATEGY SHARPE",fmt(sm.get("Sharpe")),"Risk-adjusted")
+            with k[3]: metric("MAX DRAWDOWN",fmt(sm.get("Max Drawdown %"),2,"%"),"Strategy")
+            curves=pd.DataFrame({"MA Strategy":(1+strategy_ret).cumprod(),"Buy & Hold":(1+bh).cumprod()})
+            st.line_chart(curves,use_container_width=True)
+            st.dataframe(pd.DataFrame({"Metric":list(sm.keys()),"Strategy":[sm[x] for x in sm],"Buy & Hold":[bm.get(x,np.nan) for x in sm]}),use_container_width=True,hide_index=True)
+            st.caption("Illustrative historical diagnostic only. No out-of-sample validation, slippage model, taxes or order execution.")
+            
+def workspace_page():
+    st.title("WORKSPACE LAYOUT")
+    st.caption("Preset panel arrangements for the Streamlit terminal. Panels are arranged by columns; native Qt-style drag docking is not supported by Streamlit.")
+    preset=st.radio("Workspace preset",["Market Desk","Research Desk","Portfolio & Risk","Macro Desk"],horizontal=True,key="workspace_preset")
+    if preset=="Market Desk":
+        left,mid,right=st.columns([1.0,2.0,1.0])
+        with left:
+            section("Watchlist")
+            raw=st.text_area("Tickers","BBCA.JK, BBRI.JK, BMRI.JK, AAPL, MSFT",height=100,key="ws_market_symbols")
+            for sym in [x.strip().upper() for x in raw.split(",") if x.strip()][:8]:
+                c=close_series(history(sym,"5d"))
+                st.write(f"**{sym}** · {fmt(c.iloc[-1]) if len(c) else '—'}")
+        with mid:
+            section("Primary chart")
+            sym=st.text_input("Chart symbol","BBCA.JK",key="ws_market_chart").strip().upper()
+            price_chart(history(sym,"1y"),sym)
+        with right:
+            section("Instrument snapshot")
+            sym2=st.text_input("Details symbol","BBCA.JK",key="ws_market_details").strip().upper()
+            inf=info(sym2)
+            for label,key in [("Name","longName"),("Exchange","exchange"),("Currency","currency"),("Market cap","marketCap"),("P/E","trailingPE"),("P/B","priceToBook")]:
+                st.write(f"**{label}:** {inf.get(key,'—')}")
+    elif preset=="Research Desk":
+        left,right=st.columns([1.5,1])
+        with left:
+            section("Research chart")
+            sym=st.text_input("Research ticker","AAPL",key="ws_research_symbol").strip().upper()
+            d=history(sym,"2y"); price_chart(d,sym)
+        with right:
+            section("Technical matrix")
+            c=close_series(d) if "d" in locals() else pd.Series(dtype=float)
+            if not c.empty: st.dataframe(technical_frame(c).tail(15),use_container_width=True)
+            else: st.info("No technical history available.")
+    elif preset=="Portfolio & Risk":
+        left,right=st.columns(2)
+        with left:
+            section("Portfolio universe")
+            raw=st.text_input("Tickers","BBCA.JK, BBRI.JK, BMRI.JK",key="ws_portfolio_symbols")
+            syms=[x.strip().upper() for x in raw.split(",") if x.strip()]
+            prices=download_prices(syms,"1y")
+            st.dataframe(prices.tail(10),use_container_width=True)
+        with right:
+            section("Correlation panel")
+            if len(prices.columns)>1:
+                corr=prices.pct_change().corr()
+                fig=px.imshow(corr,text_auto=".2f",zmin=-1,zmax=1,color_continuous_scale="RdYlGn")
+                fig.update_layout(template="plotly_dark",paper_bgcolor=BG,height=400)
+                st.plotly_chart(fig,use_container_width=True)
+            else: st.info("Add at least two symbols with data.")
+    else:
+        left,right=st.columns([1.2,1])
+        with left:
+            section("Macro indices")
+            symbols=["^GSPC","^IXIC","^JKSE","^N225","^FTSE","^GDAXI"]
+            rows=[]
+            for sym in symbols:
+                c=close_series(history(sym,"5d"))
+                rows.append({"Ticker":sym,"Last":c.iloc[-1] if len(c) else np.nan,
+                             "Change %":(c.iloc[-1]/c.iloc[-2]-1)*100 if len(c)>1 else np.nan})
+            st.dataframe(pd.DataFrame(rows),use_container_width=True,hide_index=True)
+        with right:
+            section("Commodities")
+            for sym in ["GC=F","CL=F","BZ=F","HG=F"]:
+                c=close_series(history(sym,"5d"))
+                st.write(f"**{sym}** · {fmt(c.iloc[-1]) if len(c) else 'Unavailable'}")
 
 
 def equity_page():
@@ -505,7 +782,7 @@ def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
-    modules=["Advanced Market Monitor","Market Screener","Global Market Intelligence","Equity Research","Portfolio Analytics","Quant Research","Backtesting","Workspace Layout"]
+    modules=["Advanced Market Monitor","Global Market Intelligence","Advanced Equity Screener","Equity Research","Portfolio Analytics","Quant Research","Backtesting","Workspace Layout"]
     nav=st.columns(len(modules),gap="small")
     for i,label in enumerate(modules):
         with nav[i]:
@@ -516,12 +793,12 @@ def main():
     st.markdown('<div style="border-top:1px solid #263545;margin:7px 0 14px"></div>',unsafe_allow_html=True)
     page=st.session_state.terminal_module
     if page in ("Market Dashboard","Advanced Market Monitor"): market_page()
-    elif page=="Market Screener": screener_page()
-    elif page=="Global Market Intelligence": st.info("Tahap 2 berikutnya: indeks global, FX, obligasi, komoditas, dan kalender ekonomi.")
+    elif page in ("Market Screener","Advanced Equity Screener"): screener_page()
+    elif page=="Global Market Intelligence": global_intelligence_page()
     elif page=="Equity Research": equity_page()
     elif page=="Portfolio Analytics": portfolio_page()
-    elif page=="Quant Research": st.info("Tahap 4 berikutnya: indikator lanjutan, korelasi, volatilitas, dan analisis strategi.")
-    elif page=="Workspace Layout": st.info("Tahap 5 berikutnya: pilihan susunan panel yang lebih fleksibel.")
+    elif page=="Quant Research": quant_research_page()
+    elif page=="Workspace Layout": workspace_page()
     else: backtest_page()
     st.markdown('<div style="border-top:1px solid #263545;margin:18px 0 8px"></div>',unsafe_allow_html=True)
     st.caption(f"ULIL TERMINAL · {page.upper()} · Independent Streamlit adaptation · Provider-dependent market data · Research only; no trade execution.")
