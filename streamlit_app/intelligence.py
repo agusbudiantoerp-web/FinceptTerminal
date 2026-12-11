@@ -305,6 +305,55 @@ def _google_news_rss(query: str, limit: int = 30) -> pd.DataFrame:
         return pd.DataFrame()
 
 
+_NEWS_POSITIVE = {"beat", "beats", "growth", "surge", "upgrade", "profit", "profitable", "record", "strong", "rally", "gain", "gains", "rise", "rises", "positive", "approval", "dividend", "buyback", "outperform", "expansion", "recovery", "inflow"}
+_NEWS_NEGATIVE = {"miss", "misses", "loss", "losses", "decline", "fall", "falls", "drop", "drops", "weak", "downgrade", "default", "crisis", "fraud", "probe", "investigation", "lawsuit", "sanction", "selloff", "sell-off", "recession", "layoff", "cuts", "warning", "risk", "outflow", "bankruptcy"}
+_NEWS_EVENT_RULES = {
+    "Earnings": ("earnings", "revenue", "profit", "loss", "results", "quarter"),
+    "Monetary policy": ("central bank", "interest rate", "rate cut", "rate hike", "policy rate", "fed ", "bi rate", "rba"),
+    "Inflation & growth": ("inflation", "cpi", "pce", "gdp", "economic growth", "unemployment"),
+    "M&A / Capital actions": ("merger", "acquisition", "takeover", "buyback", "dividend", "rights issue", "ipo"),
+    "Regulation & legal": ("regulator", "regulation", "lawsuit", "investigation", "sanction", "fine", "probe"),
+    "Commodities": ("coal", "nickel", "oil", "gas", "copper", "gold", "commodity"),
+    "Geopolitics": ("war", "conflict", "tariff", "trade dispute", "sanction", "election", "geopolitical"),
+}
+
+
+def classify_news_headline(headline: str) -> dict:
+    """Explainable headline-only lexicon score, not a probability or trading signal."""
+    import re
+    text = str(headline or "").lower()
+    tokens = re.findall(r"[a-z][a-z'-]*", text)
+    positive = sorted(set(tokens) & _NEWS_POSITIVE)
+    negative = sorted(set(tokens) & _NEWS_NEGATIVE)
+    score = (len(positive) - len(negative)) / max(1, len(positive) + len(negative))
+    sentiment = "Positive" if score > 0.15 else "Negative" if score < -0.15 else "Neutral / mixed"
+    events = [label for label, terms in _NEWS_EVENT_RULES.items() if any(term in text for term in terms)]
+    return {"Sentiment": sentiment, "Lexicon score": round(float(score), 3),
+            "Positive terms": ", ".join(positive), "Negative terms": ", ".join(negative),
+            "Event themes": ", ".join(events) if events else "Unclassified"}
+
+
+def enrich_news_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """Add explainable tags and deduplicate by article URL where possible."""
+    columns = ["Sentiment", "Lexicon score", "Positive terms", "Negative terms", "Event themes"]
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=(list(frame.columns) + columns) if isinstance(frame, pd.DataFrame) else columns)
+    result = frame.copy()
+    for column in ("Headline", "URL", "Publisher", "Source", "Published"):
+        if column not in result:
+            result[column] = ""
+    result["Headline"] = result["Headline"].fillna("").astype(str).str.strip()
+    result = result[result["Headline"].ne("")]
+    result["URL"] = result["URL"].fillna("").astype(str).str.strip()
+    result["_dedupe"] = result["URL"].where(result["URL"].ne(""), result["Headline"].str.casefold())
+    result = result.drop_duplicates(subset=["_dedupe"], keep="first").drop(columns=["_dedupe"])
+    tags = result["Headline"].map(classify_news_headline).apply(pd.Series)
+    for column in columns:
+        result[column] = tags[column]
+    result["Published"] = result["Published"].fillna("").astype(str)
+    return result.reset_index(drop=True)
+
+
 def news_aggregation_page():
     st.title("NEWS AGGREGATION & INTELLIGENCE")
     st.caption("Multi-source headline discovery · Yahoo Finance, GDELT and Google News RSS · Article links only")
@@ -361,11 +410,7 @@ def news_aggregation_page():
         valid = [f for f in frames if f is not None and not f.empty]
         combined = pd.concat(valid, ignore_index=True) if valid else pd.DataFrame()
         if not combined.empty:
-            combined["Headline"] = combined["Headline"].fillna("").astype(str)
-            combined = combined[combined["Headline"].str.len() > 0]
-            combined["URL"] = combined["URL"].fillna("")
-            combined = combined.drop_duplicates(subset=["Headline"], keep="first")
-            combined["Published"] = combined["Published"].fillna("").astype(str)
+            combined = enrich_news_frame(combined)
             combined = combined.sort_values("Published", ascending=False, na_position="last").head(limit)
         st.session_state["aggregated_news"] = combined
     frame = st.session_state.get("aggregated_news", pd.DataFrame())
@@ -376,8 +421,32 @@ def news_aggregation_page():
     k1.metric("HEADLINES", len(frame))
     k2.metric("SOURCES", frame["Source"].nunique())
     k3.metric("PUBLISHERS", frame["Publisher"].replace("", np.nan).nunique())
+    if "Sentiment" in frame:
+        sentiment_cols = st.columns(3)
+        for col, label in zip(sentiment_cols, ["Positive", "Neutral / mixed", "Negative"]):
+            col.metric(label.upper(), int(frame["Sentiment"].eq(label).sum()))
+        themes = frame["Event themes"].fillna("Unclassified").str.split(", ").explode()
+        theme_counts = themes.value_counts().rename_axis("Event theme").reset_index(name="Headlines")
+        st.subheader("Event & sentiment intelligence")
+        left, right = st.columns(2)
+        with left:
+            st.plotly_chart(px.bar(theme_counts.head(10), x="Headlines", y="Event theme", orientation="h",
+                                   title="Headline event themes", template="plotly_dark"), use_container_width=True)
+        with right:
+            sentiment_counts = frame["Sentiment"].value_counts().rename_axis("Sentiment").reset_index(name="Headlines")
+            st.plotly_chart(px.pie(sentiment_counts, names="Sentiment", values="Headlines",
+                                   title="Headline sentiment mix", template="plotly_dark"), use_container_width=True)
     source_filter = st.multiselect("Source filter", sorted(frame["Source"].dropna().unique()), default=sorted(frame["Source"].dropna().unique()))
     view = frame[frame["Source"].isin(source_filter)].copy()
+    if "Event themes" in view:
+        theme_options = sorted({theme for value in view["Event themes"].fillna("") for theme in str(value).split(", ") if theme})
+        selected_themes = st.multiselect("Event theme filter", theme_options, default=theme_options, key="news_theme_filter")
+        if selected_themes:
+            view = view[view["Event themes"].apply(lambda value: any(theme in str(value).split(", ") for theme in selected_themes))]
+    if "Sentiment" in view:
+        sentiment_options = ["Positive", "Neutral / mixed", "Negative"]
+        selected_sentiments = st.multiselect("Headline sentiment filter", sentiment_options, default=sentiment_options, key="news_sentiment_filter")
+        view = view[view["Sentiment"].isin(selected_sentiments)]
     st.dataframe(view, use_container_width=True, hide_index=True,
         column_config={"URL": st.column_config.LinkColumn("Open article", display_text="Read source"),
                        "Headline": st.column_config.TextColumn("Headline", width="large")})
