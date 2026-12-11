@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+from io import StringIO
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+FRED_SERIES = {
+    "1M": ("DGS1MO", 1 / 12),
+    "3M": ("DGS3MO", 0.25),
+    "6M": ("DGS6MO", 0.5),
+    "1Y": ("DGS1", 1.0),
+    "2Y": ("DGS2", 2.0),
+    "5Y": ("DGS5", 5.0),
+    "7Y": ("DGS7", 7.0),
+    "10Y": ("DGS10", 10.0),
+    "20Y": ("DGS20", 20.0),
+    "30Y": ("DGS30", 30.0),
+}
+FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+
+
+def normalize_curve(frame: pd.DataFrame, date_col: str = "DATE") -> pd.DataFrame:
+    """Validate and normalize a date-indexed percentage-yield curve."""
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("Yield curve data is empty.")
+    data = frame.copy()
+    if date_col in data.columns:
+        data[date_col] = pd.to_datetime(data[date_col], errors="coerce")
+        data = data.set_index(date_col)
+    data.index = pd.to_datetime(data.index, errors="coerce")
+    data = data.loc[~data.index.isna()].sort_index()
+    for col in data.columns:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(how="all")
+    if data.empty:
+        raise ValueError("No valid numeric yields were found.")
+    if (data.dropna(how="all") < -5).any().any() or (data > 100).any().any():
+        raise ValueError("Yields must be expressed in percentage points (for example, 4.25).")
+    return data
+
+
+def curve_snapshot(curve: pd.DataFrame, tenors: dict[str, float] | None = None) -> pd.DataFrame:
+    """Return latest tenor yields and changes in basis points."""
+    tenors = tenors or {name: spec[1] for name, spec in FRED_SERIES.items()}
+    rows = []
+    for tenor, maturity in tenors.items():
+        if tenor not in curve:
+            continue
+        series = curve[tenor].dropna()
+        if series.empty:
+            continue
+        change = (series.iloc[-1] - series.iloc[-2]) * 100 if len(series) > 1 else np.nan
+        rows.append({"Tenor": tenor, "Maturity (years)": maturity,
+                     "Yield (%)": float(series.iloc[-1]), "1D Change (bps)": change,
+                     "Observation Date": series.index[-1]})
+    if not rows:
+        raise ValueError("No usable tenor columns were found.")
+    return pd.DataFrame(rows).sort_values("Maturity (years)").reset_index(drop=True)
+
+
+def curve_spreads(snapshot: pd.DataFrame) -> dict[str, float]:
+    values = dict(zip(snapshot["Tenor"], snapshot["Yield (%)"]))
+    pairs = {"10Y–2Y": ("10Y", "2Y"), "10Y–3M": ("10Y", "3M"),
+             "30Y–5Y": ("30Y", "5Y"), "10Y–3M (recession monitor)": ("10Y", "3M")}
+    return {label: float((values[a] - values[b]) * 100)
+            for label, (a, b) in pairs.items() if a in values and b in values}
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_us_treasury_curve() -> tuple[pd.DataFrame, dict[str, str]]:
+    """Fetch daily constant-maturity Treasury par yields from the FRED public graph CSV."""
+    series_data: dict[str, pd.Series] = {}
+    errors: dict[str, str] = {}
+    for tenor, (series_id, _maturity) in FRED_SERIES.items():
+        try:
+            raw = pd.read_csv(FRED_URL.format(series=series_id))
+            if raw.shape[1] < 2:
+                raise ValueError("Unexpected FRED CSV schema")
+            date_col, value_col = raw.columns[:2]
+            values = pd.to_numeric(raw[value_col].replace(".", np.nan), errors="coerce")
+            dates = pd.to_datetime(raw[date_col], errors="coerce")
+            series_data[tenor] = pd.Series(values.to_numpy(), index=dates, name=tenor).dropna()
+        except Exception as exc:
+            errors[tenor] = f"{type(exc).__name__}: {exc}"
+    if not series_data:
+        return pd.DataFrame(), errors
+    return pd.concat(series_data.values(), axis=1).sort_index(), errors
+
+
+def parse_global_curve_csv(upload) -> pd.DataFrame:
+    """Parse user-supplied country curves: Date, Country, Tenor, Yield (%)."""
+    try:
+        frame = pd.read_csv(upload)
+    except Exception as exc:
+        raise ValueError(f"Unable to read CSV: {exc}") from exc
+    required = {"Date", "Country", "Tenor", "Yield (%)"}
+    missing = required.difference(frame.columns)
+    if missing:
+        raise ValueError("Missing columns: " + ", ".join(sorted(missing)))
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+    frame["Yield (%)"] = pd.to_numeric(frame["Yield (%)"], errors="coerce")
+    frame["Country"] = frame["Country"].astype(str).str.strip()
+    frame["Tenor"] = frame["Tenor"].astype(str).str.strip().str.upper()
+    frame = frame.dropna(subset=["Date", "Yield (%)"])
+    frame = frame[(frame["Country"] != "") & (frame["Tenor"] != "")]
+    if frame.empty:
+        raise ValueError("CSV has no valid country yield observations.")
+    if (frame["Yield (%)"] < -5).any() or (frame["Yield (%)"] > 100).any():
+        raise ValueError("Yield (%) values must be percentage points, not decimals.")
+    return frame.sort_values(["Country", "Date", "Tenor"])
+
+
+def _render_curve(curve: pd.DataFrame, title: str) -> None:
+    snapshot = curve_snapshot(curve)
+    c1, c2, c3, c4 = st.columns(4)
+    values = {row["Tenor"]: row["Yield (%)"] for _, row in snapshot.iterrows()}
+    for col, (label, tenor) in zip((c1, c2, c3, c4),
+                                   (("2Y", "2Y"), ("10Y", "10Y"), ("30Y", "30Y"), ("3M", "3M"))):
+        with col:
+            value = values.get(tenor)
+            st.metric(label, f"{value:.3f}%" if value is not None else "—")
+    spreads = curve_spreads(snapshot)
+    if spreads:
+        st.subheader("Curve spreads · basis points")
+        cols = st.columns(min(4, len(spreads)))
+        for col, (label, value) in zip(cols, spreads.items()):
+            with col:
+                st.metric(label, f"{value:+.1f} bps", delta_color="inverse")
+    st.subheader("Latest yield curve")
+    fig = px.line(snapshot, x="Maturity (years)", y="Yield (%)", markers=True, title=title,
+                  hover_data=["Tenor", "1D Change (bps)", "Observation Date"])
+    fig.update_layout(template="plotly_dark", height=420)
+    st.plotly_chart(fig, use_container_width=True)
+    st.subheader("Historical yield curves")
+    history = curve.copy()
+    history.index.name = "Date"
+    selected = st.multiselect("Tenors to chart", list(history.columns),
+                              default=[x for x in ("3M", "2Y", "5Y", "10Y", "30Y") if x in history.columns])
+    if selected:
+        hist_long = history[selected].reset_index().melt(id_vars="Date", var_name="Tenor", value_name="Yield (%)")
+        fig = px.line(hist_long, x="Date", y="Yield (%)", color="Tenor")
+        fig.update_layout(template="plotly_dark", height=420)
+        st.plotly_chart(fig, use_container_width=True)
+    st.subheader("Tenor monitor")
+    st.dataframe(snapshot, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT CURVE SNAPSHOT CSV", snapshot.to_csv(index=False).encode("utf-8"),
+                       "ulil_sovereign_yield_curve_snapshot.csv", "text/csv")
+
+
+def global_rates_page() -> None:
+    st.title("GLOBAL RATES & SOVEREIGN YIELD CURVE MONITOR")
+    st.caption("US Treasury constant-maturity par yields from FRED; add other sovereign curves using the documented CSV schema. Indicative research data, not executable bond prices.")
+    tabs = st.tabs(["US Treasury Curve", "Cross-Country Curves", "Methodology & Data"])
+    with tabs[0]:
+        if st.button("REFRESH FRED DATA", key="rates_refresh"):
+            fetch_us_treasury_curve.clear()
+        with st.spinner("Loading daily Treasury curve from FRED..."):
+            curve, errors = fetch_us_treasury_curve()
+        if curve.empty:
+            st.error("FRED Treasury data could not be loaded. Check network availability and retry.")
+            if errors:
+                st.json(errors)
+        else:
+            _render_curve(curve, "US Treasury constant-maturity par yield curve")
+            if errors:
+                with st.expander(f"Partial source errors ({len(errors)})"):
+                    st.json(errors)
+            st.caption(f"Source: Federal Reserve Bank of St. Louis FRED · Latest observation: {curve.dropna(how='all').index.max().date()} · Daily frequency.")
+    with tabs[1]:
+        st.markdown("Upload a CSV with columns: `Date, Country, Tenor, Yield (%)`. Use percentage points, e.g. 4.25 for 4.25%.")
+        upload = st.file_uploader("Cross-country sovereign yield data CSV", type=["csv"], key="global_rates_csv")
+        if upload is not None:
+            try:
+                frame = parse_global_curve_csv(upload)
+                countries = sorted(frame["Country"].unique())
+                country = st.selectbox("Country", countries)
+                selected = frame[frame["Country"] == country]
+                wide = selected.pivot_table(index="Date", columns="Tenor", values="Yield (%)", aggfunc="last").sort_index()
+                tenor_order = sorted(wide.columns, key=lambda x: float(x[:-1]) if x[:-1].replace(".", "", 1).isdigit() else 999)
+                wide = wide[tenor_order]
+                _render_curve(wide, f"{country} sovereign yield curve")
+                st.download_button("EXPORT COUNTRY CURVE CSV", selected.to_csv(index=False).encode("utf-8"),
+                                   f"{country.lower().replace(' ', '_')}_yield_curve.csv", "text/csv")
+            except ValueError as exc:
+                st.error(str(exc))
+        else:
+            st.info("Cross-country market data is not fabricated or inferred. Upload an attributed official/market CSV to compare another sovereign curve.")
+    with tabs[2]:
+        st.markdown("""
+**Data and conventions**
+- US series: FRED daily Treasury constant-maturity par yields (DGS series).
+- The curves are par-yield observations, not zero-coupon spot curves or executable dealer quotes.
+- Cross-country inputs are user-supplied and must include Date, Country, Tenor and Yield (%).
+- Spreads are simple yield differences in basis points; positive means the longer tenor yield is higher.
+- Missing observations are not forward-filled for tenor snapshot changes.
+- This module does not provide bond pricing, swap curves, OIS discounting, futures-implied rates, CDS spreads or trade execution.
+        """)
