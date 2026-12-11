@@ -103,7 +103,7 @@ jobs:
           from native_portfolio_policy import _run as run_policy
           from native_portfolio_policy import PORTFOLIO as POLICY_ENGINE, PLANNING as RETIREMENT_ENGINE
           from native_concentration import _run_allocation
-          from native_mna_structuring import ExchangeRatioCalculator, EarnoutCalculator, EarnoutTranche, EarnoutMetric, PaymentStructureAnalyzer, CollarMechanism, CVRValuation, FairnessOpinionFramework, PremiumAnalysis, ProcessQualityAssessment, ProcessType, accretion_dilution_analyze
+          from native_mna_structuring import ExchangeRatioCalculator, EarnoutCalculator, EarnoutTranche, EarnoutMetric, PaymentStructureAnalyzer, CollarMechanism, CVRValuation, FairnessOpinionFramework, PremiumAnalysis, ProcessQualityAssessment, ProcessType, accretion_dilution_analyze, SynergyValuation
           a = [0.0015 * math.sin(i * 0.31) + 0.0002 for i in range(90)]
           b = [0.0011 * math.cos(i * 0.23) + 0.0001 for i in range(90)]
           market = [0.0013 * math.sin(i * 0.27) for i in range(90)]
@@ -170,6 +170,10 @@ jobs:
               "integration_costs_y1": 10000000, "synergy_phase": [0.5, 0.8, 1.0]
           })
           assert len(merger["years"]) == 3 and merger["accretion_dilution"]["status"] in ("Accretive", "Dilutive", "Neutral")
+          synergy = SynergyValuation(wacc=0.10, terminal_growth_rate=0.02, tax_rate=0.25).value_synergies_dcf(
+              [5, 10, 15], [8, 12, 15], [12, 8, 3], 3
+          )
+          assert synergy["total_synergy_value"] > 0 and len(synergy["yearly_projections"]) == 3
           print("Native Fincept portfolio, risk, active-management, policy, retirement, concentration and expanded M&A engines: OK")
           PY
 
