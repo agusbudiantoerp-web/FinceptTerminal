@@ -33,7 +33,8 @@ def native_fixed_income_page():
     st.title("NATIVE FIXED-INCOME ANALYTICS")
     st.caption("Direct browser interface to Fincept's original fixedIncome CLI. Commands are loaded from the source engine; inputs are JSON so native parameter names and conventions remain intact.")
     catalog = _invoke(["list"])
-    commands = catalog.get("commands", []) if isinstance(catalog, dict) else []
+    modules = catalog.get("modules", {}) if isinstance(catalog, dict) else {}
+    commands = [item.get("command") for rows in modules.values() for item in rows if item.get("command")]
     if not commands:
         st.error(catalog.get("error", "Unable to load native command catalog."))
         return
@@ -49,8 +50,10 @@ def native_fixed_income_page():
     default = examples.get(selected, {})
     raw = st.text_area("Native command parameters (JSON)", json.dumps(default, indent=2), height=190)
     with st.expander("Command reference"):
-        st.write("Available native commands")
-        st.code(", ".join(commands))
+        st.write("Available native commands grouped by source module")
+        for module_name, rows in modules.items():
+            st.markdown("**" + module_name.replace("_", " ").title() + "**")
+            st.caption(", ".join(item.get("command", "") for item in rows))
         st.caption("Rates and yields are decimals unless a parameter name explicitly says bps or pct. Review each command's conventions in the source CLI before interpreting outputs.")
     if st.button("RUN ORIGINAL FINCEPT FIXED-INCOME ENGINE", type="primary", use_container_width=True):
         try:
