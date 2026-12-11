@@ -48,7 +48,7 @@
       "name": "Algo Trading",
       "category": "Trading",
       "scope": "Strategy runner, order router and execution analytics",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Backtesting",
@@ -60,7 +60,7 @@
       "name": "Trade Viz",
       "category": "Trading",
       "scope": "Order and position visualisation on price charts",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Portfolio",
@@ -84,7 +84,7 @@
       "name": "Calendars",
       "category": "Research",
       "scope": "Earnings, IPO, splits and economic event calendars",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Derivatives",
@@ -258,7 +258,7 @@
       "name": "Notes",
       "category": "Tools",
       "scope": "Markdown scratchpad and live preview",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Profile",
@@ -270,7 +270,7 @@
       "name": "Settings",
       "category": "Community",
       "scope": "Preferences, keybindings, themes and LLM settings",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Support",
