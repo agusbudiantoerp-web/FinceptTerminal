@@ -103,6 +103,25 @@ jobs:
           import corporate_actions
           import earnings_intelligence
           import broker_flow_intelligence
+          import advanced_factor_screener
+          from advanced_factor_screener import calculate_factor_scores, build_factor_snapshot
+          factor_sample = pd.DataFrame([
+              {"Ticker": "AAA", "12M Momentum %": 20.0, "Earnings Yield %": 10.0, "ROE %": 15.0, "Annualized Volatility %": 20.0},
+              {"Ticker": "BBB", "12M Momentum %": 5.0, "Earnings Yield %": 5.0, "ROE %": 8.0, "Annualized Volatility %": 35.0},
+              {"Ticker": "CCC", "12M Momentum %": -5.0, "Earnings Yield %": 2.0, "ROE %": 3.0, "Annualized Volatility %": 50.0},
+          ])
+          factor_ranked = calculate_factor_scores(factor_sample)
+          assert factor_ranked.iloc[0]["Ticker"] == "AAA"
+          assert factor_ranked.iloc[0]["Composite Factor Score"] > factor_ranked.iloc[-1]["Composite Factor Score"]
+          assert factor_ranked["Available Factors"].eq(4).all()
+          factor_history = pd.DataFrame({"Close": [100 + i * 0.2 + (i % 5) for i in range(300)],
+                                         "Volume": [1000 + i for i in range(300)]},
+                                        index=pd.date_range("2025-01-01", periods=300))
+          factor_snapshot = build_factor_snapshot("TEST", factor_history, {"returnOnEquity": 0.12, "trailingPE": 10})
+          assert factor_snapshot["Ticker"] == "TEST"
+          assert factor_snapshot["ROE %"] == 12.0
+          assert factor_snapshot["Earnings Yield %"] == 10.0
+          assert callable(advanced_factor_screener.advanced_factor_screener_page)
           from broker_flow_intelligence import normalize_broker_flow, summarize_broker_flow
           broker_sample = pd.DataFrame([
               {"Date": "2026-12-01", "Ticker": "bbca", "Broker": "yp", "Buy Value": 1000, "Sell Value": 700, "Foreign Buy Value": 400, "Foreign Sell Value": 100},
