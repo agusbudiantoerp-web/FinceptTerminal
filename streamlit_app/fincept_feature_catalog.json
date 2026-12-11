@@ -301,6 +301,12 @@
       "category": "Research",
       "scope": "Native active return, information ratio, tracking risk, value-added measurement and manager selection",
       "status": "partial"
+    },
+    {
+      "name": "Portfolio Policy & Retirement",
+      "category": "Portfolio Management",
+      "scope": "Native investor profile, strategic allocation framework, pension analysis and retirement projection",
+      "status": "partial"
     }
   ]
 }
