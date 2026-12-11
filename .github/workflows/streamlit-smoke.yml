@@ -77,6 +77,7 @@ jobs:
           import support_page
           import ulil_akshare_data as akshare_data
           import trading_desk
+import market_breadth
           assert len(parity.load_feature_catalog()) == 53
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
@@ -124,6 +125,7 @@ jobs:
           assert callable(trading_desk.crypto_trading_page)
           assert callable(trading_desk.equity_trading_page)
           assert callable(trading_desk.paper_blotter_page)
+assert callable(market_breadth.market_breadth_page)
           market_order = trading_desk._paper_submit('Equity', 'BBCA.JK', 'BUY', 'MARKET', 10, 9000, None, 5)
           assert market_order['Status'] == 'PAPER FILLED' and market_order['Execution'] == 'SIMULATED ONLY'
           limit_order = trading_desk._paper_submit('Crypto', 'BTCUSDT', 'BUY', 'LIMIT', 0.01, 100000, 99000, 5)
