@@ -50,6 +50,7 @@ jobs:
           import advanced_workbench
           import quantlib_suite
           import intelligence_expansion
+          import portfolio_optimization_engine
           import private_markets
           import data_studio
           import native_connectors
@@ -97,6 +98,29 @@ jobs:
           assert callable(intelligence_expansion.crypto_center_page)
           assert callable(intelligence_expansion.geopolitics_maritime_page)
           assert callable(intelligence_expansion.portfolio_optimizer_page)
+          from portfolio_optimization_engine import optimize_long_only
+          import numpy as np
+          opt = optimize_long_only(
+              [0.10, 0.14, 0.08],
+              [[0.04, 0.01, 0.00], [0.01, 0.09, 0.01], [0.00, 0.01, 0.025]],
+              risk_free_rate=0.03, min_weight=0.10, max_weight=0.70,
+              candidates=1000, seed=42,
+          )
+          assert opt["weights"].shape[1] == 3
+          assert np.allclose(opt["weights"].sum(axis=1), 1.0, atol=1e-7)
+          assert np.all(opt["weights"] >= 0.10 - 1e-8) and np.all(opt["weights"] <= 0.70 + 1e-8)
+          assert opt["volatility"][opt["minimum_volatility_index"]] <= np.min(opt["volatility"]) + 1e-7
+          assert np.isfinite(opt["sharpe"][opt["maximum_sharpe_index"]])
+          bounded = optimize_long_only(
+              [0.08, 0.12], [[0.03, 0.0], [0.0, 0.05]],
+              min_weight=0.40, max_weight=0.80, candidates=100,
+          )
+          assert np.allclose(bounded["weights"][-2:].sum(axis=1), 1.0, atol=1e-7)
+          try:
+              optimize_long_only([0.1, 0.2], [[0.1, 0], [0, 0.1]], min_weight=0.6, max_weight=0.8)
+              raise AssertionError("Infeasible portfolio bounds were accepted")
+          except ValueError:
+              pass
           assert callable(private_markets.private_markets_page)
           assert callable(data_studio.data_mapping_page)
           assert callable(data_studio.report_builder_page)
