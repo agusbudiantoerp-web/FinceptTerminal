@@ -63,6 +63,40 @@ def _prepare_returns(history_fn, symbols: list[str], period: str, benchmark: str
     return returns, market_returns, None
 
 
+def calculate_asset_contributions(returns: pd.DataFrame, weights: dict[str, float]) -> pd.DataFrame:
+    """Additive daily contribution attribution for a fixed-weight, daily-rebalanced portfolio."""
+    if returns is None or returns.empty:
+        return pd.DataFrame(columns=["Symbol", "Weight %", "Standalone return %", "Arithmetic contribution %", "Contribution share %"])
+    columns = [c for c in returns.columns if c in weights]
+    if not columns:
+        raise ValueError("No return columns match the supplied portfolio weights.")
+    w = pd.Series({c: float(weights[c]) for c in columns}, dtype=float)
+    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Weights must be finite, non-negative and have a positive total.")
+    w = w / w.sum()
+    clean = returns[columns].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    clean = clean.dropna(how="any")
+    if clean.empty:
+        raise ValueError("No common valid return observations for attribution.")
+    contributions = clean.mul(w, axis=1).sum(axis=0)
+    portfolio_arithmetic = float(contributions.sum())
+    rows = []
+    for symbol in columns:
+        series = clean[symbol]
+        standalone = float((1 + series).prod() - 1)
+        contribution = float(contributions[symbol])
+        rows.append({
+            "Symbol": symbol,
+            "Weight %": float(w[symbol] * 100),
+            "Standalone return %": standalone * 100,
+            "Arithmetic contribution %": contribution * 100,
+            "Contribution share %": contribution / portfolio_arithmetic * 100 if abs(portfolio_arithmetic) > 1e-12 else np.nan,
+        })
+    result = pd.DataFrame(rows).sort_values("Arithmetic contribution %", ascending=False).reset_index(drop=True)
+    result.attrs["portfolio_arithmetic_return"] = portfolio_arithmetic
+    return result
+
+
 def native_portfolio_risk_page(history_fn):
     st.title("NATIVE FINCEPT PORTFOLIO & RISK WORKBENCH")
     st.caption("Runs Fincept's original portfolio_analytics.py and risk_management.py engines. Historical performance assumes daily rebalancing to target weights; benchmark comparison is shown when aligned benchmark returns are available. Market prices use Yahoo Finance and depend on provider coverage and timestamps.")
@@ -163,6 +197,19 @@ def native_portfolio_risk_page(history_fn):
             benchmark_daily = benchmark_daily.replace([np.inf, -np.inf], np.nan).fillna(0.0)
             benchmark_equity = (1.0 + benchmark_daily).cumprod() * portfolio_value
             performance["Benchmark value"] = benchmark_equity
+        attribution_weights = {symbol: float(aligned_weights[symbol]) for symbol in aligned_weights.index}
+        attribution = calculate_asset_contributions(returns, attribution_weights)
+        st.subheader("Portfolio performance attribution · asset contribution")
+        st.caption("Additive contribution is the sum of daily target-weight × asset return. It reconciles to the portfolio's arithmetic daily-return sum; it is not a Brinson sector/selection attribution or a geometrically linked return decomposition.")
+        st.dataframe(attribution, use_container_width=True, hide_index=True, column_config={
+            "Weight %": st.column_config.NumberColumn(format="%.2f%%"),
+            "Standalone return %": st.column_config.NumberColumn(format="%+.2f%%"),
+            "Arithmetic contribution %": st.column_config.NumberColumn(format="%+.3f%%"),
+            "Contribution share %": st.column_config.NumberColumn(format="%+.2f%%"),
+        })
+        st.download_button("EXPORT ASSET CONTRIBUTION ATTRIBUTION CSV",
+            attribution.to_csv(index=False).encode("utf-8"),
+            "ulil_asset_performance_attribution.csv", "text/csv")
         st.subheader("Historical portfolio performance")
         p1, p2, p3 = st.columns(3)
         p1.metric("PERIOD RETURN", f"{(portfolio_equity.iloc[-1] / portfolio_value - 1) * 100:.2f}%")
