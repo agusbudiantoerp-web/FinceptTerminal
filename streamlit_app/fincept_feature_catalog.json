@@ -1,0 +1,324 @@
+{
+  "source": "Fincept-Corporation/FinceptTerminal fincept-qt/resources/component_catalog.json (upstream reference)",
+  "license": "AGPL-3.0-or-later; preserve attribution and license obligations when adapting upstream code",
+  "modules": [
+    {
+      "name": "Dashboard",
+      "category": "Core",
+      "scope": "Customizable widget grid, quotes, charts, news and notes",
+      "status": "partial"
+    },
+    {
+      "name": "Markets",
+      "category": "Core",
+      "scope": "Cross-asset market overview, movers, market depth and heatmaps",
+      "status": "partial"
+    },
+    {
+      "name": "Watchlist",
+      "category": "Core",
+      "scope": "Persistent symbol lists with streaming quotes and alerts",
+      "status": "partial"
+    },
+    {
+      "name": "News",
+      "category": "Core",
+      "scope": "Global news wire, categories, sentiment and clustering",
+      "status": "partial"
+    },
+    {
+      "name": "Crypto Center",
+      "category": "Crypto",
+      "scope": "Wallet balances, token prices and on-chain activity",
+      "status": "partial"
+    },
+    {
+      "name": "Crypto Trading",
+      "category": "Trading",
+      "scope": "Exchange connectivity, order entry and real-time order book",
+      "status": "missing"
+    },
+    {
+      "name": "Equity Trading",
+      "category": "Trading",
+      "scope": "Multi-account broker connectivity, orders and positions",
+      "status": "missing"
+    },
+    {
+      "name": "Algo Trading",
+      "category": "Trading",
+      "scope": "Strategy runner, order router and execution analytics",
+      "status": "partial"
+    },
+    {
+      "name": "Backtesting",
+      "category": "Trading",
+      "scope": "Historical strategy simulation, costs and reporting",
+      "status": "partial"
+    },
+    {
+      "name": "Trade Viz",
+      "category": "Trading",
+      "scope": "Order and position visualisation on price charts",
+      "status": "partial"
+    },
+    {
+      "name": "Portfolio",
+      "category": "Research",
+      "scope": "Holdings, P&L, allocation, attribution and risk",
+      "status": "partial"
+    },
+    {
+      "name": "Equity Research",
+      "category": "Research",
+      "scope": "Fundamentals, technicals, peers and sentiment",
+      "status": "partial"
+    },
+    {
+      "name": "Screener",
+      "category": "Research",
+      "scope": "Fundamental and technical filters, ranking and scans",
+      "status": "partial"
+    },
+    {
+      "name": "Calendars",
+      "category": "Research",
+      "scope": "Earnings, IPO, splits and economic event calendars",
+      "status": "partial"
+    },
+    {
+      "name": "Derivatives",
+      "category": "Research",
+      "scope": "Bonds, options, swaps and CDS pricing",
+      "status": "partial"
+    },
+    {
+      "name": "F&O",
+      "category": "Trading",
+      "scope": "Option chains, strategy builder and open-interest analytics",
+      "status": "partial"
+    },
+    {
+      "name": "Surface Analytics",
+      "category": "Research",
+      "scope": "Volatility surfaces, Greeks, yield curves and correlation",
+      "status": "partial"
+    },
+    {
+      "name": "M&A Analytics",
+      "category": "Research",
+      "scope": "Deal comparables, accretion/dilution, event studies",
+      "status": "partial"
+    },
+    {
+      "name": "Alt. Investments",
+      "category": "Research",
+      "scope": "Private markets, real assets and infrastructure screens",
+      "status": "partial"
+    },
+    {
+      "name": "QuantLib Suite",
+      "category": "QuantLib",
+      "scope": "Quantitative models, curves, calibration and risk solvers",
+      "status": "partial"
+    },
+    {
+      "name": "AI Quant Lab",
+      "category": "AI",
+      "scope": "ML factor discovery, Qlib/RD-Agent and reinforcement learning",
+      "status": "partial"
+    },
+    {
+      "name": "Alpha Arena",
+      "category": "AI",
+      "scope": "Competitive strategy arena and leaderboards",
+      "status": "missing"
+    },
+    {
+      "name": "Agent Config",
+      "category": "AI",
+      "scope": "Configurable LLM agent frameworks and personas",
+      "status": "partial"
+    },
+    {
+      "name": "Agent Workbench",
+      "category": "AI",
+      "scope": "Tool-using coding/research agents and schedules",
+      "status": "partial"
+    },
+    {
+      "name": "MCP Servers",
+      "category": "AI",
+      "scope": "Model Context Protocol server management and tools",
+      "status": "missing"
+    },
+    {
+      "name": "AI Chat",
+      "category": "AI",
+      "scope": "Market-aware assistant with tool use and conversation memory",
+      "status": "partial"
+    },
+    {
+      "name": "Economics",
+      "category": "Economics",
+      "scope": "Macro dashboards and central-bank/economic data",
+      "status": "partial"
+    },
+    {
+      "name": "DBnomics",
+      "category": "Economics",
+      "scope": "Search and retrieve cross-provider macroeconomic time series with charts, metadata context and CSV export",
+      "status": "partial"
+    },
+    {
+      "name": "AkShare Data",
+      "category": "Economics",
+      "scope": "China market and alternative-data connectors",
+      "status": "missing"
+    },
+    {
+      "name": "Asia Markets",
+      "category": "Economics",
+      "scope": "Asia-Pacific index monitor across Southeast Asia, Japan, Korea, India, China, Hong Kong, Taiwan, Australia and New Zealand; regional performance comparison and CSV export",
+      "status": "partial"
+    },
+    {
+      "name": "Geopolitics",
+      "category": "Geopolitics",
+      "scope": "Conflict monitoring, sanctions, trade restrictions and maps",
+      "status": "partial"
+    },
+    {
+      "name": "Government Data",
+      "category": "Geopolitics",
+      "scope": "Search official government open-data catalogues and retrieve fiscal and macroeconomic series",
+      "status": "partial"
+    },
+    {
+      "name": "Maritime",
+      "category": "Geopolitics",
+      "scope": "Vessel tracking, port activity and shipping flows",
+      "status": "partial"
+    },
+    {
+      "name": "Prediction Markets",
+      "category": "Geopolitics",
+      "scope": "Read-only public event-market snapshots with market-implied probabilities, volume filters, source links and CSV export",
+      "status": "partial"
+    },
+    {
+      "name": "Relationship Map",
+      "category": "Geopolitics",
+      "scope": "Interactive entity and corporate relationship graph from imported, source-attributed records with CSV export",
+      "status": "partial"
+    },
+    {
+      "name": "Node Editor",
+      "category": "Tools",
+      "scope": "Visual tabular-data workflow builder with ordered processing nodes, execution log, reusable JSON configuration and CSV output",
+      "status": "partial"
+    },
+    {
+      "name": "Code Editor",
+      "category": "Tools",
+      "scope": "In-app Python, SQL and shell execution",
+      "status": "missing"
+    },
+    {
+      "name": "Excel",
+      "category": "Tools",
+      "scope": "Spreadsheet grid, formulas and XLSX import/export",
+      "status": "missing"
+    },
+    {
+      "name": "Report Builder",
+      "category": "Tools",
+      "scope": "PDF/HTML reports from terminal data",
+      "status": "partial"
+    },
+    {
+      "name": "Data Sources",
+      "category": "Tools",
+      "scope": "API, database and websocket connector catalogue",
+      "status": "partial"
+    },
+    {
+      "name": "Data Mapping",
+      "category": "Tools",
+      "scope": "Transform, map and route data between sources",
+      "status": "partial"
+    },
+    {
+      "name": "File Manager",
+      "category": "Tools",
+      "scope": "Project-local file browser",
+      "status": "missing"
+    },
+    {
+      "name": "Notes",
+      "category": "Tools",
+      "scope": "Markdown scratchpad and live preview",
+      "status": "partial"
+    },
+    {
+      "name": "Profile",
+      "category": "Community",
+      "scope": "User profile and account",
+      "status": "missing"
+    },
+    {
+      "name": "Settings",
+      "category": "Community",
+      "scope": "Preferences, keybindings, themes and LLM settings",
+      "status": "partial"
+    },
+    {
+      "name": "Support",
+      "category": "Community",
+      "scope": "Support ticket and help workflow",
+      "status": "missing"
+    },
+    {
+      "name": "Docs",
+      "category": "Community",
+      "scope": "In-app documentation and guided help",
+      "status": "partial"
+    },
+    {
+      "name": "About",
+      "category": "Community",
+      "scope": "Version, license and credits",
+      "status": "partial"
+    },
+    {
+      "name": "Portfolio Risk & Attribution",
+      "category": "Research",
+      "scope": "Native mean-variance analytics, efficient frontier, CAPM, VaR/ES, stress testing and component risk attribution",
+      "status": "partial"
+    },
+    {
+      "name": "Active Management",
+      "category": "Research",
+      "scope": "Native active return, information ratio, tracking risk, value-added measurement and manager selection",
+      "status": "partial"
+    },
+    {
+      "name": "Portfolio Policy & Retirement",
+      "category": "Portfolio Management",
+      "scope": "Native investor profile, strategic allocation framework, pension analysis and retirement projection",
+      "status": "partial"
+    },
+    {
+      "name": "Portfolio Concentration",
+      "category": "Portfolio Management",
+      "scope": "Native HHI concentration, effective number of holdings, top-3/top-5 exposure and diversification score",
+      "status": "partial"
+    },
+    {
+      "name": "M&A Deal Structuring",
+      "category": "Corporate Finance",
+      "scope": "Native exchange ratios, earnout and CVR valuation, cash/stock mix, collar protection, valuation range and premium checks, sale-process quality, three-year EPS accretion/dilution, sensitivity analysis and synergy DCF valuation",
+      "status": "partial"
+    }
+  ]
+}
