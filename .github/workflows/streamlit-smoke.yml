@@ -104,7 +104,7 @@ jobs:
               {"release_id": 10, "release_name": "Consumer Price Index", "date": "2026-12-15"},
               {"release_id": 11, "release_name": "Employment Situation", "date": "2026-12-20"},
               {"release_id": 12, "release_name": "Invalid date", "date": "not-a-date"},
-              {"release_id": 13, "release_name": "Consumer Price Index", "date": "2026-12-15"},
+              {"release_id": 10, "release_name": "Consumer Price Index", "date": "2026-12-15"},
           ]}
           release_dates = normalize_release_dates(calendar_payload)
           assert len(release_dates) == 2
