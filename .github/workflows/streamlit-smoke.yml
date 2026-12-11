@@ -103,7 +103,7 @@ jobs:
           from native_portfolio_policy import _run as run_policy
           from native_portfolio_policy import PORTFOLIO as POLICY_ENGINE, PLANNING as RETIREMENT_ENGINE
           from native_concentration import _run_allocation
-          from native_mna_structuring import ExchangeRatioCalculator, EarnoutCalculator, EarnoutTranche, EarnoutMetric, PaymentStructureAnalyzer, CollarMechanism, CVRValuation, FairnessOpinionFramework, PremiumAnalysis, ProcessQualityAssessment, ProcessType
+          from native_mna_structuring import ExchangeRatioCalculator, EarnoutCalculator, EarnoutTranche, EarnoutMetric, PaymentStructureAnalyzer, CollarMechanism, CVRValuation, FairnessOpinionFramework, PremiumAnalysis, ProcessQualityAssessment, ProcessType, accretion_dilution_analyze
           a = [0.0015 * math.sin(i * 0.31) + 0.0002 for i in range(90)]
           b = [0.0011 * math.cos(i * 0.23) + 0.0001 for i in range(90)]
           market = [0.0013 * math.sin(i * 0.27) for i in range(90)]
@@ -160,6 +160,16 @@ jobs:
           assert premium["premiums"]["unaffected"]["premium_pct"] == 20
           process = ProcessQualityAssessment(ProcessType.BROAD_AUCTION).evaluate_market_check(30, 20, 12, 5)
           assert process["quality_score"] == 100 and process["process_adequate"]
+          merger = accretion_dilution_analyze({
+              "acquirer": {"net_income": 80000000, "shares": 100000000, "share_price": 100},
+              "target": {"net_income": 20000000},
+              "deal_value": 250000000, "cash_pct": 60,
+              "cash_from_balance_sheet": 100000000, "premium": 0.20,
+              "synergies": 15000000, "cost_of_debt": 0.06,
+              "cash_yield": 0.03, "tax_rate": 0.22,
+              "integration_costs_y1": 10000000, "synergy_phase": [0.5, 0.8, 1.0]
+          })
+          assert len(merger["years"]) == 3 and merger["accretion_dilution"]["status"] in ("Accretive", "Dilutive", "Neutral")
           print("Native Fincept portfolio, risk, active-management, policy, retirement, concentration and expanded M&A engines: OK")
           PY
 
