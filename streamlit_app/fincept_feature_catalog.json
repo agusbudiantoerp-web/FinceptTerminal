@@ -355,6 +355,12 @@
       "category": "Portfolio Management",
       "scope": "Correlated historical bootstrap and multivariate-normal portfolio scenarios, terminal wealth distribution, probability of loss, VaR/CVaR, drawdown and percentile fan chart",
       "status": "partial"
+    },
+    {
+      "name": "Walk-Forward Strategy Optimization",
+      "category": "Quantitative Research",
+      "scope": "Chronological rolling train/test moving-average parameter selection, stitched out-of-sample returns, fold diagnostics and parameter stability",
+      "status": "partial"
     }
   ]
 }
