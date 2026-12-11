@@ -427,6 +427,12 @@
       "category": "Derivatives & Volatility",
       "scope": "User-supplied option-chain CSV; Black-Scholes implied volatility inversion from bid/ask mid; European option price and Greeks; multi-expiry implied-volatility surface, term structure and skew; open-interest/volume analytics; put-call parity and synthetic-forward diagnostics; no live chain or execution",
       "status": "partial"
+    },
+    {
+      "name": "Multi-Asset Execution & TCA",
+      "category": "Trading & Execution",
+      "scope": "CSV OHLCV validation; VWAP/TWAP/POV parent-order scheduling; simulated fills using transparent spread and square-root participation impact assumptions; fill rate, unfilled quantity, average fill, implementation shortfall and execution-cost analytics; imported execution-fill TCA by order; CSV exports; no order book, venue router, broker connection or live execution",
+      "status": "partial"
     }
   ]
 }
