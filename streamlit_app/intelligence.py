@@ -387,8 +387,10 @@ def advanced_quant_page():
         st.warning("Masukkan minimal satu instrumen.")
         return
     tabs = st.tabs(["Factor & Beta", "Rolling Risk", "Drawdown & Returns", "Monte Carlo", "Strategy Lab"])
+    factor_raw = st.text_input("Factor proxy tickers (comma-separated)", "SPY, EFA, EEM, TLT, GLD", key="aq_factors")
+    factors = [x.strip().upper() for x in factor_raw.split(",") if x.strip()][:8]
     prices = {}
-    for sym in list(dict.fromkeys(symbols + ([benchmark] if benchmark else []))):
+    for sym in list(dict.fromkeys(symbols + ([benchmark] if benchmark else []) + factors)):
         close = _intel_close(_intel_prices(sym, period))
         if not close.empty:
             prices[sym] = close
@@ -397,8 +399,6 @@ def advanced_quant_page():
     asset_returns = returns.reindex(columns=[s for s in symbols if s in returns]).dropna(how="all")
     with tabs[0]:
         st.subheader("Market beta and factor regression")
-        factor_raw = st.text_input("Factor proxy tickers (comma-separated)", "SPY, EFA, EEM, TLT, GLD", key="aq_factors")
-        factors = [x.strip().upper() for x in factor_raw.split(",") if x.strip()][:8]
         if benchmark and benchmark in returns:
             factor_frame = returns[[benchmark]].rename(columns={benchmark: "Market"})
         else:
