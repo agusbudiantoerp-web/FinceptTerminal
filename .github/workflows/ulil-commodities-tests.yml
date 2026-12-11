@@ -1,0 +1,47 @@
+name: Ulil Global Commodities Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/global_commodities.py"
+      - ".github/workflows/ulil-commodities-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/global_commodities.py"
+      - ".github/workflows/ulil-commodities-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy plotly streamlit yfinance
+      - run: python -m compileall -q streamlit_app
+      - name: Test commodity futures analytics
+        run: |
+          python - <<'PY'
+          import sys
+          from io import StringIO
+          import pandas as pd
+          sys.path.insert(0, "streamlit_app")
+          from global_commodities import parse_futures_chain, futures_curve_metrics, calculate_calendar_spread
+          chain = parse_futures_chain(StringIO("Date,Commodity,Contract,Expiry,Price\n2026-01-02,WTI,CLG26,2026-02-20,70\n2026-01-02,WTI,CLH26,2026-03-20,72\n2026-01-02,WTI,CLJ26,2026-04-20,74\n"))
+          metrics = futures_curve_metrics(chain)
+          assert len(metrics) == 1 and metrics.iloc[0]["Structure"] == "Contango"
+          assert metrics.iloc[0]["Back-Front Spread"] == 4
+          backward = chain.copy()
+          backward.loc[backward["Contract"] == "CLJ26", "Price"] = 68
+          assert futures_curve_metrics(backward).iloc[0]["Structure"] == "Backwardation"
+          spread = calculate_calendar_spread(70, 72, 1000)
+          assert spread["spread"] == 2 and spread["spread_value_per_contract"] == 2000
+          for csv in ["Date,Commodity,Contract,Expiry,Price\n2026-01-02,WTI,CLG26,2026-02-20,-1\n", "Date,Commodity,Contract,Expiry,Price\n2026-01-02,WTI,CLG26,2025-12-20,70\n"]:
+              try:
+                  parse_futures_chain(StringIO(csv))
+                  raise AssertionError("Invalid futures chain accepted")
+              except ValueError:
+                  pass
+          print("Global commodity futures tests passed")
+          PY
