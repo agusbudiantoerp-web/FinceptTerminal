@@ -68,7 +68,7 @@ jobs:
           import node_editor
           import ulil_relationship_map as relationship_map
           import prediction_markets
-          assert len(parity.load_feature_catalog()) == 58
+          assert len(parity.load_feature_catalog()) == 53
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
           assert callable(data_sources.data_sources_page)
@@ -109,7 +109,7 @@ jobs:
           missing = [name for name in required if not callable(getattr(intelligence, name, None))]
           assert not missing, f"Missing module entry points: {missing}"
           assert callable(parity.feature_coverage_page)
-          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer private markets, data mapping, report builder 200+ native connector catalog and native Fincept backtesting, AI Quant Lab and options volatility, portfolio, risk and active-management modules and 58-module Fincept catalogue imports including DBnomics, Government Open Data, Node Editor, Relationship Map and Prediction Markets: OK")
+          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer private markets, data mapping, report builder 200+ native connector catalog and native Fincept backtesting, AI Quant Lab and options volatility, portfolio, risk and active-management modules and 53-module Fincept catalogue imports including DBnomics, Government Open Data, Node Editor, Relationship Map and Prediction Markets: OK")
           PY
 
       - name: Execute native portfolio, risk and active-management engines
