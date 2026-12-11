@@ -126,7 +126,7 @@
       "name": "AI Quant Lab",
       "category": "AI",
       "scope": "ML factor discovery, Qlib/RD-Agent and reinforcement learning",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "Alpha Arena",
