@@ -59,7 +59,8 @@ jobs:
           import native_portfolio_risk
           import native_active_management
           import native_portfolio_policy
-          assert len(parity.load_feature_catalog()) == 51
+          import native_concentration
+          assert len(parity.load_feature_catalog()) == 52
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
           assert callable(data_sources.data_sources_page)
@@ -82,11 +83,12 @@ jobs:
           assert callable(native_portfolio_risk.native_portfolio_risk_page)
           assert callable(native_active_management.native_active_management_page)
           assert callable(native_portfolio_policy.native_portfolio_policy_page)
+          assert callable(native_concentration.native_concentration_page)
           required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
           missing = [name for name in required if not callable(getattr(intelligence, name, None))]
           assert not missing, f"Missing module entry points: {missing}"
           assert callable(parity.feature_coverage_page)
-          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer private markets, data mapping, report builder 200+ native connector catalog and native Fincept backtesting, AI Quant Lab and options volatility, portfolio, risk and active-management modules and 51-module Fincept catalogue imports: OK")
+          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer private markets, data mapping, report builder 200+ native connector catalog and native Fincept backtesting, AI Quant Lab and options volatility, portfolio, risk and active-management modules and 52-module Fincept catalogue imports: OK")
           PY
 
       - name: Execute native portfolio, risk and active-management engines
@@ -131,7 +133,9 @@ jobs:
               "annual_contribution": 10000, "expected_return": 0.07, "inflation": 0.03
           })
           assert not retirement.get("error") and retirement.get("projected_savings", 0) > 0, retirement
-          print("Native Fincept portfolio, risk, active-management, policy and retirement CLI calculations: OK")
+          concentration = _run_allocation({"holdings": [{"symbol": "AAA", "value": 600}, {"symbol": "BBB", "value": 400}]})
+          assert not concentration.get("error") and concentration.get("effective_num_stocks") == 1.92, concentration
+          print("Native Fincept portfolio, risk, active-management, policy, retirement and concentration CLI calculations: OK")
           PY
 
       - name: Start Streamlit and verify health endpoint
