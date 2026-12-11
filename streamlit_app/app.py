@@ -208,7 +208,7 @@ def market_page():
             labels=hf["Ticker"].tolist(),parents=[""]*len(hf),values=[1]*len(hf),
             text=[f'{v:+.2f}%' for v in hf["Change %"]],
             customdata=hf[["Last","Change %"]].to_numpy(),
-            textinfo="label+text",textposition="middle center",
+            textinfo="label+text",textfont=dict(size=14),
             marker=dict(colors=hf["Change %"].tolist(),colorscale=[[0,"#b94d55"],[0.5,"#263545"],[1,"#36a477"]],
                         cmid=0,line=dict(color=BG,width=2)),
             hovertemplate="<b>%{label}</b><br>Last: %{customdata[0]:,.2f}<br>Change: %{customdata[1]:+.2f}%<extra></extra>",
@@ -218,7 +218,7 @@ def market_page():
                           paper_bgcolor=BG,font=dict(color="#f1f5f9",size=14))
         st.plotly_chart(fig,use_container_width=True)
         st.dataframe(hf,use_container_width=True,hide_index=True,
-                     column_config={"Last":st.column_config.NumberColumn(format="%,.2f"),
+                     column_config={"Last":st.column_config.NumberColumn(format="%.2f"),
                                     "Change %":st.column_config.NumberColumn(format="%+.2f%%")})
     else:
         st.info("Data perubahan harga belum tersedia untuk universe ini.")
@@ -272,7 +272,7 @@ def screener_page():
         column_config={"Last":st.column_config.NumberColumn(format="%,.2f"),
           "Change %":st.column_config.NumberColumn(format="%+.2f%%"),
           "RSI 14":st.column_config.NumberColumn(format="%.1f"),
-          "Volume":st.column_config.NumberColumn(format="%,.0f"),
+          "Volume":st.column_config.NumberColumn(format="%.0f"),
           "P/E":st.column_config.NumberColumn(format="%.2f"),
           "Market Cap":st.column_config.NumberColumn(format="%,.0f")})
     st.download_button("DOWNLOAD SCREEN RESULTS (CSV)",shown.to_csv(index=False).encode("utf-8"),
