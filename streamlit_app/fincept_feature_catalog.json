@@ -409,6 +409,12 @@
       "category": "Fixed Income & Macro",
       "scope": "FRED daily US Treasury constant-maturity par yield curves across 1M–30Y tenors; latest curve shape, 1D basis-point moves, 10Y–2Y/10Y–3M/30Y–5Y spreads, historical tenor charts, CSV exports and attributed user-supplied cross-country sovereign yield curves; not zero curves, executable quotes or trade execution",
       "status": "partial"
+    },
+    {
+      "name": "Global Bond Market Intelligence",
+      "category": "Fixed Income & Sovereign Credit",
+      "scope": "FRED corporate credit spread indicators (Baa/Aaa Treasury spreads and ICE BofA corporate OAS series), latest levels and daily changes, user-supplied matched-tenor sovereign bond yield spreads versus benchmark, government debt-to-GDP history and CSV exports; no live bond quotes, ratings or default probabilities",
+      "status": "partial"
     }
   ]
 }
