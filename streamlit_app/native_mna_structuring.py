@@ -109,7 +109,7 @@ def native_mna_structuring_page():
                 [float(probability) / 100, 1.0 - float(probability) / 100]
             )
             a, b, c = st.columns(3)
-            a.metric("EXPECTED EARNOUT PV", f'{result["total_expected_earnout_value"]:,.2f}')
+            a.metric("EXPECTED EARNOUT PV", f'{result["total_earnout_expected_value"]:,.2f}')
             b.metric("TOTAL EXPECTED CONSIDERATION", f'{result["total_consideration"]:,.2f}')
             c.metric("EARNOUT SHARE OF DEAL", f'{result["earnout_as_pct_of_deal"]:.2f}%')
             st.json(result, expanded=True)
