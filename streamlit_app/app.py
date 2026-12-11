@@ -14,6 +14,7 @@ import yfinance as yf
 from intelligence import ai_research_desk_page, ai_agents_page, news_aggregation_page, advanced_quant_page
 from parity import feature_coverage_page
 from corporate_finance import corporate_finance_page
+from derivatives_quant import derivatives_quant_page
 
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
 
@@ -1015,7 +1016,7 @@ def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
-    modules=["Advanced Market Monitor","Global Market Intelligence","News Aggregation","AI Research Desk","AI Agents","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Advanced Quant Research","Backtesting","Fincept Feature Parity","Corporate Finance & M&A","Workspace Layout"]
+    modules=["Advanced Market Monitor","Global Market Intelligence","News Aggregation","AI Research Desk","AI Agents","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Advanced Quant Research","Backtesting","Fincept Feature Parity","Corporate Finance & M&A","Derivatives Quant Suite","Workspace Layout"]
     for row_index in range((len(modules)+5)//6):
         row_modules=modules[row_index*6:(row_index+1)*6]
         nav=st.columns(len(row_modules),gap="small")
@@ -1042,6 +1043,7 @@ def main():
     elif page=="Advanced Quant Research": advanced_quant_page()
     elif page=="Fincept Feature Parity": feature_coverage_page()
     elif page=="Corporate Finance & M&A": corporate_finance_page()
+    elif page=="Derivatives Quant Suite": derivatives_quant_page()
     elif page=="Workspace Layout": workspace_page()
     else: backtest_page()
     st.markdown('<div style="border-top:1px solid #263545;margin:18px 0 8px"></div>',unsafe_allow_html=True)
