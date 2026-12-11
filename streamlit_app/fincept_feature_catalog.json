@@ -179,8 +179,8 @@
     {
       "name": "Asia Markets",
       "category": "Economics",
-      "scope": "APAC market overview across Japan, Korea, India, China, Singapore and Hong Kong",
-      "status": "missing"
+      "scope": "Asia-Pacific index monitor across Southeast Asia, Japan, Korea, India, China, Hong Kong, Taiwan, Australia and New Zealand; regional performance comparison and CSV export",
+      "status": "partial"
     },
     {
       "name": "Geopolitics",
