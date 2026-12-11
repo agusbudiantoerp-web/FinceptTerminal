@@ -457,6 +457,12 @@
       "category": "Trading & Execution",
       "scope": "Paper order ticket with MARKET/LIMIT/STOP/STOP_LIMIT types, DAY/GTC/IOC/FOK time-in-force labels, validated lifecycle transitions, manual partial/full fill accounting, weighted average fill price, cancel/reject/expire controls, order blotter and session-scoped audit export; no broker acknowledgement, routing or live execution",
       "status": "partial"
+    },
+    {
+      "name": "Portfolio Execution & Allocation",
+      "category": "Trading",
+      "scope": "Portfolio parent-order blotter, multi-symbol child-order slicing, ADV participation and lot-size constraints, execution completion monitoring, transparent fee/slippage proxy and CSV exports; planning/paper only, no broker routing",
+      "status": "partial"
     }
   ]
 }
