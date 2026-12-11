@@ -10,8 +10,16 @@ This is an independent browser-based Streamlit adaptation in `streamlit_app/`. I
 - **Equity Research:** company profile, annual / quarterly financial statements when supplied by Yahoo Finance, fundamental ratios, price history, moving averages, RSI, MACD, Bollinger Bands, and a configurable EPS × P/E valuation illustration.
 - **Portfolio Analytics:** normalized asset weights, portfolio growth, benchmark comparison, annualized risk statistics, asset allocation, return contribution, correlation matrix, and a long-only Monte Carlo portfolio frontier.
 - **Quant Research:** technical indicator matrix, multi-asset correlation, annualized and downside volatility, historical drawdown, VaR / CVaR, and moving-average strategy diagnostics.
+- **Advanced Quant Research:** market/factor proxy regression, beta and alpha diagnostics, rolling volatility/beta, monthly return table, drawdown analysis, historical bootstrap Monte Carlo, and transaction-cost-aware moving-average strategy lab.
 - **Workspace Layout:** Market Desk, Research Desk, Portfolio & Risk, and Macro Desk panel presets. Streamlit supports column-based arrangements, not native Qt-style free docking or arbitrary drag-resizing.
 - **Backtesting:** configurable moving-average crossover, RSI mean-reversion, momentum breakout, and buy-and-hold strategies; transaction-cost assumption, benchmark comparison, equity curve, trade-event history, and risk metrics.
+
+- **AI Research Desk:** source-grounded company/price snapshot with AI-generated structured research memo, risk/scenario framework and Markdown export.
+- **AI Agents Workspace:** sequential Equity Analyst, Macro Strategist, News Analyst, Quant Risk Analyst and Investment Committee agents sharing a bounded source context.
+
+## AI provider configuration
+
+AI modules use a Groq-compatible Chat Completions endpoint. Configure `GROQ_API_KEY` in Streamlit Cloud Secrets (recommended); optional `GROQ_MODEL` and `GROQ_BASE_URL` override the default model and endpoint. A session-only API-key field is also available. No key is bundled in the repository. AI features remain unavailable until a valid provider key and model are configured.
 
 ## Run locally
 
@@ -26,7 +34,10 @@ In Streamlit Community Cloud, select this repository, branch `streamlit-web-term
 
 ## Data and model limitations
 
-- Market and company data are requested from Yahoo Finance. Availability, coverage, delay, field definitions and historical depth depend on the provider and ticker.
+- Market and company data are requested from Yahoo Finance. AI summaries are model-generated and must be independently reviewed; the model is not a source of market data.
+- News aggregation stores headlines and article links only. Google News RSS and GDELT coverage can vary by query, language and region; duplicates, syndication and timestamp inconsistencies are possible.
+- Factor regression uses the user-selected benchmark and proxy tickers with ordinary least squares on overlapping daily returns. These are diagnostics, not a canonical multi-factor model.
+- Monte Carlo uses historical bootstrap resampling and is not a forecast; it does not model regime changes or future shocks. Availability, coverage, delay, field definitions and historical depth depend on the provider and ticker.
 - IDX and US heatmaps use selected sample universes; they are not full-market constituent feeds.
 - Yahoo Finance does not provide a complete order-book depth feed in this application. Best bid/ask fields are shown only when present in provider metadata.
 - Treasury yield symbols are yield-index quotes; Treasury ETFs are market-price proxies and are not yields. No Indonesian government bond yield feed is connected.
@@ -47,7 +58,7 @@ This Streamlit workspace is an independent adaptation and is not the official Fi
 
 The Streamlit adaptation now includes three additional working modules:
 
-- **News & Intelligence** — searches provider headlines through Yahoo Finance and displays available publisher, publication time, and article links. Coverage and freshness depend on the provider.
+- **News Aggregation & Intelligence** — combines headline discovery from Yahoo Finance, GDELT and Google News RSS; supports region/channel filters, source links, CSV export and optional AI briefing. Provider coverage, timestamps and availability vary.
 - **Economic Dashboard** — retrieves annual country indicators from the public World Bank API (GDP growth, inflation, unemployment, current account, and savings). These are published annual observations, not live market data.
 - **Derivatives & Fixed Income** — Black–Scholes–Merton European option price and Greeks, plus fixed-coupon bond price, duration, and convexity calculators. These are simplified analytical models, not a full QuantLib suite.
 - **Paper Trading** — records simulated buy/sell orders against the latest available Yahoo Finance close, tracks cash and positions, and exports the session transaction history. It does not connect to a broker or execute real orders.
