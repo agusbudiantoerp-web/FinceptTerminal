@@ -289,6 +289,12 @@
       "category": "Community",
       "scope": "Version, license and credits",
       "status": "partial"
+    },
+    {
+      "name": "Portfolio Risk & Attribution",
+      "category": "Research",
+      "scope": "Native mean-variance analytics, efficient frontier, CAPM, VaR/ES, stress testing and component risk attribution",
+      "status": "partial"
     }
   ]
 }
