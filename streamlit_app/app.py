@@ -47,7 +47,7 @@ from alpha_arena import alpha_arena_page
 from code_editor import code_editor_page
 from profile_page import profile_page
 from support_page import support_page
-from akshare_data import akshare_data_page
+from ulil_akshare_data import akshare_data_page
 from trading_desk import crypto_trading_page, equity_trading_page, paper_blotter_page
 
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
