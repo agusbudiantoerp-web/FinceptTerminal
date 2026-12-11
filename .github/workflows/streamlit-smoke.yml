@@ -49,6 +49,7 @@ jobs:
           import advanced_workbench
           import quantlib_suite
           import intelligence_expansion
+          import private_markets
           assert len(parity.load_feature_catalog()) == 48
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
@@ -60,11 +61,12 @@ jobs:
           assert callable(intelligence_expansion.crypto_center_page)
           assert callable(intelligence_expansion.geopolitics_maritime_page)
           assert callable(intelligence_expansion.portfolio_optimizer_page)
+          assert callable(private_markets.private_markets_page)
           required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
           missing = [name for name in required if not callable(getattr(intelligence, name, None))]
           assert not missing, f"Missing module entry points: {missing}"
           assert callable(parity.feature_coverage_page)
-          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime and optimizer modules and 48-module Fincept catalogue imports: OK")
+          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer and private markets modules and 48-module Fincept catalogue imports: OK")
           PY
 
       - name: Start Streamlit and verify health endpoint
