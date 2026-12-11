@@ -1,0 +1,26 @@
+name: Ulil Pre-Trade Risk Gate Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/pretrade_risk.py"
+      - "tests/test_pretrade_risk.py"
+      - ".github/workflows/ulil-pretrade-risk-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/pretrade_risk.py"
+      - "tests/test_pretrade_risk.py"
+      - ".github/workflows/ulil-pretrade-risk-tests.yml"
+  workflow_dispatch:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install pandas numpy streamlit pytest
+      - run: python -m pytest -q tests/test_pretrade_risk.py
