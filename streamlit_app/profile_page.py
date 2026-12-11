@@ -25,11 +25,15 @@ def profile_page() -> None:
                             index=["Investor", "Research Analyst", "Portfolio Manager", "Trader", "Corporate Finance", "Student", "Other"].index(saved.get("role", "Research Analyst")) if saved.get("role") in ["Investor", "Research Analyst", "Portfolio Manager", "Trader", "Corporate Finance", "Student", "Other"] else 1)
         a, b = st.columns(2)
         with a:
-            currency = st.selectbox("Base currency", ["IDR", "USD", "EUR", "SGD", "AUD", "GBP", "JPY"])
-            market = st.selectbox("Home market", ["IDX", "US", "Global", "Asia-Pacific"])
+            currency_options = ["IDR", "USD", "EUR", "SGD", "AUD", "GBP", "JPY"]
+            currency = st.selectbox("Base currency", currency_options, index=currency_options.index(saved.get("base_currency")) if saved.get("base_currency") in currency_options else 0)
+            market_options = ["IDX", "US", "Global", "Asia-Pacific"]
+            market = st.selectbox("Home market", market_options, index=market_options.index(saved.get("home_market")) if saved.get("home_market") in market_options else 0)
         with b:
-            risk = st.selectbox("Research risk profile", ["Conservative", "Moderate", "Growth", "Aggressive"])
-            number_format = st.selectbox("Number format", ["International (1,234.56)", "European (1.234,56)"])
+            risk_options = ["Conservative", "Moderate", "Growth", "Aggressive"]
+            risk = st.selectbox("Research risk profile", risk_options, index=risk_options.index(saved.get("risk_profile")) if saved.get("risk_profile") in risk_options else 1)
+            format_options = ["International (1,234.56)", "European (1.234,56)"]
+            number_format = st.selectbox("Number format", format_options, index=format_options.index(saved.get("number_format")) if saved.get("number_format") in format_options else 0)
         watchlist = st.text_area("Default watchlist symbols", saved.get("default_watchlist", DEFAULTS["default_watchlist"]))
         save = st.form_submit_button("SAVE SESSION PROFILE", type="primary")
     if save:
