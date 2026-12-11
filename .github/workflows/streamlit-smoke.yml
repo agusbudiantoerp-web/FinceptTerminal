@@ -141,8 +141,13 @@ jobs:
           assert not concentration.get("error") and abs(concentration.get("effective_num_stocks", 0) - 1.9230769) < 0.01, concentration
           exchange = ExchangeRatioCalculator(100, 40).calculate_fixed_exchange_ratio(48)
           assert abs(exchange["exchange_ratio"] - 0.48) < 1e-9 and abs(exchange["premium_to_target"] - 20) < 1e-9
-          earnout = EarnoutCalculator(0.10).calculate_simple_earnout(100, [EarnoutTranche(EarnoutMetric.EBITDA, 50, 20, 2)], [0.65])
-          assert earnout["total_expected_earnout_value"] > 0 and earnout["total_consideration"] > 100
+          earnout = EarnoutCalculator(0.10).calculate_simple_earnout(
+              100,
+              [EarnoutTranche(EarnoutMetric.EBITDA, 50, 20, 2),
+               EarnoutTranche(EarnoutMetric.EBITDA, 50, 0, 2)],
+              [0.65, 0.35]
+          )
+          assert earnout["total_expected_earnout_pv"] > 0 and earnout["total_consideration"] > 100
           print("Native Fincept portfolio, risk, active-management, policy, retirement and concentration CLI calculations: OK")
           PY
 
