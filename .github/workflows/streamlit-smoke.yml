@@ -75,6 +75,7 @@ jobs:
           import code_editor
           import profile_page
           import support_page
+          import akshare_data
           assert len(parity.load_feature_catalog()) == 53
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
@@ -117,6 +118,8 @@ jobs:
           assert callable(code_editor.code_editor_page)
           assert callable(profile_page.profile_page)
           assert callable(support_page.support_page)
+          assert callable(akshare_data.akshare_data_page)
+          assert callable(akshare_data.load_china_equities)
           sql_data = {'prices': pd.DataFrame({'symbol': ['BBCA', 'BBRI'], 'price': [9000, 5000]})}
           sql_result = code_editor._run_readonly_query(sql_data, 'SELECT symbol, price FROM prices ORDER BY price DESC')
           assert list(sql_result['symbol']) == ['BBCA', 'BBRI']
