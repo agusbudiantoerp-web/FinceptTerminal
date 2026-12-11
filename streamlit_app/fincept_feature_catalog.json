@@ -361,6 +361,12 @@
       "category": "Quantitative Research",
       "scope": "Chronological rolling train/test moving-average parameter selection, stitched out-of-sample returns, fold diagnostics and parameter stability",
       "status": "partial"
+    },
+    {
+      "name": "Strategy Performance Attribution",
+      "category": "Quantitative Research",
+      "scope": "Multi-strategy portfolio performance, benchmark-relative active return/tracking error/information ratio/beta/alpha, arithmetic daily contribution attribution and reconciled portfolio analytics",
+      "status": "partial"
     }
   ]
 }
