@@ -76,7 +76,7 @@ def remove_symbol(symbol: str, db_path: str | Path | None = None) -> bool:
 
 def get_watchlist(db_path: str | Path | None = None) -> pd.DataFrame:
     with _connect(db_path) as con:
-        rows = con.execute("SELECT symbol AS Symbol, group_name AS Group, notes AS Notes, created_at AS Added FROM watchlist ORDER BY group_name,symbol").fetchall()
+        rows = con.execute("SELECT symbol AS Symbol, group_name AS "Group", notes AS Notes, created_at AS Added FROM watchlist ORDER BY group_name,symbol").fetchall()
     return pd.DataFrame([dict(r) for r in rows], columns=["Symbol", "Group", "Notes", "Added"])
 
 
