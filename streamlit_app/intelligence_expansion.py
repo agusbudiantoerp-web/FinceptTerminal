@@ -235,4 +235,4 @@ def portfolio_optimizer_page(history_fn):
             c.metric("Sharpe (assumed RF)", f"{sharpe[idx]:.3f}")
             st.dataframe(rows, use_container_width=True, hide_index=True)
             st.download_button(f"EXPORT {label.upper()} WEIGHTS", rows.to_csv(index=False).encode(), f"portfolio_{idx}_weights.csv", "text/csv", key=f"export_opt_{idx}")
-        st.warning("This is a Monte Carlo candidate search, not a guaranteed global optimizer. Historical mean/covariance estimates are unstable; no transaction costs, taxes, liquidity constraints, turnover penalty, robust estimation, or out-of-sample validation are included.")
+        st.warning("The two selected portfolios are constrained numerical SLSQP solutions; the plotted cloud is a Monte Carlo candidate sample, not a complete efficient frontier or proof of a global optimum. Historical mean/covariance estimates are unstable; transaction costs, taxes, liquidity constraints, turnover penalties, robust estimation, and out-of-sample validation are not included.")
