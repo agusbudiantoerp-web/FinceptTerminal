@@ -99,6 +99,14 @@ jobs:
           import market_breadth
           import market_data_hub
           import ulil_economic_calendar as economic_calendar
+          import sector_intelligence
+          from sector_intelligence import calculate_sector_metrics
+          sector_prices = pd.DataFrame({"XLE": [100, 102, 101, 104, 106], "SPY": [100, 101, 102, 103, 104]}, index=pd.date_range("2026-01-01", periods=5))
+          sector_metrics = calculate_sector_metrics(sector_prices, "SPY")
+          assert set(sector_metrics["Symbol"]) == {"XLE", "SPY"}
+          assert sector_metrics["Observations"].min() == 5
+          assert sector_metrics["Relative return vs benchmark (pp)"].notna().all()
+          assert callable(sector_intelligence.sector_intelligence_page)
           from ulil_economic_calendar import normalize_release_dates
           calendar_payload = {"release_dates": [
               {"release_id": 10, "release_name": "Consumer Price Index", "date": "2026-12-15"},
