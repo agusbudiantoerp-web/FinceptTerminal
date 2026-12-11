@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+import yfinance as yf
+
+
+ALIASES = {
+    "Revenue": ["Total Revenue", "Operating Revenue", "Revenue"],
+    "Gross Profit": ["Gross Profit"],
+    "Operating Income": ["Operating Income", "Operating Income Loss"],
+    "EBITDA": ["EBITDA", "Normalized EBITDA"],
+    "Net Income": ["Net Income", "Net Income Common Stockholders", "Net Income Continuous Operations"],
+    "Total Assets": ["Total Assets"],
+    "Total Liabilities": ["Total Liabilities Net Minority Interest", "Total Liabilities"],
+    "Equity": ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity"],
+    "Cash": ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments", "Cash"],
+    "Total Debt": ["Total Debt", "Long Term Debt And Capital Lease Obligation"],
+    "Current Assets": ["Current Assets"],
+    "Current Liabilities": ["Current Liabilities"],
+    "Operating Cash Flow": ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"],
+    "Capital Expenditure": ["Capital Expenditure", "Capital Expenditures"],
+    "Free Cash Flow": ["Free Cash Flow"],
+}
+
+
+def _row_value(frame: pd.DataFrame | None, candidates: list[str], period):
+    if frame is None or frame.empty:
+        return np.nan
+    for label in candidates:
+        if label in frame.index and period in frame.columns:
+            value = pd.to_numeric(pd.Series([frame.loc[label, period]]), errors="coerce").iloc[0]
+            if pd.notna(value) and np.isfinite(float(value)):
+                return float(value)
+    return np.nan
+
+
+def build_fundamental_panel(income: pd.DataFrame | None, balance: pd.DataFrame | None,
+                            cashflow: pd.DataFrame | None) -> pd.DataFrame:
+    """Build comparable period-level statement metrics without filling missing provider values."""
+    frames = [x for x in (income, balance, cashflow) if x is not None and not x.empty]
+    periods = sorted(set().union(*(set(x.columns) for x in frames)), key=lambda x: str(x), reverse=True)
+    rows = []
+    for period in periods:
+        raw = {}
+        for key in ALIASES:
+            source = income if key in {"Revenue", "Gross Profit", "Operating Income", "EBITDA", "Net Income"} else (
+                balance if key in {"Total Assets", "Total Liabilities", "Equity", "Cash", "Total Debt", "Current Assets", "Current Liabilities"}
+                else cashflow
+            )
+            raw[key] = _row_value(source, ALIASES[key], period)
+        if np.isfinite(raw["Operating Cash Flow"]) and np.isfinite(raw["Capital Expenditure"]):
+            raw["Free Cash Flow"] = raw["Operating Cash Flow"] + raw["Capital Expenditure"]
+        metrics = dict(raw)
+        def ratio(numerator, denominator, scale=1.0):
+            return numerator / denominator * scale if np.isfinite(numerator) and np.isfinite(denominator) and denominator != 0 else np.nan
+        metrics.update({
+            "Gross Margin (%)": ratio(raw["Gross Profit"], raw["Revenue"], 100),
+            "Operating Margin (%)": ratio(raw["Operating Income"], raw["Revenue"], 100),
+            "Net Margin (%)": ratio(raw["Net Income"], raw["Revenue"], 100),
+            "ROA (%)": ratio(raw["Net Income"], raw["Total Assets"], 100),
+            "ROE (%)": ratio(raw["Net Income"], raw["Equity"], 100),
+            "Debt / Equity (x)": ratio(raw["Total Debt"], raw["Equity"]),
+            "Current Ratio (x)": ratio(raw["Current Assets"], raw["Current Liabilities"]),
+            "FCF Margin (%)": ratio(raw["Free Cash Flow"], raw["Revenue"], 100),
+        })
+        rows.append({"Period": str(period), **metrics})
+    return pd.DataFrame(rows)
+
+
+def fundamental_research_page():
+    st.title("FUNDAMENTAL RESEARCH & FINANCIAL QUALITY")
+    st.caption("Multi-period income statement, balance sheet and cash-flow diagnostics · Provider data only")
+    symbol = st.text_input("Ticker (IDX / US)", "BBCA.JK", key="fundamental_quality_ticker").strip().upper()
+    frequency = st.radio("Statement frequency", ["Annual", "Quarterly"], horizontal=True)
+    if not symbol:
+        st.info("Masukkan ticker untuk memuat laporan keuangan.")
+        return
+    if st.button("LOAD FINANCIAL STATEMENTS", type="primary", key="load_fundamental_quality"):
+        try:
+            ticker = yf.Ticker(symbol)
+            income = ticker.income_stmt if frequency == "Annual" else ticker.quarterly_income_stmt
+            balance = ticker.balance_sheet if frequency == "Annual" else ticker.quarterly_balance_sheet
+            cashflow = ticker.cashflow if frequency == "Annual" else ticker.quarterly_cashflow
+            panel = build_fundamental_panel(income, balance, cashflow)
+            st.session_state["fundamental_panel"] = panel
+            st.session_state["fundamental_symbol"] = symbol
+            st.session_state["fundamental_frequency"] = frequency
+        except Exception as exc:
+            st.error(f"Provider tidak dapat memuat laporan: {type(exc).__name__}: {exc}")
+            return
+    panel = st.session_state.get("fundamental_panel", pd.DataFrame())
+    if panel.empty or st.session_state.get("fundamental_symbol") != symbol or st.session_state.get("fundamental_frequency") != frequency:
+        st.info("Tekan LOAD FINANCIAL STATEMENTS untuk mengambil data. Ketersediaan bergantung pada emiten dan provider.")
+        return
+    ratio_cols = ["Gross Margin (%)", "Operating Margin (%)", "Net Margin (%)", "ROA (%)",
+                  "ROE (%)", "Debt / Equity (x)", "Current Ratio (x)", "FCF Margin (%)"]
+    st.subheader("Financial quality ratios")
+    st.dataframe(panel[["Period"] + ratio_cols], use_container_width=True, hide_index=True)
+    st.subheader("Statement line items")
+    line_cols = [x for x in ALIASES if x in panel.columns]
+    st.dataframe(panel[["Period"] + line_cols], use_container_width=True, hide_index=True)
+    available = [x for x in ["Revenue", "Gross Profit", "Operating Income", "Net Income", "Operating Cash Flow", "Free Cash Flow"] if x in panel and panel[x].notna().any()]
+    if available:
+        long = panel[["Period"] + available].melt("Period", var_name="Financial line", value_name="Value").dropna()
+        if not long.empty:
+            fig = px.line(long, x="Period", y="Value", color="Financial line", markers=True, title=f"{symbol} · financial trend")
+            fig.update_layout(template="plotly_dark", height=420)
+            st.plotly_chart(fig, use_container_width=True)
+    st.download_button("EXPORT FUNDAMENTAL DATA CSV", panel.to_csv(index=False).encode("utf-8"),
+                       f"{symbol.lower()}_fundamental_quality.csv", "text/csv")
+    st.caption("FCF dihitung sebagai operating cash flow + capital expenditure ketika kedua komponen tersedia; provider biasanya melaporkan capex sebagai angka negatif. Rasio memakai nilai pada periode yang sama, bukan rata-rata saldo. Tidak ada angka hilang yang direkayasa. Periksa mata uang, satuan, klasifikasi akun dan periode sebelum membandingkan emiten.")
