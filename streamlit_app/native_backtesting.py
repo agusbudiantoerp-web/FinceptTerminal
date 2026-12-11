@@ -16,6 +16,19 @@ ROOT = Path(__file__).resolve().parents[1]
 PROVIDER = ROOT / "fincept-qt" / "scripts" / "Analytics" / "backtesting" / "fincept" / "fincept_provider.py"
 
 
+def split_backtest_window(start: date, end: date, train_fraction: float = 0.70):
+    """Return chronological train and holdout windows; end is exclusive."""
+    if not 0.50 <= float(train_fraction) <= 0.90:
+        raise ValueError("Training fraction must be between 50% and 90%.")
+    total_days = (end - start).days
+    if total_days < 60:
+        raise ValueError("Out-of-sample testing needs at least 60 calendar days.")
+    split = start + timedelta(days=int(total_days * float(train_fraction)))
+    if (split - start).days < 30 or (end - split).days < 30:
+        raise ValueError("Training and holdout windows must each contain at least 30 calendar days.")
+    return (start, split), (split, end)
+
+
 def _native_backtest_call(command: str, payload: dict, timeout: int = 600):
     if not PROVIDER.is_file():
         raise FileNotFoundError("Native Fincept backtesting provider is missing from the repository.")
@@ -121,6 +134,16 @@ def native_backtesting_page():
             slippage = float(st.number_input("Slippage (%)", min_value=0.0, max_value=5.0, value=0.05, step=0.01, key="native_bt_slippage")) / 100
         with c3:
             risk_free = float(st.number_input("Risk-free rate (%)", value=0.0, step=0.25, key="native_bt_rf")) / 100
+        st.subheader("Validation design")
+        use_holdout = st.checkbox(
+            "Run chronological out-of-sample holdout after training window",
+            value=False, key="native_bt_holdout"
+        )
+        train_fraction = st.slider(
+            "Training window (%)", min_value=50, max_value=90, value=70, step=5,
+            disabled=not use_holdout, key="native_bt_train_fraction"
+        ) / 100.0
+        st.caption("When enabled, the selected strategy and parameters are frozen: the engine runs the earlier training window, then a separate later holdout window. This is a chronological split, not parameter fitting or walk-forward optimization.")
         st.subheader("Strategy parameters")
         params = {}
         required_params = []
@@ -188,8 +211,38 @@ def native_backtesting_page():
         }
         try:
             with st.spinner("Running original Fincept backtesting engine. This may take several minutes…"):
-                result, diagnostics = _native_backtest_call("run_backtest", payload, timeout=600)
-        except subprocess.TimeoutExpired:
+                holdout_data = None
+                diagnostics = ""
+                if use_holdout:
+                    (train_start, train_end), (test_start, test_end) = split_backtest_window(
+                        start, end, train_fraction
+                    )
+                    train_payload = dict(payload)
+                    train_payload["startDate"] = train_start.isoformat()
+                    train_payload["endDate"] = train_end.isoformat()
+                    train_result, train_diagnostics = _native_backtest_call(
+                        "run_backtest", train_payload, timeout=600
+                    )
+                    test_payload = dict(payload)
+                    test_payload["startDate"] = test_start.isoformat()
+                    test_payload["endDate"] = test_end.isoformat()
+                    test_result, test_diagnostics = _native_backtest_call(
+                        "run_backtest", test_payload, timeout=600
+                    )
+                    result = test_result
+                    holdout_data = {
+                        "training": train_result.get("data") or {},
+                        "holdout": test_result.get("data") or {},
+                        "training_window": [train_start.isoformat(), train_end.isoformat()],
+                        "holdout_window": [test_start.isoformat(), test_end.isoformat()],
+                    }
+                    diagnostics = (train_diagnostics or "") + "\\n--- HOLDOUT RUN ---\\n" + (test_diagnostics or "")
+                else:
+                    result, diagnostics = _native_backtest_call("run_backtest", payload, timeout=600)
+        except (subprocess.TimeoutExpired, ValueError) as exc:
+            if isinstance(exc, ValueError):
+                st.error(f"Out-of-sample configuration: {exc}")
+                return
             st.error("Backtest exceeded the 10-minute web execution limit. Try a shorter date range or fewer symbols.")
             return
         except Exception as exc:
@@ -199,7 +252,37 @@ def native_backtesting_page():
         stats = data.get("statistics") or {}
         costs = data.get("costs") or {}
         st.session_state["native_bt_last_result"] = data
-        st.subheader("Backtest results")
+        if holdout_data:
+            train_stats = holdout_data["training"].get("statistics") or {}
+            test_stats = holdout_data["holdout"].get("statistics") or {}
+            st.subheader("Chronological out-of-sample validation")
+            st.caption(
+                f"Training: {holdout_data['training_window'][0]} to {holdout_data['training_window'][1]} (exclusive) · "
+                f"Holdout: {holdout_data['holdout_window'][0]} to {holdout_data['holdout_window'][1]} (exclusive)"
+            )
+            metric_keys = [
+                ("Total return", "totalReturn"), ("CAGR", "cagr"),
+                ("Sharpe", "sharpeRatio"), ("Max drawdown", "maxDrawdown"),
+                ("Volatility", "volatility"), ("Win rate", "winRate"),
+            ]
+            comparison = []
+            for label, key in metric_keys:
+                comparison.append({
+                    "Metric": label,
+                    "Training": train_stats.get(key),
+                    "Out-of-sample": test_stats.get(key),
+                })
+            comparison_frame = pd.DataFrame(comparison)
+            st.dataframe(comparison_frame, use_container_width=True, hide_index=True)
+            st.session_state["native_bt_holdout_result"] = holdout_data
+            st.download_button(
+                "EXPORT TRAIN / HOLDOUT VALIDATION JSON",
+                json.dumps(holdout_data, indent=2, ensure_ascii=False, default=str).encode("utf-8"),
+                "native_fincept_out_of_sample_validation.json",
+                "application/json",
+            )
+            st.warning("The holdout is evaluated separately with unchanged strategy parameters. It is a single chronological split, not walk-forward analysis; results remain sensitive to market regime, survivorship and data quality.")
+        st.subheader("Backtest results" + (" · OUT-OF-SAMPLE HOLDOUT" if holdout_data else ""))
         preferred = [
             ("Total return", stats.get("totalReturn"), "%"),
             ("CAGR", stats.get("cagr"), "%"),
