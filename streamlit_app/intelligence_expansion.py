@@ -9,6 +9,8 @@ import requests
 import streamlit as st
 import yfinance as yf
 
+from portfolio_optimization_engine import optimize_long_only
+
 
 @st.cache_data(ttl=300, show_spinner=False)
 def _crypto_history(symbol: str, period: str) -> pd.DataFrame:
@@ -197,24 +199,26 @@ def portfolio_optimizer_page(history_fn):
         st.error("Infeasible weight bounds: check minimum/maximum weights against the number of assets.")
         return
     if st.button("OPTIMIZE PORTFOLIO", type="primary", key="run_optimizer"):
-        rng = np.random.default_rng(2026)
-        candidates = rng.dirichlet(np.ones(n), size=sims)
-        candidates = min_weight + candidates * (1 - n * min_weight)
-        candidates = np.minimum(candidates, max_weight)
-        sums = candidates.sum(axis=1)
-        valid = sums > 0
-        candidates = candidates[valid] / sums[valid, None]
-        valid = np.all(candidates >= min_weight - 1e-9, axis=1) & np.all(candidates <= max_weight + 1e-9, axis=1)
-        candidates = candidates[valid]
-        if not len(candidates):
-            st.error("No candidate met the selected constraints. Relax bounds and retry.")
+        try:
+            optimized = optimize_long_only(
+                mu, cov, risk_free_rate=rf, min_weight=min_weight,
+                max_weight=max_weight, candidates=sims, seed=2026
+            )
+        except (ValueError, RuntimeError) as exc:
+            st.error(f"Portfolio optimizer: {exc}")
             return
-        exp_ret = candidates @ mu
-        vol = np.sqrt(np.maximum(0, np.einsum("ij,jk,ik->i", candidates, cov, candidates)))
-        sharpe = np.divide(exp_ret - rf, vol, out=np.full_like(exp_ret, -np.inf), where=vol > 0)
-        min_var_idx = int(np.argmin(vol))
-        max_sharpe_idx = int(np.argmax(sharpe))
-        selected = {"Minimum volatility": min_var_idx, "Maximum Sharpe": max_sharpe_idx}
+        candidates = optimized["weights"]
+        exp_ret = optimized["returns"]
+        vol = optimized["volatility"]
+        sharpe = optimized["sharpe"]
+        selected = {
+            "Minimum volatility": optimized["minimum_volatility_index"],
+            "Maximum Sharpe": optimized["maximum_sharpe_index"],
+        }
+        st.caption(
+            f"Constrained SLSQP solutions · {optimized['candidate_count']:,} feasible Monte Carlo frontier samples "
+            "plus two numerical optimizer solutions. Covariance is symmetrized and eigenvalue-floored for stability."
+        )
         points = pd.DataFrame({"Volatility %": vol * 100, "Expected return %": exp_ret * 100, "Sharpe": sharpe})
         fig = px.scatter(points, x="Volatility %", y="Expected return %", color="Sharpe", color_continuous_scale="Viridis", title="Feasible long-only portfolio candidates")
         for label, idx in selected.items():
