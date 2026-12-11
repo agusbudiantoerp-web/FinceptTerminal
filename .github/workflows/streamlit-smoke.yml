@@ -102,6 +102,18 @@ jobs:
           import sector_intelligence
           import corporate_actions
           import earnings_intelligence
+          import broker_flow_intelligence
+          from broker_flow_intelligence import normalize_broker_flow, summarize_broker_flow
+          broker_sample = pd.DataFrame([
+              {"Date": "2026-12-01", "Ticker": "bbca", "Broker": "yp", "Buy Value": 1000, "Sell Value": 700, "Foreign Buy Value": 400, "Foreign Sell Value": 100},
+              {"Date": "2026-12-01", "Ticker": "BBCA", "Broker": "PD", "Buy Value": 500, "Sell Value": 600, "Foreign Buy Value": 100, "Foreign Sell Value": 200},
+          ])
+          normalized_broker = normalize_broker_flow(broker_sample)
+          assert normalized_broker["Ticker"].eq("BBCA").all()
+          assert normalized_broker["Net Value"].sum() == 200
+          assert normalized_broker["Foreign Net Value"].sum() == 200
+          assert summarize_broker_flow(normalized_broker, "Broker").shape[0] == 2
+          assert callable(broker_flow_intelligence.broker_flow_intelligence_page)
           from earnings_intelligence import normalize_earnings_frame
           earnings_sample = pd.DataFrame(
               {"EPS Estimate": [1.0, 2.0, 1.5], "Reported EPS": [1.2, None, 1.0], "Surprise(%)": [20.0, None, None]},
