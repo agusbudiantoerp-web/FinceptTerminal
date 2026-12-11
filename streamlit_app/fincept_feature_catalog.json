@@ -433,6 +433,12 @@
       "category": "Trading & Execution",
       "scope": "CSV OHLCV validation; VWAP/TWAP/POV parent-order scheduling; simulated fills using transparent spread and square-root participation impact assumptions; fill rate, unfilled quantity, average fill, implementation shortfall and execution-cost analytics; imported execution-fill TCA by order; CSV exports; no order book, venue router, broker connection or live execution",
       "status": "partial"
+    },
+    {
+      "name": "Market Microstructure & Liquidity Intelligence",
+      "category": "Markets & Trading",
+      "scope": "Uploaded OHLCV volume profile and point of control, Amihud illiquidity, realized volatility and intraday range, volume spikes and VWAP deviation; optional timestamped top-of-book bid/ask spread, depth, microprice and order-book imbalance; scenario-based liquidity stress and square-root impact sensitivity; CSV exports; no fabricated depth, signed trade flow, live order book or execution",
+      "status": "partial"
     }
   ]
 }
