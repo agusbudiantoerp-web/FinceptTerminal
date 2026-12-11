@@ -135,6 +135,14 @@ jobs:
           assert callable(market_breadth.market_breadth_page)
           market_order = trading_desk._paper_submit('Equity', 'BBCA.JK', 'BUY', 'MARKET', 10, 9000, None, 5)
           assert market_order['Status'] == 'PAPER FILLED' and market_order['Execution'] == 'SIMULATED ONLY'
+          bracket_order = trading_desk._paper_submit('Equity', 'BBCA.JK', 'BUY', 'MARKET', 10, 9000, None, 5, 8500, 10000)
+          assert bracket_order['Risk amount'] == 5000 and bracket_order['Potential reward'] == 10000
+          assert bracket_order['Reward / Risk'] == 2.0
+          try:
+              trading_desk._paper_submit('Equity', 'BBCA.JK', 'BUY', 'MARKET', 10, 9000, None, 5, 9500, 10000)
+              raise AssertionError('Invalid BUY stop-loss was accepted')
+          except ValueError:
+              pass
           limit_order = trading_desk._paper_submit('Crypto', 'BTCUSDT', 'BUY', 'LIMIT', 0.01, 100000, 99000, 5)
           assert limit_order['Status'] == 'PAPER OPEN' and limit_order['Paper fill price'] is None
           sql_data = {'prices': pd.DataFrame({'symbol': ['BBCA', 'BBRI'], 'price': [9000, 5000]})}
