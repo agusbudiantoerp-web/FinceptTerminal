@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+from statistics import NormalDist
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+
+def calculate_portfolio_risk(
+    returns: pd.DataFrame,
+    weights: dict[str, float],
+    confidence: float = 0.95,
+    annualization: int = 252,
+) -> dict:
+    """Historical and Gaussian VaR/CVaR plus Euler component parametric VaR."""
+    if not isinstance(returns, pd.DataFrame) or returns.empty or returns.shape[1] < 1:
+        raise ValueError("Provide a non-empty wide returns table with one column per asset.")
+    if not 0.90 <= float(confidence) <= 0.99:
+        raise ValueError("Confidence must be between 90% and 99%.")
+    if not isinstance(annualization, int) or annualization < 1:
+        raise ValueError("Annualization must be a positive integer.")
+    cols = list(returns.columns)
+    if set(cols) != set(weights):
+        raise ValueError("Weights must be supplied for exactly the return columns.")
+    w = pd.Series({str(k): float(v) for k, v in weights.items()}, dtype=float).reindex(cols)
+    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Weights must be finite, non-negative, and have a positive sum.")
+    w = w / w.sum()
+    frame = returns.apply(pd.to_numeric, errors="coerce")
+    frame = frame.replace([np.inf, -np.inf], np.nan).dropna(how="any")
+    if len(frame) < 30:
+        raise ValueError("At least 30 complete daily observations are required.")
+    if not np.isfinite(frame.to_numpy()).all():
+        raise ValueError("Returns contain non-finite values.")
+    if (frame <= -1).any().any():
+        raise ValueError("Daily asset returns must be greater than -100%.")
+    portfolio = frame.mul(w, axis=1).sum(axis=1)
+    if portfolio.std(ddof=1) <= 0:
+        raise ValueError("Portfolio return volatility must be positive.")
+    alpha = 1.0 - float(confidence)
+    z = NormalDist().inv_cdf(float(confidence))
+    q = float(portfolio.quantile(alpha, interpolation="linear"))
+    hist_var = max(0.0, -q)
+    tail = portfolio[portfolio <= q]
+    hist_cvar = max(0.0, -float(tail.mean())) if not tail.empty else hist_var
+    mean = float(portfolio.mean())
+    vol = float(portfolio.std(ddof=1))
+    param_var = max(0.0, z * vol - mean)
+    cov = frame.cov().to_numpy(dtype=float)
+    vector = w.to_numpy(dtype=float)
+    port_vol = float(np.sqrt(max(0.0, vector @ cov @ vector)))
+    marginal = z * (cov @ vector) / port_vol
+    component = vector * marginal
+    contribution = pd.DataFrame({
+        "Ticker": cols,
+        "Weight %": vector * 100,
+        "Annualized Volatility %": frame.std(ddof=1).to_numpy() * np.sqrt(annualization) * 100,
+        "Marginal Parametric VaR (daily %)": marginal * 100,
+        "Component Parametric VaR (daily %)": component * 100,
+    })
+    tail_contrib = frame.loc[tail.index].mul(w, axis=1).mean(axis=0) * -100
+    contribution["Average Tail Loss Contribution %"] = contribution["Ticker"].map(tail_contrib.to_dict())
+    return {
+        "observations": int(len(frame)),
+        "confidence": float(confidence),
+        "mean_daily_return": mean,
+        "daily_volatility": vol,
+        "annualized_volatility": vol * np.sqrt(annualization),
+        "historical_var": hist_var,
+        "historical_cvar": hist_cvar,
+        "parametric_var": param_var,
+        "parametric_cvar": param_var + vol * NormalDist().pdf(z) / alpha,
+        "annualization": annualization,
+        "portfolio_returns": portfolio,
+        "contributions": contribution,
+        "tail_observations": int(len(tail)),
+    }
+
+
+def institutional_risk_page():
+    st.title("INSTITUTIONAL RISK MANAGEMENT")
+    st.caption("Historical and Gaussian Value-at-Risk, Expected Shortfall, and portfolio risk decomposition. Upload actual aligned daily returns; no returns are fabricated.")
+    uploaded = st.file_uploader("Upload daily returns CSV (Date column + one column per ticker)", type=["csv"], key="institutional_risk_returns")
+    if uploaded is None:
+        st.info("CSV format: Date, BBCA.JK, BBRI.JK, SPY. Returns must be decimal values (e.g. 0.01 = +1%).")
+        sample = pd.DataFrame({
+            "Date": pd.date_range("2025-01-01", periods=40, freq="B"),
+            "AAA": np.linspace(-0.012, 0.014, 40),
+            "BBB": np.sin(np.arange(40) / 3) * 0.008,
+        })
+        st.download_button("DOWNLOAD FORMAT TEMPLATE", sample.to_csv(index=False).encode(), "ulil_daily_returns_template.csv", "text/csv")
+        return
+    try:
+        raw = pd.read_csv(uploaded)
+        if "Date" not in raw.columns:
+            raise ValueError("CSV must contain a Date column.")
+        raw["Date"] = pd.to_datetime(raw["Date"], errors="coerce")
+        if raw["Date"].isna().any() or raw["Date"].duplicated().any():
+            raise ValueError("Date values must be valid and unique.")
+        returns = raw.set_index("Date").sort_index()
+        if returns.empty or returns.shape[1] == 0:
+            raise ValueError("CSV must contain at least one asset return column.")
+        returns.columns = [str(c).strip().upper() for c in returns.columns]
+        if any(not c for c in returns.columns) or len(set(returns.columns)) != len(returns.columns):
+            raise ValueError("Asset columns must be non-empty and unique.")
+        if st.checkbox("Input returns are percentages (e.g. 1.5 means +1.5%)", value=False):
+            returns = returns / 100.0
+        st.subheader("Portfolio weights")
+        default = pd.DataFrame({"Ticker": list(returns.columns), "Weight %": [100.0 / len(returns.columns)] * len(returns.columns)})
+        weights_frame = st.data_editor(default, use_container_width=True, hide_index=True, key="institutional_risk_weights")
+        confidence = st.slider("Confidence level", min_value=90, max_value=99, value=95, step=1) / 100
+        annualization = st.selectbox("Annualization convention", [252, 250, 365], index=0)
+        if st.button("CALCULATE INSTITUTIONAL RISK", type="primary", use_container_width=True):
+            if weights_frame["Ticker"].astype(str).str.upper().tolist() != list(returns.columns):
+                raise ValueError("Keep one weight row per ticker, in the displayed order.")
+            weight_values = pd.to_numeric(weights_frame["Weight %"], errors="coerce")
+            if weight_values.isna().any():
+                raise ValueError("Weights must be numeric.")
+            result = calculate_portfolio_risk(returns, dict(zip(returns.columns, weight_values / 100)), confidence, annualization)
+            st.session_state["ulil_institutional_risk_result"] = result
+            st.session_state.pop("ulil_institutional_risk_error", None)
+        result = st.session_state.get("ulil_institutional_risk_result")
+        if result:
+            st.caption(f'{result["observations"]} aligned observations · {result["tail_observations"]} observations in historical tail')
+            a, b, c, d = st.columns(4)
+            a.metric("HISTORICAL VaR", f'{result["historical_var"]*100:.3f}%', f'{result["confidence"]:.0%} daily')
+            b.metric("HISTORICAL CVaR", f'{result["historical_cvar"]*100:.3f}%', "Expected tail loss")
+            c.metric("PARAMETRIC VaR", f'{result["parametric_var"]*100:.3f}%', "Gaussian, daily")
+            d.metric("ANNUALIZED VOL.", f'{result["annualized_volatility"]*100:.2f}%')
+            st.subheader("Risk contribution decomposition")
+            table = result["contributions"]
+            st.dataframe(table, use_container_width=True, hide_index=True)
+            fig = px.bar(table, x="Ticker", y="Component Parametric VaR (daily %)", title="Euler component parametric VaR")
+            fig.update_layout(template="plotly_dark", paper_bgcolor="#080d13", plot_bgcolor="#080d13")
+            st.plotly_chart(fig, use_container_width=True)
+            chart = (result["portfolio_returns"] * 100).rename("Portfolio return %").to_frame()
+            st.line_chart(chart)
+            st.download_button("EXPORT RISK CONTRIBUTIONS CSV", table.to_csv(index=False).encode(), "ulil_risk_contributions.csv", "text/csv")
+            st.download_button("EXPORT PORTFOLIO RETURNS CSV", chart.to_csv(index=True).encode(), "ulil_portfolio_returns.csv", "text/csv")
+            st.warning("VaR/CVaR are model estimates, not maximum-loss guarantees. Historical estimates depend on the sample; Gaussian VaR assumes normality. Component VaR is Euler allocation of Gaussian volatility-based VaR. No options convexity, liquidity, intraday gaps, regime shifts, or full backtesting/traffic-light validation is included.")
+    except (ValueError, TypeError, KeyError) as exc:
+        st.error(str(exc))
