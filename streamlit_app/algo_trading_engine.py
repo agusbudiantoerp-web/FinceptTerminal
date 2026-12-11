@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+REQUIRED = {"Date", "Open", "High", "Low", "Close", "Volume"}
+
+
+def validate_ohlcv(upload) -> pd.DataFrame:
+    frame = pd.read_csv(upload)
+    missing = REQUIRED.difference(frame.columns)
+    if missing:
+        raise ValueError("OHLCV CSV missing: " + ", ".join(sorted(missing)))
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+    for col in REQUIRED - {"Date"}:
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=list(REQUIRED)).sort_values("Date")
+    frame = frame.drop_duplicates("Date", keep="last").reset_index(drop=True)
+    if len(frame) < 30:
+        raise ValueError("Minimal 30 bar OHLCV diperlukan.")
+    if (frame[["Open", "High", "Low", "Close"]] <= 0).any().any():
+        raise ValueError("Harga OHLC harus positif.")
+    if (frame["Volume"] < 0).any():
+        raise ValueError("Volume tidak boleh negatif.")
+    if (frame["High"] < frame[["Open", "Close", "Low"]].max(axis=1)).any():
+        raise ValueError("High tidak boleh lebih rendah dari Open, Close atau Low.")
+    if (frame["Low"] > frame[["Open", "Close", "High"]].min(axis=1)).any():
+        raise ValueError("Low tidak boleh lebih tinggi dari Open, Close atau High.")
+    return frame
+
+
+def strategy_signal(frame: pd.DataFrame, strategy: str, fast: int = 20,
+                    slow: int = 50, rsi_entry: float = 30,
+                    rsi_exit: float = 55, momentum_window: int = 20) -> pd.Series:
+    close = frame["Close"].astype(float)
+    if strategy == "Moving Average Crossover":
+        if fast >= slow:
+            raise ValueError("Fast MA harus lebih kecil dari Slow MA.")
+        fast_ma, slow_ma = close.rolling(fast).mean(), close.rolling(slow).mean()
+        signal = (fast_ma > slow_ma).astype(float)
+        signal[fast_ma.isna() | slow_ma.isna()] = 0.0
+        return signal
+    if strategy == "RSI Mean Reversion":
+        delta = close.diff()
+        gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+        loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+        rs = gain / loss.replace(0, np.nan)
+        rsi = 100 - 100 / (1 + rs)
+        state = 0.0
+        values = []
+        for value in rsi:
+            if pd.notna(value):
+                if state == 0 and value <= rsi_entry:
+                    state = 1.0
+                elif state == 1 and value >= rsi_exit:
+                    state = 0.0
+            values.append(state)
+        return pd.Series(values, index=frame.index, dtype=float)
+    if strategy == "Momentum":
+        momentum = close.pct_change(momentum_window)
+        return (momentum > 0).astype(float).where(momentum.notna(), 0.0)
+    raise ValueError("Strategi tidak dikenal.")
+
+
+def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Crossover",
+                       fast: int = 20, slow: int = 50, rsi_entry: float = 30,
+                       rsi_exit: float = 55, momentum_window: int = 20,
+                       initial_capital: float = 100_000_000,
+                       risk_pct: float = 1.0, max_position_pct: float = 95.0,
+                       fee_bps: float = 10.0, slippage_bps: float = 5.0,
+                       stop_loss_pct: float = 0.0, take_profit_pct: float = 0.0,
+                       max_daily_loss_pct: float = 3.0) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    if initial_capital <= 0 or not 0 < risk_pct <= 10 or not 0 < max_position_pct <= 100:
+        raise ValueError("Periksa modal, risk budget (0–10%) dan batas posisi (0–100%).")
+    if min(fee_bps, slippage_bps, stop_loss_pct, take_profit_pct, max_daily_loss_pct) < 0:
+        raise ValueError("Biaya, stop, target dan batas rugi tidak boleh negatif.")
+    data = frame.copy().reset_index(drop=True)
+    raw = strategy_signal(data, strategy, fast, slow, rsi_entry, rsi_exit, momentum_window)
+    # Signals are formed on close and only become tradable on the next bar.
+    desired = raw.shift(1).fillna(0.0).clip(0, 1)
+    close_ret = data["Close"].pct_change().fillna(0.0)
+    open_to_close = data["Close"] / data["Open"] - 1
+    # Risk-based notional cap: risk budget divided by stop distance, bounded by max allocation.
+    risk_weight = min(max_position_pct / 100.0,
+                      (risk_pct / stop_loss_pct) if stop_loss_pct > 0 else max_position_pct / 100.0)
+    target = desired * risk_weight
+    if stop_loss_pct > 0 or take_profit_pct > 0:
+        active = 0.0
+        entry = np.nan
+        adjusted = []
+        for i, row in data.iterrows():
+            if i > 0 and active:
+                if stop_loss_pct > 0 and row["Low"] <= entry * (1 - stop_loss_pct / 100):
+                    active = 0.0
+                elif take_profit_pct > 0 and row["High"] >= entry * (1 + take_profit_pct / 100):
+                    active = 0.0
+            if i > 0 and active == 0 and desired.iloc[i] > 0:
+                active = float(target.iloc[i])
+                entry = float(row["Open"])
+            elif desired.iloc[i] == 0:
+                active = 0.0
+            adjusted.append(active)
+        target = pd.Series(adjusted, index=data.index).shift(1).fillna(0.0)
+    turnover = target.diff().abs().fillna(target.abs())
+    cost_rate = (fee_bps + slippage_bps) / 10000.0
+    gross_return = target.shift(1).fillna(0.0) * close_ret
+    # Apply a daily loss circuit breaker to subsequent sessions after a breach.
+    equity = float(initial_capital)
+    halted = False
+    equity_values, net_returns, costs = [], [], []
+    day_costs = turnover * cost_rate
+    for i in range(len(data)):
+        if halted:
+            day_cost = 0.0
+            daily = 0.0
+        else:
+            day_cost = float(day_costs.iloc[i])
+            daily = float(gross_return.iloc[i] - day_cost)
+            if daily <= -max_daily_loss_pct / 100.0:
+                halted = True
+        equity *= max(0.0, 1.0 + daily)
+        equity_values.append(equity)
+        net_returns.append(daily)
+        costs.append(day_cost)
+    result = data.copy()
+    result["Signal"] = raw
+    result["Target Weight"] = target
+    result["Gross Return"] = gross_return
+    result["Turnover"] = turnover
+    result["Trading Cost"] = costs
+    result["Net Return"] = net_returns
+    result["Equity"] = equity_values
+    result["Drawdown"] = result["Equity"] / result["Equity"].cummax() - 1
+    result["Circuit Breaker"] = halted
+    changes = target.diff().fillna(target)
+    order_rows = []
+    for i, change in changes.items():
+        if abs(float(change)) > 1e-9:
+            order_rows.append({
+                "Date": result.loc[i, "Date"], "Side": "BUY" if change > 0 else "SELL",
+                "Target Weight Change": float(change),
+                "Reference Price": float(result.loc[i, "Open"]),
+                "Notional": float(initial_capital * abs(change)),
+                "Order Status": "PAPER FILLED",
+                "Reason": "Strategy target rebalance",
+            })
+    orders = pd.DataFrame(order_rows, columns=["Date", "Side", "Target Weight Change", "Reference Price", "Notional", "Order Status", "Reason"])
+    returns = result["Net Return"]
+    years = max(len(returns) / 252, 1 / 252)
+    total = result["Equity"].iloc[-1] / initial_capital - 1
+    vol = returns.std(ddof=1) * np.sqrt(252) if len(returns) > 1 else 0.0
+    sharpe = (returns.mean() * 252) / vol if vol > 0 else np.nan
+    downside = returns[returns < 0]
+    downside_vol = downside.std(ddof=1) * np.sqrt(252) if len(downside) > 1 else np.nan
+    sortino = (returns.mean() * 252) / downside_vol if pd.notna(downside_vol) and downside_vol > 0 else np.nan
+    metrics = {
+        "Initial Capital": float(initial_capital), "Ending Equity": float(result["Equity"].iloc[-1]),
+        "Total Return %": float(total * 100), "CAGR %": float(((1 + total) ** (1 / years) - 1) * 100) if total > -1 else -100.0,
+        "Annualized Volatility %": float(vol * 100), "Sharpe": float(sharpe) if pd.notna(sharpe) else np.nan,
+        "Sortino": float(sortino) if pd.notna(sortino) else np.nan,
+        "Maximum Drawdown %": float(result["Drawdown"].min() * 100),
+        "Total Trading Cost %": float(result["Trading Cost"].sum() * 100),
+        "Exposure %": float(target.mean() * 100), "Paper Orders": int(len(orders)),
+        "Circuit Breaker": bool(halted),
+    }
+    return result, orders, metrics
+
+
+def algo_trading_engine_page():
+    st.title("ALGO TRADING ENGINE & PAPER EXECUTION")
+    st.caption("Signal-to-order orchestration, position sizing, execution-cost assumptions and portfolio risk guardrails. Historical paper simulation only.")
+    upload = st.file_uploader("Upload OHLCV CSV", type=["csv"], key="algo_engine_ohlcv")
+    st.caption("Required columns: Date, Open, High, Low, Close, Volume. Use one instrument and a consistent bar interval.")
+    if upload is None:
+        st.info("Unggah data OHLCV untuk menjalankan strategi dan membangun paper order ledger.")
+        return
+    try:
+        frame = validate_ohlcv(upload)
+        st.write(f"**{len(frame):,} bars** · {frame['Date'].min().date()} — {frame['Date'].max().date()}")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            strategy = st.selectbox("Strategy", ["Moving Average Crossover", "RSI Mean Reversion", "Momentum"])
+            fast = st.number_input("Fast MA", min_value=2, max_value=100, value=20)
+            slow = st.number_input("Slow MA", min_value=3, max_value=300, value=50)
+        with c2:
+            rsi_entry = st.slider("RSI entry", 5, 45, 30)
+            rsi_exit = st.slider("RSI exit", 50, 90, 55)
+            momentum_window = st.number_input("Momentum lookback", min_value=2, max_value=120, value=20)
+        with c3:
+            capital = st.number_input("Initial capital", min_value=1000.0, value=100_000_000.0, step=1_000_000.0)
+            risk_pct = st.slider("Risk budget (%)", 0.1, 10.0, 1.0, 0.1)
+            max_position = st.slider("Max allocation (%)", 1.0, 100.0, 95.0, 1.0)
+        d1, d2, d3, d4 = st.columns(4)
+        fee = d1.number_input("Fee (bps)", min_value=0.0, value=10.0)
+        slip = d2.number_input("Slippage (bps)", min_value=0.0, value=5.0)
+        stop = d3.number_input("Stop loss (%)", min_value=0.0, value=0.0, step=0.5)
+        take = d4.number_input("Take profit (%)", min_value=0.0, value=0.0, step=0.5)
+        daily_limit = st.slider("Daily loss circuit breaker (%)", 0.5, 20.0, 3.0, 0.5)
+        if st.button("RUN PAPER STRATEGY", type="primary"):
+            result, orders, metrics = run_paper_backtest(
+                frame, strategy, int(fast), int(slow), float(rsi_entry), float(rsi_exit),
+                int(momentum_window), float(capital), float(risk_pct), float(max_position),
+                float(fee), float(slip), float(stop), float(take), float(daily_limit))
+            st.session_state["algo_engine_result"] = result
+            st.session_state["algo_engine_orders"] = orders
+            st.session_state["algo_engine_metrics"] = metrics
+        if "algo_engine_result" in st.session_state:
+            result = st.session_state["algo_engine_result"]
+            orders = st.session_state["algo_engine_orders"]
+            metrics = st.session_state["algo_engine_metrics"]
+            st.markdown("### STRATEGY PERFORMANCE")
+            cols = st.columns(4)
+            for col, key in zip(cols, ["Total Return %", "CAGR %", "Sharpe", "Maximum Drawdown %"]):
+                value = metrics[key]
+                col.metric(key.upper(), f"{value:,.2f}" if np.isfinite(value) else "—")
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=result["Date"], y=result["Equity"], name="Paper equity", line=dict(width=2)))
+            fig.update_layout(template="plotly_dark", title="Equity Curve", yaxis_title="Equity", height=390)
+            st.plotly_chart(fig, use_container_width=True)
+            tabs = st.tabs(["Paper Orders", "Trade & Risk Ledger", "Metrics & Export"])
+            with tabs[0]:
+                st.dataframe(orders, use_container_width=True, hide_index=True)
+            with tabs[1]:
+                st.dataframe(result.tail(500), use_container_width=True, hide_index=True)
+            with tabs[2]:
+                st.json(metrics)
+                st.download_button("EXPORT ORDER LEDGER", orders.to_csv(index=False).encode(), "ulil_algo_paper_orders.csv", "text/csv")
+                st.download_button("EXPORT BACKTEST", result.to_csv(index=False).encode(), "ulil_algo_backtest.csv", "text/csv")
+            st.caption("No live broker, exchange, API-key or real-money routing. Orders are paper records; returns are historical simulation, not a forecast.")
+    except (ValueError, KeyError, pd.errors.ParserError) as exc:
+        st.error(str(exc))
