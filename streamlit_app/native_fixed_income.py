@@ -61,7 +61,7 @@ def _render_curve_studio() -> None:
         if method == "interpolate":
             params.update({"target_maturities": targets, "method": "linear"})
         if method == "forward_curve":
-            params["spot_rates"] = yields
+            params = {"spot_rates": [[m, y] for m, y in zip(maturities, yields)]}
         if st.button("RUN NATIVE CURVE ANALYSIS", type="primary", key="fi_run_curve"):
             if method == "svensson" and len(maturities) < 6:
                 st.error("Svensson fit requires at least six points.")
