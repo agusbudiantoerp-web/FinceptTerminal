@@ -197,7 +197,7 @@ def order_management_page() -> None:
     frame = pd.DataFrame(st.session_state.get("ulil_oms_orders", []))
     st.dataframe(frame, use_container_width=True, hide_index=True)
     events = pd.DataFrame(st.session_state.get("ulil_oms_events", []))
-    st.subheader("Immutable-style event audit (session scoped)")
+    st.subheader("Persistent order event audit ledger")
     if not events.empty:
         st.dataframe(events, use_container_width=True, hide_index=True)
         st.download_button("EXPORT ORDER AUDIT CSV", events.to_csv(index=False).encode(), "ulil_order_audit.csv", "text/csv")
