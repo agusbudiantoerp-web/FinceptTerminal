@@ -68,8 +68,8 @@ def test_allowlist_enforced():
 
 def test_sequential_cash_reservation_blocks_second_buy():
     result, summary = evaluate([
-        {"Symbol":"AAA","Side":"BUY","Quantity":60,"Reference Price":100},
-        {"Symbol":"BBB","Side":"BUY","Quantity":60,"Reference Price":100},
+        {"Symbol":"AAA","Side":"BUY","Quantity":60,"Reference Price":100,"ADV":1000},
+        {"Symbol":"BBB","Side":"BUY","Quantity":60,"Reference Price":100,"ADV":1000},
     ], cash_available=7000, max_order_notional=10000, max_gross_exposure=50000,
        max_symbol_concentration_pct=100)
     assert result.iloc[0]["Decision"] == "APPROVE"
