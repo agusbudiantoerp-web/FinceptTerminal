@@ -9,6 +9,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from option_chain_validation import validate_option_chain
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "fincept-qt" / "scripts" / "Analytics" / "options" / "gex_calculator.py"
 
@@ -57,14 +59,16 @@ def native_gex_page():
         with c3:
             lot = int(st.number_input("Default lot size", min_value=1, value=50))
         raw = st.text_area("Option chain JSON", json.dumps(_example(spot), indent=2), height=300)
+        uploaded_chain = st.file_uploader("Or upload option-chain CSV", type=["csv"], key="gex_chain_csv")
         submitted = st.form_submit_button("CALCULATE NATIVE FINCEPT GEX", type="primary", use_container_width=True)
     if not submitted:
         st.info("Option chain fields: strike, ce_oi, pe_oi, ce_iv, pe_iv; IV is entered in percent. Lot size can be supplied per row.")
         return
     try:
-        chain = json.loads(raw)
+        chain = pd.read_csv(uploaded_chain).to_dict(orient="records") if uploaded_chain is not None else json.loads(raw)
         if not isinstance(chain, list) or not chain:
-            raise ValueError("Option chain must be a non-empty JSON array.")
+            raise ValueError("Option chain must be a non-empty JSON array or CSV.")
+        chain = validate_option_chain(chain, require_open_interest=True)
     except (json.JSONDecodeError, ValueError) as exc:
         st.error(f"Invalid input: {exc}")
         return
