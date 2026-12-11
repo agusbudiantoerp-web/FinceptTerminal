@@ -1,0 +1,49 @@
+name: Ulil Algo Trading Engine Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/algo_trading_engine.py"
+      - ".github/workflows/ulil-algo-engine-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/algo_trading_engine.py"
+      - ".github/workflows/ulil-algo-engine-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy plotly streamlit
+      - run: python -m compileall -q streamlit_app
+      - name: Test strategy signals, risk sizing and paper ledger
+        run: |
+          python - <<'PY'
+          import sys
+          from io import StringIO
+          import numpy as np
+          import pandas as pd
+          sys.path.insert(0, "streamlit_app")
+          from algo_trading_engine import validate_ohlcv, strategy_signal, run_paper_backtest
+          n = 160
+          close = 100 * np.exp(np.linspace(0, 0.45, n) + 0.025 * np.sin(np.arange(n) / 5))
+          data = pd.DataFrame({"Date": pd.date_range("2026-01-01", periods=n),
+              "Open": close * 0.999, "High": close * 1.01, "Low": close * 0.99,
+              "Close": close, "Volume": np.full(n, 10000)})
+          csv = data.to_csv(index=False)
+          parsed = validate_ohlcv(StringIO(csv))
+          assert len(parsed) == n
+          sig = strategy_signal(parsed, "Moving Average Crossover", 5, 20)
+          assert set(sig.unique()).issubset({0.0, 1.0})
+          result, orders, metrics = run_paper_backtest(parsed, fast=5, slow=20,
+              initial_capital=1_000_000, fee_bps=10, slippage_bps=5)
+          assert len(result) == n and metrics["Ending Equity"] > 0
+          assert metrics["Paper Orders"] == len(orders)
+          assert set(orders["Order Status"].unique()).issubset({"PAPER FILLED"})
+          assert (result["Target Weight"] <= 0.95 + 1e-9).all()
+          print("Algo trading engine tests passed")
+          PY
