@@ -258,9 +258,11 @@ def portfolio_page():
     prices=download_prices(syms,period)
     missing=[s for s in syms if s not in prices.columns]
     if missing: st.warning("Data tidak tersedia: "+", ".join(missing))
-    syms=[s for s in syms if s in prices.columns]
-    w=w[[raw.split(",").index(next(x for x in raw.split(",") if x.strip().upper()==s)) for s in syms]] if len(syms)!=len(w) else w
-    if not syms or len(syms)!=len(w): st.error("Tidak cukup data yang beririsan."); return
+    original_pairs=[(x.strip().upper(), weight) for x,weight in zip(raw.split(","), np.array([float(v.strip()) for v in raww.split(",")]))]
+    available_pairs=[(s,weight) for s,weight in original_pairs if s in prices.columns]
+    syms=[s for s,_ in available_pairs]
+    w=np.array([weight for _,weight in available_pairs],dtype=float)
+    if not syms or len(syms)!=len(w) or w.sum()<=0: st.error("Tidak cukup data yang beririsan atau bobot valid."); return
     w=w/w.sum()
     rets=prices[syms].pct_change().dropna()
     port=(rets*w).sum(axis=1); wealth=(1+port).cumprod()
@@ -352,9 +354,11 @@ def backtest_page():
         for col,(label,key) in zip(cols,[("STRATEGY RETURN","Total Return %"),("CAGR","CAGR %"),("SHARPE","Sharpe"),("MAX DD","Max Drawdown %"),("VOLATILITY","Volatility %")]):
             with col: metric(label,fmt(m.get(key),2,"%" if "%" in key else ""), "Backtest")
         bd=close_series(history(benchmark,period))
+        benchmark_metrics={}
         if not bd.empty:
             br=bd.pct_change().reindex(strat_ret.index).fillna(0)
             benchmark_curve=initial*(1+br).cumprod()
+            benchmark_metrics=returns_metrics(br)
         st.subheader("Equity curve comparison")
         st.line_chart(pd.DataFrame({"Strategy":equity,"Buy & Hold":initial*(1+bh).cumprod(),"Benchmark":benchmark_curve}),use_container_width=True)
         st.subheader("Trade history")
@@ -362,7 +366,7 @@ def backtest_page():
         events=pd.DataFrame({"Date":changes.index,"Action":np.where(changes>0,"BUY",np.where(changes<0,"SELL","")),"Price":c.values,"Position":position.values})
         events=events[events.Action!=""].copy()
         st.dataframe(events.sort_values("Date",ascending=False),use_container_width=True,hide_index=True)
-        st.write(f"Trade events: **{len(events)}** · Ending capital: **{fmt(equity.iloc[-1],0)}** · Benchmark return: **{fmt(bm.get('Total Return %'),2,'%')}**")
+        st.write(f"Trade events: **{len(events)}** · Ending capital: **{fmt(equity.iloc[-1],0)}** · Buy & Hold return: **{fmt(bm.get('Total Return %'),2,'%')}** · Benchmark ({benchmark}) return: **{fmt(benchmark_metrics.get('Total Return %'),2,'%')}**")
         st.warning("Simulasi historis, bukan prediksi. Belum memperhitungkan slippage, pajak, likuiditas, biaya pinjam, dan corporate actions selain penyesuaian data provider.")
 
 def main():
