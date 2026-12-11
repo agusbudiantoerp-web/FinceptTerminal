@@ -78,6 +78,11 @@ jobs:
           import ulil_akshare_data as akshare_data
           import trading_desk
           import market_breadth
+          import app as terminal_app
+          assert terminal_app._parse_watchlist(" bbca.jk,BBRI.JK, bbca.jk, AAPL ") == ["BBCA.JK", "BBRI.JK", "AAPL"]
+          assert terminal_app._price_alert_status(105, "Above", 100) == "TRIGGERED"
+          assert terminal_app._price_alert_status(95, "Above", 100) == "ARMED"
+          assert terminal_app._price_alert_status(float("nan"), "Above", 100) == "NO QUOTE"
           parity_catalog = parity.load_feature_catalog()
           assert len(parity_catalog) == 48, f"Expected 48 upstream components, got {len(parity_catalog)}"
           assert set(parity_catalog["ulil_status"]).issubset({"complete", "partial", "missing"})
