@@ -391,6 +391,12 @@
       "category": "Markets",
       "scope": "Interactive candlestick/OHLC/line charts, SMA/EMA/Bollinger/VWAP overlays, RSI/MACD/ATR/volume panels, date filtering, normalized multi-symbol comparison and technical CSV export; no drawing-tool suite or real-time exchange feed",
       "status": "partial"
+    },
+    {
+      "name": "Sovereign Risk & Country Intelligence",
+      "category": "Macro & Research",
+      "scope": "World Bank annual macro fundamentals for 15 countries; GDP growth, inflation, unemployment, current account, external debt, import-cover reserves, government debt and GDP per capita; historical trend charts, peer comparison, CSV exports and a transparent heuristic screening score (not an agency rating or probability of default)",
+      "status": "partial"
     }
   ]
 }
