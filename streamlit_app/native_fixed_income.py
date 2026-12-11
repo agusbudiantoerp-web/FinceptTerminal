@@ -151,6 +151,45 @@ def _render_credit_studio() -> None:
     st.caption("Credit VaR uses the native model's assumptions. PD and recovery inputs are scenario assumptions, not agency ratings or market-implied probabilities.")
 
 
+def _render_bond_portfolio_studio() -> None:
+    st.subheader("Bond Portfolio Duration, DV01 & Immunization")
+    st.caption("Portfolio calculations use market-value weights and caller-supplied holding duration, convexity, yield and maturity. Calculate duration/convexity for each bond first, then enter those outputs here.")
+    sample = [
+        {"identifier": "GOV-2Y", "market_value": 400000000, "duration": 1.85, "convexity": 4.2, "ytm": 0.052, "maturity": 2},
+        {"identifier": "GOV-5Y", "market_value": 350000000, "duration": 4.35, "convexity": 23.0, "ytm": 0.055, "maturity": 5},
+        {"identifier": "CORP-10Y", "market_value": 250000000, "duration": 7.1, "convexity": 68.0, "ytm": 0.067, "maturity": 10},
+    ]
+    raw = st.text_area("Bond holdings JSON", json.dumps(sample, indent=2), height=250, key="fi_portfolio_holdings")
+    key_rates_text = st.text_input("Key maturity buckets (years)", "1, 2, 3, 5, 7, 10, 20, 30", key="fi_portfolio_key_rates")
+    if st.button("ANALYZE BOND PORTFOLIO", type="primary", key="fi_run_portfolio"):
+        try:
+            holdings = json.loads(raw)
+            if not isinstance(holdings, list) or not holdings:
+                raise ValueError("Holdings must be a non-empty JSON array.")
+            key_rates = [float(x.strip()) for x in key_rates_text.split(",") if x.strip()]
+            if not key_rates or any(x <= 0 for x in key_rates):
+                raise ValueError("Key rate buckets must be positive maturities.")
+            params = {"holdings": holdings}
+            results = {
+                "portfolio_metrics": _run_fixed_income_command("portfolio_metrics", params),
+                "duration_contribution": _run_fixed_income_command("duration_contribution", params),
+                "key_rate_exposure": _run_fixed_income_command("key_rate_exposure", {"holdings": holdings, "key_rates": key_rates}),
+            }
+            st.session_state["fi_portfolio_results"] = results
+        except (json.JSONDecodeError, ValueError) as exc:
+            st.error(f"Invalid portfolio input: {exc}")
+    results = st.session_state.get("fi_portfolio_results")
+    if results:
+        for name, result in results.items():
+            if result.get("error"):
+                st.error(f"{name}: {result['error']}")
+            else:
+                with st.expander(name.replace("_", " ").title(), expanded=True):
+                    st.json(result)
+        st.download_button("EXPORT BOND PORTFOLIO ANALYTICS JSON", json.dumps(results, indent=2).encode(), "ulil_bond_portfolio_analytics.json", "application/json")
+    st.caption("The example holdings are illustrative, not market quotes. The CLI's key-rate exposure command buckets each whole holding to its nearest tenor; it is not key-rate duration or a curve-shock sensitivity.")
+
+
 def native_fixed_income_page():
     st.title("NATIVE FIXED-INCOME ANALYTICS")
     st.caption("Browser workbench for Fincept's original fixedIncome CLI: bond pricing, yield curves, duration/convexity, credit risk, portfolio analytics, structured products and market structure.")
@@ -161,7 +200,7 @@ def native_fixed_income_page():
         st.error(catalog.get("error", "Unable to load native command catalog."))
         return
     st.metric("NATIVE ANALYTICS COMMANDS", len(commands), "Original Fincept fixedIncome CLI")
-    tabs = st.tabs(["Yield Curve Studio", "Bond Risk Studio", "Credit Risk Studio", "Native Command Console"])
+    tabs = st.tabs(["Yield Curve Studio", "Bond Risk Studio", "Credit Risk Studio", "Bond Portfolio Studio", "Native Command Console"])
     with tabs[0]:
         _render_curve_studio()
     with tabs[1]:
@@ -169,6 +208,8 @@ def native_fixed_income_page():
     with tabs[2]:
         _render_credit_studio()
     with tabs[3]:
+        _render_bond_portfolio_studio()
+    with tabs[4]:
         selected = st.selectbox("Analysis command", commands, index=commands.index("price") if "price" in commands else 0)
         examples = {
             "price": {"ytm": 0.06, "face_value": 1000, "coupon_rate": 0.05, "years_to_maturity": 5, "frequency": 2},
