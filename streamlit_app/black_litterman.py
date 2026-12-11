@@ -65,9 +65,9 @@ def black_litterman_posterior(returns: pd.DataFrame, market_weights,
     posterior_mean = pi + tau_cov @ p.T @ np.linalg.solve(middle, q - p @ pi)
     posterior_cov = cov + tau_cov - tau_cov @ p.T @ np.linalg.solve(middle, p @ tau_cov)
     posterior_cov = (posterior_cov + posterior_cov.T) / 2 + np.eye(n) * 1e-10
-    def solve_weights(mu):
+    def solve_weights(mu, covariance_matrix):
         def objective(x):
-            return float(0.5 * risk_aversion * x @ posterior_cov @ x - mu @ x)
+            return float(0.5 * risk_aversion * x @ covariance_matrix @ x - mu @ x)
         result = minimize(objective, w.copy(), method="SLSQP",
                           bounds=[(0.0, 1.0)] * n,
                           constraints=[{"type": "eq", "fun": lambda x: x.sum() - 1}],
@@ -76,8 +76,8 @@ def black_litterman_posterior(returns: pd.DataFrame, market_weights,
             raise ValueError(f"Long-only optimizer did not converge: {result.message}")
         x = np.maximum(result.x, 0)
         return x / x.sum()
-    posterior_weights = solve_weights(posterior_mean)
-    equilibrium_weights = solve_weights(pi)
+    posterior_weights = solve_weights(posterior_mean, posterior_cov)
+    equilibrium_weights = solve_weights(pi, cov)
     table = pd.DataFrame({"Ticker": assets, "Market Weight %": w*100,
                           "Prior Return %": pi*100, "Posterior Return %": posterior_mean*100,
                           "Equilibrium Weight %": equilibrium_weights*100,
