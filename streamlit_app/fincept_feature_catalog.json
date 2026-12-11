@@ -415,6 +415,12 @@
       "category": "Fixed Income & Sovereign Credit",
       "scope": "FRED corporate credit spread indicators (Baa/Aaa Treasury spreads and ICE BofA corporate OAS series), latest levels and daily changes, user-supplied matched-tenor sovereign bond yield spreads versus benchmark, government debt-to-GDP history and CSV exports; no live bond quotes, ratings or default probabilities",
       "status": "partial"
+    },
+    {
+      "name": "Global Commodities & Futures Intelligence",
+      "category": "Global Markets & Futures",
+      "scope": "Yahoo Finance continuous futures reference history across energy, precious/base metals, agriculture, soft commodities and livestock; dated contract-chain CSV parsing; futures term structure, contango/backwardation, annualized curve slope, calendar spread calculator and exports; no live exchange feed, official settlements or execution",
+      "status": "partial"
     }
   ]
 }
