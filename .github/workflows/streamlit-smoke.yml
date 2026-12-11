@@ -54,6 +54,7 @@ jobs:
           import native_connectors
           import native_backtesting
           import native_quant_lab
+          import native_options_analytics
           assert len(parity.load_feature_catalog()) == 48
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
@@ -72,11 +73,12 @@ jobs:
           assert len(native_connectors.load_native_connector_catalog()["connectors"]) >= 200
           assert callable(native_backtesting.native_backtesting_page)
           assert callable(native_quant_lab.native_quant_lab_page)
+          assert callable(native_options_analytics.native_options_analytics_page)
           required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
           missing = [name for name in required if not callable(getattr(intelligence, name, None))]
           assert not missing, f"Missing module entry points: {missing}"
           assert callable(parity.feature_coverage_page)
-          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer private markets, data mapping, report builder 200+ native connector catalog and native Fincept backtesting and AI Quant Lab modules and 48-module Fincept catalogue imports: OK")
+          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer private markets, data mapping, report builder 200+ native connector catalog and native Fincept backtesting, AI Quant Lab and options volatility modules and 48-module Fincept catalogue imports: OK")
           PY
 
       - name: Start Streamlit and verify health endpoint
