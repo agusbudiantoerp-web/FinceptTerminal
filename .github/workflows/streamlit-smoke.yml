@@ -147,7 +147,7 @@ jobs:
                EarnoutTranche(EarnoutMetric.EBITDA, 50, 0, 2)],
               [0.65, 0.35]
           )
-          assert earnout["total_expected_earnout_pv"] > 0 and earnout["total_consideration"] > 100
+          assert earnout["total_expected_earnout_value"] > 0 and earnout["total_consideration"] > 100
           payment = PaymentStructureAnalyzer(1000000, 100, 250000, 40).analyze_mixed_payment(50000000, 60, 20000000, 20000000)
           assert payment["cash_required"] == 30000000 and payment["debt_feasible"]
           collar = CollarMechanism(100, 250000, 0.48).fixed_collar(85, 115, [80, 100, 120])
