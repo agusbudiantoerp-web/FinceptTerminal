@@ -246,7 +246,7 @@
       "name": "Data Mapping",
       "category": "Tools",
       "scope": "Transform, map and route data between sources",
-      "status": "missing"
+      "status": "partial"
     },
     {
       "name": "File Manager",
