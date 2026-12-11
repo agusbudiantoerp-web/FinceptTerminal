@@ -131,8 +131,8 @@
     {
       "name": "Alpha Arena",
       "category": "AI",
-      "scope": "Competitive strategy arena and leaderboards",
-      "status": "missing"
+      "scope": "Historical multi-strategy tournament with lagged signals, transaction-cost modeling, Sharpe/CAGR/drawdown leaderboard and equity-curve exports; no RL agent or live execution",
+      "status": "partial"
     },
     {
       "name": "Agent Config",
