@@ -67,6 +67,7 @@ jobs:
           import asia_markets
           import dbnomics_data
           import government_data
+          import macro_intelligence
           import node_editor
           import ulil_relationship_map as relationship_map
           import prediction_markets
@@ -205,6 +206,12 @@ jobs:
           assert callable(asia_markets.asia_markets_page)
           assert callable(dbnomics_data.dbnomics_page)
           assert callable(government_data.government_data_page)
+          assert callable(macro_intelligence.macro_intelligence_page)
+          from macro_intelligence import normalize_observations
+          macro_payload = [{}, [{"date": "2024", "value": 5.2, "countryiso3code": "IDN"}, {"date": "2023", "value": None}, {"date": "bad", "value": 1}]]
+          macro_rows = normalize_observations(macro_payload, "Indonesia", "GDP growth (%)")
+          assert len(macro_rows) == 1 and macro_rows.iloc[0]["Value"] == 5.2
+          assert macro_rows.iloc[0]["Year"] == 2024
           assert callable(node_editor.node_editor_page)
           assert callable(node_editor.execute_workflow)
           assert callable(relationship_map.relationship_map_page)
