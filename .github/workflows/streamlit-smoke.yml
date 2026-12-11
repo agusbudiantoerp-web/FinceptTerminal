@@ -72,6 +72,7 @@ jobs:
           import file_manager
           import mcp_servers
           import alpha_arena
+          import code_editor
           assert len(parity.load_feature_catalog()) == 53
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
@@ -111,6 +112,15 @@ jobs:
           assert callable(mcp_servers.mcp_servers_page)
           assert callable(alpha_arena.alpha_arena_page)
           assert callable(alpha_arena.run_arena)
+          assert callable(code_editor.code_editor_page)
+          sql_data = {'prices': pd.DataFrame({'symbol': ['BBCA', 'BBRI'], 'price': [9000, 5000]})}
+          sql_result = code_editor._run_readonly_query(sql_data, 'SELECT symbol, price FROM prices ORDER BY price DESC')
+          assert list(sql_result['symbol']) == ['BBCA', 'BBRI']
+          try:
+              code_editor._run_readonly_query(sql_data, 'DELETE FROM prices')
+              raise AssertionError('SQL write operation was not blocked')
+          except ValueError:
+              pass
           arena_prices = pd.DataFrame({'AAA': [100 + i * 0.25 + (i % 7) for i in range(100)], 'BBB': [80 + i * 0.15 + (i % 5) for i in range(100)]})
           arena_board, arena_curves = alpha_arena.run_arena(arena_prices, 5)
           assert len(arena_board) == 8 and not arena_curves.empty
