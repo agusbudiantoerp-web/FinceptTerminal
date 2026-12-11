@@ -403,6 +403,12 @@
       "category": "Markets",
       "scope": "15 major and Asia-Pacific currency pairs; Yahoo Finance daily reference history, period and daily returns, annualized historical volatility, drawdown, normalized performance, correlation matrix, peer risk profile and CSV exports; no executable interbank prices, forwards, NDFs, swaps or execution",
       "status": "partial"
+    },
+    {
+      "name": "Global Rates & Sovereign Yield Curve Monitor",
+      "category": "Fixed Income & Macro",
+      "scope": "FRED daily US Treasury constant-maturity par yield curves across 1M–30Y tenors; latest curve shape, 1D basis-point moves, 10Y–2Y/10Y–3M/30Y–5Y spreads, historical tenor charts, CSV exports and attributed user-supplied cross-country sovereign yield curves; not zero curves, executable quotes or trade execution",
+      "status": "partial"
     }
   ]
 }
