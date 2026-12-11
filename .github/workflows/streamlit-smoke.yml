@@ -540,3 +540,33 @@ jobs:
                   pass
           print("Multi-asset stress tests passed")
           PY
+
+      - name: Test institutional VaR and CVaR engine
+        run: |
+          python - <<'PY'
+          import sys
+          import numpy as np
+          import pandas as pd
+          sys.path.insert(0, "streamlit_app")
+          from institutional_risk import calculate_portfolio_risk, institutional_risk_page
+          rng = np.random.default_rng(7)
+          returns = pd.DataFrame(rng.normal(0.0004, 0.01, size=(260, 3)), columns=["AAA", "BBB", "CCC"])
+          result = calculate_portfolio_risk(returns, {"AAA": 0.5, "BBB": 0.3, "CCC": 0.2}, 0.95)
+          assert result["observations"] == 260
+          assert result["historical_var"] >= 0 and result["historical_cvar"] >= 0
+          assert result["parametric_var"] >= 0 and result["parametric_cvar"] >= 0
+          assert abs(result["contributions"]["Component Parametric VaR (daily %)"].sum() - result["parametric_var"] * 100) < 1e-8
+          assert callable(institutional_risk_page)
+          for bad_weights in ({"AAA": 0.5, "BBB": 0.5}, {"AAA": -0.1, "BBB": 0.6, "CCC": 0.5}):
+              try:
+                  calculate_portfolio_risk(returns, bad_weights)
+                  raise AssertionError("Invalid weights were accepted")
+              except ValueError:
+                  pass
+          try:
+              calculate_portfolio_risk(returns.iloc[:20], {"AAA": 0.5, "BBB": 0.3, "CCC": 0.2})
+              raise AssertionError("Insufficient history was accepted")
+          except ValueError:
+              pass
+          print("Institutional risk tests passed")
+          PY
