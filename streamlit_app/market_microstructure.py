@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+OHLCV_REQUIRED = {"Date", "Symbol", "Open", "High", "Low", "Close", "Volume"}
+BOOK_REQUIRED = {"Timestamp", "Symbol", "BidPrice", "BidSize", "AskPrice", "AskSize"}
+
+
+def parse_ohlcv(upload) -> pd.DataFrame:
+    try:
+        frame = pd.read_csv(upload)
+    except Exception as exc:
+        raise ValueError(f"Cannot read OHLCV CSV: {exc}") from exc
+    missing = OHLCV_REQUIRED.difference(frame.columns)
+    if missing:
+        raise ValueError("Missing OHLCV columns: " + ", ".join(sorted(missing)))
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+    frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
+    for col in ("Open", "High", "Low", "Close", "Volume"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=list(OHLCV_REQUIRED))
+    frame = frame[(frame["Symbol"] != "") & (frame["Open"] > 0) & (frame["Close"] > 0) &
+                  (frame["Volume"] > 0) & (frame["High"] >= frame["Low"]) &
+                  (frame["High"] >= frame[["Open", "Close"]].max(axis=1)) &
+                  (frame["Low"] <= frame[["Open", "Close"]].min(axis=1))]
+    if frame.empty:
+        raise ValueError("No valid OHLCV rows after validation.")
+    return frame.sort_values(["Symbol", "Date"]).reset_index(drop=True)
+
+
+def parse_orderbook(upload) -> pd.DataFrame:
+    try:
+        frame = pd.read_csv(upload)
+    except Exception as exc:
+        raise ValueError(f"Cannot read order-book CSV: {exc}") from exc
+    missing = BOOK_REQUIRED.difference(frame.columns)
+    if missing:
+        raise ValueError("Missing order-book columns: " + ", ".join(sorted(missing)))
+    frame["Timestamp"] = pd.to_datetime(frame["Timestamp"], errors="coerce")
+    frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
+    for col in ("BidPrice", "BidSize", "AskPrice", "AskSize"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=list(BOOK_REQUIRED))
+    frame = frame[(frame["BidPrice"] > 0) & (frame["AskPrice"] > 0) &
+                  (frame["BidSize"] >= 0) & (frame["AskSize"] >= 0) &
+                  (frame["AskPrice"] >= frame["BidPrice"])]
+    if frame.empty:
+        raise ValueError("No valid non-crossed order-book snapshots.")
+    frame["MidPrice"] = (frame["BidPrice"] + frame["AskPrice"]) / 2
+    frame["Spread"] = frame["AskPrice"] - frame["BidPrice"]
+    frame["Spread (bps)"] = frame["Spread"] / frame["MidPrice"] * 10000
+    total = frame["BidSize"] + frame["AskSize"]
+    frame["Top Imbalance"] = np.where(total > 0, (frame["BidSize"] - frame["AskSize"]) / total, np.nan)
+    frame["Microprice"] = np.where(
+        total > 0,
+        (frame["AskPrice"] * frame["BidSize"] + frame["BidPrice"] * frame["AskSize"]) / total,
+        frame["MidPrice"],
+    )
+    frame["Top Depth"] = total
+    return frame.sort_values(["Symbol", "Timestamp"]).reset_index(drop=True)
+
+
+def microstructure_metrics(bars: pd.DataFrame, bins: int = 40) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    data = bars.sort_values("Date").copy()
+    data["Return"] = data["Close"].pct_change()
+    data["Dollar Volume"] = data["Close"] * data["Volume"]
+    data["Amihud"] = data["Return"].abs() / data["Dollar Volume"].replace(0, np.nan)
+    data["True Range"] = pd.concat([
+        data["High"] - data["Low"],
+        (data["High"] - data["Close"].shift()).abs(),
+        (data["Low"] - data["Close"].shift()).abs(),
+    ], axis=1).max(axis=1)
+    data["Range (%)"] = (data["High"] - data["Low"]) / data["Close"] * 100
+    data["Parkinson Variance"] = (np.log(data["High"] / data["Low"]) ** 2) / (4 * np.log(2))
+    data["Garman-Klass Variance"] = (
+        0.5 * np.log(data["High"] / data["Low"]) ** 2
+        - (2 * np.log(2) - 1) * np.log(data["Close"] / data["Open"]) ** 2
+    ).clip(lower=0)
+    data["Realized Vol (%)"] = data["Return"].rolling(20, min_periods=5).std() * np.sqrt(252) * 100
+    data["Volume MA20"] = data["Volume"].rolling(20, min_periods=5).mean()
+    data["Volume Spike"] = data["Volume"] / data["Volume MA20"].replace(0, np.nan)
+    data["VWAP Proxy"] = (data["Close"] * data["Volume"]).cumsum() / data["Volume"].cumsum()
+    data["VWAP Deviation (%)"] = (data["Close"] / data["VWAP Proxy"] - 1) * 100
+    data["Amihud (1e6)"] = data["Amihud"] * 1e6
+
+    typical = (data["High"] + data["Low"] + data["Close"]) / 3
+    low, high = float(typical.min()), float(typical.max())
+    if high == low:
+        edges = np.linspace(low * 0.999, high * 1.001, bins + 1)
+    else:
+        edges = np.linspace(low, high, bins + 1)
+    bucket = pd.cut(typical, bins=edges, include_lowest=True, duplicates="drop")
+    profile = pd.DataFrame({"Price Bin": bucket, "Volume": data["Volume"].values,
+                            "Dollar Volume": data["Dollar Volume"].values})
+    profile = profile.groupby("Price Bin", observed=False).sum().reset_index()
+    profile["Price Mid"] = profile["Price Bin"].map(lambda x: (x.left + x.right) / 2 if pd.notna(x) else np.nan)
+    profile = profile.dropna(subset=["Price Mid"]).sort_values("Price Mid")
+    total_volume = float(profile["Volume"].sum())
+    profile["Volume Share (%)"] = profile["Volume"] / total_volume * 100 if total_volume else 0
+    poc = float(profile.loc[profile["Volume"].idxmax(), "Price Mid"]) if not profile.empty else np.nan
+    dollar_volume = data["Dollar Volume"].replace(0, np.nan)
+    amihud = float(data["Amihud"].replace([np.inf, -np.inf], np.nan).dropna().mean())
+    rv = float(data["Return"].std() * np.sqrt(252) * 100) if data["Return"].count() > 1 else np.nan
+    metrics = {
+        "Last Price": float(data["Close"].iloc[-1]),
+        "Average Daily Dollar Volume": float(dollar_volume.mean()),
+        "Amihud (1e6)": amihud * 1e6 if np.isfinite(amihud) else np.nan,
+        "Realized Volatility (%)": rv,
+        "Latest Intraday Range (%)": float(data["Range (%)"].iloc[-1]),
+        "Average Intraday Range (%)": float(data["Range (%)"].mean()),
+        "Volume POC": poc,
+        "Volume Concentration (%)": float(profile["Volume Share (%)"].max()) if not profile.empty else np.nan,
+        "Average Volume Spike": float(data["Volume Spike"].replace([np.inf, -np.inf], np.nan).mean()),
+    }
+    return data, profile, metrics
+
+
+def liquidity_stress(book: pd.DataFrame | None, bars: pd.DataFrame, order_notional: float,
+                     spread_shock: float, impact_coefficient: float) -> pd.DataFrame:
+    avg_dv = float((bars["Close"] * bars["Volume"]).replace(0, np.nan).mean())
+    if book is not None and not book.empty:
+        spread_bps = float(book["Spread (bps)"].median())
+        depth = float(book["Top Depth"].median())
+        depth_notional = float(((book["BidPrice"] * book["BidSize"]) +
+                                (book["AskPrice"] * book["AskSize"])) .median() / 2)
+    else:
+        spread_bps, depth, depth_notional = np.nan, np.nan, np.nan
+    participation = order_notional / avg_dv if avg_dv > 0 else np.nan
+    rows = []
+    for label, shock in [("Base", 1.0), ("Moderate", 1.5), ("Severe", 2.5), ("Extreme", 4.0)]:
+        spread_component = spread_bps * spread_shock * shock if np.isfinite(spread_bps) else np.nan
+        impact = impact_coefficient * np.sqrt(max(participation * shock, 0)) * 10000 if np.isfinite(participation) else np.nan
+        rows.append({
+            "Scenario": label, "Spread Cost (bps)": spread_component,
+            "Impact Estimate (bps)": impact,
+            "Total Cost Estimate (bps)": spread_component + impact if np.isfinite(spread_component) and np.isfinite(impact) else np.nan,
+            "Order / Avg Daily Value (%)": participation * shock * 100 if np.isfinite(participation) else np.nan,
+            "Top Depth Units (median)": depth, "Top Depth Notional": depth_notional,
+        })
+    return pd.DataFrame(rows)
+
+
+def market_microstructure_page():
+    st.title("MARKET MICROSTRUCTURE & LIQUIDITY INTELLIGENCE")
+    st.caption("Order-book diagnostics, volume-at-price, liquidity proxies, realized volatility and scenario-based market-impact research.")
+    bars_upload = st.file_uploader("Upload OHLCV bars CSV", type=["csv"], key="micro_ohlcv")
+    book_upload = st.file_uploader("Upload optional top-of-book snapshots CSV", type=["csv"], key="micro_book")
+    st.caption("OHLCV required: Date, Symbol, Open, High, Low, Close, Volume. Order book required: Timestamp, Symbol, BidPrice, BidSize, AskPrice, AskSize.")
+    if bars_upload is None:
+        st.info("Unggah OHLCV untuk memulai. Tanpa snapshot bid/ask, analisis depth dan spread order book tidak akan diestimasi dari OHLCV.")
+        return
+    try:
+        all_bars = parse_ohlcv(bars_upload)
+        symbols = sorted(all_bars["Symbol"].unique())
+        selected = st.selectbox("Instrument", symbols, key="micro_symbol")
+        bars = all_bars[all_bars["Symbol"] == selected].sort_values("Date").reset_index(drop=True)
+        book = None
+        if book_upload is not None:
+            all_book = parse_orderbook(book_upload)
+            if selected in set(all_book["Symbol"]):
+                book = all_book[all_book["Symbol"] == selected].copy()
+            else:
+                st.warning("Snapshot order book tidak memuat simbol terpilih; panel order book dinonaktifkan.")
+        data, profile, m = microstructure_metrics(bars, bins=st.slider("Volume profile price bins", 10, 100, 40, 5))
+        st.markdown("### MICROSTRUCTURE SNAPSHOT")
+        cols = st.columns(5)
+        cols[0].metric("LAST PRICE", f"{m['Last Price']:,.4f}")
+        cols[1].metric("REALIZED VOL (ANN.)", f"{m['Realized Volatility (%)']:.2f}%" if np.isfinite(m["Realized Volatility (%)"]) else "—")
+        cols[2].metric("AMIHUD (×1e6)", f"{m['Amihud (1e6)']:.4f}" if np.isfinite(m["Amihud (1e6)"]) else "—")
+        cols[3].metric("AVG DAILY $ VALUE", f"{m['Average Daily Dollar Volume']:,.0f}")
+        cols[4].metric("LATEST RANGE", f"{m['Latest Intraday Range (%)']:.2f}%")
+        tabs = st.tabs(["Order Book & Flow", "Volume Profile", "Liquidity & Volatility", "Stress & Impact", "Data Export"])
+        with tabs[0]:
+            if book is None or book.empty:
+                st.warning("Order book tidak tersedia. Unggah snapshot bid/ask untuk spread, top depth, microprice dan imbalance aktual.")
+            else:
+                latest = book.iloc[-1]
+                a, b, c, d = st.columns(4)
+                a.metric("BID–ASK SPREAD", f"{latest['Spread']:,.5f}")
+                b.metric("RELATIVE SPREAD", f"{latest['Spread (bps)']:.2f} bps")
+                c.metric("TOP DEPTH", f"{latest['Top Depth']:,.2f}")
+                d.metric("ORDER FLOW IMBALANCE", f"{latest['Top Imbalance']:.3f}" if np.isfinite(latest["Top Imbalance"]) else "—")
+                st.metric("MICROPRICE", f"{latest['Microprice']:,.5f}", f"Mid {latest['MidPrice']:,.5f}")
+                fig = go.Figure()
+                fig.add_trace(go.Scatter(x=book["Timestamp"], y=book["Spread (bps)"], name="Spread (bps)"))
+                fig.add_trace(go.Scatter(x=book["Timestamp"], y=book["Top Imbalance"], name="Top imbalance", yaxis="y2"))
+                fig.update_layout(template="plotly_dark", title="Quoted Spread & Top-of-Book Imbalance",
+                                  yaxis=dict(title="Spread (bps)"), yaxis2=dict(title="Imbalance", overlaying="y", side="right"))
+                st.plotly_chart(fig, use_container_width=True)
+                st.dataframe(book.tail(100), use_container_width=True, hide_index=True)
+                st.caption("Top-of-book imbalance is a snapshot depth imbalance proxy, not signed trade flow. Multi-level depth requires level-by-level book data.")
+        with tabs[1]:
+            fig = px.bar(profile, x="Price Mid", y="Volume", orientation="v", title="Volume Profile — Volume by Typical-Price Bucket", template="plotly_dark")
+            fig.add_vline(x=m["Volume POC"], line_dash="dash", annotation_text="POC")
+            st.plotly_chart(fig, use_container_width=True)
+            st.dataframe(profile.sort_values("Volume", ascending=False), use_container_width=True, hide_index=True)
+            st.metric("VOLUME POINT OF CONTROL", f"{m['Volume POC']:,.4f}")
+            st.caption("OHLCV volume is assigned to each bar's typical price (H+L+C)/3; this is an approximation, not trade-by-trade volume-at-price.")
+        with tabs[2]:
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=data["Date"], y=data["Realized Vol (%)"], name="20-bar realized vol (ann.)"))
+            fig.add_trace(go.Scatter(x=data["Date"], y=data["Range (%)"], name="Intraday high-low range (%)", yaxis="y2"))
+            fig.update_layout(template="plotly_dark", title="Realized Volatility & Intraday Range",
+                              yaxis=dict(title="Annualized volatility (%)"), yaxis2=dict(title="Range (%)", overlaying="y", side="right"))
+            st.plotly_chart(fig, use_container_width=True)
+            st.dataframe(data[["Date", "Close", "Return", "Range (%)", "True Range", "Realized Vol (%)",
+                               "Parkinson Variance", "Garman-Klass Variance", "Amihud (1e6)",
+                               "Volume Spike", "VWAP Proxy", "VWAP Deviation (%)"]].tail(250),
+                         use_container_width=True, hide_index=True)
+            st.caption("Amihud is mean absolute return divided by dollar volume. Realized volatility is close-to-close rolling standard deviation annualized with 252 periods; use intraday bars to obtain intraday realized volatility.")
+        with tabs[3]:
+            x, y, z = st.columns(3)
+            with x:
+                order_notional = st.number_input("Hypothetical parent order notional", min_value=0.0, value=10000000.0, step=1000000.0)
+            with y:
+                spread_shock = st.number_input("Spread multiplier", min_value=0.1, value=1.0, step=0.1)
+            with z:
+                impact_coeff = st.number_input("Impact coefficient (bps)", min_value=0.0, value=8.0, step=0.5)
+            stress = liquidity_stress(book, bars, order_notional, spread_shock, impact_coeff)
+            st.dataframe(stress, use_container_width=True, hide_index=True)
+            st.plotly_chart(px.bar(stress, x="Scenario", y="Total Cost Estimate (bps)", title="Illustrative Liquidity Stress Cost", template="plotly_dark"), use_container_width=True)
+            st.caption("Scenario impact is a transparent square-root participation sensitivity against average observed daily dollar volume, not calibrated market impact or executable cost.")
+        with tabs[4]:
+            st.download_button("EXPORT MICROSTRUCTURE METRICS", data.to_csv(index=False).encode("utf-8"), "ulil_microstructure_metrics.csv", "text/csv")
+            st.download_button("EXPORT VOLUME PROFILE", profile.to_csv(index=False).encode("utf-8"), "ulil_volume_profile.csv", "text/csv")
+            if book is not None:
+                st.download_button("EXPORT ORDER BOOK DIAGNOSTICS", book.to_csv(index=False).encode("utf-8"), "ulil_orderbook_diagnostics.csv", "text/csv")
+            st.json(m)
+    except ValueError as exc:
+        st.error(str(exc))
