@@ -42,3 +42,17 @@ In Streamlit Community Cloud, select this repository, branch `streamlit-web-term
 ## Project and trademark notice
 
 This Streamlit workspace is an independent adaptation and is not the official Fincept desktop product. Fincept and related marks belong to their respective owners. Review the upstream repository's AGPL-3.0 license and applicable trademark requirements before distributing or offering modified versions publicly. Keep applicable source and license notices with redistributed AGPL-covered code.
+
+## Additional research modules (feature-parity work)
+
+The Streamlit adaptation now includes three additional working modules:
+
+- **News & Intelligence** — searches provider headlines through Yahoo Finance and displays available publisher, publication time, and article links. Coverage and freshness depend on the provider.
+- **Economic Dashboard** — retrieves annual country indicators from the public World Bank API (GDP growth, inflation, unemployment, current account, and savings). These are published annual observations, not live market data.
+- **Paper Trading** — records simulated buy/sell orders against the latest available Yahoo Finance close, tracks cash and positions, and exports the session transaction history. It does not connect to a broker or execute real orders.
+
+Paper Trading state is held in the Streamlit session and is not durable storage. The market-data provider may delay quotes. The app must not represent simulated orders, delayed prices, or annual macro observations as live execution or real-time data.
+
+### Feature parity boundaries
+
+The public Fincept open-source repository and Enterprise edition do not expose identical capabilities. This web adaptation implements selected research workflows using available public data providers. It does not claim parity for proprietary datasets, private Enterprise services, all 100+ native connectors, the full native Qt screen set, or live broker execution. Additional modules should be implemented only when a usable data source, API permission, and testable workflow are available.
