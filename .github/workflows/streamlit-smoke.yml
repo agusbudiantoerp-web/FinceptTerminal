@@ -1,0 +1,97 @@
+name: Streamlit Terminal Smoke Test
+
+on:
+  push:
+    branches:
+      - streamlit-web-terminal
+    paths:
+      - "streamlit_app/**"
+      - "requirements.txt"
+      - ".github/workflows/streamlit-smoke.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/**"
+      - "requirements.txt"
+      - ".github/workflows/streamlit-smoke.yml"
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install app dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile Python modules
+        run: python -m compileall -q streamlit_app
+
+      - name: Import new intelligence modules
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "streamlit_app")
+          import intelligence
+          import parity
+          import corporate_finance
+          import derivatives_quant
+          import data_sources
+          import advanced_workbench
+          import quantlib_suite
+          import intelligence_expansion
+          import private_markets
+          import data_studio
+          import native_connectors
+          import native_backtesting
+          import native_quant_lab
+          import financial_statement_intelligence
+          assert len(parity.load_feature_catalog()) == 48
+          assert callable(corporate_finance.corporate_finance_page)
+          assert callable(derivatives_quant.derivatives_quant_page)
+          assert callable(data_sources.data_sources_page)
+          assert callable(advanced_workbench.calendars_page)
+          assert callable(advanced_workbench.algo_paper_page)
+          assert callable(advanced_workbench.notes_settings_page)
+          assert callable(quantlib_suite.quantlib_suite_page)
+          assert callable(intelligence_expansion.crypto_center_page)
+          assert callable(intelligence_expansion.geopolitics_maritime_page)
+          assert callable(intelligence_expansion.portfolio_optimizer_page)
+          assert callable(private_markets.private_markets_page)
+          assert callable(data_studio.data_mapping_page)
+          assert callable(data_studio.report_builder_page)
+          assert callable(native_connectors.native_data_connectors_page)
+          assert len(native_connectors.load_native_connector_catalog()["connectors"]) >= 200
+          assert callable(native_backtesting.native_backtesting_page)
+          assert callable(native_quant_lab.native_quant_lab_page)
+          assert callable(financial_statement_intelligence.financial_statement_intelligence_page)
+          required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
+          missing = [name for name in required if not callable(getattr(intelligence, name, None))]
+          assert not missing, f"Missing module entry points: {missing}"
+          assert callable(parity.feature_coverage_page)
+          print("Intelligence, corporate finance, derivatives, data connectors, event calendar, algo workbench, quant curve suite, crypto, geopolitics, maritime optimizer private markets, data mapping, report builder 200+ native connector catalog and native Fincept backtesting and AI Quant Lab modules and 48-module Fincept catalogue imports: OK")
+          PY
+
+      - name: Start Streamlit and verify health endpoint
+        run: |
+          streamlit run streamlit_app/app.py --server.headless true --server.port 8501 > /tmp/streamlit.log 2>&1 &
+          STREAMLIT_PID=$!
+          trap 'kill $STREAMLIT_PID 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://localhost:8501/_stcore/health && curl --fail --silent http://localhost:8501/ > /dev/null; then
+              echo "Streamlit HTTP health check: OK"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/streamlit.log
+          exit 1
