@@ -127,6 +127,26 @@ jobs:
           assert callable(native_connectors.native_data_connectors_page)
           assert len(native_connectors.load_native_connector_catalog()["connectors"]) >= 200
           assert callable(native_backtesting.native_backtesting_page)
+          from datetime import date
+          train_window, holdout_window = native_backtesting.split_backtest_window(
+              date(2024, 1, 1), date(2025, 1, 1), 0.70
+          )
+          assert train_window[0] == date(2024, 1, 1)
+          assert train_window[1] == holdout_window[0]
+          assert holdout_window[1] == date(2025, 1, 1)
+          assert (train_window[1] - train_window[0]).days >= 30
+          assert (holdout_window[1] - holdout_window[0]).days >= 30
+          for bad_fraction in (0.49, 0.91):
+              try:
+                  native_backtesting.split_backtest_window(date(2024, 1, 1), date(2025, 1, 1), bad_fraction)
+                  raise AssertionError("Invalid training fraction was accepted")
+              except ValueError:
+                  pass
+          try:
+              native_backtesting.split_backtest_window(date(2024, 1, 1), date(2024, 2, 1), 0.70)
+              raise AssertionError("Too-short holdout window was accepted")
+          except ValueError:
+              pass
           assert callable(native_quant_lab.native_quant_lab_page)
           assert callable(native_options_analytics.native_options_analytics_page)
           assert callable(native_gex_analytics.native_gex_page)
