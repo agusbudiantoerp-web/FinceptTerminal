@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import pandas as pd
+import streamlit as st
+
+
+ACTIVE = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
+TERMINAL = {"PAPER FILLED", "PAPER CANCELLED", "PAPER REJECTED", "PAPER EXPIRED"}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def create_order(symbol: str, side: str, order_type: str, quantity: float,
+                 reference_price: float, limit_price: float | None = None,
+                 stop_price: float | None = None, tif: str = "DAY") -> dict:
+    symbol = str(symbol).strip().upper()
+    if not symbol or side not in {"BUY", "SELL"}:
+        raise ValueError("Symbol dan side BUY/SELL wajib valid.")
+    if order_type not in {"MARKET", "LIMIT", "STOP", "STOP_LIMIT"}:
+        raise ValueError("Order type tidak didukung.")
+    if quantity <= 0 or reference_price <= 0:
+        raise ValueError("Quantity dan reference price harus positif.")
+    if tif not in {"DAY", "GTC", "IOC", "FOK"}:
+        raise ValueError("Time-in-force tidak valid.")
+    if order_type in {"LIMIT", "STOP_LIMIT"} and (limit_price is None or limit_price <= 0):
+        raise ValueError("Limit price wajib positif.")
+    if order_type in {"STOP", "STOP_LIMIT"} and (stop_price is None or stop_price <= 0):
+        raise ValueError("Stop price wajib positif.")
+    return {
+        "Order ID": f"ULIL-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}",
+        "Created UTC": _now(), "Updated UTC": _now(), "Symbol": symbol,
+        "Side": side, "Order Type": order_type, "Time in Force": tif,
+        "Quantity": float(quantity), "Filled Quantity": 0.0,
+        "Remaining Quantity": float(quantity), "Reference Price": float(reference_price),
+        "Limit Price": limit_price, "Stop Price": stop_price,
+        "Average Fill Price": None, "Status": "PAPER NEW",
+        "Notional Filled": 0.0, "Execution Mode": "SIMULATED ONLY",
+    }
+
+
+def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
+                     fill_price: float | None = None) -> tuple[dict, dict]:
+    row = dict(order)
+    status = row.get("Status", "PAPER NEW")
+    if status in TERMINAL:
+        raise ValueError(f"Order sudah terminal: {status}.")
+    action = action.upper()
+    remaining = float(row.get("Remaining Quantity", row.get("Quantity", 0)))
+    filled = float(row.get("Filled Quantity", 0))
+    if action == "CANCEL":
+        row["Status"] = "PAPER CANCELLED"
+    elif action == "EXPIRE":
+        if row.get("Time in Force") != "DAY":
+            raise ValueError("Hanya order DAY yang dapat expired pada akhir sesi.")
+        row["Status"] = "PAPER EXPIRED"
+    elif action == "REJECT":
+        row["Status"] = "PAPER REJECTED"
+    elif action == "TRIGGER":
+        if row.get("Order Type") not in {"STOP", "STOP_LIMIT"}:
+            raise ValueError("Hanya STOP atau STOP_LIMIT yang dapat trigger.")
+        if status != "PAPER NEW":
+            raise ValueError("Order stop hanya dapat trigger dari status NEW.")
+        row["Status"] = "PAPER TRIGGERED"
+    elif action in {"FILL", "PARTIAL_FILL"}:
+        if status == "PAPER NEW" and row.get("Order Type") in {"STOP", "STOP_LIMIT"}:
+            raise ValueError("Trigger stop order sebelum mengisi.")
+        if fill_quantity <= 0 or fill_quantity > remaining:
+            raise ValueError("Fill quantity harus lebih dari 0 dan tidak melebihi sisa order.")
+        if fill_price is None or fill_price <= 0:
+            raise ValueError("Fill price harus positif.")
+        if action == "FILL" and abs(fill_quantity - remaining) > 1e-9:
+            raise ValueError("FILL harus mengisi seluruh remaining quantity; gunakan PARTIAL_FILL.")
+        old_notional = float(row.get("Notional Filled", 0.0))
+        new_filled = filled + float(fill_quantity)
+        new_notional = old_notional + float(fill_quantity) * float(fill_price)
+        row["Filled Quantity"] = new_filled
+        row["Remaining Quantity"] = max(0.0, remaining - float(fill_quantity))
+        row["Notional Filled"] = new_notional
+        row["Average Fill Price"] = new_notional / new_filled
+        row["Status"] = "PAPER FILLED" if row["Remaining Quantity"] <= 1e-9 else "PAPER PARTIALLY FILLED"
+    else:
+        raise ValueError("Action tidak dikenal.")
+    row["Updated UTC"] = _now()
+    event = {
+        "Timestamp UTC": _now(), "Order ID": row.get("Order ID"),
+        "Action": action, "Previous Status": status, "New Status": row["Status"],
+        "Fill Quantity": float(fill_quantity) if action in {"FILL", "PARTIAL_FILL"} else 0.0,
+        "Fill Price": float(fill_price) if action in {"FILL", "PARTIAL_FILL"} else None,
+        "Remaining Quantity": float(row.get("Remaining Quantity", remaining)),
+    }
+    return row, event
+
+
+def order_management_page() -> None:
+    st.title("ORDER MANAGEMENT & TRADE LIFECYCLE")
+    st.caption("Order ticket, state transitions, partial-fill accounting, time-in-force and audit trail. All orders are simulated paper records.")
+    st.subheader("Create paper order")
+    with st.form("ulil_oms_new_order"):
+        a, b, c = st.columns(3)
+        symbol = a.text_input("Symbol", "BBCA.JK")
+        side = b.selectbox("Side", ["BUY", "SELL"])
+        order_type = c.selectbox("Order type", ["MARKET", "LIMIT", "STOP", "STOP_LIMIT"])
+        d, e, f = st.columns(3)
+        qty = d.number_input("Quantity", min_value=0.000001, value=100.0)
+        ref = e.number_input("Reference price", min_value=0.000001, value=1000.0)
+        tif = f.selectbox("Time in force", ["DAY", "GTC", "IOC", "FOK"])
+        g, h = st.columns(2)
+        limit_price = g.number_input("Limit price (LIMIT / STOP_LIMIT)", min_value=0.0, value=0.0)
+        stop_price = h.number_input("Stop trigger price (STOP / STOP_LIMIT)", min_value=0.0, value=0.0)
+        submitted = st.form_submit_button("CREATE PAPER ORDER", type="primary")
+    if submitted:
+        try:
+            order = create_order(symbol, side, order_type, float(qty), float(ref),
+                                 float(limit_price) if limit_price > 0 else None,
+                                 float(stop_price) if stop_price > 0 else None, tif)
+            st.session_state.setdefault("ulil_oms_orders", []).insert(0, order)
+            st.session_state.setdefault("ulil_oms_events", []).append({
+                "Timestamp UTC": _now(), "Order ID": order["Order ID"], "Action": "CREATE",
+                "Previous Status": None, "New Status": order["Status"],
+                "Fill Quantity": 0.0, "Fill Price": None,
+                "Remaining Quantity": order["Remaining Quantity"]})
+            st.success(f"Created {order['Order ID']} · PAPER ONLY")
+        except (ValueError, TypeError) as exc:
+            st.error(str(exc))
+
+    # Existing paper-ticket records are visible in the unified order view but not silently rewritten.
+    existing = st.session_state.get("ulil_oms_orders", [])
+    legacy = st.session_state.get("ulil_paper_blotter", [])
+    if not existing and legacy:
+        st.info(f"{len(legacy)} legacy paper-ticket record(s) are available in Paper Trading Blotter.")
+    if not existing:
+        st.info("Belum ada order lifecycle untuk dikelola.")
+        return
+    st.divider()
+    st.subheader("Order control")
+    labels = [f"{o.get('Order ID')} · {o.get('Symbol')} · {o.get('Status')}" for o in existing]
+    selected = st.selectbox("Select order", range(len(existing)), format_func=lambda i: labels[i])
+    order = existing[selected]
+    st.json(order)
+    status = order.get("Status")
+    if status not in TERMINAL:
+        action_options = ["CANCEL", "REJECT"]
+        if order.get("Order Type") in {"STOP", "STOP_LIMIT"} and status == "PAPER NEW":
+            action_options.append("TRIGGER")
+        action_options.extend(["PARTIAL_FILL", "FILL"])
+        action = st.selectbox("Lifecycle action", action_options)
+        x, y = st.columns(2)
+        fill_qty = x.number_input("Fill quantity", min_value=0.0,
+                                  max_value=float(order.get("Remaining Quantity", 0)),
+                                  value=float(order.get("Remaining Quantity", 0)), key="oms_fill_qty")
+        fill_price = y.number_input("Fill price", min_value=0.0,
+                                     value=float(order.get("Reference Price", 1)), key="oms_fill_price")
+        if st.button("APPLY ORDER ACTION", type="primary"):
+            try:
+                updated, event = transition_order(order, action, float(fill_qty), float(fill_price))
+                existing[selected] = updated
+                st.session_state["ulil_oms_orders"] = existing
+                st.session_state.setdefault("ulil_oms_events", []).append(event)
+                st.success(f"{updated['Order ID']} → {updated['Status']}")
+                st.rerun()
+            except (ValueError, TypeError) as exc:
+                st.error(str(exc))
+    st.divider()
+    st.subheader("Order blotter")
+    frame = pd.DataFrame(st.session_state.get("ulil_oms_orders", []))
+    st.dataframe(frame, use_container_width=True, hide_index=True)
+    events = pd.DataFrame(st.session_state.get("ulil_oms_events", []))
+    st.subheader("Immutable-style event audit (session scoped)")
+    if not events.empty:
+        st.dataframe(events, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT ORDER AUDIT CSV", events.to_csv(index=False).encode(), "ulil_order_audit.csv", "text/csv")
+    st.download_button("EXPORT ORDER BLOTTER CSV", frame.to_csv(index=False).encode(), "ulil_order_management.csv", "text/csv")
+    st.caption("Paper lifecycle only: fills are manually simulated at entered prices. No exchange acknowledgement, broker routing, queue position, persistence across sessions or real-money execution.")
