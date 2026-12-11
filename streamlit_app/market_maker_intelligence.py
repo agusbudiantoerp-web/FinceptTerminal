@@ -29,19 +29,25 @@ def parse_trade_tape(upload) -> pd.DataFrame:
         frame["BidPrice"] = pd.to_numeric(frame["BidPrice"], errors="coerce")
         frame["AskPrice"] = pd.to_numeric(frame["AskPrice"], errors="coerce")
         mid = (frame["BidPrice"] + frame["AskPrice"]) / 2
-        frame["AggressorSide"] = np.where(frame["Price"] >= mid, "BUY",
-                                   np.where(frame["Price"] <= mid, "SELL", np.nan))
+        side = pd.Series(index=frame.index, dtype="object")
+        side.loc[frame["Price"] >= mid] = "BUY"
+        side.loc[frame["Price"] <= mid] = "SELL"
+        frame["AggressorSide"] = side
     else:
         tick = np.sign(frame["Price"].diff())
-        frame["AggressorSide"] = np.where(tick > 0, "BUY", np.where(tick < 0, "SELL", np.nan))
+        side = pd.Series(index=frame.index, dtype="object")
+        side.loc[tick > 0] = "BUY"
+        side.loc[tick < 0] = "SELL"
+        frame["AggressorSide"] = side
         frame["AggressorMethod"] = "Tick rule proxy"
+    frame = frame.sort_values("Timestamp").reset_index(drop=True)
     frame["Signed Volume"] = np.where(frame["AggressorSide"] == "BUY", frame["Size"],
                                 np.where(frame["AggressorSide"] == "SELL", -frame["Size"], 0))
     frame["Notional"] = frame["Price"] * frame["Size"]
     frame["Cumulative Delta"] = frame["Signed Volume"].cumsum()
     frame["Trade VWAP"] = frame["Notional"].cumsum() / frame["Size"].cumsum()
     frame["Trade Direction"] = frame["AggressorSide"].fillna("UNKNOWN")
-    return frame.sort_values("Timestamp").reset_index(drop=True)
+    return frame
 
 
 def parse_l2_book(upload, levels: int = 5) -> tuple[pd.DataFrame, pd.DataFrame]:
