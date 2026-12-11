@@ -9,7 +9,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from option_chain_validation import validate_option_chain
+from option_chain_validation import group_surface_csv, validate_option_chain
 
 ROOT = Path(__file__).resolve().parents[1]
 OPTIONS = ROOT / "fincept-qt" / "scripts" / "Analytics" / "options"
@@ -63,13 +63,17 @@ def native_options_analytics_page():
                 {"expiry": "27MAR27", "days_to_expiry": 86, "chain": [{**r, "ce_iv": r["ce_iv"] - 1.7, "pe_iv": r["pe_iv"] - 1.3} for r in sample]},
             ]
             raw = st.text_area("Expiry chains JSON", json.dumps(expiries, indent=2), height=330)
-            uploaded_chain = None
+            uploaded_chain = st.file_uploader("Or upload multi-expiry surface CSV", type=["csv"], key="iv_surface_chain_csv")
         run = st.form_submit_button("RUN ORIGINAL FINCEPT VOLATILITY ENGINE", type="primary", use_container_width=True)
     if not run:
         st.info("Masukkan data option chain dari sumber yang Anda percaya, lalu jalankan analisis.")
         return
     try:
-        data = pd.read_csv(uploaded_chain).to_dict(orient="records") if uploaded_chain is not None else json.loads(raw)
+        uploaded_frame = pd.read_csv(uploaded_chain) if uploaded_chain is not None else None
+        if uploaded_frame is not None and mode.startswith("IV Surface"):
+            data = group_surface_csv(uploaded_frame)
+        else:
+            data = uploaded_frame.to_dict(orient="records") if uploaded_frame is not None else json.loads(raw)
         if not isinstance(data, list) or not data:
             raise ValueError("Input harus berupa JSON array atau CSV yang tidak kosong.")
         if mode.startswith("IV Smile"):
