@@ -463,6 +463,12 @@
       "category": "Trading",
       "scope": "Portfolio parent-order blotter, multi-symbol child-order slicing, ADV participation and lot-size constraints, execution completion monitoring, transparent fee/slippage proxy and CSV exports; planning/paper only, no broker routing",
       "status": "partial"
+    },
+    {
+      "name": "Multi-Broker Connectivity Hub",
+      "category": "Trading",
+      "scope": "Broker adapter registry and credential-safe diagnostics for Ulil paper broker, Alpaca paper-account authentication, local IBKR Client Portal Gateway session and Binance public API health; no live order submission or remote IBKR gateway access",
+      "status": "partial"
     }
   ]
 }
