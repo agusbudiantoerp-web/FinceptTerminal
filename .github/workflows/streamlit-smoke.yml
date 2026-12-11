@@ -83,6 +83,19 @@ jobs:
           import trading_desk
           import market_breadth
           import market_data_hub
+          import economic_calendar
+          from economic_calendar import normalize_release_dates
+          calendar_payload = {"release_dates": [
+              {"release_id": 10, "release_name": "Consumer Price Index", "date": "2026-12-15"},
+              {"release_id": 11, "release_name": "Employment Situation", "date": "2026-12-20"},
+              {"release_id": 12, "release_name": "Invalid date", "date": "not-a-date"},
+              {"release_id": 13, "release_name": "Consumer Price Index", "date": "2026-12-15"},
+          ]}
+          release_dates = normalize_release_dates(calendar_payload)
+          assert len(release_dates) == 2
+          assert release_dates.iloc[0]["Release"] == "Consumer Price Index"
+          assert release_dates["Source"].eq("FRED").all()
+          assert callable(economic_calendar.economic_calendar_page)
           import app as terminal_app
           assert terminal_app._parse_watchlist(" bbca.jk,BBRI.JK, bbca.jk, AAPL ") == ["BBCA.JK", "BBRI.JK", "AAPL"]
           assert terminal_app._price_alert_status(105, "Above", 100) == "TRIGGERED"
