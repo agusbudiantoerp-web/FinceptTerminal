@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+
+REQUIRED = ["Date", "Ticker", "Broker", "Buy Value", "Sell Value"]
+
+
+def normalize_broker_flow(frame: pd.DataFrame) -> pd.DataFrame:
+    """Validate and normalize broker-flow CSV data without fabricating unavailable flow."""
+    if frame is None or frame.empty:
+        raise ValueError("Broker-flow file is empty.")
+    data = frame.copy()
+    data.columns = [str(c).strip() for c in data.columns]
+    missing = [name for name in REQUIRED if name not in data.columns]
+    if missing:
+        raise ValueError("Missing required columns: " + ", ".join(missing))
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce")
+    data["Ticker"] = data["Ticker"].astype(str).str.strip().str.upper()
+    data["Broker"] = data["Broker"].astype(str).str.strip().str.upper()
+    for col in ["Buy Value", "Sell Value"]:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    if "Foreign Buy Value" not in data:
+        data["Foreign Buy Value"] = np.nan
+    if "Foreign Sell Value" not in data:
+        data["Foreign Sell Value"] = np.nan
+    for col in ["Foreign Buy Value", "Foreign Sell Value"]:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    if data[["Date", "Ticker", "Broker", "Buy Value", "Sell Value"]].isna().any().any():
+        raise ValueError("Date, Ticker, Broker, Buy Value and Sell Value must be valid and non-empty.")
+    if (data[["Buy Value", "Sell Value"]] < 0).any().any():
+        raise ValueError("Buy and sell values cannot be negative.")
+    if (data[["Foreign Buy Value", "Foreign Sell Value"]].dropna() < 0).any().any():
+        raise ValueError("Foreign buy and sell values cannot be negative.")
+    data["Net Value"] = data["Buy Value"] - data["Sell Value"]
+    data["Foreign Net Value"] = data["Foreign Buy Value"] - data["Foreign Sell Value"]
+    data["Date"] = data["Date"].dt.normalize()
+    return data.sort_values(["Date", "Ticker", "Broker"]).reset_index(drop=True)
+
+
+def summarize_broker_flow(data: pd.DataFrame, group: str) -> pd.DataFrame:
+    if group not in {"Ticker", "Broker", "Date"}:
+        raise ValueError("Unsupported broker-flow grouping.")
+    result = data.groupby(group, dropna=False).agg(
+        Buy_Value=("Buy Value", "sum"),
+        Sell_Value=("Sell Value", "sum"),
+        Net_Value=("Net Value", "sum"),
+        Foreign_Buy_Value=("Foreign Buy Value", "sum"),
+        Foreign_Sell_Value=("Foreign Sell Value", "sum"),
+        Foreign_Net_Value=("Foreign Net Value", "sum"),
+        Records=("Net Value", "size"),
+    ).reset_index()
+    return result.sort_values("Net_Value", ascending=False).reset_index(drop=True)
+
+
+def broker_flow_intelligence_page() -> None:
+    st.title("BROKER & FOREIGN FLOW INTELLIGENCE")
+    st.caption("Analyze broker-summary CSV exports from a trusted exchange, broker or data vendor. No broker flow feed is assumed to be connected.")
+    st.download_button("DOWNLOAD CSV TEMPLATE",
+        "Date,Ticker,Broker,Buy Value,Sell Value,Foreign Buy Value,Foreign Sell Value\n2026-12-01,BBCA,YP,1250000000,950000000,500000000,300000000\n".encode(),
+        "ulil_broker_flow_template.csv", "text/csv")
+    uploaded = st.file_uploader("Upload broker summary CSV", type=["csv"], key="broker_flow_upload")
+    if uploaded is not None:
+        try:
+            raw = pd.read_csv(uploaded)
+            normalized = normalize_broker_flow(raw)
+            st.session_state["ulil_broker_flow_data"] = normalized
+            st.success(f"Validated {len(normalized):,} broker-flow records.")
+        except Exception as exc:
+            st.error(f"CSV validation failed: {exc}")
+    data = st.session_state.get("ulil_broker_flow_data", pd.DataFrame())
+    if data.empty:
+        st.info("Upload a broker-summary CSV to calculate net buy/sell, broker concentration and reported foreign flow.")
+        return
+    start = st.date_input("Start date", data["Date"].min().date(), key="broker_flow_start")
+    end = st.date_input("End date", data["Date"].max().date(), key="broker_flow_end")
+    tickers = sorted(data["Ticker"].unique())
+    chosen = st.multiselect("Ticker filter", tickers, default=tickers, key="broker_flow_tickers")
+    view = data[(data["Date"].dt.date >= start) & (data["Date"].dt.date <= end) & data["Ticker"].isin(chosen)]
+    if view.empty:
+        st.warning("No records match the selected filters.")
+        return
+    net = float(view["Net Value"].sum())
+    foreign = view["Foreign Net Value"].sum(min_count=1)
+    a, b, c, d = st.columns(4)
+    a.metric("NET BUY / SELL", f"{net:,.0f}")
+    a.caption("Provider file currency / unit")
+    b.metric("FOREIGN NET FLOW", f"{foreign:,.0f}" if pd.notna(foreign) else "Not supplied")
+    c.metric("BROKERS", view["Broker"].nunique())
+    d.metric("RECORDS", len(view))
+    st.subheader("Issuer flow ranking")
+    issuer = summarize_broker_flow(view, "Ticker")
+    st.dataframe(issuer, use_container_width=True, hide_index=True)
+    st.subheader("Broker accumulation / distribution")
+    broker = summarize_broker_flow(view, "Broker")
+    st.dataframe(broker, use_container_width=True, hide_index=True)
+    st.subheader("Daily net flow")
+    daily = summarize_broker_flow(view, "Date")
+    st.line_chart(daily.set_index("Date")[["Net_Value", "Foreign_Net_Value"]])
+    st.download_button("EXPORT FILTERED BROKER FLOW CSV", view.to_csv(index=False).encode("utf-8"),
+                       "ulil_broker_foreign_flow.csv", "text/csv")
+    st.warning("Net broker flow is a summary of uploaded records, not proof of beneficial ownership or investor intent. Foreign flow is calculated only when both foreign buy and sell values are supplied. Validate broker-code definitions, value units, currency, corrections, and source coverage before interpretation.")
