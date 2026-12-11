@@ -49,6 +49,7 @@ The Streamlit adaptation now includes three additional working modules:
 
 - **News & Intelligence** — searches provider headlines through Yahoo Finance and displays available publisher, publication time, and article links. Coverage and freshness depend on the provider.
 - **Economic Dashboard** — retrieves annual country indicators from the public World Bank API (GDP growth, inflation, unemployment, current account, and savings). These are published annual observations, not live market data.
+- **Derivatives & Fixed Income** — Black–Scholes–Merton European option price and Greeks, plus fixed-coupon bond price, duration, and convexity calculators. These are simplified analytical models, not a full QuantLib suite.
 - **Paper Trading** — records simulated buy/sell orders against the latest available Yahoo Finance close, tracks cash and positions, and exports the session transaction history. It does not connect to a broker or execute real orders.
 
 Paper Trading state is held in the Streamlit session and is not durable storage. The market-data provider may delay quotes. The app must not represent simulated orders, delayed prices, or annual macro observations as live execution or real-time data.
