@@ -263,8 +263,8 @@
     {
       "name": "Profile",
       "category": "Community",
-      "scope": "User profile and account",
-      "status": "missing"
+      "scope": "Session user identity, research role, home market, base currency, risk preference and watchlist defaults with JSON export",
+      "status": "partial"
     },
     {
       "name": "Settings",
@@ -275,8 +275,8 @@
     {
       "name": "Support",
       "category": "Community",
-      "scope": "Support ticket and help workflow",
-      "status": "missing"
+      "scope": "Privacy-aware support ticket/report builder with reproduction steps, severity, Markdown export and repository link; no automatic issue submission",
+      "status": "partial"
     },
     {
       "name": "Docs",
