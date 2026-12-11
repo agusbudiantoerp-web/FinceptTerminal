@@ -35,14 +35,14 @@
     {
       "name": "Crypto Trading",
       "category": "Trading",
-      "scope": "Exchange connectivity, order entry and real-time order book",
-      "status": "missing"
+      "scope": "Binance public spot market monitor, 20-level order book and simulated crypto order ticket; no wallet/API-key access or live order execution",
+      "status": "partial"
     },
     {
       "name": "Equity Trading",
       "category": "Trading",
-      "scope": "Multi-account broker connectivity, orders and positions",
-      "status": "missing"
+      "scope": "IDX/US equity reference quotes and simulated market/limit order ticket with session paper blotter; no live broker order routing",
+      "status": "partial"
     },
     {
       "name": "Algo Trading",
