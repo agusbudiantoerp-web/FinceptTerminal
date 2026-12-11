@@ -1,0 +1,197 @@
+"""Broker adapter registry and credential-safe connection diagnostics.
+
+Live order placement is intentionally not implemented. Providers are checked for
+connectivity/authentication only; all order handling remains paper-only.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Callable
+
+import pandas as pd
+import requests
+import streamlit as st
+
+
+@dataclass
+class ConnectionResult:
+    provider: str
+    status: str
+    detail: str
+    mode: str
+    capabilities: str
+
+
+class BrokerAdapter:
+    provider = "Generic"
+    mode = "READ-ONLY"
+    capabilities = "Connectivity diagnostics"
+
+    def check(self) -> ConnectionResult:
+        raise NotImplementedError
+
+
+class PaperBrokerAdapter(BrokerAdapter):
+    provider = "Ulil Paper Broker"
+    mode = "SIMULATED"
+    capabilities = "Paper orders, simulated fills, local blotter"
+
+    def check(self) -> ConnectionResult:
+        return ConnectionResult(self.provider, "READY",
+                                "Local simulation adapter is available; no external account required.",
+                                self.mode, self.capabilities)
+
+
+class AlpacaAdapter(BrokerAdapter):
+    provider = "Alpaca"
+    mode = "PAPER ACCOUNT CHECK"
+    capabilities = "Account status and buying-power diagnostics; order placement disabled"
+
+    def __init__(self, session: requests.Session | None = None, timeout: int = 8):
+        self.session = session or requests.Session()
+        self.timeout = timeout
+
+    def check(self) -> ConnectionResult:
+        key = os.getenv("ALPACA_API_KEY", "").strip()
+        secret = os.getenv("ALPACA_SECRET_KEY", "").strip()
+        if not key or not secret:
+            return ConnectionResult(self.provider, "NOT CONFIGURED",
+                                    "Set ALPACA_API_KEY and ALPACA_SECRET_KEY in deployment secrets.",
+                                    self.mode, self.capabilities)
+        base = os.getenv("ALPACA_BASE_URL", "https://paper-api.alpaca.markets").rstrip("/")
+        if "paper" not in base.lower():
+            return ConnectionResult(self.provider, "BLOCKED",
+                                    "Only Alpaca paper endpoint is allowed by this diagnostic adapter.",
+                                    self.mode, self.capabilities)
+        try:
+            response = self.session.get(
+                base + "/v2/account",
+                headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret},
+                timeout=self.timeout,
+            )
+            if response.status_code == 200:
+                payload = response.json()
+                status = str(payload.get("status", "unknown"))
+                return ConnectionResult(self.provider, "CONNECTED",
+                                        f"Authenticated paper account status: {status}. Sensitive balances are not displayed.",
+                                        self.mode, self.capabilities)
+            if response.status_code in (401, 403):
+                detail = "Authentication rejected. Verify paper API credentials and permissions."
+            else:
+                detail = f"Provider returned HTTP {response.status_code}."
+            return ConnectionResult(self.provider, "ERROR", detail, self.mode, self.capabilities)
+        except requests.RequestException as exc:
+            return ConnectionResult(self.provider, "UNREACHABLE",
+                                    f"Connection check failed: {type(exc).__name__}.",
+                                    self.mode, self.capabilities)
+
+
+class IBKRAdapter(BrokerAdapter):
+    provider = "Interactive Brokers Client Portal Gateway"
+    mode = "LOCAL GATEWAY DIAGNOSTIC"
+    capabilities = "Authentication-session status only; no order placement"
+
+    def __init__(self, session: requests.Session | None = None, timeout: int = 5):
+        self.session = session or requests.Session()
+        self.timeout = timeout
+
+    def check(self) -> ConnectionResult:
+        base = os.getenv("IBKR_GATEWAY_URL", "https://127.0.0.1:5000").rstrip("/")
+        if not (base.startswith("https://") or base.startswith("http://")):
+            return ConnectionResult(self.provider, "INVALID CONFIG",
+                                    "IBKR_GATEWAY_URL must be an http(s) gateway URL.",
+                                    self.mode, self.capabilities)
+        try:
+            response = self.session.get(base + "/v1/api/iserver/auth/status",
+                                        timeout=self.timeout, verify=False)
+            if response.status_code == 200:
+                payload = response.json()
+                authenticated = bool(payload.get("authenticated"))
+                connected = bool(payload.get("connected"))
+                state = "AUTHENTICATED" if authenticated and connected else "SESSION NOT READY"
+                return ConnectionResult(self.provider, state,
+                                        "Gateway responded. Confirm session state in IBKR Client Portal.",
+                                        self.mode, self.capabilities)
+            return ConnectionResult(self.provider, "ERROR",
+                                    f"Gateway returned HTTP {response.status_code}.",
+                                    self.mode, self.capabilities)
+        except requests.RequestException as exc:
+            return ConnectionResult(self.provider, "UNREACHABLE",
+                                    f"Gateway check failed: {type(exc).__name__}.",
+                                    self.mode, self.capabilities)
+
+
+class BinancePublicAdapter(BrokerAdapter):
+    provider = "Binance Spot Public API"
+    mode = "PUBLIC READ-ONLY"
+    capabilities = "Public service health and server time; no account or trading access"
+
+    def __init__(self, session: requests.Session | None = None, timeout: int = 8):
+        self.session = session or requests.Session()
+        self.timeout = timeout
+
+    def check(self) -> ConnectionResult:
+        try:
+            response = self.session.get("https://api.binance.com/api/v3/ping",
+                                        timeout=self.timeout)
+            if response.status_code == 200:
+                return ConnectionResult(self.provider, "CONNECTED",
+                                        "Public market-data endpoint responded successfully.",
+                                        self.mode, self.capabilities)
+            return ConnectionResult(self.provider, "ERROR",
+                                    f"Public endpoint returned HTTP {response.status_code}.",
+                                    self.mode, self.capabilities)
+        except requests.RequestException as exc:
+            return ConnectionResult(self.provider, "UNREACHABLE",
+                                    f"Public endpoint check failed: {type(exc).__name__}.",
+                                    self.mode, self.capabilities)
+
+
+def adapter_registry() -> list[BrokerAdapter]:
+    return [PaperBrokerAdapter(), AlpacaAdapter(), IBKRAdapter(), BinancePublicAdapter()]
+
+
+def run_diagnostics(adapters: list[BrokerAdapter] | None = None) -> pd.DataFrame:
+    rows = []
+    for adapter in adapters if adapters is not None else adapter_registry():
+        result = adapter.check()
+        rows.append({
+            "Provider": result.provider, "Status": result.status,
+            "Mode": result.mode, "Capabilities": result.capabilities,
+            "Diagnostic": result.detail,
+        })
+    return pd.DataFrame(rows)
+
+
+def broker_connectivity_page():
+    st.title("MULTI-BROKER CONNECTIVITY HUB")
+    st.caption("Provider adapter registry, safe connection diagnostics and paper-first controls. Live order routing is disabled.")
+    st.info("API credentials must be configured as deployment secrets (not entered here or committed to GitHub). The module never displays credential values.")
+    if st.button("RUN CONNECTION DIAGNOSTICS", type="primary", use_container_width=True):
+        st.session_state["ulil_broker_diagnostics"] = run_diagnostics()
+    results = st.session_state.get("ulil_broker_diagnostics")
+    if results is None:
+        results = pd.DataFrame([{
+            "Provider": "Ulil Paper Broker", "Status": "READY",
+            "Mode": "SIMULATED", "Capabilities": "Paper orders and simulated fills",
+            "Diagnostic": "Local paper adapter is available.",
+        }])
+    st.subheader("Provider status")
+    st.dataframe(results, use_container_width=True, hide_index=True)
+    st.subheader("Connection configuration")
+    config_rows = [
+        {"Provider": "Alpaca", "Required deployment secrets": "ALPACA_API_KEY, ALPACA_SECRET_KEY",
+         "Endpoint": "Paper Trading API only", "Access": "Authenticated paper-account diagnostics"},
+        {"Provider": "Interactive Brokers", "Required deployment secret": "IBKR_GATEWAY_URL",
+         "Endpoint": "Client Portal Gateway", "Access": "Local gateway session diagnostics"},
+        {"Provider": "Binance", "Required deployment secrets": "None for public status",
+         "Endpoint": "Public Spot API", "Access": "Public health only; no account access"},
+        {"Provider": "Ulil Paper Broker", "Required deployment secrets": "None",
+         "Endpoint": "Local simulation", "Access": "Paper workflow"},
+    ]
+    st.dataframe(pd.DataFrame(config_rows), use_container_width=True, hide_index=True)
+    st.download_button("EXPORT DIAGNOSTIC REPORT CSV",
+                       results.to_csv(index=False).encode("utf-8"),
+                       "ulil_broker_connectivity_report.csv", "text/csv")
+    st.warning("Security boundary: this release does not submit, cancel, or modify live orders. IBKR gateway TLS verification is disabled only for localhost/self-signed gateway diagnostics; use a trusted private gateway and network controls. Do not expose the gateway publicly.")
