@@ -295,6 +295,12 @@
       "category": "Research",
       "scope": "Native mean-variance analytics, efficient frontier, CAPM, VaR/ES, stress testing and component risk attribution",
       "status": "partial"
+    },
+    {
+      "name": "Active Management",
+      "category": "Research",
+      "scope": "Native active return, information ratio, tracking risk, value-added measurement and manager selection",
+      "status": "partial"
     }
   ]
 }
