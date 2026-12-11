@@ -337,6 +337,12 @@
       "category": "Portfolio Management",
       "scope": "Correlation-distance hierarchical clustering, quasi-diagonalization and recursive bisection allocation with long-only weights and optional maximum position cap",
       "status": "partial"
+    },
+    {
+      "name": "Portfolio Rebalancing Engine",
+      "category": "Portfolio Management",
+      "scope": "Target-weight trade sizing, current versus target allocation, turnover, minimum trade/drift filters and estimated transaction costs; no broker routing",
+      "status": "partial"
     }
   ]
 }
