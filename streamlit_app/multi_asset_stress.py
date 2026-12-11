@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+
+REQUIRED_HOLDING_COLUMNS = {"Ticker", "Asset Class", "Market Value"}
+REQUIRED_SHOCK_COLUMNS = {"Asset Class", "Shock %"}
+
+
+def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
+    missing = REQUIRED_HOLDING_COLUMNS - set(frame.columns)
+    if missing:
+        raise ValueError("Missing holding columns: " + ", ".join(sorted(missing)))
+    out = frame[["Ticker", "Asset Class", "Market Value"]].copy()
+    out["Ticker"] = out["Ticker"].astype(str).str.strip().str.upper()
+    out["Asset Class"] = out["Asset Class"].astype(str).str.strip()
+    out["Market Value"] = pd.to_numeric(out["Market Value"], errors="coerce")
+    if out.empty or out["Ticker"].eq("").any() or out["Asset Class"].eq("").any():
+        raise ValueError("Holdings must contain ticker and asset class values.")
+    if out["Market Value"].isna().any() or not np.isfinite(out["Market Value"]).all():
+        raise ValueError("Market values must be finite numbers.")
+    if (out["Market Value"] < 0).any():
+        raise ValueError("Negative market values are not supported in this long-only stress model.")
+    if out["Ticker"].duplicated().any():
+        raise ValueError("Each ticker must appear once; aggregate duplicate holdings first.")
+    if float(out["Market Value"].sum()) <= 0:
+        raise ValueError("Total portfolio market value must be positive.")
+    return out.reset_index(drop=True)
+
+
+def normalize_shocks(frame: pd.DataFrame) -> pd.DataFrame:
+    missing = REQUIRED_SHOCK_COLUMNS - set(frame.columns)
+    if missing:
+        raise ValueError("Missing shock columns: " + ", ".join(sorted(missing)))
+    out = frame[["Asset Class", "Shock %"]].copy()
+    out["Asset Class"] = out["Asset Class"].astype(str).str.strip()
+    out["Shock %"] = pd.to_numeric(out["Shock %"], errors="coerce")
+    if out["Asset Class"].eq("").any() or out["Shock %"].isna().any():
+        raise ValueError("Each shock needs an asset class and numeric percentage.")
+    if not np.isfinite(out["Shock %"]).all():
+        raise ValueError("Shock percentages must be finite.")
+    if out["Asset Class"].duplicated().any():
+        raise ValueError("Define only one shock per asset class.")
+    if (out["Shock %"] < -100).any():
+        raise ValueError("A linear price shock cannot be below -100%.")
+    if (out["Shock %"] > 500).any():
+        raise ValueError("Shock above +500% is outside the supported validation range.")
+    return out.reset_index(drop=True)
+
+
+def calculate_portfolio_stress(holdings: pd.DataFrame, shocks: pd.DataFrame) -> dict:
+    h = normalize_holdings(holdings)
+    s = normalize_shocks(shocks)
+    classes = set(h["Asset Class"])
+    missing = classes - set(s["Asset Class"])
+    if missing:
+        raise ValueError("No shock supplied for asset classes: " + ", ".join(sorted(missing)))
+    merged = h.merge(s, on="Asset Class", how="left", validate="many_to_one")
+    merged["Base Weight %"] = merged["Market Value"] / merged["Market Value"].sum() * 100
+    merged["P&L Impact"] = merged["Market Value"] * merged["Shock %"] / 100
+    merged["Stressed Value"] = merged["Market Value"] + merged["P&L Impact"]
+    merged["Contribution to Portfolio P&L %"] = merged["P&L Impact"] / merged["Market Value"].sum() * 100
+    total = float(merged["Market Value"].sum())
+    pnl = float(merged["P&L Impact"].sum())
+    return {
+        "positions": merged,
+        "base_value": total,
+        "stressed_value": float(merged["Stressed Value"].sum()),
+        "pnl": pnl,
+        "return_pct": pnl / total * 100,
+        "loss_pct": max(0.0, -pnl / total * 100),
+    }
+
+
+def multi_asset_stress_page():
+    st.title("MULTI-ASSET STRESS TESTING")
+    st.caption("Transparent linear shock analysis by asset class. Enter your own holdings and scenario assumptions; no market shock is fabricated.")
+    sample_holdings = pd.DataFrame([
+        {"Ticker": "BBCA.JK", "Asset Class": "IDX Equity", "Market Value": 40000000.0},
+        {"Ticker": "SPY", "Asset Class": "Global Equity", "Market Value": 30000000.0},
+        {"Ticker": "TLT", "Asset Class": "Government Bonds", "Market Value": 20000000.0},
+        {"Ticker": "GLD", "Asset Class": "Gold", "Market Value": 10000000.0},
+    ])
+    sample_shocks = pd.DataFrame([
+        {"Asset Class": "IDX Equity", "Shock %": -20.0},
+        {"Asset Class": "Global Equity", "Shock %": -15.0},
+        {"Asset Class": "Government Bonds", "Shock %": -5.0},
+        {"Asset Class": "Gold", "Shock %": 8.0},
+    ])
+    left, right = st.columns([1.2, 1])
+    with left:
+        st.subheader("Portfolio holdings")
+        uploaded = st.file_uploader("Upload holdings CSV", type=["csv"], key="stress_holdings_csv")
+        holdings_raw = pd.read_csv(uploaded) if uploaded is not None else sample_holdings
+        holdings_edit = st.data_editor(holdings_raw, num_rows="dynamic", use_container_width=True, key="stress_holdings_editor")
+        st.download_button("DOWNLOAD HOLDINGS TEMPLATE", sample_holdings.to_csv(index=False).encode(), "ulil_stress_holdings_template.csv", "text/csv")
+    with right:
+        st.subheader("Scenario shock matrix")
+        shocks_edit = st.data_editor(sample_shocks, num_rows="dynamic", use_container_width=True, key="stress_shock_editor")
+        st.download_button("DOWNLOAD SHOCK TEMPLATE", sample_shocks.to_csv(index=False).encode(), "ulil_stress_shock_template.csv", "text/csv")
+        st.caption("Shock % is applied directly to each asset class market value. Negative = loss; positive = gain.")
+    if st.button("RUN PORTFOLIO STRESS TEST", type="primary", use_container_width=True):
+        try:
+            result = calculate_portfolio_stress(holdings_edit, shocks_edit)
+            st.session_state["ulil_stress_result"] = result
+            st.session_state["ulil_stress_error"] = None
+        except (ValueError, TypeError) as exc:
+            st.session_state["ulil_stress_error"] = str(exc)
+            st.session_state.pop("ulil_stress_result", None)
+    if st.session_state.get("ulil_stress_error"):
+        st.error(st.session_state["ulil_stress_error"])
+    result = st.session_state.get("ulil_stress_result")
+    if result:
+        a, b, c, d = st.columns(4)
+        a.metric("BASE PORTFOLIO", f'{result["base_value"]:,.0f}')
+        b.metric("STRESSED VALUE", f'{result["stressed_value"]:,.0f}')
+        c.metric("SCENARIO P&L", f'{result["pnl"]:+,.0f}', f'{result["return_pct"]:+.2f}%')
+        d.metric("DOWNSIDE LOSS", f'{result["loss_pct"]:.2f}%')
+        positions = result["positions"]
+        st.subheader("Position-level impact")
+        st.dataframe(positions, use_container_width=True, hide_index=True)
+        fig = px.bar(positions, x="Ticker", y="P&L Impact", color="Asset Class", title="Scenario P&L contribution by position")
+        fig.update_layout(template="plotly_dark", paper_bgcolor="#080d13", plot_bgcolor="#080d13")
+        st.plotly_chart(fig, use_container_width=True)
+        st.download_button("EXPORT STRESS RESULTS CSV", positions.to_csv(index=False).encode(), "ulil_portfolio_stress_results.csv", "text/csv")
+    st.warning("Model limits: linear percentage shocks only. No option convexity/Greeks, FX translation, cross-asset contagion, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. Illustrative default holdings are examples only; replace them with actual portfolio values.")
