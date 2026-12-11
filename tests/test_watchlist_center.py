@@ -1,0 +1,66 @@
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
+from watchlist_center import (
+    add_symbol, remove_symbol, get_watchlist, add_price_alert,
+    remove_price_alert, get_price_alerts, evaluate_price_alerts, get_alert_history,
+)
+
+
+def test_watchlist_add_normalizes_and_prevents_duplicates(tmp_path):
+    db = tmp_path / "watchlist.sqlite3"
+    assert add_symbol(" bbca.jk ", "IDX", "Bank", db)
+    assert not add_symbol("BBCA.JK", "IDX", "duplicate", db)
+    items = get_watchlist(db)
+    assert items.iloc[0]["Symbol"] == "BBCA.JK"
+    assert items.iloc[0]["Group"] == "IDX"
+
+
+def test_watchlist_rejects_invalid_symbols_and_notes(tmp_path):
+    with pytest.raises(ValueError):
+        add_symbol("BAD SYMBOL", db_path=tmp_path / "db.sqlite3")
+    with pytest.raises(ValueError):
+        add_symbol("A", notes="x" * 501, db_path=tmp_path / "db.sqlite3")
+
+
+def test_price_alert_only_records_threshold_crossing_once_per_transition(tmp_path):
+    db = tmp_path / "watchlist.sqlite3"
+    add_symbol("BBCA.JK", db_path=db)
+    alert_id = add_price_alert("BBCA.JK", "ABOVE", 100, db)
+    assert alert_id > 0
+    first = evaluate_price_alerts({"BBCA.JK": 101}, db)
+    assert len(first) == 1
+    repeated = evaluate_price_alerts({"BBCA.JK": 105}, db)
+    assert repeated.empty
+    evaluate_price_alerts({"BBCA.JK": 98}, db)
+    crossed_again = evaluate_price_alerts({"BBCA.JK": 102}, db)
+    assert len(crossed_again) == 1
+    assert len(get_alert_history(db_path=db)) == 2
+
+
+def test_below_alert_and_invalid_price_inputs(tmp_path):
+    db = tmp_path / "watchlist.sqlite3"
+    add_symbol("SPY", db_path=db)
+    add_price_alert("SPY", "BELOW", 500, db)
+    events = evaluate_price_alerts({"SPY": 499, "BAD": np.nan}, db)
+    assert len(events) == 1
+    with pytest.raises(ValueError):
+        add_price_alert("MISSING", "ABOVE", 1, db)
+    with pytest.raises(ValueError):
+        add_price_alert("SPY", "SIDEWAYS", 1, db)
+
+
+def test_removing_symbol_cascades_alerts_and_history(tmp_path):
+    db = tmp_path / "watchlist.sqlite3"
+    add_symbol("TLKM.JK", db_path=db)
+    alert_id = add_price_alert("TLKM.JK", "BELOW", 1000, db)
+    evaluate_price_alerts({"TLKM.JK": 900}, db)
+    assert remove_symbol("TLKM.JK", db)
+    assert get_watchlist(db).empty
+    assert get_price_alerts(db).empty
+    assert get_alert_history(db_path=db).empty
+    assert not remove_price_alert(alert_id, db)
