@@ -1,6 +1,7 @@
 name: Ulil Watchlist & Price Alert Tests
 
 on:
+  workflow_dispatch:
   push:
     branches: [streamlit-web-terminal]
     paths:
