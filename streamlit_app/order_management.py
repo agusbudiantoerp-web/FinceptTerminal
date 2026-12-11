@@ -4,7 +4,10 @@ from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
 
-from oms_persistence import append_event, database_path, load_state, save_order
+try:
+    from .oms_persistence import append_event, database_path, load_state, save_order
+except ImportError:  # Streamlit adds streamlit_app/ directly to sys.path.
+    from oms_persistence import append_event, database_path, load_state, save_order
 
 
 ACTIVE = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
