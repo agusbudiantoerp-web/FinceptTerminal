@@ -116,6 +116,7 @@ jobs:
         run: |
           python - <<'PY'
           import math, sys
+          import pandas as pd
           sys.path.insert(0, "streamlit_app")
           from native_portfolio_risk import _run_engine, PORTFOLIO_ENGINE, RISK_ENGINE
           from native_active_management import _run_active
