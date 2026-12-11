@@ -98,7 +98,8 @@ def load_feature_catalog() -> pd.DataFrame:
         component_id = str(component.get("id", ""))
         title = str(component.get("title") or component_id)
         local_item = local_by_name.get(title.casefold())
-        status = str(local_item.get("status", "partial")) if local_item else "missing"
+        has_route = WEB_ROUTES.get(component_id, "Not mapped") != "Not yet mapped"
+        status = str(local_item.get("status", "partial")) if local_item and has_route else "missing"
         rows.append({
             "id": component_id,
             "name": title,
@@ -106,10 +107,10 @@ def load_feature_catalog() -> pd.DataFrame:
             "expected_capability": component.get("description", ""),
             "ulil_menu": WEB_ROUTES.get(component_id, "Not mapped"),
             "ulil_status": status if local_item else "missing",
-            "ulil_scope": local_item.get("scope", "") if local_item else "",
+            "ulil_scope": local_item.get("scope", "") if local_item and has_route else "",
             "mapping_note": (
                 "Ulil implementation registered; workflow parity remains partial"
-                if local_item else "No Ulil implementation registered"
+                if local_item else "No Ulil implementation registered or routed"
             ),
         })
     return pd.DataFrame(rows)
