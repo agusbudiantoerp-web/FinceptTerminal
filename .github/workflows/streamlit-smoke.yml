@@ -42,7 +42,9 @@ jobs:
           import sys
           sys.path.insert(0, "streamlit_app")
           import intelligence
-          import app
+          required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
+          missing = [name for name in required if not callable(getattr(intelligence, name, None))]
+          assert not missing, f"Missing module entry points: {missing}"
           print("AI Research Desk, AI Agents, News Aggregation and Advanced Quant imports: OK")
           PY
 
@@ -52,8 +54,8 @@ jobs:
           STREAMLIT_PID=$!
           trap 'kill $STREAMLIT_PID 2>/dev/null || true' EXIT
           for attempt in $(seq 1 30); do
-            if curl --fail --silent http://localhost:8501/_stcore/health; then
-              echo "Streamlit health check: OK"
+            if curl --fail --silent http://localhost:8501/_stcore/health && curl --fail --silent http://localhost:8501/ > /dev/null; then
+              echo "Streamlit HTTP health check: OK"
               exit 0
             fi
             sleep 2
