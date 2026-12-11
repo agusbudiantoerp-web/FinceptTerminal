@@ -791,7 +791,7 @@ def world_bank_indicator(country: str, indicator: str) -> pd.DataFrame:
         if not isinstance(payload, list) or len(payload) < 2 or not payload[1]:
             return pd.DataFrame()
         rows = [{"Year": int(x["date"]), "Value": x.get("value")} for x in payload[1] if x.get("value") is not None]
-        return pd.DataFrame(rows).sort_values("Year")
+        return pd.DataFrame(rows).sort_values("Year") if rows else pd.DataFrame(columns=["Year","Value"])
     except Exception:
         return pd.DataFrame()
 
@@ -851,6 +851,7 @@ def news_intelligence_page():
     rows=[]
     for item in items[:max_items]:
         content = item.get("content",item) if isinstance(item,dict) else {}
+        if not isinstance(content,dict): content = item if isinstance(item,dict) else {}
         title = content.get("title") or item.get("title","Untitled")
         publisher = content.get("provider",{}).get("displayName") if isinstance(content.get("provider"),dict) else content.get("publisher",item.get("publisher",""))
         link = content.get("canonicalUrl",{}).get("url") if isinstance(content.get("canonicalUrl"),dict) else content.get("link",item.get("link",""))
@@ -934,11 +935,83 @@ def paper_trading_page():
         st.download_button("EXPORT TRANSACTION CSV",trades.to_csv(index=False).encode("utf-8"),"paper_trading_history.csv","text/csv")
     st.warning("Paper account tersimpan di session aplikasi dan dapat hilang ketika sesi di-reset atau berakhir. Harga memakai data provider yang mungkin tertunda; slippage, pajak, corporate actions, dan antrean order tidak dimodelkan.")
 
+
+def _normal_cdf(x):
+    return 0.5*(1.0+math.erf(x/math.sqrt(2.0)))
+
+def derivatives_fixed_income_page():
+    st.title("DERIVATIVES & FIXED INCOME ANALYTICS")
+    st.caption("Transparent analytical models for European options and conventional fixed-coupon bonds. Not a full QuantLib replacement.")
+    options,bonds=st.tabs(["European Option Pricing","Bond Pricing & Risk"])
+    with options:
+        st.subheader("Black–Scholes–Merton")
+        a,b,c=st.columns(3)
+        with a: spot=float(st.number_input("Underlying spot",min_value=0.01,value=100.0,step=1.0))
+        with b: strike=float(st.number_input("Strike",min_value=0.01,value=100.0,step=1.0))
+        with c: years=float(st.number_input("Time to expiry (years)",min_value=0.01,value=1.0,step=0.25))
+        d,e,f=st.columns(3)
+        with d: rate=float(st.number_input("Risk-free rate (%)",value=4.0,step=0.25))/100
+        with e: vol=float(st.number_input("Volatility (%)",min_value=0.01,value=25.0,step=1.0))/100
+        with f: dividend=float(st.number_input("Dividend yield (%)",min_value=0.0,value=0.0,step=0.25))/100
+        side=st.radio("Option type",["Call","Put"],horizontal=True)
+        if spot>0 and strike>0 and years>0 and vol>0:
+            root=vol*math.sqrt(years)
+            d1=(math.log(spot/strike)+(rate-dividend+0.5*vol*vol)*years)/root
+            d2=d1-root
+            discount_q=math.exp(-dividend*years)
+            discount_r=math.exp(-rate*years)
+            pdf=math.exp(-0.5*d1*d1)/math.sqrt(2*math.pi)
+            call=spot*discount_q*_normal_cdf(d1)-strike*discount_r*_normal_cdf(d2)
+            put=strike*discount_r*_normal_cdf(-d2)-spot*discount_q*_normal_cdf(-d1)
+            if side=="Call":
+                price=call; delta=discount_q*_normal_cdf(d1)
+                theta=-(spot*discount_q*pdf*vol)/(2*math.sqrt(years))-rate*strike*discount_r*_normal_cdf(d2)+dividend*spot*discount_q*_normal_cdf(d1)
+            else:
+                price=put; delta=discount_q*(_normal_cdf(d1)-1)
+                theta=-(spot*discount_q*pdf*vol)/(2*math.sqrt(years))+rate*strike*discount_r*_normal_cdf(-d2)-dividend*spot*discount_q*_normal_cdf(-d1)
+            gamma=discount_q*pdf/(spot*root)
+            vega=spot*discount_q*pdf*math.sqrt(years)*0.01
+            theta_day=theta/365
+            cols=st.columns(5)
+            for col,(label,value) in zip(cols,[("MODEL PRICE",price),("DELTA",delta),("GAMMA",gamma),("VEGA / 1% VOL",vega),("THETA / DAY",theta_day)]):
+                with col: metric(label,fmt(value,5),"Analytical estimate")
+            st.write(f"**d1:** {fmt(d1,5)} · **d2:** {fmt(d2,5)} · **Call:** {fmt(call,5)} · **Put:** {fmt(put,5)}")
+            st.caption("Assumptions: European exercise, lognormal returns, constant volatility/rates/dividend yield, frictionless market. Greeks are model sensitivities; vega is per 1 volatility point and theta is per calendar day.")
+        else:
+            st.error("Spot, strike, expiry, and volatility must be positive.")
+    with bonds:
+        st.subheader("Fixed-coupon bond calculator")
+        a,b,c=st.columns(3)
+        with a: face=float(st.number_input("Face value",min_value=1.0,value=1000.0,step=100.0))
+        with b: coupon=float(st.number_input("Annual coupon rate (%)",min_value=0.0,value=6.0,step=0.25))/100
+        with c: ytm=float(st.number_input("Yield to maturity (%)",value=5.0,step=0.25))/100
+        d,e=st.columns(2)
+        with d: maturity=float(st.number_input("Maturity (years)",min_value=0.25,value=5.0,step=0.25))
+        with e: frequency=int(st.selectbox("Coupon frequency",[1,2,4,12],index=1))
+        periods=max(1,int(round(maturity*frequency)))
+        periodic_yield=ytm/frequency
+        if face>0 and maturity>0 and periodic_yield>-1:
+            coupon_cash=face*coupon/frequency
+            cashflows=np.full(periods,coupon_cash,dtype=float); cashflows[-1]+=face
+            discount=np.power(1+periodic_yield,np.arange(1,periods+1))
+            pv=cashflows/discount
+            price=float(pv.sum())
+            macaulay=float(np.sum((np.arange(1,periods+1)/frequency)*pv)/price)
+            modified=macaulay/(1+periodic_yield)
+            convexity=float(np.sum(cashflows*(np.arange(1,periods+1)*(np.arange(1,periods+1)+1)/(frequency**2))/np.power(1+periodic_yield,np.arange(3,periods+3)))/price)
+            cols=st.columns(4)
+            for col,(label,value) in zip(cols,[("MODEL CLEAN PRICE",price),("MACAULAY DURATION",macaulay),("MODIFIED DURATION",modified),("CONVEXITY",convexity)]):
+                with col: metric(label,fmt(value,4),"Fixed-coupon model")
+            st.write(f"**Premium / discount to par:** {fmt((price/face-1)*100,2,'%')} · **Annual coupon:** {fmt(coupon*face,2)}")
+            st.caption("Assumes periodic coupons, flat yield curve, no accrued-interest adjustment, no default risk, and no embedded options. This is a simplified bond model, not a full curve-based valuation.")
+        else:
+            st.error("Check face value, maturity, and yield inputs.")
+
 def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
-    modules=["Advanced Market Monitor","Global Market Intelligence","News & Intelligence","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Quant Research","Backtesting","Workspace Layout"]
+    modules=["Advanced Market Monitor","Global Market Intelligence","News & Intelligence","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Backtesting","Workspace Layout"]
     nav=st.columns(len(modules),gap="small")
     for i,label in enumerate(modules):
         with nav[i]:
@@ -954,6 +1027,7 @@ def main():
     elif page=="News & Intelligence": news_intelligence_page()
     elif page=="Economic Dashboard": economic_dashboard_page()
     elif page=="Paper Trading": paper_trading_page()
+    elif page=="Derivatives & Fixed Income": derivatives_fixed_income_page()
     elif page=="Equity Research": equity_page()
     elif page=="Portfolio Analytics": portfolio_page()
     elif page=="Quant Research": quant_research_page()
