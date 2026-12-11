@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+
+def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: pd.DataFrame) -> dict:
+    """OLS factor model with covariance-based systematic/idiosyncratic risk attribution."""
+    if not isinstance(asset_returns, pd.DataFrame) or not isinstance(factor_returns, pd.DataFrame):
+        raise ValueError("Asset and factor returns must be DataFrames.")
+    if asset_returns.empty or factor_returns.empty or asset_returns.shape[1] < 1 or factor_returns.shape[1] < 1:
+        raise ValueError("Select at least one asset and one factor.")
+    assets = asset_returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    factors = factor_returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    if assets.columns.has_duplicates or factors.columns.has_duplicates:
+        raise ValueError("Asset and factor names must be unique.")
+    common = assets.index.intersection(factors.index)
+    joined = pd.concat([assets.loc[common], factors.loc[common]], axis=1).dropna()
+    if len(joined) < max(60, 5 * (factors.shape[1] + 1)):
+        raise ValueError("Insufficient aligned observations; provide at least 60 and five per model parameter.")
+    y_frame = joined.loc[:, assets.columns]
+    x_frame = joined.loc[:, factors.columns]
+    if (joined <= -1).any().any():
+        raise ValueError("Returns must be greater than -100%.")
+    x = x_frame.to_numpy(dtype=float)
+    design = np.column_stack([np.ones(len(x)), x])
+    if np.linalg.matrix_rank(design) < design.shape[1]:
+        raise ValueError("Factor matrix is rank deficient; remove duplicate or collinear factors.")
+    factor_cov = np.cov(x, rowvar=False, ddof=1)
+    if np.ndim(factor_cov) == 0:
+        factor_cov = np.array([[float(factor_cov)]])
+    rows, betas, contributions = [], [], []
+    annualizer = np.sqrt(252.0)
+    for asset in y_frame.columns:
+        y = y_frame[asset].to_numpy(dtype=float)
+        coef, _, _, _ = np.linalg.lstsq(design, y, rcond=None)
+        fitted = design @ coef
+        residual = y - fitted
+        total_var = float(np.var(y, ddof=1))
+        systematic_var = float(np.var(fitted, ddof=1))
+        residual_var = float(np.var(residual, ddof=1))
+        factor_beta = coef[1:]
+        factor_component = factor_beta * (factor_cov @ factor_beta)
+        # Factor components reconcile to systematic variance (within floating tolerance).
+        scale = systematic_var / factor_component.sum() if abs(factor_component.sum()) > 1e-18 else 1.0
+        factor_component = factor_component * scale
+        r2 = 1.0 - float(np.sum(residual**2) / np.sum((y-y.mean())**2)) if total_var > 0 else np.nan
+        rows.append({
+            "Asset": asset, "Observations": len(y), "Alpha (daily %)": coef[0]*100,
+            "R-squared %": r2*100, "Total Volatility %": np.sqrt(total_var)*annualizer*100,
+            "Systematic Volatility %": np.sqrt(max(systematic_var,0))*annualizer*100,
+            "Idiosyncratic Volatility %": np.sqrt(max(residual_var,0))*annualizer*100,
+            "Systematic Variance Share %": systematic_var/total_var*100 if total_var>0 else np.nan,
+            "Idiosyncratic Variance Share %": residual_var/total_var*100 if total_var>0 else np.nan,
+        })
+        for name, beta, component in zip(x_frame.columns, factor_beta, factor_component):
+            betas.append({"Asset":asset,"Factor":name,"Beta":float(beta)})
+            contributions.append({"Asset":asset,"Factor":name,
+                                  "Systematic Variance Contribution %":float(component/systematic_var*100) if systematic_var>0 else np.nan})
+    return {"summary":pd.DataFrame(rows),"betas":pd.DataFrame(betas),
+            "factor_contributions":pd.DataFrame(contributions),
+            "aligned_returns":joined,"factor_covariance":factor_cov}
+
+
+def factor_risk_model_page():
+    st.title("FACTOR RISK MODEL")
+    st.caption("OLS multi-factor attribution of asset returns into systematic and residual risk. Upload aligned daily returns; this is a historical statistical model, not a forecast or commercial risk-factor feed.")
+    upload=st.file_uploader("Upload CSV: Date + asset return columns + factor return columns",type=["csv"],key="ulil_factor_model_file")
+    if upload is None:
+        st.info("Use decimal returns (0.01 = +1%). Select asset return columns separately from factor return columns. Minimum 60 aligned observations.")
+        example=pd.DataFrame({"Date":pd.date_range("2025-01-01",periods=80,freq="B"),
+                              "PORTFOLIO_A":np.linspace(-.01,.012,80),
+                              "PORTFOLIO_B":np.sin(np.arange(80)/5)*.009,
+                              "MARKET":np.sin(np.arange(80)/7)*.008,
+                              "VALUE":np.cos(np.arange(80)/9)*.004,
+                              "MOMENTUM":np.sin(np.arange(80)/3)*.003})
+        st.download_button("DOWNLOAD CSV TEMPLATE",example.to_csv(index=False).encode(),"ulil_factor_model_template.csv","text/csv")
+        return
+    try:
+        raw=pd.read_csv(upload)
+        if "Date" not in raw or raw["Date"].isna().any():
+            raise ValueError("CSV must contain a Date column.")
+        raw["Date"]=pd.to_datetime(raw["Date"],errors="coerce")
+        if raw["Date"].isna().any() or raw["Date"].duplicated().any():
+            raise ValueError("Dates must be valid and unique.")
+        data=raw.set_index("Date").sort_index()
+        data.columns=[str(c).strip().upper() for c in data.columns]
+        if data.columns.has_duplicates or len(data.columns)<2:
+            raise ValueError("Return columns must have unique names; include assets and factors.")
+        pct=st.checkbox("Input returns are percentages",key="ulil_factor_model_pct")
+        if pct: data=data/100
+        asset_cols=st.multiselect("Asset return columns",list(data.columns),default=[data.columns[0]],key="ulil_factor_asset_cols")
+        factor_options=[c for c in data.columns if c not in asset_cols]
+        factor_cols=st.multiselect("Factor return columns",factor_options,default=factor_options[:min(3,len(factor_options))],key="ulil_factor_factor_cols")
+        if st.button("RUN FACTOR RISK MODEL",type="primary",use_container_width=True):
+            if not asset_cols or not factor_cols:
+                raise ValueError("Select at least one asset and one factor.")
+            result=calculate_factor_decomposition(data[asset_cols],data[factor_cols])
+            st.session_state["ulil_factor_model_result"]=result
+        result=st.session_state.get("ulil_factor_model_result")
+        if result is not None and set(result["summary"]["Asset"]).issubset(set(data.columns)):
+            st.subheader("Systematic vs idiosyncratic risk")
+            st.dataframe(result["summary"],use_container_width=True,hide_index=True)
+            st.subheader("Factor exposures (OLS beta)")
+            st.dataframe(result["betas"].pivot(index="Asset",columns="Factor",values="Beta").reset_index(),use_container_width=True,hide_index=True)
+            st.subheader("Factor contribution to systematic variance")
+            st.dataframe(result["factor_contributions"],use_container_width=True,hide_index=True)
+            fig=px.bar(result["summary"],x="Asset",y=["Systematic Volatility %","Idiosyncratic Volatility %"],barmode="stack",title="Annualized risk decomposition")
+            st.plotly_chart(fig,use_container_width=True)
+            st.download_button("EXPORT RISK SUMMARY",result["summary"].to_csv(index=False).encode(),"ulil_factor_risk_summary.csv","text/csv")
+            st.download_button("EXPORT FACTOR BETAS",result["betas"].to_csv(index=False).encode(),"ulil_factor_betas.csv","text/csv")
+            st.download_button("EXPORT FACTOR CONTRIBUTIONS",result["factor_contributions"].to_csv(index=False).encode(),"ulil_factor_contributions.csv","text/csv")
+            st.caption("OLS includes an intercept. Systematic volatility is the standard deviation of fitted returns; idiosyncratic volatility is residual standard deviation. Factor variance contributions can be negative when factors hedge one another. Results are sample- and specification-dependent; no multi-collinearity remedy beyond rejecting rank-deficient designs, no factor timing, transaction costs, or live exposure feed.")
+    except (ValueError,KeyError,TypeError) as exc:
+        st.error(str(exc))
