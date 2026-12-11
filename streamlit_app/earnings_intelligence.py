@@ -4,6 +4,7 @@ from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 import yfinance as yf
 
@@ -88,7 +89,7 @@ def earnings_intelligence_page() -> None:
                            "ulil_earnings_intelligence.csv", "text/csv")
         valid = reported.dropna(subset=["EPS surprise %"])
         if not valid.empty:
-            fig = __import__("plotly.express", fromlist=["express"]).bar(
+            fig = px.bar(
                 valid, x="Symbol", y="EPS surprise %", color="EPS surprise %",
                 title="Reported EPS surprise (%)", template="plotly_dark")
             st.plotly_chart(fig, use_container_width=True)
