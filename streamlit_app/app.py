@@ -199,14 +199,86 @@ def market_page():
     basket=["BBCA.JK","BBRI.JK","BMRI.JK","TLKM.JK","ASII.JK","AMRT.JK","ICBP.JK","INDF.JK","ANTM.JK","ADRO.JK"] if universe=="IDX liquid sample" else ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA","JPM","AVGO","WMT"]
     heat=[]
     for s in basket:
-        c=close_series(history(s,"5d"))
-        if len(c)>1: heat.append({"Ticker":s,"Change %":(c.iloc[-1]/c.iloc[-2]-1)*100})
+        q=close_series(history(s,"5d"))
+        if len(q)>1:
+            heat.append({"Ticker":s,"Last":float(q.iloc[-1]),"Change %":float((q.iloc[-1]/q.iloc[-2]-1)*100)})
     if heat:
-        fig=px.treemap(pd.DataFrame(heat),path=["Ticker"],values=[1]*len(heat),color="Change %",color_continuous_midpoint=0,
-                       color_continuous_scale=["#b94d55","#263545","#36a477"])
-        fig.update_layout(template="plotly_dark",height=290,margin=dict(l=5,r=5,t=5,b=5),paper_bgcolor=BG)
+        hf=pd.DataFrame(heat).sort_values("Change %",ascending=False)
+        fig=go.Figure(go.Treemap(
+            labels=hf["Ticker"].tolist(),parents=[""]*len(hf),values=[1]*len(hf),
+            text=[f'{v:+.2f}%' for v in hf["Change %"]],
+            customdata=hf[["Last","Change %"]].to_numpy(),
+            textinfo="label+text",textposition="middle center",
+            marker=dict(colors=hf["Change %"].tolist(),colorscale=[[0,"#b94d55"],[0.5,"#263545"],[1,"#36a477"]],
+                        cmid=0,line=dict(color=BG,width=2)),
+            hovertemplate="<b>%{label}</b><br>Last: %{customdata[0]:,.2f}<br>Change: %{customdata[1]:+.2f}%<extra></extra>",
+            tiling=dict(packing="squarify")
+        ))
+        fig.update_layout(template="plotly_dark",height=340,margin=dict(l=5,r=5,t=5,b=5),
+                          paper_bgcolor=BG,font=dict(color="#f1f5f9",size=14))
         st.plotly_chart(fig,use_container_width=True)
-    st.caption("Quotes may be delayed or unavailable. Heatmap is a selected sample, not the complete exchange universe.")
+        st.dataframe(hf,use_container_width=True,hide_index=True,
+                     column_config={"Last":st.column_config.NumberColumn(format="%,.2f"),
+                                    "Change %":st.column_config.NumberColumn(format="%+.2f%%")})
+    else:
+        st.info("Data perubahan harga belum tersedia untuk universe ini.")
+    st.caption("Angka perubahan harian ditampilkan di setiap tile. Quotes dapat tertunda; universe ini merupakan sampel pilihan, bukan seluruh bursa.")
+
+
+def screener_page():
+    st.title("MARKET SCREENER")
+    st.caption("Pemindaian harga, momentum, volume, dan valuasi untuk daftar instrumen yang dipilih.")
+    a,b=st.columns([2,1])
+    with a:
+        raw=st.text_area("Ticker universe (pisahkan dengan koma)",
+            "BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AMRT.JK, ANTM.JK, ADRO.JK, AAPL, MSFT, NVDA, GOOGL",
+            height=85,key="screener_universe")
+    with b:
+        period=st.selectbox("Lookback data",["5d","1mo","3mo","6mo","1y"],index=2,key="screener_period")
+        minimum_change=st.slider("Minimum daily change (%)",-15.0,15.0,-15.0,0.5,key="screener_min_change")
+    symbols=list(dict.fromkeys(x.strip().upper() for x in raw.split(",") if x.strip()))[:40]
+    if not symbols:
+        st.info("Masukkan setidaknya satu ticker untuk memulai screening.")
+        return
+    if st.button("RUN SCREENER",type="primary",key="run_screener"):
+        rows=[]
+        progress=st.progress(0.0,text="Mengambil data instrumen…")
+        for i,symbol in enumerate(symbols):
+            d=history(symbol,period)
+            close=close_series(d)
+            if len(close)>=2:
+                inf=info(symbol)
+                tech=technical_frame(close)
+                rows.append({"Ticker":symbol,"Last":float(close.iloc[-1]),
+                    "Change %":float((close.iloc[-1]/close.iloc[-2]-1)*100),
+                    "RSI 14":float(tech["RSI14"].iloc[-1]) if pd.notna(tech["RSI14"].iloc[-1]) else np.nan,
+                    "Volume":float(d["Volume"].iloc[-1]) if "Volume" in d and pd.notna(d["Volume"].iloc[-1]) else np.nan,
+                    "P/E":inf.get("trailingPE"),"Market Cap":inf.get("marketCap")})
+            progress.progress((i+1)/len(symbols),text=f"Memproses {symbol} · {i+1}/{len(symbols)}")
+        progress.empty()
+        st.session_state["screener_results"]=pd.DataFrame(rows)
+    results=st.session_state.get("screener_results",pd.DataFrame())
+    if results.empty:
+        st.info("Tekan RUN SCREENER untuk mengambil dan menghitung data.")
+        return
+    shown=results[results["Change %"]>=minimum_change].sort_values("Change %",ascending=False)
+    up=int((results["Change %"]>0).sum()); down=int((results["Change %"]<0).sum())
+    k=st.columns(4)
+    with k[0]: metric("SCANNED",len(results),"Instruments with data")
+    with k[1]: metric("ADVANCERS",up,"Daily change > 0%")
+    with k[2]: metric("DECLINERS",down,"Daily change < 0%")
+    with k[3]: metric("AVG CHANGE",fmt(results["Change %"].mean(),2,"%"),"Universe average")
+    st.dataframe(shown,use_container_width=True,hide_index=True,
+        column_config={"Last":st.column_config.NumberColumn(format="%,.2f"),
+          "Change %":st.column_config.NumberColumn(format="%+.2f%%"),
+          "RSI 14":st.column_config.NumberColumn(format="%.1f"),
+          "Volume":st.column_config.NumberColumn(format="%,.0f"),
+          "P/E":st.column_config.NumberColumn(format="%.2f"),
+          "Market Cap":st.column_config.NumberColumn(format="%,.0f")})
+    st.download_button("DOWNLOAD SCREEN RESULTS (CSV)",shown.to_csv(index=False).encode("utf-8"),
+        file_name="ulil_market_screener.csv",mime="text/csv",use_container_width=True)
+    st.caption("Screening uses Yahoo Finance fields where available. Missing provider fields remain blank; this is a research filter, not a trading signal.")
+
 
 def equity_page():
     st.title("EQUITY RESEARCH")
@@ -417,19 +489,18 @@ def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Market Dashboard"
-    nav=st.columns(5,gap="small")
-    modules=["Market Dashboard","Equity Research","Portfolio Analytics","Backtesting"]
+    modules=["Market Dashboard","Market Screener","Equity Research","Portfolio Analytics","Backtesting"]
+    nav=st.columns(len(modules),gap="small")
     for i,label in enumerate(modules):
         with nav[i]:
             if st.button(label.upper(),key="nav_"+str(i),use_container_width=True,
                          type="primary" if st.session_state.terminal_module==label else "secondary"):
                 st.session_state.terminal_module=label
                 st.rerun()
-    with nav[4]:
-        st.markdown('<div style="text-align:right;color:#8294a8;font-size:.68rem;padding-top:9px">DATA: YAHOO FINANCE<br>MODE: RESEARCH / SIMULATION</div>',unsafe_allow_html=True)
     st.markdown('<div style="border-top:1px solid #263545;margin:7px 0 14px"></div>',unsafe_allow_html=True)
     page=st.session_state.terminal_module
     if page=="Market Dashboard": market_page()
+    elif page=="Market Screener": screener_page()
     elif page=="Equity Research": equity_page()
     elif page=="Portfolio Analytics": portfolio_page()
     else: backtest_page()
