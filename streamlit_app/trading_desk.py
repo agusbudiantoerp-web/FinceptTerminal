@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import pandas as pd
+import plotly.express as px
+import requests
+import streamlit as st
+import yfinance as yf
+
+BINANCE = "https://api.binance.com"
+
+
+@st.cache_data(ttl=20, show_spinner=False)
+def crypto_market_snapshot() -> pd.DataFrame:
+    response = requests.get(f"{BINANCE}/api/v3/ticker/24hr", timeout=20)
+    response.raise_for_status()
+    rows = [x for x in response.json() if str(x.get("symbol", "")).endswith("USDT")]
+    frame = pd.DataFrame([{
+        "Symbol": x.get("symbol"), "Last": float(x.get("lastPrice") or 0),
+        "Change 24h %": float(x.get("priceChangePercent") or 0),
+        "High 24h": float(x.get("highPrice") or 0),
+        "Low 24h": float(x.get("lowPrice") or 0),
+        "Base volume": float(x.get("volume") or 0),
+        "Quote volume USDT": float(x.get("quoteVolume") or 0),
+        "Trades": int(x.get("count") or 0),
+    } for x in rows])
+    return frame.sort_values("Quote volume USDT", ascending=False)
+
+
+@st.cache_data(ttl=10, show_spinner=False)
+def crypto_order_book(symbol: str, limit: int = 20) -> tuple[pd.DataFrame, pd.DataFrame]:
+    response = requests.get(f"{BINANCE}/api/v3/depth",
+                            params={"symbol": symbol, "limit": limit}, timeout=15)
+    response.raise_for_status()
+    data = response.json()
+    bids = pd.DataFrame(data.get("bids", []), columns=["Price", "Quantity"])
+    asks = pd.DataFrame(data.get("asks", []), columns=["Price", "Quantity"])
+    for frame in (bids, asks):
+        for col in ["Price", "Quantity"]:
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    return bids, asks
+
+
+def _equity_quote(symbol: str) -> float | None:
+    data = yf.download(symbol, period="5d", interval="1d", auto_adjust=True, progress=False, threads=False)
+    if data is None or data.empty:
+        return None
+    if isinstance(data.columns, pd.MultiIndex):
+        data.columns = data.columns.get_level_values(0)
+    return float(data["Close"].dropna().iloc[-1])
+
+
+def _paper_submit(asset_class: str, symbol: str, side: str, order_type: str,
+                  quantity: float, reference: float, limit_price: float | None,
+                  slippage_bps: float) -> dict:
+    if quantity <= 0 or reference <= 0:
+        raise ValueError("Quantity and reference price must be positive.")
+    market_fill = reference * (1 + slippage_bps / 10000 if side == "BUY" else 1 - slippage_bps / 10000)
+    if order_type == "LIMIT":
+        crosses = (limit_price is not None and
+                   ((side == "BUY" and limit_price >= reference) or
+                    (side == "SELL" and limit_price <= reference)))
+        status = "PAPER FILLED" if crosses else "PAPER OPEN"
+        fill = market_fill if crosses else None
+    else:
+        status, fill = "PAPER FILLED", market_fill
+    return {
+        "Timestamp UTC": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        "Asset class": asset_class, "Symbol": symbol, "Side": side,
+        "Order type": order_type, "Quantity": quantity,
+        "Reference price": reference, "Limit price": limit_price,
+        "Paper fill price": fill, "Notional": quantity * (fill or limit_price or reference),
+        "Status": status, "Execution": "SIMULATED ONLY",
+    }
+
+
+def _paper_order_ticket(asset_class: str, symbols: list[str], quotes: dict[str, float]) -> None:
+    st.subheader(f"{asset_class} · Paper order ticket")
+    with st.form(f"paper_order_{asset_class.lower().replace(' ','_')}"):
+        a, b, c = st.columns(3)
+        with a:
+            symbol = st.selectbox("Instrument", symbols)
+            side = st.selectbox("Side", ["BUY", "SELL"])
+        with b:
+            order_type = st.selectbox("Order type", ["MARKET", "LIMIT"])
+            quantity = st.number_input("Quantity", min_value=0.000001, value=1.0, format="%.6f")
+        with c:
+            reference = float(quotes.get(symbol, 0))
+            st.metric("Reference price", f"{reference:,.6f}")
+            limit_price = st.number_input("Limit price (if LIMIT)", min_value=0.0, value=reference)
+        slippage = st.slider("Paper slippage (bps)", 0, 100, 5, key=f"slip_{asset_class}")
+        submit = st.form_submit_button("SUBMIT PAPER ORDER", type="primary")
+    if submit:
+        try:
+            order = _paper_submit(asset_class, symbol, side, order_type, float(quantity),
+                                  reference, float(limit_price) if order_type == "LIMIT" else None,
+                                  float(slippage))
+            st.session_state.setdefault("ulil_paper_blotter", []).insert(0, order)
+            st.success(f"{order['Status']} · {order['Execution']}")
+        except Exception as exc:
+            st.error(str(exc))
+
+
+def crypto_trading_page() -> None:
+    st.title("CRYPTO MARKET & PAPER TRADING")
+    st.caption("Public Binance spot market data and simulated paper orders. No wallet connection, API key, withdrawal or live order execution is enabled.")
+    if st.button("REFRESH CRYPTO MARKET"):
+        crypto_market_snapshot.clear()
+        crypto_order_book.clear()
+    try:
+        frame = crypto_market_snapshot()
+    except Exception as exc:
+        st.error(f"Binance public market data unavailable: {type(exc).__name__}: {exc}")
+        return
+    if frame.empty:
+        st.warning("No USDT markets were returned.")
+        return
+    query = st.text_input("Filter crypto symbols", "BTC, ETH, SOL")
+    view = frame[frame["Symbol"].str.contains(query.replace(",", "|"), case=False, na=False)] if query.strip() else frame
+    st.dataframe(view.head(100), use_container_width=True, hide_index=True,
+                 column_config={"Last": st.column_config.NumberColumn(format="%.8f"),
+                                "Change 24h %": st.column_config.NumberColumn(format="%.2f%%"),
+                                "Quote volume USDT": st.column_config.NumberColumn(format="%.0f")})
+    symbols = view["Symbol"].head(100).tolist()
+    if not symbols:
+        st.info("No symbols match the filter.")
+        return
+    selected = st.selectbox("Order book instrument", symbols)
+    try:
+        bids, asks = crypto_order_book(selected, 20)
+        mid = ((float(bids.iloc[0]["Price"]) + float(asks.iloc[0]["Price"])) / 2
+               if not bids.empty and not asks.empty else float(view.loc[view.Symbol == selected, "Last"].iloc[0]))
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**BIDS**")
+            st.dataframe(bids, use_container_width=True, hide_index=True)
+        with right:
+            st.markdown("**ASKS**")
+            st.dataframe(asks, use_container_width=True, hide_index=True)
+        st.caption(f"Indicative top-of-book spread: {float(asks.iloc[0]['Price'])-float(bids.iloc[0]['Price']):.8f}" if not bids.empty and not asks.empty else "Order book unavailable.")
+    except Exception as exc:
+        st.warning(f"Order book unavailable: {type(exc).__name__}: {exc}")
+        mid = float(view.loc[view.Symbol == selected, "Last"].iloc[0])
+    quotes = dict(zip(view["Symbol"], view["Last"]))
+    quotes[selected] = mid
+    _paper_order_ticket("Crypto", symbols, quotes)
+    st.caption("Market provider: Binance public spot REST API. Prices and order book may change between refreshes; simulated orders are not sent to an exchange.")
+
+
+def equity_trading_page() -> None:
+    st.title("EQUITY ORDER DESK & PAPER TRADING")
+    st.caption("Multi-market equity quote lookup and simulated order workflow. Live broker connections and real order routing require a supported broker adapter and separately configured credentials; neither is enabled here.")
+    default = "BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, AAPL, MSFT, NVDA"
+    symbols = list(dict.fromkeys(s.strip().upper() for s in st.text_input("Equity symbols", default).split(",") if s.strip()))[:30]
+    quotes = {}
+    with st.spinner("Loading reference prices..."):
+        for symbol in symbols:
+            try:
+                value = _equity_quote(symbol)
+                if value is not None:
+                    quotes[symbol] = value
+            except Exception:
+                continue
+    if not quotes:
+        st.warning("No equity reference prices are available from Yahoo Finance.")
+        return
+    table = pd.DataFrame([{"Symbol": k, "Reference price": v} for k,v in quotes.items()])
+    st.dataframe(table, use_container_width=True, hide_index=True)
+    _paper_order_ticket("Equity", list(quotes), quotes)
+    st.caption("Provider: Yahoo Finance historical daily close as reference only. This is not a real-time consolidated quote or broker execution service.")
+
+
+def paper_blotter_page() -> None:
+    st.title("PAPER TRADING BLOTTER")
+    blotter = st.session_state.get("ulil_paper_blotter", [])
+    if not blotter:
+        st.info("No paper orders in this browser session.")
+        return
+    frame = pd.DataFrame(blotter)
+    st.dataframe(frame, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT PAPER BLOTTER CSV", frame.to_csv(index=False).encode("utf-8"),
+                       "ulil_paper_trading_blotter.csv", "text/csv")
+    if st.button("CLEAR PAPER BLOTTER"):
+        st.session_state["ulil_paper_blotter"] = []
+        st.rerun()
