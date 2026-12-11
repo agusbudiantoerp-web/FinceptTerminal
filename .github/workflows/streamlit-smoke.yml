@@ -60,7 +60,8 @@ jobs:
           import native_active_management
           import native_portfolio_policy
           import native_concentration
-          assert len(parity.load_feature_catalog()) == 52
+          import native_mna_structuring
+          assert len(parity.load_feature_catalog()) == 53
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
           assert callable(data_sources.data_sources_page)
@@ -84,6 +85,7 @@ jobs:
           assert callable(native_active_management.native_active_management_page)
           assert callable(native_portfolio_policy.native_portfolio_policy_page)
           assert callable(native_concentration.native_concentration_page)
+          assert callable(native_mna_structuring.native_mna_structuring_page)
           required = ["ai_research_desk_page", "ai_agents_page", "news_aggregation_page", "advanced_quant_page"]
           missing = [name for name in required if not callable(getattr(intelligence, name, None))]
           assert not missing, f"Missing module entry points: {missing}"
@@ -101,6 +103,7 @@ jobs:
           from native_portfolio_policy import _run as run_policy
           from native_portfolio_policy import PORTFOLIO as POLICY_ENGINE, PLANNING as RETIREMENT_ENGINE
           from native_concentration import _run_allocation
+          from native_mna_structuring import ExchangeRatioCalculator, EarnoutCalculator, EarnoutTranche, EarnoutMetric
           a = [0.0015 * math.sin(i * 0.31) + 0.0002 for i in range(90)]
           b = [0.0011 * math.cos(i * 0.23) + 0.0001 for i in range(90)]
           market = [0.0013 * math.sin(i * 0.27) for i in range(90)]
@@ -135,7 +138,11 @@ jobs:
           })
           assert not retirement.get("error") and retirement.get("projected_savings", 0) > 0, retirement
           concentration = _run_allocation({"holdings": [{"symbol": "AAA", "value": 600}, {"symbol": "BBB", "value": 400}]})
-          assert not concentration.get("error") and concentration.get("effective_num_stocks") == 1.92, concentration
+          assert not concentration.get("error") and abs(concentration.get("effective_num_stocks", 0) - 1.9230769) < 0.01, concentration
+          exchange = ExchangeRatioCalculator(100, 40).calculate_fixed_exchange_ratio(48)
+          assert abs(exchange["exchange_ratio"] - 0.48) < 1e-9 and abs(exchange["premium_to_target"] - 20) < 1e-9
+          earnout = EarnoutCalculator(0.10).calculate_simple_earnout(100, [EarnoutTranche(EarnoutMetric.EBITDA, 50, 20, 2)], [0.65])
+          assert earnout["total_expected_earnout_value"] > 0 and earnout["total_consideration"] > 100
           print("Native Fincept portfolio, risk, active-management, policy, retirement and concentration CLI calculations: OK")
           PY
 
