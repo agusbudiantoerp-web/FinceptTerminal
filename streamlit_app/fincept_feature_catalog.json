@@ -487,6 +487,12 @@
       "category": "Market Data & Equity Intelligence",
       "scope": "Yahoo Finance dividend and split event ledger, raw versus adjusted close, adjustment factors, price return versus total-return comparison, CSV analysis and downloadable audit; provider-dependent adjustment history, not official corporate-action confirmation",
       "status": "partial"
+    },
+    {
+      "name": "Multi-Provider Market Data Reconciliation & Exchange Calendar",
+      "category": "Markets & Data Infrastructure",
+      "scope": "Cross-provider quote normalization and median-reference price divergence, timestamp skew and stale-feed flags; configurable timezone-aware weekday session calendar with user-supplied holidays, UTC conversion and CSV exports; no official consolidated tape or exchange-authorized holiday feed",
+      "status": "partial"
     }
   ]
 }
