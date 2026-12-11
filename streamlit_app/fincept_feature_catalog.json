@@ -421,6 +421,12 @@
       "category": "Global Markets & Futures",
       "scope": "Yahoo Finance continuous futures reference history across energy, precious/base metals, agriculture, soft commodities and livestock; dated contract-chain CSV parsing; futures term structure, contango/backwardation, annualized curve slope, calendar spread calculator and exports; no live exchange feed, official settlements or execution",
       "status": "partial"
+    },
+    {
+      "name": "Global Derivatives & Volatility Intelligence",
+      "category": "Derivatives & Volatility",
+      "scope": "User-supplied option-chain CSV; Black-Scholes implied volatility inversion from bid/ask mid; European option price and Greeks; multi-expiry implied-volatility surface, term structure and skew; open-interest/volume analytics; put-call parity and synthetic-forward diagnostics; no live chain or execution",
+      "status": "partial"
     }
   ]
 }
