@@ -1,4 +1,5 @@
 name: Ulil Derivatives Intelligence Tests
+# Regression suite for option pricing, IV inversion, and chain parsing
 on:
   push:
     branches: [streamlit-web-terminal]
