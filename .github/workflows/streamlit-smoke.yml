@@ -68,6 +68,9 @@ jobs:
           import node_editor
           import ulil_relationship_map as relationship_map
           import prediction_markets
+          import excel_workbench
+          import file_manager
+          import mcp_servers
           assert len(parity.load_feature_catalog()) == 53
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
@@ -102,6 +105,15 @@ jobs:
           assert callable(relationship_map._clean_edges)
           assert callable(prediction_markets.prediction_markets_page)
           assert callable(prediction_markets.load_polymarket_markets)
+          assert callable(excel_workbench.excel_workbench_page)
+          assert callable(file_manager.file_manager_page)
+          assert callable(mcp_servers.mcp_servers_page)
+          assert mcp_servers._validate_endpoint('https://example.com/mcp') == 'https://example.com/mcp'
+          assert file_manager._safe_name('../report.csv') == 'report.csv'
+          sample = pd.DataFrame({'Ticker': ['BBCA', 'BBRI'], 'Price': [9000, 5000]})
+          workbook = excel_workbench._export_workbook({'Prices': sample})
+          loaded = excel_workbench._read_workbook(workbook, 'sample.xlsx')
+          assert list(loaded['Prices']['Ticker']) == ['BBCA', 'BBRI']
           assert callable(dbnomics_data.search_dbnomics)
           assert callable(government_data.search_data_gov)
           assert callable(government_data.treasury_debt_series)
