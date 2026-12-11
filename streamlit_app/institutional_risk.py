@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from statistics import NormalDist
+import math
 
 import numpy as np
 import pandas as pd
@@ -122,7 +123,7 @@ def backtest_historical_var(
         - (n-x) * np.log(1-p) - x * np.log(p)
     )
     likelihood_ratio = max(0.0, float(likelihood_ratio))
-    p_value = float(np.math.erfc(np.sqrt(likelihood_ratio / 2.0))) if hasattr(np, "math") else float(__import__("math").erfc(np.sqrt(likelihood_ratio / 2.0)))
+    p_value = float(math.erfc(np.sqrt(likelihood_ratio / 2.0)))
     detail = pd.DataFrame({
         "Date": dates,
         "Forecast Historical VaR %": forecast * 100,
@@ -201,6 +202,23 @@ def institutional_risk_page():
             st.line_chart(chart)
             st.download_button("EXPORT RISK CONTRIBUTIONS CSV", table.to_csv(index=False).encode(), "ulil_risk_contributions.csv", "text/csv")
             st.download_button("EXPORT PORTFOLIO RETURNS CSV", chart.to_csv(index=True).encode(), "ulil_portfolio_returns.csv", "text/csv")
-            st.warning("VaR/CVaR are model estimates, not maximum-loss guarantees. Historical estimates depend on the sample; Gaussian VaR assumes normality. Component VaR is Euler allocation of Gaussian volatility-based VaR. No options convexity, liquidity, intraday gaps, regime shifts, or full backtesting/traffic-light validation is included.")
+            with st.expander("ROLLING HISTORICAL VaR BACKTEST", expanded=False):
+                st.caption("One-step-ahead rolling historical VaR; each forecast uses only the preceding window.")
+                backtest_window = st.number_input("Rolling estimation window (observations)", min_value=30, max_value=1000, value=min(250, max(30, result["observations"] - 1)), step=10)
+                if st.button("RUN VaR BACKTEST", key="run_historical_var_backtest"):
+                    try:
+                        backtest = backtest_historical_var(returns, dict(zip(returns.columns, weight_values / 100)), confidence, int(backtest_window))
+                        st.session_state["ulil_var_backtest_result"] = backtest
+                    except ValueError as exc:
+                        st.error(str(exc))
+                backtest = st.session_state.get("ulil_var_backtest_result")
+                if backtest:
+                    x1, x2, x3 = st.columns(3)
+                    x1.metric("EXCEPTIONS", f'{backtest["exceptions"]} / {backtest["observations"]}')
+                    x2.metric("OBSERVED EXCEPTION RATE", f'{backtest["exception_rate"]*100:.2f}%', f'Expected {(1-backtest["confidence"])*100:.2f}%')
+                    x3.metric("KUPIEC POF P-VALUE", f'{backtest["kupiec_p_value"]:.4f}', "Low p-value flags exception-rate mismatch")
+                    st.dataframe(backtest["detail"], use_container_width=True, hide_index=True)
+                    st.download_button("EXPORT VaR BACKTEST CSV", backtest["detail"].to_csv(index=False).encode(), "ulil_var_backtest.csv", "text/csv")
+            st.warning("VaR/CVaR are model estimates, not maximum-loss guarantees. Historical estimates depend on the sample; Gaussian VaR assumes normality. Component VaR is Euler allocation of Gaussian volatility-based VaR. Rolling VaR backtest uses a Kupiec proportion-of-failures diagnostic only; it does not test exception independence or constitute full Basel traffic-light validation. No options convexity, liquidity, intraday gaps, or regime shifts are included.")
     except (ValueError, TypeError, KeyError) as exc:
         st.error(str(exc))
