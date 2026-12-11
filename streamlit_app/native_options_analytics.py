@@ -77,6 +77,13 @@ def native_options_analytics_page():
             payload = {"spot": spot, "expiry": expiry, "days_to_expiry": dte, "interest_rate": rate, "chain": data}
             result = _run_native("iv_smile.py", payload)
         else:
+            for expiry_row in data:
+                if not isinstance(expiry_row, dict) or not isinstance(expiry_row.get("chain"), list):
+                    raise ValueError("Each expiry must contain a chain array.")
+                days = int(expiry_row.get("days_to_expiry", 0))
+                if days <= 0:
+                    raise ValueError("Each expiry must have positive days_to_expiry.")
+                expiry_row["chain"] = validate_option_chain(expiry_row["chain"])
             payload = {"spot": spot, "interest_rate": rate, "expiries": data}
             result = _run_native("iv_surface.py", payload)
     except (json.JSONDecodeError, ValueError) as exc:
