@@ -71,6 +71,7 @@ jobs:
           import excel_workbench
           import file_manager
           import mcp_servers
+          import alpha_arena
           assert len(parity.load_feature_catalog()) == 53
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
@@ -108,6 +109,11 @@ jobs:
           assert callable(excel_workbench.excel_workbench_page)
           assert callable(file_manager.file_manager_page)
           assert callable(mcp_servers.mcp_servers_page)
+          assert callable(alpha_arena.alpha_arena_page)
+          assert callable(alpha_arena.run_arena)
+          arena_prices = pd.DataFrame({'AAA': [100 + i * 0.25 + (i % 7) for i in range(100)], 'BBB': [80 + i * 0.15 + (i % 5) for i in range(100)]})
+          arena_board, arena_curves = alpha_arena.run_arena(arena_prices, 5)
+          assert len(arena_board) == 8 and not arena_curves.empty
           assert mcp_servers._validate_endpoint('https://example.com/mcp') == 'https://example.com/mcp'
           assert file_manager._safe_name('../report.csv') == 'report.csv'
           sample = pd.DataFrame({'Ticker': ['BBCA', 'BBRI'], 'Price': [9000, 5000]})
