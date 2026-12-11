@@ -331,6 +331,12 @@
       "category": "Geopolitics",
       "scope": "Search official government open-data catalogues and retrieve fiscal and macroeconomic series",
       "status": "partial"
+    },
+    {
+      "name": "Node Editor",
+      "category": "Tools",
+      "scope": "Visual tabular-data workflow builder with ordered processing nodes, execution log, reusable JSON configuration and CSV output",
+      "status": "partial"
     }
   ]
 }
