@@ -5,7 +5,7 @@
     {
       "name": "Dashboard",
       "category": "Core",
-      "scope": "Customizable widget grid, quotes, charts, news and notes",
+      "scope": "Configurable multi-panel grid with market indices, watchlists, charts, technical snapshot, company snapshot, portfolio-relative performance, correlation and commodities; session-saved named layouts with JSON import/export; no native drag docking or cross-device sync",
       "status": "partial"
     },
     {
