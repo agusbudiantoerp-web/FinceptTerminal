@@ -6,8 +6,10 @@ import streamlit as st
 
 try:
     from .oms_persistence import append_event, database_path, load_state, save_order
+    from .portfolio_ledger import list_accounts, post_fill
 except ImportError:  # Streamlit adds streamlit_app/ directly to sys.path.
     from oms_persistence import append_event, database_path, load_state, save_order
+    from portfolio_ledger import list_accounts, post_fill
 
 
 ACTIVE = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
@@ -20,7 +22,8 @@ def _now() -> str:
 
 def create_order(symbol: str, side: str, order_type: str, quantity: float,
                  reference_price: float, limit_price: float | None = None,
-                 stop_price: float | None = None, tif: str = "DAY") -> dict:
+                 stop_price: float | None = None, tif: str = "DAY",
+                 account_id: str = "PAPER-DEFAULT") -> dict:
     symbol = str(symbol).strip().upper()
     if not symbol or side not in {"BUY", "SELL"}:
         raise ValueError("Symbol dan side BUY/SELL wajib valid.")
@@ -36,7 +39,7 @@ def create_order(symbol: str, side: str, order_type: str, quantity: float,
         raise ValueError("Stop price wajib positif.")
     return {
         "Order ID": f"ULIL-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}",
-        "Created UTC": _now(), "Updated UTC": _now(), "Symbol": symbol,
+        "Created UTC": _now(), "Updated UTC": _now(), "Account ID": str(account_id).strip().upper(), "Symbol": symbol,
         "Side": side, "Order Type": order_type, "Time in Force": tif,
         "Quantity": float(quantity), "Filled Quantity": 0.0,
         "Remaining Quantity": float(quantity), "Reference Price": float(reference_price),
@@ -127,6 +130,9 @@ def order_management_page() -> None:
     st.subheader("Create paper order")
     with st.form("ulil_oms_new_order"):
         a, b, c = st.columns(3)
+        account_rows = list_accounts()
+        account_options = [r["account_id"] for r in account_rows]
+        account_id = a.selectbox("Portfolio account", account_options, format_func=lambda x: next((f"{r['account_id']} · {r['account_name']}" for r in account_rows if r["account_id"] == x), x))
         symbol = a.text_input("Symbol", "BBCA.JK")
         side = b.selectbox("Side", ["BUY", "SELL"])
         order_type = c.selectbox("Order type", ["MARKET", "LIMIT", "STOP", "STOP_LIMIT"])
@@ -142,7 +148,7 @@ def order_management_page() -> None:
         try:
             order = create_order(symbol, side, order_type, float(qty), float(ref),
                                  float(limit_price) if limit_price > 0 else None,
-                                 float(stop_price) if stop_price > 0 else None, tif)
+                                 float(stop_price) if stop_price > 0 else None, tif, account_id)
             save_order(order)
             st.session_state.setdefault("ulil_oms_orders", []).insert(0, order)
             created_event = {
@@ -186,6 +192,8 @@ def order_management_page() -> None:
         if st.button("APPLY ORDER ACTION", type="primary"):
             try:
                 updated, event = transition_order(order, action, float(fill_qty), float(fill_price))
+                if event.get("Action") in {"FILL", "PARTIAL_FILL"}:
+                    post_fill(order.get("Account ID", "PAPER-DEFAULT"), updated, event)
                 save_order(updated)
                 append_event(event)
                 existing[selected] = updated
@@ -206,4 +214,4 @@ def order_management_page() -> None:
         st.download_button("EXPORT ORDER AUDIT CSV", events.to_csv(index=False).encode(), "ulil_order_audit.csv", "text/csv")
     st.download_button("EXPORT ORDER BLOTTER CSV", frame.to_csv(index=False).encode(), "ulil_order_management.csv", "text/csv")
     st.caption(f"OMS database: {database_path()} · SQLite persistence with append-only event records. On Streamlit Cloud, durable storage requires a persistent mounted volume and ULIL_OMS_DB path.")
-    st.caption("Paper lifecycle only: fills are manually simulated at entered prices. No exchange acknowledgement, broker routing, queue position or real-money execution.")
+    st.caption("Paper lifecycle only: fills are manually simulated at entered prices and posted to the selected paper account. No exchange acknowledgement, broker routing, queue position or real-money execution.")
