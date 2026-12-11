@@ -1,0 +1,54 @@
+name: Ulil Market Microstructure Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/market_microstructure.py"
+      - ".github/workflows/ulil-microstructure-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/market_microstructure.py"
+      - ".github/workflows/ulil-microstructure-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy plotly streamlit
+      - run: python -m compileall -q streamlit_app
+      - name: Test microstructure analytics
+        run: |
+          python - <<'PY'
+          import sys
+          from io import StringIO
+          import numpy as np
+          sys.path.insert(0, "streamlit_app")
+          from market_microstructure import parse_ohlcv, parse_orderbook, microstructure_metrics, liquidity_stress
+          bars_csv = """Date,Symbol,Open,High,Low,Close,Volume
+          2026-01-01,TEST,100,102,99,101,10000
+          2026-01-02,TEST,101,103,100,102,12000
+          2026-01-03,TEST,102,104,101,103,8000
+          2026-01-04,TEST,103,105,102,104,11000
+          2026-01-05,TEST,104,106,103,105,9000
+          2026-01-06,TEST,105,107,104,106,10000
+          """
+          bars = parse_ohlcv(StringIO(bars_csv))
+          data, profile, metrics = microstructure_metrics(bars, bins=10)
+          assert len(data) == 6 and not profile.empty
+          assert metrics["Volume POC"] > 0
+          assert np.isfinite(metrics["Average Daily Dollar Volume"])
+          book_csv = """Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize
+          2026-01-01 09:00,TEST,100,500,101,400
+          2026-01-01 09:01,TEST,100.5,600,101,300
+          """
+          book = parse_orderbook(StringIO(book_csv))
+          assert (book["Spread"] >= 0).all()
+          assert (book["Top Imbalance"].between(-1, 1)).all()
+          stress = liquidity_stress(book, bars, 100000, 1.0, 8.0)
+          assert len(stress) == 4 and stress["Total Cost Estimate (bps)"].notna().all()
+          print("Market microstructure tests passed")
+          PY
