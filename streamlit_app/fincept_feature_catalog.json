@@ -481,6 +481,12 @@
       "category": "Markets & Data Infrastructure",
       "scope": "SQLite OHLCV historical warehouse, quote snapshot archive, Yahoo Finance history ingestion, CSV normalization and quality checks, idempotent symbol/interval/timestamp upserts, inventory, synchronized cross-asset returns and correlation; runtime-local storage unless persistent volume is configured",
       "status": "partial"
+    },
+    {
+      "name": "Corporate Actions & Price Adjustment",
+      "category": "Market Data & Equity Intelligence",
+      "scope": "Yahoo Finance dividend and split event ledger, raw versus adjusted close, adjustment factors, price return versus total-return comparison, CSV analysis and downloadable audit; provider-dependent adjustment history, not official corporate-action confirmation",
+      "status": "partial"
     }
   ]
 }
