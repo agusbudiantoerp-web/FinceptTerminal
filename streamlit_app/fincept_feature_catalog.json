@@ -493,6 +493,12 @@
       "category": "Markets & Data Infrastructure",
       "scope": "Cross-provider quote normalization and median-reference price divergence, timestamp skew and stale-feed flags; configurable timezone-aware weekday session calendar with user-supplied holidays, UTC conversion and CSV exports; no official consolidated tape or exchange-authorized holiday feed",
       "status": "partial"
+    },
+    {
+      "name": "Market Surveillance & Anomaly Detection",
+      "category": "Markets & Data Infrastructure",
+      "scope": "Multi-symbol OHLCV validation; prior-window robust-Z anomaly detection for returns, volume and intraday range; large-gap flags; alert ledger, price chart and CSV exports; statistical alerts only, no proof of manipulation or exchange surveillance certification",
+      "status": "partial"
     }
   ]
 }
