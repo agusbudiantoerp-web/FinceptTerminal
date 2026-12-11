@@ -122,8 +122,10 @@ def summarize_surface(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 def derivatives_intelligence_page():
     st.title("GLOBAL DERIVATIVES & VOLATILITY INTELLIGENCE")
     st.caption("Option-chain analytics from user-supplied data: implied volatility, volatility surface, term structure, skew, Greeks, open interest and call/put parity checks. Not a live exchange feed.")
-    with st.sidebar:
+    c1, c2 = st.columns(2)
+    with c1:
         spot = st.number_input("Underlying spot", min_value=0.0001, value=100.0, key="deriv_spot")
+    with c2:
         rate_pct = st.number_input("Risk-free rate (%)", value=4.0, step=0.25, key="deriv_rate")
     uploaded = st.file_uploader("Upload option-chain CSV", type=["csv"], key="derivatives_chain_upload")
     st.markdown("**Required columns:** Expiry, DTE, OptionType, Strike. Optional: IV, Bid, Ask, OpenInterest, Volume. OptionType must be Call or Put. IV is entered in percent (25 = 25%); when IV is blank, valid bid/ask mids are used to solve model IV.")
