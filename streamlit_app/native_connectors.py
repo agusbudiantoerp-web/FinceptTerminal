@@ -118,6 +118,7 @@ def native_data_connectors_page():
             st.error("Connector script path is not present in the approved native scripts directory.")
             return
         positional = []
+        positional_params = []
         named = []
         last_positional_value = -1
         for i, (param, value) in enumerate(values):
@@ -139,6 +140,7 @@ def native_data_connectors_page():
                 else:
                     named.append(f"--{name}={encoded}")
             else:
+                positional_params.append(param)
                 if encoded == "" or encoded is None:
                     positional.append(None)
                 else:
@@ -147,7 +149,7 @@ def native_data_connectors_page():
         if last_positional_value >= 0:
             for index in range(last_positional_value + 1):
                 if positional[index] is None:
-                    param = values[index][0]
+                    param = positional_params[index]
                     default_value = param.get("default")
                     if default_value is None or default_value == "":
                         st.error(f"Parameter {param.get('name')} must be supplied because a later positional argument is set.")
