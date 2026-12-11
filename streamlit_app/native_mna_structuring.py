@@ -13,8 +13,12 @@ if str(ANALYTICS) not in sys.path:
 try:
     from corporateFinance.deal_structure.exchange_ratio import ExchangeRatioCalculator
     from corporateFinance.deal_structure.earnout_calculator import EarnoutCalculator, EarnoutTranche, EarnoutMetric
+    from corporateFinance.deal_structure.payment_structure import PaymentStructureAnalyzer
+    from corporateFinance.deal_structure.collar_mechanisms import CollarMechanism
+    from corporateFinance.deal_structure.cvr_valuation import CVRValuation
 except Exception as exc:
     ExchangeRatioCalculator = EarnoutCalculator = EarnoutTranche = EarnoutMetric = None
+    PaymentStructureAnalyzer = CollarMechanism = CVRValuation = None
     _IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
 else:
     _IMPORT_ERROR = ""
@@ -27,7 +31,7 @@ def native_mna_structuring_page():
         st.error(f"Original Fincept deal-structuring engine unavailable: {_IMPORT_ERROR}")
         return
 
-    tab1, tab2 = st.tabs(["Stock-for-Stock Exchange Ratio", "Earnout Valuation"])
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(["Exchange Ratio", "Earnout", "Cash / Stock Mix", "Collar Protection", "Contingent Value Rights (CVR)"])
     with tab1:
         with st.form("native_mna_exchange_ratio_form"):
             c1, c2, c3 = st.columns(3)
@@ -104,3 +108,74 @@ def native_mna_structuring_page():
             c.metric("EARNOUT SHARE OF DEAL", f'{result["earnout_as_pct_of_deal"]:.2f}%')
             st.json(result, expanded=True)
             st.caption("Probability-weighted discounted contingent consideration. Actual earnout definitions, accounting treatment, tax, disputes and enforceability require transaction-specific review.")
+
+    with tab3:
+        with st.form("native_mna_payment_form"):
+            c1, c2 = st.columns(2)
+            with c1:
+                purchase_price = st.number_input("Purchase price", min_value=1.0, value=500000000.0, step=1000000.0)
+                cash_pct = st.slider("Cash portion (%)", 0, 100, 60)
+                acquirer_cash = st.number_input("Acquirer cash available", min_value=0.0, value=150000000.0, step=1000000.0)
+                debt_capacity = st.number_input("Available debt capacity", min_value=0.0, value=250000000.0, step=1000000.0)
+            with c2:
+                acquirer_shares = st.number_input("Acquirer shares outstanding", min_value=1.0, value=100000000.0, step=1000000.0, key="pay_acq_shares")
+                acquirer_price = st.number_input("Acquirer share price", min_value=0.0001, value=100.0, step=1.0, key="pay_acq_price")
+                target_shares = st.number_input("Target shares outstanding", min_value=1.0, value=25000000.0, step=1000000.0, key="pay_target_shares")
+                target_price = st.number_input("Target share price", min_value=0.0001, value=40.0, step=1.0, key="pay_target_price")
+            run_payment = st.form_submit_button("ANALYZE PAYMENT STRUCTURE", type="primary", use_container_width=True)
+        if run_payment:
+            engine = PaymentStructureAnalyzer(acquirer_shares, acquirer_price, target_shares, target_price)
+            result = engine.analyze_mixed_payment(purchase_price, cash_pct, acquirer_cash, debt_capacity)
+            x, y, z = st.columns(3)
+            x.metric("CASH REQUIRED", f'{result["cash_required"]:,.2f}')
+            y.metric("DEBT REQUIRED", f'{result["debt_required"]:,.2f}')
+            z.metric("SHAREHOLDER DILUTION", f'{result["shareholder_dilution"]:.2f}%')
+            if not result["debt_feasible"]:
+                st.warning("Required debt exceeds the stated debt capacity.")
+            st.json(result, expanded=True)
+
+    with tab4:
+        with st.form("native_mna_collar_form"):
+            c1, c2 = st.columns(2)
+            with c1:
+                announcement_price = st.number_input("Announcement acquirer price", min_value=0.0001, value=100.0, step=1.0)
+                target_shares = st.number_input("Target shares", min_value=1.0, value=25000000.0, step=1000000.0, key="collar_target_shares")
+                exchange_ratio = st.number_input("Base exchange ratio", min_value=0.0001, value=0.48, step=0.01)
+            with c2:
+                floor_price = st.number_input("Collar floor price", min_value=0.0001, value=85.0, step=1.0)
+                cap_price = st.number_input("Collar cap price", min_value=0.0001, value=115.0, step=1.0)
+                low_price = st.number_input("Scenario low", min_value=0.0001, value=70.0, step=1.0)
+                high_price = st.number_input("Scenario high", min_value=0.0001, value=130.0, step=1.0)
+            run_collar = st.form_submit_button("MODEL FIXED COLLAR", type="primary", use_container_width=True)
+        if run_collar:
+            if floor_price > cap_price or high_price < low_price:
+                st.error("Check floor/cap and scenario bounds.")
+            else:
+                engine = CollarMechanism(announcement_price, target_shares, exchange_ratio)
+                scenarios = [low_price + (high_price-low_price)*i/12 for i in range(13)]
+                result = engine.fixed_collar(floor_price, cap_price, scenarios)
+                st.metric("BASE DEAL VALUE", f'{result["value_range"]["base"]*target_shares:,.2f}')
+                st.dataframe(result["scenarios"], use_container_width=True, hide_index=True)
+                st.json({k:v for k,v in result.items() if k != "scenarios"}, expanded=True)
+
+    with tab5:
+        with st.form("native_mna_cvr_form"):
+            c1, c2 = st.columns(2)
+            with c1:
+                cvr_payment = st.number_input("Payment if regulatory milestone achieved", min_value=0.0, value=50000000.0, step=1000000.0)
+                approval_probability = st.slider("Approval probability (%)", 0, 100, 60)
+                decision_years = st.number_input("Expected decision time (years)", min_value=0.1, max_value=20.0, value=2.0, step=0.5)
+            with c2:
+                cvr_discount = st.number_input("CVR discount rate (%)", min_value=0.0, max_value=100.0, value=12.0, step=0.5)
+                appeal_possible = st.checkbox("Include appeal scenario")
+                appeal_probability = st.slider("Appeal success probability (%)", 0, 100, 25, disabled=not appeal_possible)
+                appeal_delay = st.number_input("Appeal delay (years)", min_value=0.0, max_value=20.0, value=1.0, step=0.5, disabled=not appeal_possible)
+            run_cvr = st.form_submit_button("VALUE REGULATORY CVR", type="primary", use_container_width=True)
+        if run_cvr:
+            engine = CVRValuation(discount_rate=cvr_discount/100)
+            result = engine.value_regulatory_cvr(
+                cvr_payment, approval_probability/100, decision_years,
+                appeal_possible, appeal_probability/100, appeal_delay
+            )
+            st.metric("EXPECTED CVR VALUE", f'{result["total_expected_value"]:,.2f}')
+            st.json(result, expanded=True)
