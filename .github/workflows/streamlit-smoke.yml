@@ -103,7 +103,7 @@ jobs:
           from native_portfolio_policy import _run as run_policy
           from native_portfolio_policy import PORTFOLIO as POLICY_ENGINE, PLANNING as RETIREMENT_ENGINE
           from native_concentration import _run_allocation
-          from native_mna_structuring import ExchangeRatioCalculator, EarnoutCalculator, EarnoutTranche, EarnoutMetric, PaymentStructureAnalyzer, CollarMechanism, CVRValuation
+          from native_mna_structuring import ExchangeRatioCalculator, EarnoutCalculator, EarnoutTranche, EarnoutMetric, PaymentStructureAnalyzer, CollarMechanism, CVRValuation, FairnessOpinionFramework, PremiumAnalysis, ProcessQualityAssessment, ProcessType
           a = [0.0015 * math.sin(i * 0.31) + 0.0002 for i in range(90)]
           b = [0.0011 * math.cos(i * 0.23) + 0.0001 for i in range(90)]
           market = [0.0013 * math.sin(i * 0.27) for i in range(90)]
@@ -154,7 +154,13 @@ jobs:
           assert len(collar["scenarios"]) == 3 and collar["scenarios"][0]["protection_active"] == "floor_active"
           cvr = CVRValuation(0.12).value_regulatory_cvr(50000000, 0.6, 2)
           assert cvr["total_expected_value"] > 0
-          print("Native Fincept portfolio, risk, active-management, policy, retirement, concentration and M&A deal-structuring calculations: OK")
+          valuation = FairnessOpinionFramework("Target Co", 48).calculate_trading_comps_valuation(100, 7, 10)
+          assert valuation["valuation_range"]["low"] == 700 and valuation["valuation_range"]["high"] == 1000
+          premium = PremiumAnalysis(48).calculate_premiums({"unaffected": 40})
+          assert premium["premiums"]["unaffected"]["premium_pct"] == 20
+          process = ProcessQualityAssessment(ProcessType.BROAD_AUCTION).evaluate_market_check(30, 20, 12, 5)
+          assert process["quality_score"] == 100 and process["process_adequate"]
+          print("Native Fincept portfolio, risk, active-management, policy, retirement, concentration and expanded M&A engines: OK")
           PY
 
       - name: Start Streamlit and verify health endpoint
