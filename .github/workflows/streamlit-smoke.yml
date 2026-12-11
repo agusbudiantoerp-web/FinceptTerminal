@@ -505,3 +505,38 @@ jobs:
           done
           cat /tmp/streamlit.log
           exit 1
+
+      - name: Test multi-asset stress engine
+        run: |
+          python - <<'PY'
+          import sys
+          import pandas as pd
+          sys.path.insert(0, "streamlit_app")
+          from multi_asset_stress import calculate_portfolio_stress, multi_asset_stress_page
+          holdings = pd.DataFrame([
+              {"Ticker": "AAA", "Asset Class": "Equity", "Market Value": 600.0},
+              {"Ticker": "BBB", "Asset Class": "Bonds", "Market Value": 400.0},
+          ])
+          shocks = pd.DataFrame([
+              {"Asset Class": "Equity", "Shock %": -20.0},
+              {"Asset Class": "Bonds", "Shock %": 5.0},
+          ])
+          result = calculate_portfolio_stress(holdings, shocks)
+          assert result["base_value"] == 1000.0
+          assert result["pnl"] == -100.0
+          assert result["stressed_value"] == 900.0
+          assert abs(result["return_pct"] + 10.0) < 1e-10
+          assert abs(result["positions"]["Base Weight %"].sum() - 100.0) < 1e-10
+          assert callable(multi_asset_stress_page)
+          for bad_holdings, bad_shocks in [
+              (holdings.assign(**{"Market Value": [-1, 400]}), shocks),
+              (holdings, shocks.iloc[:1]),
+              (holdings, shocks.assign(**{"Shock %": [-101.0, 5.0]})),
+          ]:
+              try:
+                  calculate_portfolio_stress(bad_holdings, bad_shocks)
+                  raise AssertionError("Invalid stress input was accepted")
+              except ValueError:
+                  pass
+          print("Multi-asset stress tests passed")
+          PY
