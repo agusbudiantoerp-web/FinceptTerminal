@@ -85,14 +85,21 @@ def native_mna_structuring_page():
                 description = st.text_input("Tranche description", "Target achieves agreed EBITDA")
             run_earnout = st.form_submit_button("VALUE EARNOUT WITH ORIGINAL FINCEPT ENGINE", type="primary", use_container_width=True)
         if run_earnout:
-            tranche = EarnoutTranche(
+            achieved = EarnoutTranche(
                 metric=EarnoutMetric(metric), threshold=float(threshold), payment=float(payment),
                 measurement_period_years=int(years), description=description
             )
+            missed = EarnoutTranche(
+                metric=EarnoutMetric(metric), threshold=float(threshold), payment=0.0,
+                measurement_period_years=int(years), description="Performance threshold not achieved"
+            )
             calc = EarnoutCalculator(discount_rate=float(discount_rate) / 100)
-            result = calc.calculate_simple_earnout(float(base_price), [tranche], [float(probability) / 100])
+            result = calc.calculate_simple_earnout(
+                float(base_price), [achieved, missed],
+                [float(probability) / 100, 1.0 - float(probability) / 100]
+            )
             a, b, c = st.columns(3)
-            a.metric("EXPECTED EARNOUT PV", f'{result["total_expected_earnout_value"]:,.2f}')
+            a.metric("EXPECTED EARNOUT PV", f'{result["total_expected_earnout_pv"]:,.2f}')
             b.metric("TOTAL EXPECTED CONSIDERATION", f'{result["total_consideration"]:,.2f}')
             c.metric("EARNOUT SHARE OF DEAL", f'{result["earnout_as_pct_of_deal"]:.2f}%')
             st.json(result, expanded=True)
