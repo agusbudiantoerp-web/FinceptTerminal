@@ -626,3 +626,46 @@ jobs:
               pass
           print("Portfolio risk budgeting tests passed")
           PY
+
+      - name: Test factor risk model
+        run: |
+          python - <<'PY'
+          import sys
+          import numpy as np
+          import pandas as pd
+          sys.path.insert(0, "streamlit_app")
+          from factor_risk_model import calculate_factor_decomposition, factor_risk_model_page
+          rng = np.random.default_rng(23)
+          index = pd.date_range("2025-01-01", periods=360, freq="B")
+          factors = pd.DataFrame({
+              "MARKET": rng.normal(0.0003, 0.01, 360),
+              "VALUE": rng.normal(0.0001, 0.006, 360),
+              "MOMENTUM": rng.normal(0.0002, 0.007, 360),
+          }, index=index)
+          assets = pd.DataFrame({
+              "AAA": 0.0001 + 1.2*factors["MARKET"] + 0.4*factors["VALUE"] + rng.normal(0, 0.003, 360),
+              "BBB": -0.0001 + 0.7*factors["MARKET"] - 0.2*factors["MOMENTUM"] + rng.normal(0, 0.005, 360),
+          }, index=index)
+          result = calculate_factor_decomposition(assets, factors)
+          assert len(result["summary"]) == 2
+          assert len(result["betas"]) == 6
+          assert result["summary"]["R-squared %"].between(0, 100).all()
+          assert np.isfinite(result["summary"]["Total Volatility %"]).all()
+          for asset in assets.columns:
+              contribution = result["factor_contributions"].query("Asset == @asset")["Systematic Variance Contribution %"].sum()
+              assert abs(contribution - 100.0) < 1e-6
+          beta_a = result["betas"].query("Asset == 'AAA' and Factor == 'MARKET'")["Beta"].iloc[0]
+          assert abs(beta_a - 1.2) < 0.15
+          assert callable(factor_risk_model_page)
+          try:
+              calculate_factor_decomposition(assets.iloc[:40], factors.iloc[:40])
+              raise AssertionError("Insufficient observations were accepted")
+          except ValueError:
+              pass
+          try:
+              calculate_factor_decomposition(assets, pd.DataFrame({"M1": factors["MARKET"], "M2": factors["MARKET"]}, index=index))
+              raise AssertionError("Rank-deficient factors were accepted")
+          except ValueError:
+              pass
+          print("Factor risk model tests passed")
+          PY
