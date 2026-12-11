@@ -84,3 +84,39 @@ def test_invalid_side_rejected():
 def test_zero_order_quantity_rejected():
     with pytest.raises(ValueError):
         validate_orders(pd.DataFrame([{"Symbol":"AAA","Side":"BUY","Quantity":0,"Reference Price":10}]))
+
+
+def test_approved_sell_releases_cash_for_later_buy():
+    result, summary = evaluate([
+        {"Symbol":"AAA","Side":"SELL","Quantity":5,"Reference Price":120},
+        {"Symbol":"BBB","Side":"BUY","Quantity":5,"Reference Price":100},
+    ], cash_available=0, max_order_notional=5000, max_gross_exposure=20000)
+    assert result.iloc[0]["Decision"] == "WARNING"  # missing ADV remains an explicit warning
+    assert result.iloc[1]["Decision"] == "REJECT"   # unapproved sale does not release cash
+    assert summary["Ending Cash Available"] == 0
+
+
+def test_approved_sell_uses_portfolio_mark_for_exposure_and_releases_proceeds():
+    result, summary = evaluate([
+        {"Symbol":"AAA","Side":"SELL","Quantity":5,"Reference Price":120,"ADV":1000},
+    ], cash_available=0, max_order_notional=5000, max_gross_exposure=20000)
+    assert result.iloc[0]["Decision"] == "APPROVE"
+    assert result.iloc[0]["Projected Gross Exposure"] == 2000
+    assert summary["Ending Cash Available"] == 600
+
+
+def test_infinite_holding_values_are_rejected():
+    bad = pd.DataFrame([{"Symbol":"AAA","Quantity":float("inf"),"Market Price":100}])
+    with pytest.raises(ValueError):
+        evaluate_pretrade(bad, orders([{"Symbol":"AAA","Side":"BUY","Quantity":1,"Reference Price":10}]),
+                          cash_available=1000, max_order_notional=1000,
+                          max_gross_exposure=10000, max_symbol_concentration_pct=100)
+
+
+def test_sequential_sell_proceeds_fund_next_buy():
+    result, summary = evaluate([
+        {"Symbol":"AAA","Side":"SELL","Quantity":5,"Reference Price":100,"ADV":1000},
+        {"Symbol":"BBB","Side":"BUY","Quantity":5,"Reference Price":100,"ADV":1000},
+    ], cash_available=0, max_order_notional=5000, max_gross_exposure=20000)
+    assert list(result["Decision"]) == ["APPROVE", "APPROVE"]
+    assert summary["Ending Cash Available"] == 0
