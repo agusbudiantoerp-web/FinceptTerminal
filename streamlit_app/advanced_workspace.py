@@ -40,8 +40,11 @@ def workspace_builder_page(history, close_series, price_chart, technical_frame, 
         columns = st.selectbox("Grid columns", [1, 2, 3, 4], index=2, key="ulil_ws_columns")
     with top_c:
         layout_name = st.text_input("Layout name", "My Research Workspace", key="ulil_ws_name")
-    if choice != "Custom":
-        st.session_state.ulil_ws_active_panels = list(saved[choice])
+    if st.session_state.get("ulil_ws_last_choice") != choice:
+        if choice != "Custom":
+            st.session_state.ulil_ws_active_panels = list(saved[choice])
+            st.session_state["ulil_ws_panels"] = list(saved[choice])
+        st.session_state.ulil_ws_last_choice = choice
     active = st.multiselect("Visible panels · order determines reading sequence", AVAILABLE, default=[p for p in st.session_state.ulil_ws_active_panels if p in AVAILABLE], key="ulil_ws_panels")
     st.session_state.ulil_ws_active_panels = active
     ticker_raw = st.text_input("Workspace instruments", st.session_state.ulil_ws_tickers, key="ulil_ws_ticker_input")
@@ -72,10 +75,13 @@ def workspace_builder_page(history, close_series, price_chart, technical_frame, 
                     raise ValueError("Format versi atau daftar panel tidak valid.")
                 st.session_state.ulil_ws_active_panels = panels
                 st.session_state.ulil_ws_tickers = str(obj.get("tickers", DEFAULT_TICKERS))
-                st.session_state.ulil_ws_columns = int(np.clip(int(obj.get("columns", 3)), 1, 4))
                 imported_name = str(obj.get("name", "Imported Workspace"))[:60]
                 st.session_state.ulil_ws_layouts[imported_name] = panels
-                st.success("Layout berhasil diimpor ke sesi aktif. Muat ulang halaman bila pilihan belum berubah.")
+                st.session_state.ulil_ws_active_panels = panels
+                st.session_state.ulil_ws_last_choice = "Custom"
+                st.session_state["ulil_ws_panels"] = panels
+                st.success("Layout berhasil diimpor ke sesi aktif.")
+                st.rerun()
             except Exception as exc:
                 st.error(f"Import gagal: {exc}")
 
@@ -120,7 +126,7 @@ def workspace_builder_page(history, close_series, price_chart, technical_frame, 
                     ticker = st.selectbox("Company ticker", symbols, key=f"ws_info_{offset}_{panel}")
                     data = info(ticker)
                     for label, key in [("Company", "longName"), ("Exchange", "exchange"), ("Currency", "currency"), ("Sector", "sector"), ("Market Cap", "marketCap"), ("P/E", "trailingPE"), ("P/B", "priceToBook")]:
-                        st.write(f"**{label}:** {data.get(key, "—")}")
+                        st.write(f"**{label}:** {data.get(key, '—')}")
                 elif panel == "Portfolio Returns":
                     prices = download_prices(symbols, "1y")
                     if len(prices.columns):
