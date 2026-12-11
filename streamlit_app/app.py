@@ -73,6 +73,7 @@ from advanced_strategy_lab import advanced_strategy_lab_page
 from options_strategy_builder import options_strategy_builder_page
 from multi_asset_strategy_engine import multi_asset_strategy_page
 from advanced_charting import advanced_charting_page
+from advanced_workspace import workspace_builder_page
 
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
 
@@ -1227,7 +1228,7 @@ def main():
     elif page=="Native Portfolio Policy & Retirement": native_portfolio_policy_page()
     elif page=="Native Portfolio Concentration": native_concentration_page()
     elif page=="Native M&A Deal Structuring": native_mna_structuring_page()
-    elif page=="Workspace Layout": workspace_page()
+    elif page=="Workspace Layout": workspace_builder_page(history, close_series, price_chart, technical_frame, download_prices, info, fmt)
     elif page=="Asia-Pacific Markets": asia_markets_page()
     elif page=="DBnomics Economic Data": dbnomics_page()
     elif page=="Government Open Data": government_data_page()
