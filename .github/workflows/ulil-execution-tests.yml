@@ -1,0 +1,50 @@
+name: Ulil Execution Intelligence Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/execution_intelligence.py"
+      - ".github/workflows/ulil-execution-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/execution_intelligence.py"
+      - ".github/workflows/ulil-execution-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy plotly streamlit
+      - run: python -m compileall -q streamlit_app
+      - name: Test execution scheduling and TCA
+        run: |
+          python - <<'PY'
+          import sys
+          from io import StringIO
+          import pandas as pd
+          sys.path.insert(0, "streamlit_app")
+          from execution_intelligence import parse_ohlcv, build_execution_schedule, execution_summary, parse_fills
+          csv = """Date,Symbol,Open,High,Low,Close,Volume
+          2026-01-01,TEST,100,102,99,101,10000
+          2026-01-02,TEST,101,103,100,102,12000
+          2026-01-03,TEST,102,104,101,103,8000
+          """
+          market = parse_ohlcv(StringIO(csv))
+          for algo in ("TWAP", "VWAP", "POV"):
+              result = build_execution_schedule(market, "BUY", 1000, algo, 0.1, 2, 5)
+              summary = execution_summary(result)
+              assert summary["Filled Qty"] > 0
+              assert summary["Fill Rate (%)"] > 0
+              assert (result["Simulated Fill Price"] > 0).all()
+          fills = """OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity
+          O1,TEST,BUY,100,100,100.1,50
+          O1,TEST,BUY,100,100,100.2,50
+          """
+          tca = parse_fills(StringIO(fills))
+          assert len(tca) == 2 and (tca["Slippage (bps)"] > 0).all()
+          print("Execution intelligence tests passed")
+          PY
