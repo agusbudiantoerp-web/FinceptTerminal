@@ -41,3 +41,34 @@ def validate_option_chain(rows: Iterable[dict], require_open_interest: bool = Fa
     if len(strikes) != len(set(strikes)):
         raise ValueError("Option chain contains duplicate strike prices.")
     return sorted(normalized, key=lambda row: row["strike"])
+
+
+
+def group_surface_csv(frame) -> list[dict]:
+    """Convert a surface CSV with expiry, days_to_expiry and chain columns to engine payload."""
+    required = {"expiry", "days_to_expiry", "strike", "ce_iv", "pe_iv"}
+    missing = sorted(required.difference(frame.columns))
+    if missing:
+        raise ValueError(f"Surface CSV missing columns: {', '.join(missing)}.")
+    expiries = []
+    for expiry, group in frame.groupby("expiry", sort=True):
+        if not str(expiry).strip():
+            raise ValueError("Surface CSV contains an empty expiry label.")
+        days_values = group["days_to_expiry"].dropna().unique()
+        if len(days_values) != 1:
+            raise ValueError(f"Expiry {expiry}: days_to_expiry must have one consistent value.")
+        try:
+            days = int(days_values[0])
+        except (TypeError, ValueError):
+            raise ValueError(f"Expiry {expiry}: days_to_expiry must be an integer.") from None
+        if days <= 0 or float(days_values[0]) != days:
+            raise ValueError(f"Expiry {expiry}: days_to_expiry must be a positive integer.")
+        chain = group[["strike", "ce_iv", "pe_iv"]].to_dict(orient="records")
+        expiries.append({
+            "expiry": str(expiry).strip(),
+            "days_to_expiry": days,
+            "chain": validate_option_chain(chain),
+        })
+    if not expiries:
+        raise ValueError("Surface CSV contains no expiry rows.")
+    return expiries
