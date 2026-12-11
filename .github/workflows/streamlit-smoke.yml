@@ -101,6 +101,19 @@ jobs:
           import ulil_economic_calendar as economic_calendar
           import sector_intelligence
           import corporate_actions
+          import earnings_intelligence
+          from earnings_intelligence import normalize_earnings_frame
+          earnings_sample = pd.DataFrame(
+              {"EPS Estimate": [1.0, 2.0, 1.5], "Reported EPS": [1.2, None, 1.0], "Surprise(%)": [20.0, None, None]},
+              index=pd.to_datetime(["2026-01-20", "2026-04-20", "invalid"], errors="coerce")
+          )
+          normalized_earnings = normalize_earnings_frame("bbca.jk", earnings_sample)
+          assert len(normalized_earnings) == 2
+          assert normalized_earnings.iloc[0]["Symbol"] == "BBCA.JK"
+          assert normalized_earnings.iloc[0]["EPS surprise %"] == 20.0
+          assert normalized_earnings.iloc[0]["Status"] == "Reported"
+          assert normalized_earnings.iloc[1]["Status"] == "Estimate / scheduled"
+          assert callable(earnings_intelligence.earnings_intelligence_page)
           from corporate_actions import normalize_corporate_actions
           action_sample = pd.DataFrame({"Dividends": [0.25, 0.0], "Stock Splits": [0.0, 2.0]}, index=pd.to_datetime(["2026-01-15", "2026-02-01"]))
           normalized_actions = normalize_corporate_actions(action_sample, "bbca.jk")
