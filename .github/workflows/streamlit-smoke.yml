@@ -80,6 +80,7 @@ jobs:
           import ulil_akshare_data as akshare_data
           import trading_desk
           import market_breadth
+          import market_data_hub
           import app as terminal_app
           assert terminal_app._parse_watchlist(" bbca.jk,BBRI.JK, bbca.jk, AAPL ") == ["BBCA.JK", "BBRI.JK", "AAPL"]
           assert terminal_app._price_alert_status(105, "Above", 100) == "TRIGGERED"
@@ -91,6 +92,24 @@ jobs:
           assert callable(corporate_finance.corporate_finance_page)
           assert callable(derivatives_quant.derivatives_quant_page)
           assert callable(data_sources.data_sources_page)
+          assert callable(market_data_hub.market_data_hub_page)
+          from market_data_hub import normalize_history, _symbols
+          sample = pd.DataFrame(
+              {"Open": [10.0, 11.0], "High": [12.0, 13.0], "Low": [9.0, 10.0],
+               "Close": [11.0, 12.5], "Volume": [1000, 1200]},
+              index=pd.to_datetime(["2026-01-02", "2026-01-03"]),
+          )
+          normalized = normalize_history(sample, "bbca.jk")
+          assert list(normalized["Symbol"].unique()) == ["BBCA.JK"]
+          assert len(normalized) == 2 and normalized["Close"].tolist() == [11.0, 12.5]
+          assert _symbols("bbca.jk, BBRI.JK,bbca.jk, AAPL") == ("BBCA.JK", "BBRI.JK", "AAPL")
+          bad_ohlc = sample.copy()
+          bad_ohlc.loc[bad_ohlc.index[0], "High"] = 8.0
+          try:
+              normalize_history(bad_ohlc.iloc[:1], "BAD")
+              raise AssertionError("Invalid OHLC rows were accepted")
+          except ValueError:
+              pass
           assert callable(advanced_workbench.calendars_page)
           assert callable(advanced_workbench.algo_paper_page)
           assert callable(advanced_workbench.notes_settings_page)
