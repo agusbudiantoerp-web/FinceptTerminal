@@ -195,8 +195,12 @@ def account_snapshot(account_id: str, path: str | Path | None = None) -> dict[st
             "SELECT COALESCE(SUM(cash_delta),0) FROM portfolio_transactions WHERE account_id=?",
             (account_id,),
         ).fetchone()[0]
+        realized_total = conn.execute(
+            "SELECT COALESCE(SUM(realized_pnl),0) FROM portfolio_transactions WHERE account_id=?",
+            (account_id,),
+        ).fetchone()[0]
     return {"account": dict(account), "cash": float(account["initial_cash"])+float(cash_delta),
-            "positions": positions, "transactions": tx}
+            "realized_pnl": float(realized_total), "positions": positions, "transactions": tx}
 
 
 def portfolio_ledger_page() -> None:
@@ -224,8 +228,7 @@ def portfolio_ledger_page() -> None:
     snap = account_snapshot(selected)
     a,b,c = st.columns(3)
     a.metric("Available cash", f'{snap["account"]["currency"]} {snap["cash"]:,.2f}')
-    a1 = sum(float(p["realized_pnl"]) for p in snap["positions"])
-    b.metric("Realized P&L (open positions)", f'{a1:,.2f}')
+    b.metric("Cumulative realized P&L", f'{snap["realized_pnl"]:,.2f}')
     c.metric("Open positions", len(snap["positions"]))
     pos = pd.DataFrame(snap["positions"])
     if not pos.empty:
