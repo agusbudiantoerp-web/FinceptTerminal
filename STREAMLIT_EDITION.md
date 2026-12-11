@@ -68,3 +68,24 @@ Paper Trading state is held in the Streamlit session and is not durable storage.
 ### Feature parity boundaries
 
 The public Fincept open-source repository and Enterprise edition do not expose identical capabilities. This web adaptation implements selected research workflows using available public data providers. It does not claim parity for proprietary datasets, private Enterprise services, all 100+ native connectors, the full native Qt screen set, or live broker execution. Additional modules should be implemented only when a usable data source, API permission, and testable workflow are available.
+
+## Extended feature-parity workspaces
+
+The browser edition now includes additional workflows committed on the `streamlit-web-terminal` branch:
+
+- **Corporate Finance & M&A:** DCF, trading comparables, simplified merger accretion/dilution, and LBO returns.
+- **Derivatives Quant Suite:** Black–Scholes European options, Greeks, provider option-chain lookup, binomial pricing, and fixed-income calculators.
+- **Quantitative Finance Suite:** zero-curve interpolation, discount factors, segment forwards, bond cash flows, duration and DV01.
+- **Event & Corporate Calendar:** provider-returned earnings dates, dividends and splits, plus CSV calendar import.
+- **Algo Strategy Lab / Trade Visualizer:** configurable long/cash moving-average paper backtest, benchmark comparison and signal history; no broker order routing.
+- **Crypto & Digital Assets:** Yahoo Finance digital-asset price, volatility, drawdown and correlation research; no exchange trading or wallet operations.
+- **Geopolitics & Maritime Intelligence:** GDELT open-news search for maritime and geopolitical themes; no AIS vessel positions or verified threat intelligence.
+- **Portfolio Optimization Lab:** constrained long-only Monte Carlo candidate search using historical returns.
+- **Private Markets PE/VC:** fund cash-flow XIRR, DPI/RVPI/TVPI, financing dilution and simplified exit waterfall.
+- **Data Mapping Studio / Research Report Builder:** CSV field mapping, structural validation, descriptive statistics and Markdown report export.
+- **Native Data Connectors (204):** catalog-driven runner for the 204 connector definitions bundled in `fincept-qt/resources/data_connectors.json`. It invokes catalog-listed Python connector scripts only. Individual connectors may require packages, credentials, or APIs unavailable in the Streamlit Cloud runtime; failed connectors report their error rather than substituting synthetic data.
+
+### Native desktop versus browser parity
+
+The repository also contains the original `fincept-qt/` C++20 / Qt6 desktop source tree. That is the native Fincept application and remains separate from `streamlit_app/`. The Streamlit edition is not a pixel-identical port of the Qt interface and does not reproduce native dockable panels, the full desktop event loop, all broker/exchange daemons, Solana wallet functions, every analytics CLI, every MCP server, or proprietary/Enterprise services. The 204-entry connector catalog is available in the browser edition, but connector runtime success depends on each script's platform and dependencies. Do not treat a catalog entry as proof that every provider is operational.
+
