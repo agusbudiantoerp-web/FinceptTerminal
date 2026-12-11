@@ -100,6 +100,7 @@ jobs:
           from native_active_management import _run_active
           from native_portfolio_policy import _run as run_policy
           from native_portfolio_policy import PORTFOLIO as POLICY_ENGINE, PLANNING as RETIREMENT_ENGINE
+          from native_concentration import _run_allocation
           a = [0.0015 * math.sin(i * 0.31) + 0.0002 for i in range(90)]
           b = [0.0011 * math.cos(i * 0.23) + 0.0001 for i in range(90)]
           market = [0.0013 * math.sin(i * 0.27) for i in range(90)]
