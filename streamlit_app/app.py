@@ -11,6 +11,8 @@ from plotly.subplots import make_subplots
 import streamlit as st
 import yfinance as yf
 
+from intelligence import ai_research_desk_page, ai_agents_page, news_aggregation_page, advanced_quant_page
+
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
 
 BG, PANEL, LINE, GOLD, MUTED = "#080d13", "#101923", "#263545", "#e6a34b", "#8294a8"
@@ -1011,8 +1013,8 @@ def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
-    modules=["Advanced Market Monitor","Global Market Intelligence","News & Intelligence","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Backtesting","Workspace Layout"]
-    for row_index in range(2):
+    modules=["Advanced Market Monitor","Global Market Intelligence","News Aggregation","AI Research Desk","AI Agents","Economic Dashboard","Advanced Equity Screener","Equity Research","Portfolio Analytics","Paper Trading","Derivatives & Fixed Income","Quant Research","Advanced Quant Research","Backtesting","Workspace Layout"]
+    for row_index in range((len(modules)+5)//6):
         row_modules=modules[row_index*6:(row_index+1)*6]
         nav=st.columns(len(row_modules),gap="small")
         for i,label in enumerate(row_modules):
@@ -1026,13 +1028,16 @@ def main():
     if page in ("Market Dashboard","Advanced Market Monitor"): market_page()
     elif page in ("Market Screener","Advanced Equity Screener"): screener_page()
     elif page=="Global Market Intelligence": global_intelligence_page()
-    elif page=="News & Intelligence": news_intelligence_page()
+    elif page=="News Aggregation": news_aggregation_page()
+    elif page=="AI Research Desk": ai_research_desk_page()
+    elif page=="AI Agents": ai_agents_page()
     elif page=="Economic Dashboard": economic_dashboard_page()
     elif page=="Paper Trading": paper_trading_page()
     elif page=="Derivatives & Fixed Income": derivatives_fixed_income_page()
     elif page=="Equity Research": equity_page()
     elif page=="Portfolio Analytics": portfolio_page()
     elif page=="Quant Research": quant_research_page()
+    elif page=="Advanced Quant Research": advanced_quant_page()
     elif page=="Workspace Layout": workspace_page()
     else: backtest_page()
     st.markdown('<div style="border-top:1px solid #263545;margin:18px 0 8px"></div>',unsafe_allow_html=True)
