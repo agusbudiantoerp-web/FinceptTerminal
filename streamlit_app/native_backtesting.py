@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PROVIDER = ROOT / "fincept-qt" / "scripts" / "Analytics" / "backtesting" / "fincept" / "fincept_provider.py"
+
+
+def _native_backtest_call(command: str, payload: dict, timeout: int = 600):
+    if not PROVIDER.is_file():
+        raise FileNotFoundError("Native Fincept backtesting provider is missing from the repository.")
+    env = os.environ.copy()
+    env.setdefault("FINCEPT_BT_PROGRESS", "0")
+    completed = subprocess.run(
+        [sys.executable, str(PROVIDER), command, "--stdin"],
+        input=json.dumps(payload, allow_nan=False),
+        text=True,
+        capture_output=True,
+        cwd=str(PROVIDER.parent),
+        env=env,
+        timeout=timeout,
+        check=False,
+    )
+    stdout = completed.stdout.strip()
+    if not stdout:
+        raise RuntimeError(f"Backtesting engine returned no JSON. {completed.stderr[-4000:]}")
+    try:
+        result = json.loads(stdout)
+    except Exception as exc:
+        raise RuntimeError(f"Backtesting engine returned invalid JSON: {exc}. Output: {stdout[:4000]}")
+    if completed.returncode != 0 or not result.get("success", False):
+        raise RuntimeError(str(result.get("error") or result.get("message") or completed.stderr[-5000:] or "Backtest failed"))
+    return result, completed.stderr
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _native_strategy_catalog():
+    result, _ = _native_backtest_call("get_strategies", {})
+    data = result.get("data", result)
+    catalog = data.get("strategies", data) if isinstance(data, dict) else {}
+    rows = []
+    if isinstance(catalog, dict):
+        for category, strategies in catalog.items():
+            if isinstance(strategies, list):
+                for item in strategies:
+                    if isinstance(item, dict):
+                        row = dict(item)
+                        row.setdefault("category", category)
+                        rows.append(row)
+    elif isinstance(catalog, list):
+        rows = [x for x in catalog if isinstance(x, dict)]
+    return rows
+
+
+def native_backtesting_page():
+    st.title("NATIVE FINCEPT STRATEGY BACKTESTING")
+    st.caption("Runs the repository's original Fincept QCAlgorithm-compatible backtesting engine and registered strategies. Historical simulation only; no broker orders are sent.")
+    try:
+        strategies = _native_strategy_catalog()
+    except Exception as exc:
+        st.error(f"Native strategy catalog could not be loaded: {exc}")
+        st.info("The native engine may require additional Python packages not included in the lightweight web environment.")
+        return
+    if not strategies:
+        st.warning("No strategy catalog entries were returned by the native engine.")
+        return
+    runnable = [x for x in strategies if x.get("runnable", x.get("supported", False))]
+    categories = sorted({str(x.get("category") or "Other") for x in runnable})
+    a, b, c = st.columns([1, 1, 1])
+    with a:
+        category = st.selectbox("Strategy category", ["All"] + categories, key="native_bt_category")
+    with b:
+        show_unsupported = st.checkbox("Show unsupported strategies", value=False, key="native_bt_unsupported")
+    with c:
+        st.metric("STRATEGIES IN CATALOG", len(strategies), f"{len(runnable)} marked runnable")
+    universe = strategies if show_unsupported else runnable
+    if category != "All":
+        universe = [x for x in universe if str(x.get("category") or "Other") == category]
+    labels = {}
+    for item in universe:
+        sid = str(item.get("id") or "")
+        name = str(item.get("name") or sid)
+        if sid:
+            labels[f"{name} · {sid}"] = item
+    if not labels:
+        st.info("No strategies match the selected filter.")
+        return
+    chosen_label = st.selectbox("Fincept strategy", list(labels), key="native_bt_strategy")
+    strategy = labels[chosen_label]
+    st.write(strategy.get("description") or "Native registered strategy.")
+    if not strategy.get("runnable", strategy.get("supported", False)):
+        st.warning(str(strategy.get("reason") or "This strategy is not marked runnable in the current environment."))
+        return
+    params_spec = strategy.get("params") or []
+    with st.form("native_fincept_backtest_form"):
+        st.subheader("Backtest configuration")
+        x, y, z = st.columns(3)
+        with x:
+            symbols_raw = st.text_input("Symbols (comma-separated)", "SPY", key="native_bt_symbols")
+            start = st.date_input("Start date", value=date.today() - timedelta(days=365 * 3), key="native_bt_start")
+        with y:
+            initial_capital = float(st.number_input("Initial capital", min_value=1000.0, value=100000.0, step=10000.0, key="native_bt_capital"))
+            end = st.date_input("End date", value=date.today() - timedelta(days=1), key="native_bt_end")
+        with z:
+            benchmark = st.text_input("Benchmark symbol", "SPY", key="native_bt_benchmark").strip().upper()
+            fill_timing = st.selectbox("Market order fill timing", ["next_open", "next_close", "same_close"], key="native_bt_fill")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            commission = float(st.number_input("Commission (% of notional)", min_value=0.0, max_value=5.0, value=0.10, step=0.01, key="native_bt_commission")) / 100
+        with c2:
+            slippage = float(st.number_input("Slippage (%)", min_value=0.0, max_value=5.0, value=0.05, step=0.01, key="native_bt_slippage")) / 100
+        with c3:
+            risk_free = float(st.number_input("Risk-free rate (%)", value=0.0, step=0.25, key="native_bt_rf")) / 100
+        st.subheader("Strategy parameters")
+        params = {}
+        for i, spec in enumerate(params_spec):
+            pid = str(spec.get("id") or spec.get("name") or f"param_{i}")
+            label = str(spec.get("label") or spec.get("name") or pid)
+            kind = spec.get("type")
+            default = spec.get("default")
+            if kind == "bool":
+                params[pid] = st.checkbox(label, value=bool(default), key=f"native_bt_param_{i}")
+            elif kind == "int":
+                lo = int(spec.get("min", 0))
+                hi = int(spec.get("max", max(lo + 1, int(default or 1) * 10)))
+                val = int(default if default is not None else lo)
+                val = min(max(val, lo), hi)
+                params[pid] = int(st.number_input(label, min_value=lo, max_value=hi, value=val, step=max(1, int(spec.get("step", 1))), key=f"native_bt_param_{i}"))
+            elif kind == "float":
+                lo = float(spec.get("min", 0.0))
+                hi = float(spec.get("max", max(lo + 0.01, float(default or 1.0) * 10)))
+                val = float(default if default is not None else lo)
+                val = min(max(val, lo), hi)
+                params[pid] = float(st.number_input(label, min_value=lo, max_value=hi, value=val, step=float(spec.get("step", 0.01)), key=f"native_bt_param_{i}"))
+            else:
+                choices = spec.get("choices") or []
+                if choices:
+                    opts = list(choices)
+                    index = opts.index(default) if default in opts else 0
+                    params[pid] = st.selectbox(label, opts, index=index, key=f"native_bt_param_{i}")
+                else:
+                    params[pid] = st.text_input(label, value=str(default or ""), key=f"native_bt_param_{i}")
+        submitted = st.form_submit_button("RUN NATIVE FINCEPT BACKTEST", type="primary", use_container_width=True)
+    if submitted:
+        symbols = list(dict.fromkeys(x.strip().upper() for x in symbols_raw.split(",") if x.strip()))[:20]
+        if not symbols:
+            st.error("Enter at least one symbol.")
+            return
+        if start >= end:
+            st.error("Start date must be earlier than end date.")
+            return
+        payload = {
+            "symbols": symbols,
+            "startDate": start.isoformat(),
+            "endDate": end.isoformat(),
+            "interval": "1d",
+            "initialCapital": initial_capital,
+            "commission": commission,
+            "slippage": slippage,
+            "positionSizing": "percent",
+            "positionSizeValue": 100,
+            "allowShort": False,
+            "benchmarkSymbol": benchmark or symbols[0],
+            "riskFreeRate": risk_free,
+            "fillTiming": fill_timing,
+            "strategy": {
+                "type": strategy.get("id"),
+                "name": strategy.get("name") or strategy.get("id"),
+                "params": params,
+            },
+        }
+        try:
+            with st.spinner("Running original Fincept backtesting engine. This may take several minutes…"):
+                result, diagnostics = _native_backtest_call("run_backtest", payload, timeout=600)
+        except subprocess.TimeoutExpired:
+            st.error("Backtest exceeded the 10-minute web execution limit. Try a shorter date range or fewer symbols.")
+            return
+        except Exception as exc:
+            st.error(f"Native backtest failed: {exc}")
+            return
+        data = result.get("data") or {}
+        stats = data.get("statistics") or {}
+        costs = data.get("costs") or {}
+        st.session_state["native_bt_last_result"] = data
+        st.subheader("Backtest results")
+        preferred = [
+            ("Total return", stats.get("totalReturn"), "%"),
+            ("CAGR", stats.get("cagr"), "%"),
+            ("Annualized volatility", stats.get("annualizedVolatility"), "%"),
+            ("Sharpe ratio", stats.get("sharpeRatio"), ""),
+            ("Max drawdown", stats.get("maxDrawdown"), "%"),
+            ("Win rate", stats.get("winRate"), "%"),
+        ]
+        cols = st.columns(3)
+        for col, (label, value, suffix) in zip(cols * 2, preferred):
+            if value is None:
+                shown = "—"
+            else:
+                try:
+                    numeric = float(value)
+                    shown = f"{numeric*100:.2f}%" if suffix == "%" and abs(numeric) <= 1.5 else f"{numeric:.3f}{suffix}"
+                except Exception:
+                    shown = str(value)
+            col.metric(label, shown)
+        equity = data.get("equity") or []
+        if equity:
+            eq = pd.DataFrame(equity)
+            date_col = "date" if "date" in eq else "time"
+            value_col = "equity" if "equity" in eq else "value"
+            if date_col in eq and value_col in eq:
+                eq[date_col] = pd.to_datetime(eq[date_col], errors="coerce")
+                fig = go.Figure(go.Scatter(x=eq[date_col], y=eq[value_col], mode="lines", name="Portfolio equity"))
+                fig.update_layout(template="plotly_dark", height=420, title="Native engine equity curve")
+                st.plotly_chart(fig, use_container_width=True)
+                st.dataframe(eq.tail(30).sort_values(date_col, ascending=False), use_container_width=True, hide_index=True)
+        trades = data.get("trades") or []
+        if trades:
+            st.subheader("Executed simulated trades")
+            trade_frame = pd.DataFrame(trades)
+            st.dataframe(trade_frame, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT NATIVE TRADE HISTORY", trade_frame.to_csv(index=False).encode(), "native_fincept_trades.csv", "text/csv")
+        if costs:
+            with st.expander("Execution costs and assumptions"):
+                st.json(costs)
+        if diagnostics:
+            with st.expander("Engine diagnostics"):
+                st.code(diagnostics[-8000:])
+        st.warning("This runs historical simulation only. It does not connect to a broker or send live orders. Engine capabilities, strategy dependencies and supported instruments vary; inspect the returned assumptions and warnings.")
+    else:
+        st.caption("Choose a runnable strategy and configuration, then run the original engine. Unsupported strategies are not silently substituted.")
