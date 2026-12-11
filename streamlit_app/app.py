@@ -1,214 +1,385 @@
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
+import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 
-st.set_page_config(page_title="Fincept Web Terminal", page_icon="📈", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="expanded")
 
-# Fincept-inspired Obsidian terminal styling; original Streamlit implementation.
-st.markdown("""
+BG, PANEL, LINE, GOLD, MUTED = "#080d13", "#101923", "#263545", "#e6a34b", "#8294a8"
+st.markdown(f"""
 <style>
-:root { color-scheme: dark; }
-.stApp { background: #090d12; color: #d9e2ec; }
-[data-testid="stHeader"] { background: rgba(9,13,18,.92); }
-[data-testid="stSidebar"] { background: #0d131b; border-right: 1px solid #202b37; }
-.block-container { padding-top: 1.15rem; max-width: 1800px; }
-h1,h2,h3 { letter-spacing: .02em; }
-.terminal-brand { color:#e7a34b; font-weight:800; letter-spacing:.16em; font-size:1.05rem; }
-.terminal-sub { color:#7f91a5; font-size:.68rem; letter-spacing:.13em; }
-.metric-card { background:#101923; border:1px solid #243241; border-radius:7px; padding:13px 15px; min-height:92px; }
-.metric-label { color:#8193a7; font-size:.68rem; letter-spacing:.12em; text-transform:uppercase; }
-.metric-value { color:#e6edf5; font-size:1.45rem; font-weight:700; margin-top:5px; }
-.metric-note { color:#9aabba; font-size:.76rem; }
-.section-line { border-bottom:1px solid #263442; padding-bottom:7px; margin:12px 0; }
-div[data-testid="stDataFrame"] { border:1px solid #243241; }
-.stButton>button { border:1px solid #bd8137; color:#e7b36c; background:#17202a; }
-.stButton>button:hover { border-color:#f0b35e; color:#fff; }
+:root {{ color-scheme: dark; }}
+.stApp {{ background:{BG}; color:#dce5ef; }}
+[data-testid="stHeader"] {{ background:rgba(8,13,19,.96); }}
+[data-testid="stSidebar"] {{ background:#0c141d; border-right:1px solid {LINE}; }}
+.block-container {{ padding-top:.7rem; max-width:1900px; }}
+h1,h2,h3 {{ letter-spacing:.025em; }}
+.terminal-head {{ display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid {LINE}; padding:4px 0 12px; margin-bottom:14px; }}
+.brand {{ color:{GOLD}; font-size:1.15rem; font-weight:900; letter-spacing:.18em; }}
+.subbrand {{ color:{MUTED}; font-size:.65rem; letter-spacing:.14em; }}
+.status {{ color:#7fd6a4; font-size:.7rem; letter-spacing:.08em; }}
+.panel {{ background:{PANEL}; border:1px solid {LINE}; border-radius:6px; padding:12px 14px; }}
+.metric-card {{ background:{PANEL}; border:1px solid {LINE}; border-radius:6px; padding:11px 13px; min-height:86px; }}
+.metric-label {{ color:{MUTED}; font-size:.66rem; letter-spacing:.12em; text-transform:uppercase; }}
+.metric-value {{ color:#e6edf5; font-size:1.32rem; font-weight:750; margin-top:5px; }}
+.metric-note {{ color:#a3b1c0; font-size:.72rem; }}
+.section-line {{ border-bottom:1px solid {LINE}; padding-bottom:6px; margin:10px 0; color:{GOLD}; font-size:.75rem; letter-spacing:.12em; font-weight:700; }}
+.stButton>button {{ border:1px solid #a87536; color:#efbd78; background:#17212b; }}
+.stButton>button:hover {{ border-color:#f0b35e; color:#fff; }}
+div[data-testid="stDataFrame"] {{ border:1px solid {LINE}; }}
+footer {{ visibility:hidden; }}
 </style>
 """, unsafe_allow_html=True)
 
-def metric(label: str, value: str, note: str = ""):
+def metric(label, value, note=""):
     st.markdown(f'<div class="metric-card"><div class="metric-label">{label}</div><div class="metric-value">{value}</div><div class="metric-note">{note}</div></div>', unsafe_allow_html=True)
 
-@st.cache_data(ttl=300, show_spinner=False)
-def load_history(symbol: str, period: str = "1y") -> pd.DataFrame:
-    data = yf.download(symbol, period=period, auto_adjust=True, progress=False, threads=False)
-    if data is None or data.empty:
-        return pd.DataFrame()
-    if isinstance(data.columns, pd.MultiIndex):
-        data.columns = data.columns.get_level_values(0)
-    return data.dropna(how="all")
+def section(label):
+    st.markdown(f'<div class="section-line">{label.upper()}</div>', unsafe_allow_html=True)
 
-@st.cache_data(ttl=900, show_spinner=False)
-def load_info(symbol: str) -> dict:
+def fmt(value, digits=2, suffix=""):
     try:
-        return yf.Ticker(symbol).info or {}
-    except Exception:
-        return {}
-
-def chart_price(data: pd.DataFrame, title: str = "PRICE HISTORY"):
-    if data.empty:
-        st.warning("Data harga tidak tersedia. Periksa ticker atau coba lagi.")
-        return
-    fig = go.Figure()
-    fig.add_trace(go.Candlestick(x=data.index, open=data["Open"], high=data["High"], low=data["Low"], close=data["Close"], name="Price"))
-    fig.update_layout(title=title, template="plotly_dark", height=430, margin=dict(l=8,r=8,t=42,b=8),
-                      paper_bgcolor="#090d12", plot_bgcolor="#090d12", xaxis_rangeslider_visible=False,
-                      font=dict(color="#b7c4d2"))
-    st.plotly_chart(fig, use_container_width=True)
-
-def safe_num(value, digits=2, suffix=""):
-    try:
-        if value is None or not np.isfinite(float(value)): return "—"
-        return f"{float(value):,.{digits}f}{suffix}"
+        v=float(value)
+        return f"{v:,.{digits}f}{suffix}" if np.isfinite(v) else "—"
     except (TypeError, ValueError):
         return "—"
 
-with st.sidebar:
-    st.markdown('<div class="terminal-brand">FINCEPT</div><div class="terminal-sub">WEB FINANCIAL INTELLIGENCE TERMINAL</div>', unsafe_allow_html=True)
+@st.cache_data(ttl=300, show_spinner=False)
+def history(symbol: str, period: str="1y", interval: str="1d") -> pd.DataFrame:
+    try:
+        d=yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False, threads=False)
+        if d is None or d.empty: return pd.DataFrame()
+        if isinstance(d.columns,pd.MultiIndex): d.columns=d.columns.get_level_values(0)
+        return d.dropna(how="all")
+    except Exception:
+        return pd.DataFrame()
+
+@st.cache_data(ttl=900, show_spinner=False)
+def info(symbol: str) -> dict:
+    try: return yf.Ticker(symbol).info or {}
+    except Exception: return {}
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def statements(symbol: str):
+    try:
+        t=yf.Ticker(symbol)
+        return t.income_stmt, t.balance_sheet, t.cashflow
+    except Exception:
+        return pd.DataFrame(),pd.DataFrame(),pd.DataFrame()
+
+def close_series(d):
+    return d["Close"].astype(float).dropna() if not d.empty and "Close" in d else pd.Series(dtype=float)
+
+def returns_metrics(r):
+    r=pd.Series(r).dropna()
+    if r.empty: return {}
+    wealth=(1+r).cumprod()
+    years=len(r)/252
+    cagr=(wealth.iloc[-1]**(1/years)-1)*100 if years>0 and wealth.iloc[-1]>0 else np.nan
+    vol=r.std()*np.sqrt(252)*100
+    dd=(wealth/wealth.cummax()-1)
+    downside=r[r<0]
+    sortino=(r.mean()*252)/(downside.std()*np.sqrt(252)) if len(downside)>1 and downside.std()>0 else np.nan
+    sharpe=(r.mean()*252)/(r.std()*np.sqrt(252)) if r.std()>0 else np.nan
+    return {"Total Return %":(wealth.iloc[-1]-1)*100,"CAGR %":cagr,"Volatility %":vol,"Sharpe":sharpe,"Sortino":sortino,"Max Drawdown %":dd.min()*100}
+
+def price_chart(d, symbol, ma=True):
+    if d.empty: st.warning("Data harga tidak tersedia untuk simbol ini."); return
+    fig=go.Figure()
+    fig.add_trace(go.Candlestick(x=d.index,open=d.Open,high=d.High,low=d.Low,close=d.Close,name=symbol))
+    c=close_series(d)
+    if ma:
+        for n in (20,50,200):
+            if len(c)>=n: fig.add_trace(go.Scatter(x=c.index,y=c.rolling(n).mean(),name=f"MA{n}",mode="lines"))
+    fig.update_layout(template="plotly_dark",height=440,margin=dict(l=8,r=8,t=35,b=8),paper_bgcolor=BG,plot_bgcolor=BG,
+                      xaxis_rangeslider_visible=False,legend=dict(orientation="h",y=1.08),font=dict(color="#c4d0dc"))
+    st.plotly_chart(fig,use_container_width=True)
+
+def technical_frame(close):
+    delta=close.diff()
+    gain=delta.clip(lower=0).ewm(alpha=1/14,adjust=False).mean()
+    loss=(-delta.clip(upper=0)).ewm(alpha=1/14,adjust=False).mean()
+    rs=gain/loss.replace(0,np.nan)
+    rsi=100-(100/(1+rs))
+    ema12=close.ewm(span=12,adjust=False).mean(); ema26=close.ewm(span=26,adjust=False).mean()
+    macd=ema12-ema26; signal=macd.ewm(span=9,adjust=False).mean()
+    mid=close.rolling(20).mean(); std=close.rolling(20).std()
+    return pd.DataFrame({"Close":close,"RSI14":rsi,"MACD":macd,"MACD Signal":signal,"BB Upper":mid+2*std,"BB Middle":mid,"BB Lower":mid-2*std,"MA20":close.rolling(20).mean(),"MA50":close.rolling(50).mean()})
+
+def download_prices(symbols, period):
+    cols={}
+    for s in symbols:
+        d=history(s,period)
+        c=close_series(d)
+        if not c.empty: cols[s]=c
+    return pd.DataFrame(cols).sort_index().ffill().dropna(how="all")
+
+def market_page():
+    st.title("MARKET OVERVIEW")
+    indices=[("S&P 500","^GSPC"),("NASDAQ","^IXIC"),("DOW JONES","^DJI"),("IDX COMPOSITE","^JKSE"),("NIKKEI 225","^N225"),("HANG SENG","^HSI")]
+    cols=st.columns(3)
+    for i,(name,sym) in enumerate(indices):
+        d=history(sym,"5d"); c=close_series(d)
+        with cols[i%3]:
+            if len(c)>1:
+                pct=(c.iloc[-1]/c.iloc[-2]-1)*100
+                metric(name,fmt(c.iloc[-1]),f"{pct:+.2f}% · Yahoo Finance")
+            else: metric(name,"—","Quote unavailable")
+    section("Market panels · Watchlist · Price action")
+    left,right=st.columns([1.25,1])
+    with left:
+        st.subheader("Market Watch")
+        default="BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AAPL, MSFT, NVDA, GOOGL, AMZN"
+        symbols=[x.strip().upper() for x in st.text_input("Ticker list",default).split(",") if x.strip()][:25]
+        rows=[]
+        for s in symbols:
+            d=history(s,"5d"); c=close_series(d)
+            rows.append({"Ticker":s,"Last":c.iloc[-1] if len(c) else np.nan,
+                         "Change %":(c.iloc[-1]/c.iloc[-2]-1)*100 if len(c)>1 and c.iloc[-2] else np.nan,
+                         "Volume":int(d.Volume.iloc[-1]) if not d.empty and "Volume" in d else np.nan})
+        if rows: st.dataframe(pd.DataFrame(rows),use_container_width=True,hide_index=True)
+    with right:
+        st.subheader("Selected instrument")
+        sym=st.text_input("Chart ticker","BBCA.JK",key="market_chart_ticker").upper().strip()
+        period=st.selectbox("Chart period",["1mo","3mo","6mo","1y","2y"],index=3,key="market_chart_period")
+        price_chart(history(sym,period),sym)
+    section("Equity heatmap · indicative daily performance")
+    universe=st.selectbox("Universe",["IDX liquid sample","US mega-cap sample"],index=0)
+    basket=["BBCA.JK","BBRI.JK","BMRI.JK","TLKM.JK","ASII.JK","AMRT.JK","ICBP.JK","INDF.JK","ANTM.JK","ADRO.JK"] if universe=="IDX liquid sample" else ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA","JPM","AVGO","WMT"]
+    heat=[]
+    for s in basket:
+        c=close_series(history(s,"5d"))
+        if len(c)>1: heat.append({"Ticker":s,"Change %":(c.iloc[-1]/c.iloc[-2]-1)*100})
+    if heat:
+        fig=px.treemap(pd.DataFrame(heat),path=["Ticker"],values=[1]*len(heat),color="Change %",color_continuous_midpoint=0,
+                       color_continuous_scale=["#b94d55","#263545","#36a477"])
+        fig.update_layout(template="plotly_dark",height=300,margin=dict(l=5,r=5,t=5,b=5),paper_bgcolor=BG)
+        st.plotly_chart(fig,use_container_width=True)
+    st.caption("Data indikatif dari Yahoo Finance; dapat tertunda, tidak lengkap, atau tidak tersedia. Heatmap hanya mencakup sampel ticker.")
+
+def equity_page():
+    st.title("EQUITY RESEARCH")
+    top=st.columns([1,1,1])
+    with top[0]: symbol=st.text_input("Ticker / Symbol","BBCA.JK").strip().upper()
+    with top[1]: period=st.selectbox("Price history",["6mo","1y","2y","5y","10y"],index=1)
+    with top[2]: currency=st.selectbox("Financial statement view",["Annual","Quarterly"])
+    if not symbol: return
+    t=yf.Ticker(symbol); d=history(symbol,period); inf=info(symbol); close=close_series(d)
+    if close.empty: st.error("Ticker tidak ditemukan atau provider tidak mengembalikan data."); return
+    prev=close.iloc[-2] if len(close)>1 else close.iloc[-1]
+    cols=st.columns(5)
+    vals=[("LAST PRICE",fmt(close.iloc[-1]),f"{(close.iloc[-1]/prev-1)*100:+.2f}% day"),
+          ("MARKET CAP",fmt(inf.get("marketCap"),0),"Provider reported"),
+          ("P/E TTM",fmt(inf.get("trailingPE")),"Trailing"),
+          ("P/B",fmt(inf.get("priceToBook")),"If available"),
+          ("DIVIDEND YIELD",fmt((inf.get("dividendYield") or 0)*100,2,"%"),"Provider reported")]
+    for col,(a,b,c) in zip(cols,vals):
+        with col: metric(a,b,c)
+    section("Price chart · moving averages")
+    price_chart(d,symbol)
+    tabs=st.tabs(["Company Profile","Financial Statements","Fundamental Ratios","Technical Indicators","Valuation"])
+    with tabs[0]:
+        a,b=st.columns([1.4,1])
+        with a:
+            st.subheader(inf.get("longName",symbol))
+            st.write(inf.get("longBusinessSummary") or "Company description is not available from this provider.")
+        with b:
+            profile={k:inf.get(k) for k in ["sector","industry","country","website","currency","exchange","fullTimeEmployees","city"] if inf.get(k) is not None}
+            st.json(profile)
+    with tabs[1]:
+        inc,bal,cf=statements(symbol)
+        if currency=="Quarterly":
+            try: inc=t.quarterly_income_stmt; bal=t.quarterly_balance_sheet; cf=t.quarterly_cashflow
+            except Exception: pass
+        for label,frame in [("Income Statement",inc),("Balance Sheet",bal),("Cash Flow",cf)]:
+            st.subheader(label)
+            if frame is not None and not frame.empty: st.dataframe(frame,use_container_width=True)
+            else: st.info(f"{label}: data belum tersedia dari provider.")
+    with tabs[2]:
+        ratio_rows=[
+            ("Trailing P/E",inf.get("trailingPE")),("Forward P/E",inf.get("forwardPE")),("Price / Book",inf.get("priceToBook")),
+            ("PEG",inf.get("pegRatio")),("Profit Margin",inf.get("profitMargins")),("Operating Margin",inf.get("operatingMargins")),
+            ("Gross Margin",inf.get("grossMargins")),("ROA",inf.get("returnOnAssets")),("ROE",inf.get("returnOnEquity")),
+            ("Debt / Equity",inf.get("debtToEquity")),("Current Ratio",inf.get("currentRatio")),("Quick Ratio",inf.get("quickRatio")),
+            ("Revenue Growth",inf.get("revenueGrowth")),("Earnings Growth",inf.get("earningsGrowth")),("Beta",inf.get("beta")),
+            ("Enterprise Value",inf.get("enterpriseValue")),("EV / EBITDA",inf.get("enterpriseToEbitda"))]
+        rf=pd.DataFrame([{"Ratio":k,"Value":fmt(v*100,2,"%") if k in ["Profit Margin","Operating Margin","Gross Margin","ROA","ROE","Revenue Growth","Earnings Growth"] and v is not None else fmt(v)} for k,v in ratio_rows])
+        st.dataframe(rf,use_container_width=True,hide_index=True)
+        st.caption("Rasio ditampilkan sesuai field yang disediakan Yahoo Finance; definisi dan periode dapat berbeda antar emiten.")
+    with tabs[3]:
+        tech=technical_frame(close)
+        a,b,c=st.columns(3)
+        with a: metric("RSI 14",fmt(tech.RSI14.iloc[-1]),"Above 70 = overbought convention")
+        with b: metric("MACD",fmt(tech.MACD.iloc[-1]),"EMA 12 − EMA 26")
+        with c: metric("VOLATILITY (ANN.)",fmt(close.pct_change().std()*np.sqrt(252)*100,2,"%"),"Historical")
+        st.line_chart(tech[["RSI14"]].tail(180),use_container_width=True)
+        fig=go.Figure()
+        fig.add_trace(go.Scatter(x=tech.index,y=tech.Close,name="Close"))
+        fig.add_trace(go.Scatter(x=tech.index,y=tech["BB Upper"],name="Bollinger upper"))
+        fig.add_trace(go.Scatter(x=tech.index,y=tech["BB Middle"],name="BB middle"))
+        fig.add_trace(go.Scatter(x=tech.index,y=tech["BB Lower"],name="Bollinger lower"))
+        fig.update_layout(template="plotly_dark",height=360,paper_bgcolor=BG,plot_bgcolor=BG)
+        st.plotly_chart(fig,use_container_width=True)
+        st.dataframe(tech.tail(15).sort_index(ascending=False),use_container_width=True)
+    with tabs[4]:
+        st.caption("Model valuasi sederhana berbasis EPS × P/E asumsi. Bukan target harga resmi dan bukan pengganti DCF penuh.")
+        eps=inf.get("trailingEps")
+        a,b=st.columns(2)
+        with a: assumed_pe=st.number_input("Assumed fair P/E",min_value=1.0,max_value=100.0,value=float(np.clip(inf.get("trailingPE") or 15,1,100)),step=0.5)
+        with b: margin=float(st.number_input("Margin of safety (%)",min_value=0.0,max_value=80.0,value=20.0,step=1.0))
+        if eps is not None and np.isfinite(float(eps)):
+            fair=float(eps)*assumed_pe; entry=fair*(1-margin/100)
+            x,y=st.columns(2)
+            with x: metric("MODEL FAIR VALUE",fmt(fair),"EPS × assumed P/E")
+            with y: metric("VALUE AFTER MOS",fmt(entry),f"{margin:.0f}% margin of safety")
+            st.write(f"Last price: **{fmt(close.iloc[-1])}** · Implied upside to model fair value: **{fmt((fair/close.iloc[-1]-1)*100,2,'%')}**")
+        else: st.info("EPS tidak tersedia; model P/E sederhana tidak dapat dihitung.")
+
+def portfolio_page():
+    st.title("PORTFOLIO ANALYTICS")
+    st.caption("Masukkan daftar aset dan bobot. Bobot dinormalisasi; perhitungan memakai return harian yang tersedia.")
+    a,b,c=st.columns([1.3,1,1])
+    with a: raw=st.text_input("Tickers (comma-separated)","BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK")
+    with b: raww=st.text_input("Weights (%) in same order","35, 25, 25, 15")
+    with c: period=st.selectbox("Lookback",["6mo","1y","2y","5y"],index=1)
+    syms=[x.strip().upper() for x in raw.split(",") if x.strip()]
+    try: w=np.array([float(x.strip()) for x in raww.split(",")],dtype=float)
+    except ValueError: w=np.array([])
+    if not syms or len(w)!=len(syms) or np.any(w<0) or w.sum()<=0:
+        st.error("Jumlah bobot harus sama dengan jumlah ticker; bobot tidak boleh negatif dan total harus lebih dari nol."); return
+    w=w/w.sum()
+    prices=download_prices(syms,period)
+    missing=[s for s in syms if s not in prices.columns]
+    if missing: st.warning("Data tidak tersedia: "+", ".join(missing))
+    syms=[s for s in syms if s in prices.columns]
+    w=w[[raw.split(",").index(next(x for x in raw.split(",") if x.strip().upper()==s)) for s in syms]] if len(syms)!=len(w) else w
+    if not syms or len(syms)!=len(w): st.error("Tidak cukup data yang beririsan."); return
+    w=w/w.sum()
+    rets=prices[syms].pct_change().dropna()
+    port=(rets*w).sum(axis=1); wealth=(1+port).cumprod()
+    m=returns_metrics(port)
+    cols=st.columns(5)
+    for col,(label,key) in zip(cols,[("TOTAL RETURN","Total Return %"),("CAGR","CAGR %"),("VOLATILITY","Volatility %"),("SHARPE","Sharpe"),("MAX DRAWDOWN","Max Drawdown %")]):
+        with col: metric(label,fmt(m.get(key),2,"%" if "%" in key else ""), "Historical estimate")
+    tabs=st.tabs(["Performance","Allocation & Attribution","Risk & Correlation","Optimization"])
+    with tabs[0]:
+        st.subheader("Portfolio vs benchmark")
+        bench=st.selectbox("Benchmark",["^JKSE","^GSPC","^IXIC","SPY"],index=0)
+        bd=close_series(history(bench,period))
+        compare=pd.DataFrame({"Portfolio":wealth})
+        if not bd.empty:
+            br=bd.pct_change().reindex(port.index).fillna(0); compare["Benchmark"]=(1+br).cumprod()
+        st.line_chart(compare,use_container_width=True)
+        st.area_chart((wealth/wealth.cummax()-1)*100,use_container_width=True)
+        st.dataframe(pd.DataFrame({"Ticker":syms,"Weight %":w*100,"Contribution %":(rets.mean()*252*w*100).values}),use_container_width=True,hide_index=True)
+    with tabs[1]:
+        st.subheader("Asset allocation")
+        alloc=pd.DataFrame({"Ticker":syms,"Weight":w})
+        fig=px.pie(alloc,names="Ticker",values="Weight",hole=.55)
+        fig.update_layout(template="plotly_dark",paper_bgcolor=BG,height=350)
+        st.plotly_chart(fig,use_container_width=True)
+        st.subheader("Annualized return contribution")
+        contrib=(rets.mean()*252*w*100).sort_values(ascending=False)
+        st.bar_chart(contrib)
+    with tabs[2]:
+        st.subheader("Risk metrics")
+        risk=pd.DataFrame({s:returns_metrics(rets[s]) for s in syms}).T
+        st.dataframe(risk,use_container_width=True)
+        st.subheader("Correlation matrix")
+        corr=rets.corr()
+        fig=px.imshow(corr,text_auto=".2f",zmin=-1,zmax=1,color_continuous_scale="RdYlGn",aspect="auto")
+        fig.update_layout(template="plotly_dark",paper_bgcolor=BG,height=430)
+        st.plotly_chart(fig,use_container_width=True)
+        cov=rets.cov()*252
+        st.caption(f"Annualized portfolio variance: {float(w@cov.values@w):.6f}")
+    with tabs[3]:
+        st.subheader("Long-only random portfolio frontier")
+        st.caption("Monte Carlo approximation; weights sum to 100%, no short selling. Illustrative, not an optimizer guarantee.")
+        n=int(st.slider("Portfolio simulations",500,10000,3000,500))
+        rng=np.random.default_rng(42); sims=rng.dirichlet(np.ones(len(syms)),size=n)
+        mu=rets.mean().values*252; cov=rets.cov().values*252
+        er=sims@mu; vol=np.sqrt(np.einsum("ij,jk,ik->i",sims,cov,sims))
+        sharpe=np.divide(er,vol,out=np.zeros_like(er),where=vol>0)
+        cloud=pd.DataFrame({"Volatility %":vol*100,"Expected Return %":er*100,"Sharpe (rf=0)":sharpe})
+        fig=px.scatter(cloud,x="Volatility %",y="Expected Return %",color="Sharpe (rf=0)",hover_data=["Sharpe (rf=0)"])
+        fig.update_layout(template="plotly_dark",paper_bgcolor=BG,height=430)
+        st.plotly_chart(fig,use_container_width=True)
+        best=int(np.argmax(sharpe))
+        st.write("Highest historical Sharpe candidate")
+        st.dataframe(pd.DataFrame({"Ticker":syms,"Current Weight %":w*100,"Candidate Weight %":sims[best]*100}),hide_index=True,use_container_width=True)
+
+def backtest_page():
+    st.title("STRATEGY BACKTESTING")
+    a,b,c=st.columns(3)
+    with a: symbol=st.text_input("Asset ticker","BBCA.JK").strip().upper()
+    with b: benchmark=st.text_input("Benchmark ticker","^JKSE").strip().upper()
+    with c: period=st.selectbox("Backtest period",["1y","2y","5y","10y"],index=1)
+    x,y,z=st.columns(3)
+    with x: strategy=st.selectbox("Strategy",["Moving Average Crossover","RSI Mean Reversion","Momentum Breakout","Buy & Hold"])
+    with y: fast=int(st.number_input("Fast / RSI window",min_value=2,max_value=100,value=20))
+    with z: slow=int(st.number_input("Slow window",min_value=5,max_value=300,value=50))
+    a,b=st.columns(2)
+    with a: fee=float(st.number_input("Transaction cost (%)",0.0,2.0,0.10,0.05))
+    with b: initial=float(st.number_input("Initial capital",min_value=1000.0,value=10000000.0,step=1000000.0))
+    if st.button("RUN BACKTEST",type="primary"):
+        d=history(symbol,period); c=close_series(d)
+        if len(c)<max(slow,fast)+5: st.error("Data terlalu sedikit untuk parameter strategi.")
+        elif strategy=="Moving Average Crossover":
+            signal=(c.rolling(fast).mean()>c.rolling(slow).mean()).astype(float)
+        elif strategy=="RSI Mean Reversion":
+            delta=c.diff(); up=delta.clip(lower=0).ewm(alpha=1/fast,adjust=False).mean()
+            dn=(-delta.clip(upper=0)).ewm(alpha=1/fast,adjust=False).mean()
+            rsi=100-100/(1+up/dn.replace(0,np.nan))
+            signal=pd.Series(np.where(rsi<30,1.0,np.where(rsi>70,0.0,np.nan)),index=c.index).ffill().fillna(0)
+        elif strategy=="Momentum Breakout":
+            signal=(c/c.shift(fast)-1>0).astype(float)
+        else: signal=pd.Series(1.0,index=c.index)
+        position=signal.shift(1).fillna(0)
+        asset_ret=c.pct_change().fillna(0)
+        turnover=position.diff().abs().fillna(position.abs())
+        strat_ret=position*asset_ret-turnover*fee/100
+        bh=asset_ret
+        equity=initial*(1+strat_ret).cumprod(); benchmark_curve=initial*(1+bh).cumprod()
+        m=returns_metrics(strat_ret); bm=returns_metrics(bh)
+        cols=st.columns(5)
+        for col,(label,key) in zip(cols,[("STRATEGY RETURN","Total Return %"),("CAGR","CAGR %"),("SHARPE","Sharpe"),("MAX DD","Max Drawdown %"),("VOLATILITY","Volatility %")]):
+            with col: metric(label,fmt(m.get(key),2,"%" if "%" in key else ""), "Backtest")
+        bd=close_series(history(benchmark,period))
+        if not bd.empty:
+            br=bd.pct_change().reindex(strat_ret.index).fillna(0)
+            benchmark_curve=initial*(1+br).cumprod()
+        st.subheader("Equity curve comparison")
+        st.line_chart(pd.DataFrame({"Strategy":equity,"Buy & Hold":initial*(1+bh).cumprod(),"Benchmark":benchmark_curve}),use_container_width=True)
+        st.subheader("Trade history")
+        changes=position.diff().fillna(position)
+        events=pd.DataFrame({"Date":changes.index,"Action":np.where(changes>0,"BUY",np.where(changes<0,"SELL","")),"Price":c.values,"Position":position.values})
+        events=events[events.Action!=""].copy()
+        st.dataframe(events.sort_values("Date",ascending=False),use_container_width=True,hide_index=True)
+        st.write(f"Trade events: **{len(events)}** · Ending capital: **{fmt(equity.iloc[-1],0)}** · Benchmark return: **{fmt(bm.get('Total Return %'),2,'%')}**")
+        st.warning("Simulasi historis, bukan prediksi. Belum memperhitungkan slippage, pajak, likuiditas, biaya pinjam, dan corporate actions selain penyesuaian data provider.")
+
+def main():
+    with st.sidebar:
+        st.markdown('<div class="brand">ULIL TERMINAL</div><div class="subbrand">FINCEPT-INSPIRED FINANCIAL WORKSPACE</div>',unsafe_allow_html=True)
+        st.markdown("---")
+        page=st.radio("WORKSPACES",["Market Dashboard","Equity Research","Portfolio Analytics","Backtesting"],label_visibility="visible")
+        st.markdown("---")
+        st.caption("DATA FEED · Yahoo Finance")
+        st.caption("CACHE · 5 minutes")
+        st.caption("MODE · Research / Simulation")
+    st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
+    if page=="Market Dashboard": market_page()
+    elif page=="Equity Research": equity_page()
+    elif page=="Portfolio Analytics": portfolio_page()
+    else: backtest_page()
     st.markdown("---")
-    page = st.radio("WORKSPACES", ["Market Dashboard", "Equity Research", "Portfolio Analytics", "Backtesting", "About"], label_visibility="visible")
-    st.markdown("---")
-    st.caption("DATA: Yahoo Finance · Delayed / provider-dependent")
-    st.caption("BUILD: Streamlit Edition · Preview")
+    st.caption("ULIL Financial Intelligence Terminal · Independent Streamlit adaptation · Data availability depends on Yahoo Finance. Research and educational use only; no live trading or order execution.")
 
-st.markdown('<div class="terminal-brand">FINCEPT WEB TERMINAL</div><div class="terminal-sub">MARKET INTELLIGENCE · EQUITY RESEARCH · QUANTITATIVE ANALYTICS</div>', unsafe_allow_html=True)
-st.markdown('<div class="section-line"></div>', unsafe_allow_html=True)
-
-if page == "Market Dashboard":
-    st.title("Market Overview")
-    c1,c2,c3,c4 = st.columns(4)
-    symbols = [("S&P 500","^GSPC"),("NASDAQ","^IXIC"),("DOW JONES","^DJI"),("IDX COMPOSITE","^JKSE")]
-    for col,(label,symbol) in zip([c1,c2,c3,c4],symbols):
-        with col:
-            d=load_history(symbol,"5d")
-            if not d.empty and len(d)>1:
-                last=float(d["Close"].iloc[-1]); prev=float(d["Close"].iloc[-2]); chg=(last/prev-1)*100 if prev else 0
-                metric(label,safe_num(last),f"{chg:+.2f}% vs previous close")
-            else: metric(label,"—","Quote unavailable")
-    st.subheader("Market Watch")
-    default = "BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AAPL, MSFT, NVDA"
-    watch = st.text_input("Symbols (comma separated)", default)
-    rows=[]
-    for sym in [x.strip().upper() for x in watch.split(",") if x.strip()][:20]:
-        d=load_history(sym,"5d")
-        if not d.empty and len(d)>1:
-            last=float(d["Close"].iloc[-1]); prev=float(d["Close"].iloc[-2])
-            rows.append({"Ticker":sym,"Last":last,"Change %":(last/prev-1)*100 if prev else np.nan,"Volume":int(d["Volume"].iloc[-1])})
-        else: rows.append({"Ticker":sym,"Last":np.nan,"Change %":np.nan,"Volume":np.nan})
-    if rows: st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-    st.caption("Indicative market data. Availability, delay and coverage depend on Yahoo Finance.")
-
-elif page == "Equity Research":
-    st.title("Equity Research")
-    symbol=st.text_input("Ticker", "BBCA.JK").strip().upper()
-    period=st.selectbox("Historical period",["6mo","1y","2y","5y"],index=1)
-    if symbol:
-        data=load_history(symbol,period); info=load_info(symbol)
-        if not data.empty:
-            last=float(data["Close"].iloc[-1]); prev=float(data["Close"].iloc[-2]) if len(data)>1 else last
-            change=(last/prev-1)*100 if prev else 0
-            a,b,c,d=st.columns(4)
-            with a: metric("LAST PRICE",safe_num(last),f"{change:+.2f}% daily")
-            with b: metric("MARKET CAP",safe_num(info.get("marketCap"),0),"Provider reported")
-            with c: metric("P/E TTM",safe_num(info.get("trailingPE")),"If available")
-            with d: metric("52W RANGE",f'{safe_num(info.get("fiftyTwoWeekLow"))} – {safe_num(info.get("fiftyTwoWeekHigh"))}',"Provider reported")
-            chart_price(data, f"{symbol} · {period.upper()}")
-            close=data["Close"].astype(float); ret=close.pct_change().dropna()
-            ma20=close.rolling(20).mean(); ma50=close.rolling(50).mean()
-            x,y,z=st.columns(3)
-            with x: metric("VOLATILITY (ANN.)",safe_num(ret.std()*math.sqrt(252)*100,2,"%"))
-            with y: metric("20D MOMENTUM",safe_num((close.iloc[-1]/close.iloc[-21]-1)*100 if len(close)>21 else np.nan,2,"%"))
-            with z: metric("MAX DRAWDOWN",safe_num(((close/close.cummax())-1).min()*100,2,"%"))
-            st.subheader("Technical Overview")
-            tech=pd.DataFrame({"Close":close,"MA20":ma20,"MA50":ma50}).tail(120)
-            st.line_chart(tech, use_container_width=True)
-            with st.expander("Company profile"):
-                st.write(info.get("longBusinessSummary","Company description is not available from the data provider."))
-                st.json({k:info.get(k) for k in ["sector","industry","country","website","currency","exchange"] if info.get(k)})
-        else: st.error("Ticker tidak ditemukan atau data provider tidak mengembalikan histori.")
-
-elif page == "Portfolio Analytics":
-    st.title("Portfolio Analytics")
-    st.caption("Masukkan ticker dan bobot. Bobot akan dinormalisasi otomatis.")
-    tickers=st.text_input("Tickers (comma separated)", "BBCA.JK, BBRI.JK, BMRI.JK")
-    weights_text=st.text_input("Weights (%) in the same order", "40, 35, 25")
-    period=st.selectbox("Analysis period",["6mo","1y","2y","5y"],index=1)
-    if st.button("Run Portfolio Analysis", type="primary"):
-        syms=[s.strip().upper() for s in tickers.split(",") if s.strip()]
-        try: weights=np.array([float(x.strip()) for x in weights_text.split(",")])
-        except ValueError: weights=np.array([])
-        if not syms or len(syms)!=len(weights) or np.any(weights<0) or weights.sum()<=0:
-            st.error("Jumlah bobot harus sama dengan jumlah ticker; bobot harus positif dan total lebih dari nol.")
-        else:
-            weights=weights/weights.sum()
-            prices=pd.concat({s:load_history(s,period)["Close"] for s in syms if not load_history(s,period).empty},axis=1).dropna()
-            if prices.empty or prices.shape[1]!=len(syms): st.error("Sebagian data ticker tidak tersedia atau tanggal tidak beririsan.")
-            else:
-                rets=prices.pct_change().dropna(); port=(rets*weights).sum(axis=1); curve=(1+port).cumprod()
-                ann_return=(curve.iloc[-1]**(252/len(port))-1)*100 if len(port)>0 else np.nan
-                ann_vol=port.std()*math.sqrt(252)*100; sharpe=(port.mean()*252)/(port.std()*math.sqrt(252)) if port.std()>0 else np.nan
-                dd=(curve/curve.cummax()-1).min()*100
-                a,b,c,d=st.columns(4)
-                with a: metric("TOTAL RETURN",safe_num((curve.iloc[-1]-1)*100,2,"%"))
-                with b: metric("CAGR",safe_num(ann_return,2,"%"))
-                with c: metric("VOLATILITY",safe_num(ann_vol,2,"%"))
-                with d: metric("SHARPE (RF=0)",safe_num(sharpe,2))
-                st.subheader("Growth of $1 / Rp1")
-                st.line_chart(curve, use_container_width=True)
-                st.subheader("Drawdown")
-                st.area_chart((curve/curve.cummax()-1)*100, use_container_width=True)
-                st.dataframe(pd.DataFrame({"Ticker":syms,"Weight":weights}),hide_index=True,use_container_width=True)
-
-elif page == "Backtesting":
-    st.title("Strategy Backtesting")
-    st.caption("Baseline moving-average crossover. Long-only, fully invested, no leverage. Illustrative research simulation.")
-    symbol=st.text_input("Ticker", "BBCA.JK").strip().upper()
-    period=st.selectbox("Period",["1y","2y","5y","10y"],index=1)
-    short=st.number_input("Fast moving average",min_value=2,max_value=100,value=20)
-    long=st.number_input("Slow moving average",min_value=5,max_value=300,value=50)
-    fee=st.number_input("Transaction cost (%)",min_value=0.0,max_value=2.0,value=0.1,step=0.05)
-    if st.button("Run Backtest",type="primary"):
-        data=load_history(symbol,period)
-        if data.empty: st.error("Data tidak tersedia.")
-        elif short>=long: st.error("Fast moving average harus lebih kecil dari slow moving average.")
-        else:
-            close=data["Close"].astype(float); fast=close.rolling(int(short)).mean(); slow=close.rolling(int(long)).mean()
-            signal=(fast>slow).astype(float); position=signal.shift(1).fillna(0)
-            asset_ret=close.pct_change().fillna(0); trades=position.diff().abs().fillna(position)
-            strat_ret=position*asset_ret-(trades*fee/100)
-            equity=(1+strat_ret).cumprod(); bh=(1+asset_ret).cumprod()
-            total=(equity.iloc[-1]-1)*100; vol=strat_ret.std()*math.sqrt(252)*100
-            sharpe=(strat_ret.mean()*252)/(strat_ret.std()*math.sqrt(252)) if strat_ret.std()>0 else np.nan
-            dd=(equity/equity.cummax()-1).min()*100
-            a,b,c,d=st.columns(4)
-            with a: metric("STRATEGY RETURN",safe_num(total,2,"%"))
-            with b: metric("SHARPE",safe_num(sharpe,2))
-            with c: metric("MAX DRAWDOWN",safe_num(dd,2,"%"))
-            with d: metric("VOLATILITY",safe_num(vol,2,"%"))
-            st.subheader("Equity Curve vs Buy & Hold")
-            st.line_chart(pd.DataFrame({"Strategy":equity,"Buy & Hold":bh}),use_container_width=True)
-            st.caption(f"Trade events: {int(trades.sum())} · Cost assumption: {fee:.2f}% per position change.")
-            st.warning("Backtest historis bukan prediksi. Hasil belum memasukkan slippage, pajak, batas likuiditas, dan corporate actions selain penyesuaian harga provider.")
-
-else:
-    st.title("About Fincept Web Terminal")
-    st.markdown("""
-    **Fincept Web Terminal – Streamlit Edition** is an independent browser-based adaptation inspired by the open-source Fincept Terminal interface.
-
-    - Dark, multi-workspace financial-terminal layout.
-    - Market watch and historical price charts.
-    - Equity research indicators and company profile.
-    - Portfolio return, volatility, Sharpe ratio and drawdown.
-    - Moving-average strategy backtesting.
-
-    The original Fincept desktop application is built with C++20, Qt6 and embedded Python. This Streamlit application is a separate web interface; it does not embed the Qt desktop executable. Compatible Python analytics can be integrated selectively after dependency and licence review.
-
-    **Data and limitations:** market data comes from Yahoo Finance and may be delayed, incomplete or unavailable. This application is for research and education, not investment advice. No live order execution is included.
-    """)
+if __name__=="__main__": main()
