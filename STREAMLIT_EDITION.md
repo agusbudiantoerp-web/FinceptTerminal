@@ -4,8 +4,9 @@ This is an independent browser-based Streamlit adaptation in `streamlit_app/`. I
 
 ## Workspaces
 
-- **Market Dashboard:** global index snapshot, editable watchlist, instrument price chart, and daily-performance heatmap for selected IDX / US sample universes.
-- **Equity Research:** company profile, annual / quarterly financial statements when supplied by Yahoo Finance, fundamental ratios, price history, moving averages, RSI, MACD, Bollinger Bands, and a configurable EPS × P/E valuation illustration.
+- **Advanced Market Monitor:** global index snapshot, editable watchlist, multi-panel price chart, instrument details, and provider-supplied best bid/ask snapshot where available. A full order-book ladder is not fabricated when the data provider does not supply depth.
+- **Market Dashboard / Heatmap:** daily-performance heatmap for selected IDX / US sample universes.
+- **Planned modules:** Global Market Intelligence, Advanced Equity Screener, Quant Research, and additional Workspace Layout presets are being developed incrementally.\n- **Equity Research:** company profile, annual / quarterly financial statements when supplied by Yahoo Finance, fundamental ratios, price history, moving averages, RSI, MACD, Bollinger Bands, and a configurable EPS × P/E valuation illustration.
 - **Portfolio Analytics:** normalized asset weights, portfolio growth, benchmark comparison, annualized risk statistics, asset allocation, return contribution, correlation matrix, and a long-only Monte Carlo portfolio frontier.
 - **Backtesting:** configurable moving-average crossover, RSI mean-reversion, momentum breakout, and buy-and-hold strategies; transaction-cost assumption, benchmark comparison, equity curve, trade-event history, and risk metrics.
 
