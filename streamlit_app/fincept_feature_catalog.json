@@ -173,8 +173,8 @@
     {
       "name": "AkShare Data",
       "category": "Economics",
-      "scope": "China market and alternative-data connectors",
-      "status": "missing"
+      "scope": "China A-share screener and market snapshot via public Eastmoney quotation API, compatible with an AkShare data-source workflow; direct adapter, not the AkShare Python package",
+      "status": "partial"
     },
     {
       "name": "Asia Markets",
