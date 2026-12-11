@@ -100,6 +100,14 @@ jobs:
           import market_data_hub
           import ulil_economic_calendar as economic_calendar
           import sector_intelligence
+          import corporate_actions
+          from corporate_actions import normalize_corporate_actions
+          action_sample = pd.DataFrame({"Dividends": [0.25, 0.0], "Stock Splits": [0.0, 2.0]}, index=pd.to_datetime(["2026-01-15", "2026-02-01"]))
+          normalized_actions = normalize_corporate_actions(action_sample, "bbca.jk")
+          assert len(normalized_actions) == 2
+          assert set(normalized_actions["Action"]) == {"Cash dividend", "Stock split"}
+          assert normalized_actions["Symbol"].eq("BBCA.JK").all()
+          assert callable(corporate_actions.corporate_actions_page)
           from sector_intelligence import calculate_sector_metrics
           sector_prices = pd.DataFrame({"XLE": [100, 102, 101, 104, 106], "SPY": [100, 101, 102, 103, 104]}, index=pd.date_range("2026-01-01", periods=5))
           sector_metrics = calculate_sector_metrics(sector_prices, "SPY")
