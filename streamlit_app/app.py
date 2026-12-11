@@ -151,7 +151,7 @@ def market_page():
                 pct=(c.iloc[-1]/c.iloc[-2]-1)*100
                 metric(name,fmt(c.iloc[-1]),f"{pct:+.2f}% · {sym}")
             else: metric(name,"—","Quote unavailable")
-    st.markdown('<div class="section-line">MARKET MONITOR / MULTI-PANEL</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-line">ADVANCED MARKET MONITOR / MULTI-PANEL</div>', unsafe_allow_html=True)
     layout=st.radio("Panel arrangement",["Balanced 3-panel","Wide chart","Watchlist focus"],horizontal=True,key="market_layout")
     ratios={"Balanced 3-panel":[1.0,2.0,1.0],"Wide chart":[0.85,2.8,0.9],"Watchlist focus":[1.45,1.6,0.9]}[layout]
     left,center,right=st.columns(ratios,gap="small")
@@ -187,13 +187,29 @@ def market_page():
         inf=info(selected) if selected else {}
         st.markdown(f"**{inf.get('longName',selected or '—')}**")
         details=[("Exchange",inf.get("fullExchangeName") or inf.get("exchange")),
-                 ("Sector",inf.get("sector")),("Industry",inf.get("industry")),
-                 ("Currency",inf.get("currency")),("Market cap",fmt(inf.get("marketCap"),0)),
-                 ("P/E",fmt(inf.get("trailingPE"))),("P/B",fmt(inf.get("priceToBook"))),
-                 ("52W high",fmt(inf.get("fiftyTwoWeekHigh"))),("52W low",fmt(inf.get("fiftyTwoWeekLow")))]
+                 ("Currency",inf.get("currency")),("Open",fmt(inf.get("open"))),
+                 ("Previous close",fmt(inf.get("previousClose"))),("Day range",f'{fmt(inf.get("dayLow"))} – {fmt(inf.get("dayHigh"))}'),
+                 ("Volume",fmt(inf.get("volume"),0)),("Avg. volume",fmt(inf.get("averageVolume"),0)),
+                 ("Market cap",fmt(inf.get("marketCap"),0)),("P/E",fmt(inf.get("trailingPE"))),
+                 ("P/B",fmt(inf.get("priceToBook"))),("52W high",fmt(inf.get("fiftyTwoWeekHigh"))),
+                 ("52W low",fmt(inf.get("fiftyTwoWeekLow"))),("Sector",inf.get("sector")),("Industry",inf.get("industry"))]
         for label,value in details:
-            st.markdown(f'<div style="display:flex;justify-content:space-between;border-bottom:1px solid {LINE};padding:7px 0;font-size:.78rem"><span style="color:{MUTED}">{label}</span><b>{value if value is not None else "—"}</b></div>',unsafe_allow_html=True)
-        st.caption(inf.get("shortBusinessSummary","")[:420] if inf.get("shortBusinessSummary") else "Instrument profile supplied by data provider.")
+            st.markdown(f'<div style="display:flex;justify-content:space-between;border-bottom:1px solid {LINE};padding:6px 0;font-size:.75rem"><span style="color:{MUTED}">{label}</span><b>{value if value is not None else "—"}</b></div>',unsafe_allow_html=True)
+        section("Market depth / top of book")
+        bid, ask = inf.get("bid"), inf.get("ask")
+        bid_size, ask_size = inf.get("bidSize"), inf.get("askSize")
+        if bid is not None or ask is not None:
+            depth_cols=st.columns(2)
+            with depth_cols[0]:
+                metric("BEST BID",fmt(bid),f"Size: {fmt(bid_size,0)}" if bid_size is not None else "Size not supplied")
+            with depth_cols[1]:
+                metric("BEST ASK",fmt(ask),f"Size: {fmt(ask_size,0)}" if ask_size is not None else "Size not supplied")
+            if bid is not None and ask is not None and float(bid)+float(ask)>0:
+                st.caption(f"Indicative spread: {fmt(float(ask)-float(bid))} · {fmt((float(ask)-float(bid))/((float(ask)+float(bid))/2)*100,3,'%')} of mid")
+            st.caption("Provider snapshot only: best bid/ask is not a full order book and may be delayed.")
+        else:
+            st.info("Full order-book depth is not supplied by the current Yahoo Finance data connection. No synthetic bid/ask ladder is displayed.")
+        st.caption(inf.get("shortBusinessSummary","")[:300] if inf.get("shortBusinessSummary") else "Instrument profile supplied by data provider.")
     st.markdown('<div class="section-line">SECTOR / EQUITY HEATMAP</div>', unsafe_allow_html=True)
     universe=st.selectbox("Universe",["IDX liquid sample","US mega-cap sample"],index=0,key="heat_universe")
     basket=["BBCA.JK","BBRI.JK","BMRI.JK","TLKM.JK","ASII.JK","AMRT.JK","ICBP.JK","INDF.JK","ANTM.JK","ADRO.JK"] if universe=="IDX liquid sample" else ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA","JPM","AVGO","WMT"]
@@ -488,8 +504,8 @@ def backtest_page():
 def main():
     st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     if "terminal_module" not in st.session_state:
-        st.session_state.terminal_module="Market Dashboard"
-    modules=["Market Dashboard","Market Screener","Equity Research","Portfolio Analytics","Backtesting"]
+        st.session_state.terminal_module="Advanced Market Monitor"
+    modules=["Advanced Market Monitor","Market Screener","Global Market Intelligence","Equity Research","Portfolio Analytics","Quant Research","Backtesting","Workspace Layout"]
     nav=st.columns(len(modules),gap="small")
     for i,label in enumerate(modules):
         with nav[i]:
