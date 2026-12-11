@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+ROOT = Path(__file__).resolve().parents[1]
+PORTFOLIO_DIR = ROOT / "fincept-qt" / "scripts" / "Analytics" / "portfolioManagement"
+PORTFOLIO_ENGINE = PORTFOLIO_DIR / "portfolio_analytics.py"
+RISK_ENGINE = PORTFOLIO_DIR / "risk_management.py"
+
+
+def _run_engine(script: Path, command: str, payload: dict, timeout: int = 120) -> dict:
+    if not script.is_file():
+        return {"error": f"Original Fincept engine not found: {script.name}"}
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(script), command, json.dumps(payload, allow_nan=False)],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=timeout,
+        )
+        lines = [line for line in proc.stdout.splitlines() if line.strip()]
+        if not lines:
+            return {"error": (proc.stderr or "Native engine returned no output")[-3000:]}
+        result = json.loads(lines[-1])
+        if proc.returncode != 0 or (isinstance(result, dict) and result.get("error")):
+            return {"error": result.get("error", proc.stderr[-3000:] if proc.stderr else "Native engine failed")}
+        return result if isinstance(result, dict) else {"error": "Unexpected native engine response"}
+    except subprocess.TimeoutExpired:
+        return {"error": f"{script.name} timed out after {timeout} seconds."}
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _prepare_returns(history_fn, symbols: list[str], period: str, benchmark: str):
+    prices = {}
+    for symbol in symbols:
+        frame = history_fn(symbol, period)
+        if frame is not None and not frame.empty and "Close" in frame:
+            close = pd.to_numeric(frame["Close"], errors="coerce").dropna()
+            if len(close) >= 3:
+                prices[symbol] = close
+    if len(prices) < 1:
+        return None, None, "No usable price history was returned for the selected holdings."
+    close_frame = pd.concat(prices, axis=1).sort_index().ffill().dropna(how="any")
+    returns = close_frame.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+    if len(returns) < 30:
+        return None, None, f"Only {len(returns)} common daily returns; at least 30 are required."
+    market_returns = None
+    if benchmark:
+        market = history_fn(benchmark, period)
+        if market is not None and not market.empty and "Close" in market:
+            market_close = pd.to_numeric(market["Close"], errors="coerce").dropna()
+            aligned = pd.concat([returns, market_close.pct_change(fill_method=None).rename("market")], axis=1).dropna()
+            if len(aligned) >= 30:
+                returns = aligned[returns.columns]
+                market_returns = aligned["market"].astype(float).tolist()
+    return returns, market_returns, None
+
+
+def native_portfolio_risk_page(history_fn):
+    st.title("NATIVE FINCEPT PORTFOLIO & RISK WORKBENCH")
+    st.caption("Runs Fincept's original portfolio_analytics.py and risk_management.py engines. Market prices are fetched through Yahoo Finance; results depend on provider coverage and timestamps.")
+    with st.form("native_portfolio_risk_form"):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            symbols_text = st.text_input("Holdings symbols (comma separated)", "BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK")
+            period = st.selectbox("Historical window", ["6mo", "1y", "2y", "5y"], index=1)
+        with c2:
+            weights_text = st.text_input("Weights in same order (%)", "35, 25, 20, 20")
+            benchmark = st.text_input("Benchmark symbol", "^JKSE")
+        with c3:
+            risk_free = float(st.number_input("Annual risk-free rate (%)", min_value=-5.0, max_value=50.0, value=3.0, step=0.25)) / 100
+            portfolio_value = float(st.number_input("Portfolio market value", min_value=1.0, value=1_000_000_000.0, step=100_000_000.0, format="%.0f"))
+            frontier_points = int(st.number_input("Efficient frontier points", min_value=5, max_value=100, value=30))
+        run = st.form_submit_button("RUN ORIGINAL FINCEPT PORTFOLIO + RISK ENGINES", type="primary", use_container_width=True)
+    if not run:
+        st.info("Masukkan ticker dan bobot portofolio. Gunakan ticker Yahoo Finance yang sesuai, misalnya BBCA.JK atau AAPL.")
+        return
+
+    symbols = list(dict.fromkeys(x.strip().upper() for x in symbols_text.split(",") if x.strip()))
+    try:
+        weights = [float(x.strip()) for x in weights_text.split(",") if x.strip()]
+    except ValueError:
+        st.error("Bobot harus berupa angka yang dipisahkan koma.")
+        return
+    if not symbols or len(symbols) < 1 or len(weights) != len(symbols):
+        st.error("Jumlah bobot harus sama dengan jumlah ticker.")
+        return
+    if any(not np.isfinite(x) or x < 0 for x in weights) or sum(weights) <= 0:
+        st.error("Bobot harus non-negatif dan totalnya lebih besar dari nol.")
+        return
+    weights = [x / sum(weights) for x in weights]
+    with st.spinner("Mengunduh harga historis dan menjalankan mesin asli Fincept..."):
+        returns, market_returns, error = _prepare_returns(history_fn, symbols, period, benchmark.strip().upper())
+        if error:
+            st.error(error)
+            return
+        payload = {
+            "returns_data": {name: returns[name].astype(float).tolist() for name in returns.columns},
+            "weights": weights,
+            "risk_free_rate": risk_free,
+            "frontier_points": frontier_points,
+        }
+        if market_returns is not None:
+            payload["market_returns"] = market_returns
+        portfolio = _run_engine(PORTFOLIO_ENGINE, "comprehensive_analysis", payload)
+        risk_payload = {
+            "returns_data": payload["returns_data"],
+            "weights": weights,
+            "portfolio_value": portfolio_value,
+        }
+        risk = _run_engine(RISK_ENGINE, "comprehensive_risk_analysis", risk_payload)
+
+    if portfolio.get("error"):
+        st.error(f"Portfolio engine: {portfolio['error']}")
+        return
+    if risk.get("error"):
+        st.error(f"Risk engine: {risk['error']}")
+        return
+
+    metrics = portfolio.get("portfolio_metrics", {})
+    risk_metrics = portfolio.get("risk_metrics", {})
+    risk_basic = risk.get("basic_risk_metrics", {})
+    c = st.columns(5)
+    c[0].metric("EXPECTED RETURN / YEAR", f"{metrics.get('expected_return', 0) * 100:.2f}%")
+    c[1].metric("ANNUAL VOLATILITY", f"{metrics.get('standard_deviation', 0) * 100:.2f}%")
+    c[2].metric("SHARPE RATIO", f"{metrics.get('sharpe_ratio', 0):.3f}")
+    c[3].metric("HISTORICAL VaR 95%", f"{risk_metrics.get('value_at_risk_95', 0) * 100:.2f}%")
+    c[4].metric("MAX DRAWDOWN", f"{risk_metrics.get('maximum_drawdown', {}).get('max_drawdown', 0) * 100:.2f}%")
+    st.subheader("Portfolio composition")
+    st.dataframe(pd.DataFrame({"Symbol": list(returns.columns), "Weight": [weights[symbols.index(s)] for s in returns.columns], "Observations": [len(returns)] * len(returns.columns)}), use_container_width=True, hide_index=True)
+    st.plotly_chart(px.pie(names=list(returns.columns), values=[weights[symbols.index(s)] for s in returns.columns], hole=0.45, title="Target asset allocation"), use_container_width=True)
+    basic = portfolio.get("basic_statistics", {})
+    names = basic.get("asset_names", [])
+    if names:
+        st.subheader("Annualized asset risk / return")
+        stats = pd.DataFrame({"Symbol": names, "Expected return": np.asarray(basic.get("expected_returns", [])).astype(float), "Volatility": np.asarray(basic.get("volatilities", [])).astype(float)})
+        st.dataframe(stats.style.format({"Expected return": "{:.2%}", "Volatility": "{:.2%}"}), use_container_width=True, hide_index=True)
+        corr = np.asarray(basic.get("correlation_matrix", []), dtype=float)
+        if corr.ndim == 2 and corr.size:
+            st.subheader("Correlation matrix")
+            st.dataframe(pd.DataFrame(corr, index=names, columns=names).style.format("{:.2f}"), use_container_width=True)
+    frontier = portfolio.get("efficient_frontier")
+    if isinstance(frontier, dict) and frontier.get("returns") is not None:
+        f = pd.DataFrame({"Expected return": frontier.get("returns"), "Volatility": frontier.get("volatilities")})
+        if not f.empty:
+            st.subheader("Efficient frontier · native Fincept output")
+            st.plotly_chart(px.scatter(f, x="Volatility", y="Expected return", title="Risk / return efficient frontier"), use_container_width=True)
+    capm = portfolio.get("capm_analysis")
+    if capm:
+        st.subheader("CAPM / benchmark analysis")
+        st.json(capm)
+    st.subheader("Native risk analytics")
+    left, right = st.columns(2)
+    with left:
+        st.write("**Basic risk metrics**")
+        st.json({k: v for k, v in risk_basic.items() if k != "max_drawdown"})
+        st.write("**Historical and parametric VaR / Expected Shortfall**")
+        st.json(risk.get("var_analysis", {}))
+    with right:
+        st.write("**Stress testing**")
+        st.json(risk.get("stress_testing", {}))
+        st.write("**Risk contribution**")
+        st.json(risk.get("risk_decomposition", {}))
+        st.write("**Dollar risk estimates**")
+        st.json(risk.get("dollar_metrics", {}))
+    notes = portfolio.get("notes", []) + risk.get("notes", [])
+    if notes:
+        st.warning("Engine notes: " + " · ".join(str(x) for x in notes))
+    result_bundle = {"portfolio_analysis": portfolio, "risk_analysis": risk, "inputs": {"symbols": symbols, "weights": weights, "period": period, "benchmark": benchmark}}
+    st.download_button("EXPORT PORTFOLIO + RISK REPORT JSON", json.dumps(result_bundle, indent=2, ensure_ascii=False, default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x)).encode(), "ulil_fincept_portfolio_risk.json", "application/json")
+    st.caption("VaR / ES are positive estimated one-day loss fractions; annualization uses 252 trading days. Historical estimates are not forecasts. Benchmark CAPM is shown only when benchmark observations align. Research and risk analysis only; no broker orders are sent.")
