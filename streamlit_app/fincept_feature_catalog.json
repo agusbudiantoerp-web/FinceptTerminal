@@ -319,6 +319,18 @@
       "category": "Corporate Finance",
       "scope": "Native exchange ratios, earnout and CVR valuation, cash/stock mix, collar protection, valuation range and premium checks, sale-process quality, three-year EPS accretion/dilution, sensitivity analysis and synergy DCF valuation",
       "status": "partial"
+    },
+    {
+      "name": "Portfolio Risk Budgeting",
+      "category": "Portfolio Management",
+      "scope": "Long-only fully invested optimization toward target Euler risk budgets; covariance-based component volatility contributions and CSV reporting",
+      "status": "partial"
+    },
+    {
+      "name": "Factor Risk Model",
+      "category": "Portfolio Risk & Attribution",
+      "scope": "User-supplied multi-factor OLS model with factor betas, R-squared, systematic and idiosyncratic volatility decomposition and factor variance contributions",
+      "status": "partial"
     }
   ]
 }
