@@ -62,8 +62,8 @@ def initialize_ledger(path: str | Path | None = None) -> None:
         conn.execute(
             """INSERT OR IGNORE INTO portfolio_accounts
                (account_id, account_name, currency, initial_cash, created_utc)
-               VALUES ('PAPER-DEFAULT','Default Paper Account','IDR',100000000,_now())"""
-        )
+               VALUES ('PAPER-DEFAULT','Default Paper Account','IDR',100000000,?)"""
+        , (_now(),))
 
 
 def list_accounts(path: str | Path | None = None) -> list[dict[str, Any]]:
