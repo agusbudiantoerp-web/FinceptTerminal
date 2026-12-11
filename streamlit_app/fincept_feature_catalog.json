@@ -469,6 +469,12 @@
       "category": "Trading",
       "scope": "Broker adapter registry and credential-safe diagnostics for Ulil paper broker, Alpaca paper-account authentication, local IBKR Client Portal Gateway session and Binance public API health; no live order submission or remote IBKR gateway access",
       "status": "partial"
+    },
+    {
+      "name": "Market Data Feed Control Tower",
+      "category": "Markets & Data Infrastructure",
+      "scope": "Normalized quote schema, provider routing, REST polling adapters for Yahoo Finance and Binance public ticker, quote freshness validation, ordered failover audit, CSV snapshot replay and exports; no websocket exchange stream or execution",
+      "status": "partial"
     }
   ]
 }
