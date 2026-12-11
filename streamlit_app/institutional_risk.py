@@ -51,7 +51,7 @@ def calculate_portfolio_risk(
     cov = frame.cov().to_numpy(dtype=float)
     vector = w.to_numpy(dtype=float)
     port_vol = float(np.sqrt(max(0.0, vector @ cov @ vector)))
-    marginal = z * (cov @ vector) / port_vol
+    marginal = z * (cov @ vector) / port_vol - frame.mean().to_numpy(dtype=float)
     component = vector * marginal
     contribution = pd.DataFrame({
         "Ticker": cols,
