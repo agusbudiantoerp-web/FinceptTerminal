@@ -343,6 +343,12 @@
       "category": "Portfolio Management",
       "scope": "Target-weight trade sizing, current versus target allocation, turnover, minimum trade/drift filters and estimated transaction costs; no broker routing",
       "status": "partial"
+    },
+    {
+      "name": "Black-Litterman Allocation",
+      "category": "Portfolio Management",
+      "scope": "Market-implied equilibrium prior, user-defined relative/absolute views, confidence-scaled Omega, posterior expected returns/covariance and long-only allocation",
+      "status": "partial"
     }
   ]
 }
