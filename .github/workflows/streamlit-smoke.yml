@@ -570,3 +570,27 @@ jobs:
               pass
           print("Institutional risk tests passed")
           PY
+
+      - name: Test rolling VaR backtesting
+        run: |
+          python - <<'PY'
+          import sys
+          import numpy as np
+          import pandas as pd
+          sys.path.insert(0, "streamlit_app")
+          from institutional_risk import backtest_historical_var
+          rng = np.random.default_rng(19)
+          frame = pd.DataFrame(rng.normal(0.0002, 0.01, size=(320, 2)), columns=["AAA", "BBB"])
+          result = backtest_historical_var(frame, {"AAA": 0.6, "BBB": 0.4}, 0.95, 100)
+          assert result["observations"] == 220
+          assert 0 <= result["exceptions"] <= 220
+          assert 0 <= result["kupiec_p_value"] <= 1
+          assert len(result["detail"]) == 220
+          assert result["detail"]["Date"].iloc[0] == 100
+          try:
+              backtest_historical_var(frame.iloc[:100], {"AAA": 0.6, "BBB": 0.4}, 0.95, 100)
+              raise AssertionError("Insufficient backtest sample was accepted")
+          except ValueError:
+              pass
+          print("Rolling VaR backtest tests passed")
+          PY
