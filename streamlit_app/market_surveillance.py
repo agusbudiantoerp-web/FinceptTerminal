@@ -40,7 +40,8 @@ def _robust_zscore(series: pd.Series, baseline: pd.Series) -> pd.Series:
     if pd.isna(mad) or mad == 0:
         std = baseline.std()
         if pd.isna(std) or std == 0:
-            return pd.Series(np.zeros(len(series)), index=series.index, dtype=float)
+            delta = series - baseline.mean()
+            return pd.Series(np.where(delta == 0, 0.0, np.sign(delta) * np.inf), index=series.index, dtype=float)
         return (series - baseline.mean()) / std
     return 0.67448975 * (series - median) / mad
 
