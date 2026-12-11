@@ -32,7 +32,7 @@ jobs:
           iv = implied_volatility(price, 100, 100, 30, 0.04, "Call")
           assert abs(iv - 0.25) < 1e-6
           assert bs_greeks(100, 100, 30, 0.04, 0.25, "Call")["Gamma"] > 0
-          csv = "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume\\n2027-01-29,30,Call,100,25,4.9,5.1,1000,250\\n2027-01-29,30,Put,100,26,4.8,5.2,900,200\\n2027-02-26,58,Call,105,,3.2,3.6,500,100\\n"
+          csv = "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume\n2027-01-29,30,Call,100,25,4.9,5.1,1000,250\n2027-01-29,30,Put,100,26,4.8,5.2,900,200\n2027-02-26,58,Call,105,,3.2,3.6,500,100\n"
           chain = parse_derivatives_chain(StringIO(csv), 100, 0.04)
           enriched = enrich_chain(chain, 100, 0.04)
           assert len(enriched) == 3 and enriched["IV (%)"].notna().all()
