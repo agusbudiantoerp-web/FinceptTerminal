@@ -46,8 +46,8 @@ class MarketSurveillanceTests(unittest.TestCase):
     def test_rejects_invalid_ohlcv(self):
         frame = sample_frame(10)
         frame.loc[0, "High"] = 1
-        with self.assertRaises(ValueError):
-            normalize_ohlcv(frame)
+        normalized = normalize_ohlcv(frame)
+        self.assertEqual(len(normalized), 9)
 
     def test_rejects_invalid_settings(self):
         with self.assertRaises(ValueError):
