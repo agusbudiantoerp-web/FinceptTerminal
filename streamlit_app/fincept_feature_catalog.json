@@ -1,0 +1,294 @@
+{
+  "source": "Fincept-Corporation/FinceptTerminal fincept-qt/resources/component_catalog.json (upstream reference)",
+  "license": "AGPL-3.0-or-later; preserve attribution and license obligations when adapting upstream code",
+  "modules": [
+    {
+      "name": "Dashboard",
+      "category": "Core",
+      "scope": "Customizable widget grid, quotes, charts, news and notes",
+      "status": "partial"
+    },
+    {
+      "name": "Markets",
+      "category": "Core",
+      "scope": "Cross-asset market overview, movers, market depth and heatmaps",
+      "status": "partial"
+    },
+    {
+      "name": "Watchlist",
+      "category": "Core",
+      "scope": "Persistent symbol lists with streaming quotes and alerts",
+      "status": "partial"
+    },
+    {
+      "name": "News",
+      "category": "Core",
+      "scope": "Global news wire, categories, sentiment and clustering",
+      "status": "partial"
+    },
+    {
+      "name": "Crypto Center",
+      "category": "Crypto",
+      "scope": "Wallet balances, token prices and on-chain activity",
+      "status": "missing"
+    },
+    {
+      "name": "Crypto Trading",
+      "category": "Trading",
+      "scope": "Exchange connectivity, order entry and real-time order book",
+      "status": "missing"
+    },
+    {
+      "name": "Equity Trading",
+      "category": "Trading",
+      "scope": "Multi-account broker connectivity, orders and positions",
+      "status": "missing"
+    },
+    {
+      "name": "Algo Trading",
+      "category": "Trading",
+      "scope": "Strategy runner, order router and execution analytics",
+      "status": "missing"
+    },
+    {
+      "name": "Backtesting",
+      "category": "Trading",
+      "scope": "Historical strategy simulation, costs and reporting",
+      "status": "partial"
+    },
+    {
+      "name": "Trade Viz",
+      "category": "Trading",
+      "scope": "Order and position visualisation on price charts",
+      "status": "missing"
+    },
+    {
+      "name": "Portfolio",
+      "category": "Research",
+      "scope": "Holdings, P&L, allocation, attribution and risk",
+      "status": "partial"
+    },
+    {
+      "name": "Equity Research",
+      "category": "Research",
+      "scope": "Fundamentals, technicals, peers and sentiment",
+      "status": "partial"
+    },
+    {
+      "name": "Screener",
+      "category": "Research",
+      "scope": "Fundamental and technical filters, ranking and scans",
+      "status": "partial"
+    },
+    {
+      "name": "Calendars",
+      "category": "Research",
+      "scope": "Earnings, IPO, splits and economic event calendars",
+      "status": "missing"
+    },
+    {
+      "name": "Derivatives",
+      "category": "Research",
+      "scope": "Bonds, options, swaps and CDS pricing",
+      "status": "partial"
+    },
+    {
+      "name": "F&O",
+      "category": "Trading",
+      "scope": "Option chains, strategy builder and open-interest analytics",
+      "status": "missing"
+    },
+    {
+      "name": "Surface Analytics",
+      "category": "Research",
+      "scope": "Volatility surfaces, Greeks, yield curves and correlation",
+      "status": "missing"
+    },
+    {
+      "name": "M&A Analytics",
+      "category": "Research",
+      "scope": "Deal comparables, accretion/dilution, event studies",
+      "status": "missing"
+    },
+    {
+      "name": "Alt. Investments",
+      "category": "Research",
+      "scope": "Private markets, real assets and infrastructure screens",
+      "status": "missing"
+    },
+    {
+      "name": "QuantLib Suite",
+      "category": "QuantLib",
+      "scope": "Quantitative models, curves, calibration and risk solvers",
+      "status": "missing"
+    },
+    {
+      "name": "AI Quant Lab",
+      "category": "AI",
+      "scope": "ML factor discovery, Qlib/RD-Agent and reinforcement learning",
+      "status": "missing"
+    },
+    {
+      "name": "Alpha Arena",
+      "category": "AI",
+      "scope": "Competitive strategy arena and leaderboards",
+      "status": "missing"
+    },
+    {
+      "name": "Agent Config",
+      "category": "AI",
+      "scope": "Configurable LLM agent frameworks and personas",
+      "status": "partial"
+    },
+    {
+      "name": "Agent Workbench",
+      "category": "AI",
+      "scope": "Tool-using coding/research agents and schedules",
+      "status": "partial"
+    },
+    {
+      "name": "MCP Servers",
+      "category": "AI",
+      "scope": "Model Context Protocol server management and tools",
+      "status": "missing"
+    },
+    {
+      "name": "AI Chat",
+      "category": "AI",
+      "scope": "Market-aware assistant with tool use and conversation memory",
+      "status": "partial"
+    },
+    {
+      "name": "Economics",
+      "category": "Economics",
+      "scope": "Macro dashboards and central-bank/economic data",
+      "status": "partial"
+    },
+    {
+      "name": "DBnomics",
+      "category": "Economics",
+      "scope": "Unified economic series browser across providers",
+      "status": "missing"
+    },
+    {
+      "name": "AkShare Data",
+      "category": "Economics",
+      "scope": "China market and alternative-data connectors",
+      "status": "missing"
+    },
+    {
+      "name": "Asia Markets",
+      "category": "Economics",
+      "scope": "APAC market overview across Japan, Korea, India, China, Singapore and Hong Kong",
+      "status": "missing"
+    },
+    {
+      "name": "Geopolitics",
+      "category": "Geopolitics",
+      "scope": "Conflict monitoring, sanctions, trade restrictions and maps",
+      "status": "missing"
+    },
+    {
+      "name": "Government Data",
+      "category": "Geopolitics",
+      "scope": "US, EU and UK government open-data feeds",
+      "status": "missing"
+    },
+    {
+      "name": "Maritime",
+      "category": "Geopolitics",
+      "scope": "Vessel tracking, port activity and shipping flows",
+      "status": "missing"
+    },
+    {
+      "name": "Prediction Markets",
+      "category": "Geopolitics",
+      "scope": "Polymarket/Kalshi event odds and order books",
+      "status": "missing"
+    },
+    {
+      "name": "Relationship Map",
+      "category": "Geopolitics",
+      "scope": "Corporate/entity relationship graph explorer",
+      "status": "missing"
+    },
+    {
+      "name": "Node Editor",
+      "category": "Tools",
+      "scope": "Visual workflow editor and execution engine",
+      "status": "missing"
+    },
+    {
+      "name": "Code Editor",
+      "category": "Tools",
+      "scope": "In-app Python, SQL and shell execution",
+      "status": "missing"
+    },
+    {
+      "name": "Excel",
+      "category": "Tools",
+      "scope": "Spreadsheet grid, formulas and XLSX import/export",
+      "status": "missing"
+    },
+    {
+      "name": "Report Builder",
+      "category": "Tools",
+      "scope": "PDF/HTML reports from terminal data",
+      "status": "partial"
+    },
+    {
+      "name": "Data Sources",
+      "category": "Tools",
+      "scope": "API, database and websocket connector catalogue",
+      "status": "missing"
+    },
+    {
+      "name": "Data Mapping",
+      "category": "Tools",
+      "scope": "Transform, map and route data between sources",
+      "status": "missing"
+    },
+    {
+      "name": "File Manager",
+      "category": "Tools",
+      "scope": "Project-local file browser",
+      "status": "missing"
+    },
+    {
+      "name": "Notes",
+      "category": "Tools",
+      "scope": "Markdown scratchpad and live preview",
+      "status": "missing"
+    },
+    {
+      "name": "Profile",
+      "category": "Community",
+      "scope": "User profile and account",
+      "status": "missing"
+    },
+    {
+      "name": "Settings",
+      "category": "Community",
+      "scope": "Preferences, keybindings, themes and LLM settings",
+      "status": "missing"
+    },
+    {
+      "name": "Support",
+      "category": "Community",
+      "scope": "Support ticket and help workflow",
+      "status": "missing"
+    },
+    {
+      "name": "Docs",
+      "category": "Community",
+      "scope": "In-app documentation and guided help",
+      "status": "partial"
+    },
+    {
+      "name": "About",
+      "category": "Community",
+      "scope": "Version, license and credits",
+      "status": "partial"
+    }
+  ]
+}
