@@ -73,10 +73,26 @@ def parse_l2_book(upload, levels: int | None = None) -> tuple[pd.DataFrame, pd.D
     frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
     for col in required - BOOK_BASE:
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    frame = frame.dropna(subset=["Timestamp", "Symbol", "BidPrice1", "AskPrice1"])
-    frame = frame[(frame["BidPrice1"] > 0) & (frame["AskPrice1"] >= frame["BidPrice1"])]
+    frame = frame.dropna(subset=["Timestamp", "Symbol", "BidPrice1", "AskPrice1"]).copy()
+    for level in range(1, levels + 1):
+        for side in ("Bid", "Ask"):
+            price_col, size_col = f"{side}Price{level}", f"{side}Size{level}"
+            one_missing = frame[price_col].isna() ^ frame[size_col].isna()
+            if one_missing.any():
+                raise ValueError(f"{side} level {level} has a price/size mismatch.")
+            if (frame[size_col].dropna() < 0).any():
+                raise ValueError(f"{side} level {level} size cannot be negative.")
+            if (frame[price_col].dropna() <= 0).any():
+                raise ValueError(f"{side} level {level} prices must be positive.")
+    valid = (frame["BidPrice1"] > 0) & (frame["AskPrice1"] >= frame["BidPrice1"])
+    for level in range(2, levels + 1):
+        bid_prev, bid_now = frame[f"BidPrice{level-1}"], frame[f"BidPrice{level}"]
+        ask_prev, ask_now = frame[f"AskPrice{level-1}"], frame[f"AskPrice{level}"]
+        valid &= bid_now.isna() | bid_prev.isna() | (bid_now <= bid_prev)
+        valid &= ask_now.isna() | ask_prev.isna() | (ask_now >= ask_prev)
+    frame = frame[valid].copy()
     if frame.empty:
-        raise ValueError("No valid L2 snapshots.")
+        raise ValueError("No valid, non-crossed and correctly ordered L2 snapshots.")
     frame["Mid"] = (frame["BidPrice1"] + frame["AskPrice1"]) / 2
     frame["Spread (bps)"] = (frame["AskPrice1"] - frame["BidPrice1"]) / frame["Mid"] * 10000
     bid_cols = [f"BidSize{i}" for i in range(1, levels + 1)]
