@@ -66,7 +66,7 @@ def bond_risk(face_value, coupon_rate, maturity_years, ytm, frequency=2):
     modified = (down - up) / (2 * price * bump)
     convexity = (up + down - 2 * price) / (price * bump * bump)
     return {"price": price, "macaulay_duration": macaulay, "modified_duration": float(modified),
-            "convexity": float(convexity), "dv01_per_100_face": price * modified * 1e-4}
+            "convexity": float(convexity), "dv01_per_face": price * modified * 1e-4}
 
 
 def _validate_curve(curve):
@@ -110,7 +110,7 @@ def key_rate_durations(face_value, coupon_rate, maturity_years, frequency, curve
         p_down = curve_price(face_value, coupon_rate, maturity_years, frequency, down, spread_bps)
         krd = (p_down - p_up) / (2.0 * base * bump)
         result.append({"tenor_years": float(tenor), "key_rate_duration": float(krd),
-                       "dv01_per_100_face": float(base * krd * 1e-4)})
+                       "dv01_per_face": float(base * krd * 1e-4)})
     return pd.DataFrame(result)
 
 
@@ -161,7 +161,7 @@ def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=
         for row in out.to_dict("records"):
             krd = key_rate_durations(row["face_value"], row["coupon_rate"], row["maturity_years"],
                                      int(row["frequency"]), curve, row["credit_spread_bps"], key_rate_bump_bps)
-            krd["position_dv01"] = krd.dv01_per_100_face * row["market_value"] / row["face_value"]
+            krd["position_dv01"] = krd.dv01_per_face * row["market_value"] / row["face_value"]
             krd["bond_id"] = row["bond_id"]
             krd_rows.append(krd)
         all_krd = pd.concat(krd_rows, ignore_index=True)
