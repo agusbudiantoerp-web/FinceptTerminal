@@ -12,6 +12,7 @@ def optimize_long_only(
     max_weight: float = 1.0,
     candidates: int = 5000,
     seed: int = 2026,
+    target_volatility: float | None = None,
 ):
     """Generate feasible portfolios and solve minimum-volatility / maximum-Sharpe weights."""
     mu = np.asarray(expected_returns, dtype=float).reshape(-1)
@@ -29,6 +30,8 @@ def optimize_long_only(
         raise ValueError("Weight bounds are infeasible for the number of assets.")
     if candidates < 100:
         raise ValueError("At least 100 candidate portfolios are required.")
+    if target_volatility is not None and (not np.isfinite(target_volatility) or target_volatility <= 0):
+        raise ValueError("Target annualized volatility must be a positive finite decimal.")
 
     cov = (cov + cov.T) / 2.0
     eigenvalues, eigenvectors = np.linalg.eigh(cov)
@@ -60,6 +63,14 @@ def optimize_long_only(
         raise RuntimeError(f"Minimum-volatility optimizer failed: {min_result.message}")
     if not sharpe_result.success:
         raise RuntimeError(f"Maximum-Sharpe optimizer failed: {sharpe_result.message}")
+    target_result = None
+    if target_volatility is not None:
+        target_constraint = {"type": "ineq", "fun": lambda w: float(target_volatility**2 - variance(w))}
+        target_result = minimize(lambda w: -float(w @ mu), min_result.x.copy(), method="SLSQP",
+                                 bounds=bounds, constraints=[constraint, target_constraint],
+                                 options={"maxiter": 2000, "ftol": 1e-12})
+        if not target_result.success or not np.isfinite(target_result.x).all():
+            raise RuntimeError(f"Target-volatility optimizer failed (target may be infeasible): {target_result.message}")
 
     rng = np.random.default_rng(seed)
     random_weights = rng.dirichlet(np.ones(n), size=int(candidates))
@@ -72,7 +83,10 @@ def optimize_long_only(
         random_weights <= max_weight + 1e-9, axis=1
     )
     random_weights = random_weights[feasible]
-    weights = np.vstack([random_weights, min_result.x, sharpe_result.x])
+    solutions = [min_result.x, sharpe_result.x]
+    if target_result is not None:
+        solutions.append(target_result.x)
+    weights = np.vstack([random_weights, *solutions])
     returns = weights @ mu
     volatility = np.sqrt(np.maximum(0.0, np.einsum("ij,jk,ik->i", weights, cov, weights)))
     sharpe = np.divide(returns - risk_free_rate, volatility,
@@ -83,6 +97,7 @@ def optimize_long_only(
         "volatility": volatility,
         "sharpe": sharpe,
         "minimum_volatility_index": len(weights) - 2,
-        "maximum_sharpe_index": len(weights) - 1,
+        "maximum_sharpe_index": len(random_weights) + 1,
+        "target_volatility_index": len(weights) - 1 if target_result is not None else None,
         "candidate_count": len(random_weights),
     }
