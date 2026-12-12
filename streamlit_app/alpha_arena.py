@@ -23,10 +23,15 @@ def _signals(prices: pd.Series) -> dict[str, pd.Series]:
     }
 
 
-def run_arena(prices: pd.DataFrame, transaction_cost_bps: float = 5.0) -> tuple[pd.DataFrame, pd.DataFrame]:
+def run_arena(prices: pd.DataFrame, transaction_cost_bps: float = 5.0,
+              train_fraction: float = 0.70) -> tuple[pd.DataFrame, pd.DataFrame]:
     if prices.empty or prices.shape[1] == 0:
         raise ValueError("Price matrix is empty.")
-    prices = prices.apply(pd.to_numeric, errors="coerce").dropna(how="all").ffill().dropna()
+    if not np.isfinite(transaction_cost_bps) or not 0 <= transaction_cost_bps <= 500:
+        raise ValueError("Transaction cost must be between 0 and 500 bps.")
+    if not np.isfinite(train_fraction) or not 0.50 <= train_fraction <= 0.90:
+        raise ValueError("Training fraction must be between 50% and 90%.")
+    prices = prices.apply(pd.to_numeric, errors="coerce").replace([np.inf,-np.inf],np.nan).dropna(how="all").ffill().dropna()
     if len(prices) < 40:
         raise ValueError("At least 40 observations are required.")
     rows, curves = [], {}
@@ -35,6 +40,9 @@ def run_arena(prices: pd.DataFrame, transaction_cost_bps: float = 5.0) -> tuple[
         if len(series) < 40:
             continue
         daily = series.pct_change().fillna(0.0)
+        split = int(len(series) * train_fraction)
+        if split < 20 or len(series) - split < 20:
+            continue
         for strategy, raw_signal in _signals(series).items():
             signal = raw_signal.reindex(series.index).fillna(0.0).shift(1).fillna(0.0)
             turnover = signal.diff().abs().fillna(signal.abs())
@@ -46,16 +54,38 @@ def run_arena(prices: pd.DataFrame, transaction_cost_bps: float = 5.0) -> tuple[
             volatility = net.std() * np.sqrt(252) * 100
             sharpe = (net.mean() * 252) / (net.std() * np.sqrt(252)) if net.std() > 0 else np.nan
             drawdown = wealth / wealth.cummax() - 1.0
+            train_net = net.iloc[:split]
+            oos_net = net.iloc[split:]
+            oos_wealth = (1.0 + oos_net).cumprod()
+            oos_vol = float(oos_net.std(ddof=1) * np.sqrt(252)) if len(oos_net) > 1 else 0.0
+            oos_sharpe = float(oos_net.mean() * 252 / oos_vol) if oos_vol > 1e-12 else np.nan
+            oos_dd = oos_wealth / oos_wealth.cummax() - 1.0
+            oos_years = len(oos_net) / 252
+            oos_cagr = (float(oos_wealth.iloc[-1]) ** (1.0 / oos_years) - 1.0) * 100 if oos_years and oos_wealth.iloc[-1] > 0 else np.nan
+            benchmark_net = net.iloc[split:] if strategy == "Buy & Hold" else None
+            # Same-symbol buy-and-hold is calculated independently as the OOS benchmark.
+            bh_signal = _signals(series)["Buy & Hold"].reindex(series.index).fillna(0.0).shift(1).fillna(0.0)
+            bh_turnover = bh_signal.diff().abs().fillna(bh_signal.abs())
+            bh_net = (bh_signal * daily - bh_turnover * (transaction_cost_bps / 10000.0)).iloc[split:]
+            active = oos_net - bh_net
+            tracking_error = float(active.std(ddof=1) * np.sqrt(252)) if len(active) > 1 else 0.0
+            info_ratio = float(active.mean() * 252 / tracking_error) if tracking_error > 1e-12 else np.nan
             rows.append({"Symbol": symbol, "Strategy": strategy, "Total Return %": total,
                          "CAGR %": cagr, "Volatility %": volatility, "Sharpe": sharpe,
                          "Max Drawdown %": drawdown.min() * 100,
                          "Win Rate %": (net[signal > 0] > 0).mean() * 100 if (signal > 0).any() else 0.0,
-                         "Turnover": float(turnover.sum())})
+                         "Turnover": float(turnover.sum()), "Training Sharpe": float(train_net.mean() * 252 / (train_net.std(ddof=1) * np.sqrt(252))) if len(train_net)>1 and train_net.std(ddof=1)>1e-12 else np.nan,
+                         "OOS Return %": (float(oos_wealth.iloc[-1]) - 1.0) * 100,
+                         "OOS CAGR %": oos_cagr, "OOS Sharpe": oos_sharpe,
+                         "OOS Max Drawdown %": float(oos_dd.min()) * 100,
+                         "OOS Active Return %": float((oos_wealth.iloc[-1] - (1.0 + bh_net).prod()) * 100),
+                         "OOS Tracking Error %": tracking_error * 100, "OOS Information Ratio": info_ratio})
             curves[f"{symbol} · {strategy}"] = wealth.rename(f"{symbol} · {strategy}")
     leaderboard = pd.DataFrame(rows)
     if leaderboard.empty:
         raise ValueError("No symbol has enough valid observations.")
-    leaderboard = leaderboard.sort_values(["Sharpe", "CAGR %"], ascending=False, na_position="last").reset_index(drop=True)
+    leaderboard = leaderboard.sort_values(["OOS Sharpe", "OOS CAGR %"], ascending=False, na_position="last").reset_index(drop=True)
+    leaderboard.insert(0, "OOS Rank", np.arange(1, len(leaderboard) + 1))
     return leaderboard, pd.concat(curves.values(), axis=1).sort_index().ffill()
 
 
@@ -80,12 +110,13 @@ def alpha_arena_page() -> None:
     symbols_text = st.text_input("Symbols (comma-separated)", "BBCA.JK, BBRI.JK, BMRI.JK, AAPL, MSFT, NVDA")
     period = st.selectbox("Historical window", ["6mo", "1y", "2y", "5y"], index=2)
     cost = st.slider("Transaction cost (bps per unit turnover)", 0.0, 50.0, 5.0, 1.0)
+    train_fraction_pct = st.slider("Training sample (%) · remainder is out-of-sample", 50, 90, 70, 5)
     symbols = tuple(dict.fromkeys(s.strip().upper() for s in symbols_text.split(",") if s.strip()))[:12]
     if st.button("RUN STRATEGY TOURNAMENT", type="primary"):
         with st.spinner("Downloading prices and running strategy contestants..."):
             prices = _download_prices(symbols, period)
             try:
-                board, curves = run_arena(prices, cost)
+                board, curves = run_arena(prices, cost, train_fraction_pct / 100.0)
                 st.session_state["ulil_alpha_board"] = board
                 st.session_state["ulil_alpha_curves"] = curves
             except Exception as exc:
@@ -95,7 +126,8 @@ def alpha_arena_page() -> None:
     if board is None:
         st.info("Run a tournament to populate the leaderboard.")
         return
-    st.subheader("Leaderboard")
+    st.subheader("Out-of-sample leaderboard")
+    st.caption("Ranking uses OOS Sharpe then OOS CAGR. Training metrics are shown separately; all strategies use lagged signals and modeled costs.")
     st.dataframe(board, use_container_width=True, hide_index=True,
                  column_config={c: st.column_config.NumberColumn(format="%.2f") for c in
                                  ["Total Return %", "CAGR %", "Volatility %", "Sharpe", "Max Drawdown %", "Win Rate %", "Turnover"]})
@@ -111,4 +143,4 @@ def alpha_arena_page() -> None:
                        "ulil_alpha_arena_leaderboard.csv", "text/csv")
     st.download_button("EXPORT EQUITY CURVES CSV", curves.to_csv(index=True).encode("utf-8"),
                        "ulil_alpha_arena_curves.csv", "text/csv")
-    st.caption("Yahoo Finance historical prices may be delayed, incomplete or adjusted. No order routing, wallet connection, or live competition is enabled.")
+    st.caption("OOS Active Return compares each contestant with same-symbol Buy & Hold over the held-out period; OOS information ratio uses daily active returns. Yahoo Finance historical prices may be delayed, incomplete or adjusted. No order routing, wallet connection, or live competition is enabled.")
