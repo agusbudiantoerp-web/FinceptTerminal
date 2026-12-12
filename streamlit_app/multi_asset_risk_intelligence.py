@@ -1,4 +1,5 @@
 from __future__ import annotations
+from statistics import NormalDist
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -53,7 +54,7 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
     hist_var = max(0.0, -hist_q)
     tail = portfolio_returns[portfolio_returns <= hist_q]
     hist_es = max(0.0, -float(tail.mean())) if len(tail) else hist_var
-    z = 1.6448536269514722 if confidence <= 0.95 else (2.3263478740408408 if confidence <= 0.99 else 3.090232306167813)
+    z = NormalDist().inv_cdf(float(confidence))
     daily_vol = vol / np.sqrt(periods_per_year)
     daily_mean = float(np.mean(portfolio_returns))
     param_var = max(0.0, z * daily_vol - daily_mean)
@@ -71,13 +72,18 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
         ff["Date"] = pd.to_datetime(ff["Date"], errors="coerce", utc=True)
         if ff["Date"].isna().any() or ff["Date"].duplicated().any(): raise ValueError("Tanggal faktor harus valid dan unik.")
         fcols = [c for c in ff.columns if c != "Date"]
+        if not fcols or len(set(map(str, fcols))) != len(fcols) or any(not str(name).strip() for name in fcols):
+            raise ValueError("Nama kolom faktor harus unik dan tidak kosong.")
         ff[fcols] = ff[fcols].apply(pd.to_numeric, errors="coerce")
-        if not np.isfinite(ff[fcols].to_numpy(dtype=float)).all() or (ff[fcols] <= -1).any().any():
+        factor_values = ff[fcols].to_numpy(dtype=float)
+        if not np.isfinite(factor_values).all() or (factor_values <= -1).any():
             raise ValueError("Return faktor harus finite dan lebih besar dari -100%.")
         aligned = pd.DataFrame({"Date": data["Date"], "Portfolio": portfolio_returns}).merge(ff, on="Date", how="inner", validate="one_to_one").dropna()
         if len(aligned) < max(30, len(fcols) + 3): raise ValueError("Observasi tanggal bersama tidak cukup untuk regresi faktor.")
         X = np.column_stack([np.ones(len(aligned)), aligned[fcols].to_numpy(dtype=float)])
         y = aligned["Portfolio"].to_numpy(dtype=float)
+        if np.linalg.matrix_rank(X) < X.shape[1]:
+            raise ValueError("Factor design is rank deficient; remove duplicate or collinear factors.")
         coef, _, _, _ = np.linalg.lstsq(X, y, rcond=None)
         resid = y - X @ coef
         ss_total = float(np.sum((y-y.mean())**2))
