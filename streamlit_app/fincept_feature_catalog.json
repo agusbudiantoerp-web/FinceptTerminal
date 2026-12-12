@@ -625,6 +625,12 @@
       "category": "Portfolio & Accounting",
       "scope": "Separate multi-currency cash sub-ledger with currency balances, immutable journal, deposits and withdrawals, FX conversions, average-cost base-currency basis, realized FX gains/losses and fee allocation; isolated from OMS cash ledger pending explicit reconciliation",
       "status": "partial"
+    },
+    {
+      "name": "FX Cash Ledger Integrity & Reconciliation",
+      "category": "Portfolio & Accounting",
+      "scope": "Read-only FX cash sub-ledger control that independently recomputes per-currency balances and average-cost basis from journal entries, checks conversion OUT/IN pair completeness, reports balance/journal exceptions and exports exception CSV; no automatic repairs or OMS posting.",
+      "status": "implemented"
     }
   ]
 }
