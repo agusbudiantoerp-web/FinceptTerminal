@@ -6,7 +6,7 @@ import plotly.express as px
 import streamlit as st
 
 
-STRATEGIES=["Momentum","Moving Average Crossover","RSI Mean Reversion","Buy & Hold"]
+STRATEGIES=["Momentum","Moving Average Crossover","RSI Mean Reversion","MACD Crossover","Bollinger Breakout","Donchian Breakout","Buy & Hold"]
 
 
 def _rsi(close: pd.Series, period: int=14) -> pd.Series:
@@ -44,6 +44,31 @@ def build_asset_signal(prices: pd.Series, strategy: str, lookback: int=20,
         signal=signal.ffill().fillna(0.0)
         if allow_short:
             signal[rsi>=rsi_exit]=-1.0
+    elif strategy=="MACD Crossover":
+        if short_window >= long_window:
+            raise ValueError("MACD fast window must be smaller than slow window.")
+        fast=close.ewm(span=short_window,adjust=False,min_periods=short_window).mean()
+        slow=close.ewm(span=long_window,adjust=False,min_periods=long_window).mean()
+        macd=fast-slow
+        signal_line=macd.ewm(span=lookback,adjust=False,min_periods=lookback).mean()
+        raw=np.sign(macd-signal_line)
+        signal=raw if allow_short else (raw>0).astype(float)
+    elif strategy=="Bollinger Breakout":
+        mid=close.rolling(long_window,min_periods=long_window).mean()
+        std=close.rolling(long_window,min_periods=long_window).std(ddof=0)
+        upper=mid+2.0*std
+        lower=mid-2.0*std
+        raw=pd.Series(0.0,index=close.index)
+        raw[close>upper]=1.0
+        raw[close<lower]=-1.0
+        signal=raw if allow_short else (raw>0).astype(float)
+    elif strategy=="Donchian Breakout":
+        prior_high=close.shift(1).rolling(long_window,min_periods=long_window).max()
+        prior_low=close.shift(1).rolling(long_window,min_periods=long_window).min()
+        raw=pd.Series(0.0,index=close.index)
+        raw[close>prior_high]=1.0
+        raw[close<prior_low]=-1.0
+        signal=raw if allow_short else (raw>0).astype(float)
     elif strategy=="Buy & Hold":
         signal=pd.Series(1.0,index=close.index)
     else:
