@@ -32,7 +32,8 @@ def test_pivot_table_aggregates_values():
     })
     result = _build_pivot(frame, ["Desk"], ["PnL"], "sum", "Asset")
     assert set(result["Desk"]) == {"A", "B"}
-    assert result.loc[result["Desk"] == "A"].iloc[0].sum(numeric_only=True) == 15
+    row = result.loc[result[("Desk", "")] == "A"].select_dtypes(include="number")
+    assert row.to_numpy().sum() == 15
 
 
 def test_merge_sheets_tracks_join_origin():
