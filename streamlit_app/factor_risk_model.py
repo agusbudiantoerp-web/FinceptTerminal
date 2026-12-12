@@ -42,13 +42,13 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         residual_variance = float(np.sum(residual ** 2) / degrees_freedom)
         covariance_beta = residual_variance * np.linalg.pinv(design.T @ design)
         beta_standard_errors = np.sqrt(np.maximum(np.diag(covariance_beta)[1:], 0.0))
+        factor_beta = coef[1:]
         beta_t_statistics = np.divide(factor_beta, beta_standard_errors,
                                       out=np.full_like(factor_beta, np.nan),
                                       where=beta_standard_errors > 0)
         total_var = float(np.var(y, ddof=1))
         systematic_var = float(np.var(fitted, ddof=1))
         residual_var = float(np.var(residual, ddof=1))
-        factor_beta = coef[1:]
         factor_component = factor_beta * (factor_cov @ factor_beta)
         # Factor components reconcile to systematic variance (within floating tolerance).
         scale = systematic_var / factor_component.sum() if abs(factor_component.sum()) > 1e-18 else 1.0
