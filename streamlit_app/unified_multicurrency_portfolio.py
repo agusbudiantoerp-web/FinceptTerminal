@@ -8,6 +8,7 @@ import streamlit as st
 from portfolio_ledger import list_accounts as list_oms_accounts, account_snapshot as oms_snapshot
 from fx_cash_ledger import list_accounts as list_fx_accounts, account_snapshot as fx_snapshot
 from fx_cash_reconciliation import audit_fx_cash_ledger
+from institutional_fx_valuation import build_multicurrency_valuation
 
 
 def build_unified_multicurrency_view(oms: dict, fx: dict, fx_rates: pd.DataFrame,
@@ -135,11 +136,34 @@ def unified_multicurrency_portfolio_page():
         st.warning(f'{result["fx_stale_count"]} currency FX mark(s) stale.')
     st.dataframe(result["fx_cash"], use_container_width=True, hide_index=True)
     positions = pd.DataFrame(oms["positions"])
-    st.subheader("OMS securities inventory (not revalued here)")
+    st.subheader("OMS securities inventory & cross-currency valuation")
     if positions.empty:
         st.info("Tidak ada posisi terbuka pada akun OMS.")
     else:
-        st.dataframe(positions, use_container_width=True, hide_index=True)
+        st.caption("CSV price marks: Symbol, Price, Currency, Valuation Date. Menggunakan FX rates yang sama; valuasi sekuritas ditampilkan terpisah dari kas.")
+        price_file = st.file_uploader("Upload security price marks CSV", type=["csv"], key="ulil_unified_security_marks")
+        if price_file is not None:
+            try:
+                account_context = dict(oms["account"])
+                account_context["cash"] = 0.0
+                security_result = build_multicurrency_valuation(
+                    account_context, oms["positions"], pd.read_csv(price_file),
+                    pd.read_csv(fx_file), as_of, int(max_age))
+                k = st.columns(3)
+                k[0].metric("SECURITIES MARKET VALUE", f'{security_result["market_value_base"]:,.2f} {result["base_currency"]}')
+                k[1].metric("SECURITIES COST AT CURRENT FX", f'{security_result["positions"]["Cost Basis at Current FX (Base)"].sum():,.2f} {result["base_currency"]}')
+                k[2].metric("SECURITIES UNREALIZED P&L", f'{security_result["positions"]["Unrealized P&L (Base, current-FX translated)"].sum():,.2f} {result["base_currency"]}')
+                stale_total = security_result["stale_price_count"] + security_result["stale_fx_count"]
+                if stale_total:
+                    st.warning(f"{stale_total} security price/FX mark(s) stale.")
+                st.dataframe(security_result["positions"], use_container_width=True, hide_index=True)
+                st.download_button("EXPORT SECURITIES FX VALUATION",
+                    security_result["positions"].to_csv(index=False).encode("utf-8"),
+                    "ulil_unified_multicurrency_securities_valuation.csv", "text/csv")
+            except (ValueError, KeyError, TypeError) as exc:
+                st.error(f"Security valuation failed: {exc}")
+        else:
+            st.info("Upload price marks untuk menilai posisi OMS dalam base currency.")
     st.download_button("EXPORT UNIFIED FX CASH VALUATION",
         result["fx_cash"].to_csv(index=False).encode("utf-8"),
         "ulil_unified_multicurrency_cash_valuation.csv", "text/csv")
