@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 import sqlite3
 from datetime import datetime, timezone
@@ -152,7 +153,7 @@ def post_cash_movement(account_id: str, reference_key: str, currency: str,
              base_cost_delta,base_value,realized_fx,description,payload_json)
             VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             (reference_key,account_id,_now(),direction,currency,q_delta,cost_delta,
-             base_value,realized,description,pd.io.json.dumps(payload)))
+             base_value,realized,description,json.dumps(payload, allow_nan=False)))
     return {"status":"posted","reference_key":reference_key,"realized_fx":realized,
             "balance":new_q,"base_cost":new_cost}
 
