@@ -1,0 +1,22 @@
+name: Ulil Institutional NAV Consolidation Tests
+on:
+  push:
+    paths:
+      - "streamlit_app/institutional_nav_consolidation.py"
+      - "tests/test_institutional_nav_consolidation.py"
+      - ".github/workflows/ulil-institutional-nav-consolidation-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/institutional_nav_consolidation.py"
+      - "tests/test_institutional_nav_consolidation.py"
+      - ".github/workflows/ulil-institutional-nav-consolidation-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy pytest scipy streamlit
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_institutional_nav_consolidation.py
