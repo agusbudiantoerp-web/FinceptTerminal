@@ -26,14 +26,18 @@ def normalize_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
     for column in ["Open", "High", "Low", "Close", "Adj Close", "Volume"]:
         if column in data:
             data[column] = pd.to_numeric(data[column], errors="coerce")
-    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["Close"])
-    data = data[data["Close"] > 0].copy()
-    if data.empty:
-        raise ValueError(f"{symbol}: no valid positive closing prices.")
-    invalid_ohlc = (data["High"] < data[["Open", "Low", "Close"]].max(axis=1)) | (
-        data["Low"] > data[["Open", "High", "Close"]].min(axis=1)
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["Open", "High", "Low", "Close"])
+    positive_ohlc = (data[["Open", "High", "Low", "Close"]] > 0).all(axis=1)
+    invalid_ohlc = (
+        ~positive_ohlc
+        | (data["High"] < data[["Open", "Low", "Close"]].max(axis=1))
+        | (data["Low"] > data[["Open", "High", "Close"]].min(axis=1))
     )
+    if "Volume" in data:
+        invalid_ohlc |= data["Volume"].notna() & (data["Volume"] < 0)
     data = data.loc[~invalid_ohlc].copy()
+    if data.empty:
+        raise ValueError(f"{symbol}: no valid positive and internally consistent OHLCV rows.")
     if data.empty:
         raise ValueError(f"{symbol}: all rows failed OHLC consistency checks.")
     data.index = pd.to_datetime(data.index, utc=True).tz_convert(None)
