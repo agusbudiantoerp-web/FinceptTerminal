@@ -27,10 +27,14 @@ def validate_credit_exposures(exposures):
         raise ValueError("EAD must be positive and PD/LGD must be between 0 and 1.")
     if (frame.spread_bps < 0).any() or (frame.spread_duration < 0).any():
         raise ValueError("Spread and spread duration cannot be negative.")
-    frame["expected_loss"] = frame.ead * frame.pd * frame.lgd
-    frame["spread_dv01"] = frame.ead * frame.spread_duration * 1e-4
-    frame["spread_value_change_100bp"] = -frame.ead * frame.spread_duration * 0.01
-    frame["risk_weighted_exposure_proxy"] = frame.ead * frame.pd * frame.lgd
+    with np.errstate(over="ignore", invalid="ignore"):
+        frame["expected_loss"] = frame.ead * frame.pd * frame.lgd
+        frame["spread_dv01"] = frame.ead * frame.spread_duration * 1e-4
+        frame["spread_value_change_100bp"] = -frame.ead * frame.spread_duration * 0.01
+        frame["risk_weighted_exposure_proxy"] = frame.ead * frame.pd * frame.lgd
+    derived = frame[["expected_loss", "spread_dv01", "spread_value_change_100bp", "risk_weighted_exposure_proxy"]].to_numpy(dtype=float)
+    if not np.isfinite(derived).all():
+        raise ValueError("Derived credit exposure metrics overflowed; check EAD and duration magnitudes.")
     return frame
 
 
@@ -63,22 +67,31 @@ def analyze_credit_portfolio(exposures, pd_multiplier=1.0, lgd_uplift=0.0, sprea
     stressed_lgd = np.clip(frame.lgd.to_numpy(dtype=float) + uplift, 0.0, 1.0)
     ead = frame.ead.to_numpy(dtype=float)
     loss_severity = ead * stressed_lgd
-    stressed_expected_loss = float(np.sum(loss_severity * stressed_pd))
-    base_expected_loss = float(frame.expected_loss.sum())
+    with np.errstate(over="ignore", invalid="ignore"):
+        stressed_expected_loss = float(np.sum(loss_severity * stressed_pd))
+        base_expected_loss = float(frame.expected_loss.sum())
+    if not np.isfinite(loss_severity).all() or not np.isfinite([stressed_expected_loss, base_expected_loss]).all():
+        raise ValueError("Credit expected-loss aggregation overflowed.")
     rng = np.random.default_rng(int(seed))
     common = rng.standard_normal((int(simulations), 1))
     idio = rng.standard_normal((int(simulations), len(frame)))
     latent = np.sqrt(rho) * common + np.sqrt(1.0 - rho) * idio
     thresholds = np.where(stressed_pd > 0, ndtri(np.clip(stressed_pd, 1e-12, 1-1e-12)), -np.inf)
     defaults = latent < thresholds.reshape(1, -1)
-    losses = defaults @ loss_severity
+    with np.errstate(over="ignore", invalid="ignore"):
+        losses = defaults @ loss_severity
+    if not np.isfinite(losses).all():
+        raise ValueError("Simulated credit losses overflowed; reduce exposure magnitudes.")
     var_99 = float(np.quantile(losses, 0.99))
     es_99 = float(losses[losses >= var_99].mean()) if np.any(losses >= var_99) else var_99
-    total_ead = float(ead.sum())
+    with np.errstate(over="ignore", invalid="ignore"):
+        total_ead = float(ead.sum())
+        spread_dv01 = float(frame.spread_dv01.sum())
+        spread_loss = spread_dv01 * spread_shock
+    if not np.isfinite([total_ead, spread_dv01, spread_loss]).all() or total_ead <= 0:
+        raise ValueError("Credit portfolio totals exceed the supported numeric range.")
     shares = ead / total_ead
     hhi = float(np.sum(shares**2))
-    spread_dv01 = float(frame.spread_dv01.sum())
-    spread_loss = spread_dv01 * spread_shock
     summary = {
         "total_ead": total_ead,
         "base_expected_loss": base_expected_loss,
