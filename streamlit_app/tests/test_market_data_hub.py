@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from market_data_hub import normalize_uploaded_history
+from market_data_hub import normalize_history, normalize_uploaded_history
 
 
 class UploadedMarketHistoryTests(unittest.TestCase):
@@ -41,6 +41,36 @@ class UploadedMarketHistoryTests(unittest.TestCase):
     def test_requires_ohlc_columns(self):
         with self.assertRaisesRegex(ValueError, "missing required columns"):
             normalize_uploaded_history(pd.DataFrame([{"date": "2026-01-02", "close": 100}]))
+
+
+class ProviderMarketHistoryTests(unittest.TestCase):
+    def _history(self, rows):
+        return pd.DataFrame(rows, index=pd.date_range("2026-01-01", periods=len(rows), freq="D"))
+
+    def test_rejects_rows_with_missing_open_high_or_low(self):
+        source = self._history([
+            {"Open": 100, "High": 110, "Low": 95, "Close": 105, "Volume": 1000},
+            {"Open": None, "High": 110, "Low": 95, "Close": 105, "Volume": 1000},
+        ])
+        normalized = normalize_history(source, "TEST")
+        self.assertEqual(len(normalized), 1)
+
+    def test_rejects_nonpositive_ohlc_and_negative_volume(self):
+        source = self._history([
+            {"Open": 100, "High": 110, "Low": 95, "Close": 105, "Volume": 1000},
+            {"Open": 100, "High": 110, "Low": 95, "Close": 105, "Volume": -1},
+            {"Open": 0, "High": 110, "Low": 0, "Close": 105, "Volume": 1000},
+        ])
+        normalized = normalize_history(source, "TEST")
+        self.assertEqual(len(normalized), 1)
+        self.assertEqual(normalized.iloc[0]["Close"], 105)
+
+    def test_raises_when_all_provider_rows_fail_ohlcv_checks(self):
+        source = self._history([
+            {"Open": 100, "High": 90, "Low": 95, "Close": 105, "Volume": 1000},
+        ])
+        with self.assertRaisesRegex(ValueError, "no valid positive and internally consistent OHLCV"):
+            normalize_history(source, "TEST")
 
 
 if __name__ == "__main__":
