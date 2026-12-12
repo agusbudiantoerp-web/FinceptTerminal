@@ -69,6 +69,25 @@ class FactorRiskModelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rank deficient"):
             calculate_factor_decomposition(self.assets, factors)
 
+
+    def test_rejects_factor_covariance_overflow(self):
+        factors = pd.DataFrame({
+            "EXTREME_A": np.linspace(1e200, 1.1e200, len(self.index)),
+            "EXTREME_B": np.linspace(1.2e200, 1.3e200, len(self.index)),
+        }, index=self.index)
+        with self.assertRaisesRegex(ValueError, "Factor covariance"):
+            calculate_factor_decomposition(self.assets, factors)
+
+    def test_rejects_hac_covariance_overflow(self):
+        factors = pd.DataFrame({
+            "FACTOR_A": np.linspace(1e150, 1.1e150, len(self.index)),
+        }, index=self.index)
+        assets = pd.DataFrame({
+            "ASSET_A": np.linspace(0.001, 0.002, len(self.index)),
+        }, index=self.index)
+        with self.assertRaisesRegex(ValueError, "HAC|covariance|non-finite"):
+            calculate_factor_decomposition(assets, factors, hac_lags=2)
+
     def test_rejects_no_common_dates(self):
         shifted = self.factors.copy()
         shifted.index = shifted.index + pd.Timedelta(days=1000)
