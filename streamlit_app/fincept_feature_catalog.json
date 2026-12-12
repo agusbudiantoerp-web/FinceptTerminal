@@ -601,6 +601,12 @@
       "category": "Portfolio Operations",
       "scope": "Read-only reconciliation of RECEIVED dividend events against portfolio cash ledger postings; validates event reference, account, symbol, currency and net cash amount; reports expected, received-not-posted, matched, currency and reference exceptions; withholding-rate analysis by currency; CSV export; no automatic cash posting or legal tax determination",
       "status": "partial"
+    },
+    {
+      "name": "Institutional NAV & Valuation Control",
+      "category": "Portfolio & Accounting",
+      "scope": "Daily NAV from portfolio ledger cash and positions with user-supplied closing price marks; position market value, cost basis, unrealized P&L, weights, stale-mark controls, separate SQLite snapshot history and CSV export; base currency only, no inferred FX or external-flow TWR/MWR",
+      "status": "implemented"
     }
   ]
 }
