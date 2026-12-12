@@ -529,3 +529,63 @@ def collateral_margin_page() -> None:
             st.download_button("Export liquidity buffer scenarios", buf["scenarios"].to_csv(index=False).encode(), "ulil_liquidity_buffer_scenarios.csv", "text/csv")
         except (ValueError, TypeError) as exc:
             st.error(str(exc))
+
+
+    st.divider()
+    st.header("Sensitivity-Based Initial Margin (SIMM-Style Proxy)")
+    st.caption("Illustrative weighted-sensitivity aggregation. Risk weights and correlations are user-supplied assumptions; this is not the official ISDA SIMM calculation or a substitute for CCP/broker margin.")
+    simm_template = pd.DataFrame([
+        {"Risk Class":"Rates","Risk Measure":"Delta","Bucket":"USD 2Y","Risk Factor":"USD-SWAP-2Y","Sensitivity":120000,"Risk Weight":0.012},
+        {"Risk Class":"Rates","Risk Measure":"Delta","Bucket":"USD 2Y","Risk Factor":"USD-SWAP-5Y","Sensitivity":-70000,"Risk Weight":0.014},
+        {"Risk Class":"Rates","Risk Measure":"Delta","Bucket":"USD 10Y","Risk Factor":"USD-SWAP-10Y","Sensitivity":90000,"Risk Weight":0.018},
+        {"Risk Class":"FX","Risk Measure":"Delta","Bucket":"G10","Risk Factor":"USD-IDR","Sensitivity":250000,"Risk Weight":0.08},
+        {"Risk Class":"Equity","Risk Measure":"Vega","Bucket":"IDX","Risk Factor":"IDX-VOL","Sensitivity":40000,"Risk Weight":0.25},
+        {"Risk Class":"Commodity","Risk Measure":"Delta","Bucket":"Energy","Risk Factor":"OIL","Sensitivity":30000,"Risk Weight":0.20},
+    ])
+    simm_in = st.data_editor(simm_template, num_rows="dynamic", use_container_width=True, key="ulil_simm_sensitivities")
+    s1, s2, s3 = st.columns(3)
+    with s1:
+        intra_corr = st.slider("Intra-bucket correlation", 0, 100, 25, key="ulil_simm_intra") / 100
+    with s2:
+        inter_corr = st.slider("Inter-bucket correlation", 0, 100, 0, key="ulil_simm_inter") / 100
+    with s3:
+        concentration_mult = st.number_input("Concentration multiplier", min_value=1.0, max_value=10.0, value=1.0, step=0.1, key="ulil_simm_concentration")
+    if st.button("CALCULATE SENSITIVITY INITIAL MARGIN", key="run_ulil_simm"):
+        try:
+            simm = calculate_simm_style_initial_margin(simm_in, intra_corr, inter_corr, concentration_mult)
+            st.metric("SIMM-style initial margin proxy", f"{simm['initial_margin']:,.2f}")
+            st.caption(f"Base sensitivity margin: {simm['base_margin']:,.2f} · Concentration multiplier: {simm['concentration_multiplier']:.2f}x")
+            st.markdown("**Margin by risk class and measure**")
+            st.dataframe(simm["risk_class_margin"], use_container_width=True, hide_index=True)
+            st.markdown("**Bucket aggregation**")
+            st.dataframe(simm["bucket_margin"], use_container_width=True, hide_index=True)
+            st.download_button("Export SIMM-style margin detail", simm["risk_class_margin"].to_csv(index=False).encode(), "ulil_simm_style_initial_margin.csv", "text/csv")
+            st.session_state["ulil_simm_style_results"] = simm
+        except (ValueError, TypeError) as exc:
+            st.error(str(exc))
+
+    st.divider()
+    st.header("CSA Margin Call Calculator")
+    st.caption("Simplified collateral transfer workflow using exposure, threshold, independent amount, MTA and rounding unit. Confirm direction, eligible collateral and settlement terms against the executed CSA.")
+    csa_cols = st.columns(4)
+    with csa_cols[0]:
+        csa_exposure = st.number_input("Net exposure", value=1_250_000.0, step=50_000.0, key="ulil_csa_exposure")
+        csa_received = st.number_input("Collateral received", min_value=0.0, value=300_000.0, step=25_000.0, key="ulil_csa_received")
+    with csa_cols[1]:
+        csa_posted = st.number_input("Collateral posted", min_value=0.0, value=0.0, step=25_000.0, key="ulil_csa_posted")
+        csa_threshold = st.number_input("CSA threshold", min_value=0.0, value=100_000.0, step=10_000.0, key="ulil_csa_threshold")
+    with csa_cols[2]:
+        csa_ia = st.number_input("Independent amount", min_value=0.0, value=50_000.0, step=10_000.0, key="ulil_csa_ia")
+        csa_mta = st.number_input("Minimum transfer amount", min_value=0.0, value=25_000.0, step=5_000.0, key="ulil_csa_mta")
+    with csa_cols[3]:
+        csa_round = st.number_input("Rounding unit", min_value=0.01, value=1_000.0, step=100.0, key="ulil_csa_round")
+    if st.button("CALCULATE CSA MARGIN CALL", key="run_ulil_csa_call"):
+        try:
+            csa = calculate_csa_margin_call(csa_exposure, csa_received, csa_posted,
+                                            csa_threshold, csa_ia, csa_mta, csa_round)
+            st.metric("Collateral transfer", f"{csa['transfer_amount']:,.2f}", csa["transfer_direction"])
+            st.dataframe(pd.DataFrame([csa]), use_container_width=True, hide_index=True)
+            st.download_button("Export CSA margin call", pd.DataFrame([csa]).to_csv(index=False).encode(),
+                               "ulil_csa_margin_call.csv", "text/csv")
+        except (ValueError, TypeError) as exc:
+            st.error(str(exc))
