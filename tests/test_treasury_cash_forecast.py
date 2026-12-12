@@ -94,3 +94,17 @@ def test_consolidated_cash_forecast_flags_stale_fx_and_rejects_future_rate():
     rates.loc[1,"Valuation Date"] = "2026-12-13"
     with pytest.raises(ValueError, match="not later"):
         build_consolidated_cash_forecast(forecast, rates, "IDR", "2026-12-12", shocks)
+
+
+def test_consolidated_cash_forecast_supports_base_currency_without_cash_balance():
+    from treasury_cash_forecast import build_consolidated_cash_forecast
+    balances = pd.DataFrame([{"Currency":"USD","Opening Balance":100.0}])
+    events = pd.DataFrame(columns=["Date","Currency","Event Type","Description","Amount"])
+    forecast = build_cash_forecast(balances, events, "2026-12-12", 2)
+    rates = pd.DataFrame([
+        {"Currency":"IDR","Rate to Base":1.0,"Valuation Date":"2026-12-12"},
+        {"Currency":"USD","Rate to Base":15000.0,"Valuation Date":"2026-12-12"},
+    ])
+    shocks = pd.DataFrame([{"Currency":"IDR","FX Shock %":0.0},{"Currency":"USD","FX Shock %":0.0}])
+    result = build_consolidated_cash_forecast(forecast, rates, "IDR", "2026-12-12", shocks)
+    assert result["ending_consolidated_cash"] == pytest.approx(1500000.0)
