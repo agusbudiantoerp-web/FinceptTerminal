@@ -16,23 +16,42 @@ QUOTE_COLUMNS = ["Symbol", "Provider", "Last", "Change", "Change %", "Volume", "
 def normalize_quote(symbol: str, provider: str, payload: dict[str, Any], timestamp: datetime | None = None) -> dict[str, Any]:
     """Validate and normalize a provider quote into the terminal quote schema."""
     now = timestamp or datetime.now(timezone.utc)
-    last = float(payload.get("last", payload.get("price", np.nan)))
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    normalized_symbol = str(symbol).strip().upper()
+    if not normalized_symbol or len(normalized_symbol) > 40 or any(ch.isspace() for ch in normalized_symbol):
+        raise ValueError("Quote symbol must be non-empty, at most 40 characters, and contain no spaces.")
+    try:
+        last = float(payload.get("last", payload.get("price", np.nan)))
+        change = float(payload.get("change", 0.0))
+        change_pct = float(payload.get("change_pct", 0.0))
+        volume_raw = payload.get("volume")
+        volume = float(volume_raw) if volume_raw not in (None, "") else np.nan
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Quote numeric fields must contain valid numbers.") from exc
     if not np.isfinite(last) or last <= 0:
         raise ValueError("Quote price must be finite and positive.")
-    change = float(payload.get("change", 0.0))
-    change_pct = float(payload.get("change_pct", 0.0))
-    volume = payload.get("volume")
-    volume = float(volume) if volume not in (None, "") else np.nan
+    if not np.isfinite(change) or not np.isfinite(change_pct):
+        raise ValueError("Quote change and change percentage must be finite.")
+    if not np.isnan(volume) and (not np.isfinite(volume) or volume < 0):
+        raise ValueError("Quote volume must be finite and non-negative when supplied.")
     stamp = payload.get("timestamp") or now
-    if isinstance(stamp, str):
-        stamp = pd.Timestamp(stamp).to_pydatetime()
+    try:
+        if isinstance(stamp, str):
+            stamp = pd.Timestamp(stamp).to_pydatetime()
+        if not isinstance(stamp, datetime):
+            raise TypeError("timestamp must be a datetime or ISO-8601 string")
+    except Exception as exc:
+        raise ValueError("Quote timestamp must be a valid datetime or ISO-8601 value.") from exc
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     stamp = stamp.astimezone(timezone.utc)
-    age = max(0.0, (now - stamp).total_seconds())
-    status = "FRESH" if age <= 900 else "STALE"
+    raw_age = (now - stamp).total_seconds()
+    age = max(0.0, raw_age)
+    status = "FUTURE_TIMESTAMP" if raw_age < -60 else ("FRESH" if age <= 900 else "STALE")
     return {
-        "Symbol": str(symbol).strip().upper(), "Provider": provider, "Last": last,
+        "Symbol": normalized_symbol, "Provider": provider, "Last": last,
         "Change": change, "Change %": change_pct, "Volume": volume,
         "Timestamp UTC": stamp.isoformat(), "Age seconds": round(age, 1),
         "Status": status, "Message": "Validated normalized quote",
