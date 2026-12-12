@@ -137,3 +137,55 @@ def test_cross_asset_risk_rejects_short_history_missing_assets_and_invalid_retur
     invalid = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=40), "AAA": np.ones(40) * -1, "BBB": np.zeros(40)})
     with pytest.raises(ValueError, match="greater than -100%"):
         calculate_cross_asset_risk(holdings(), invalid)
+
+
+def test_fx_translation_stress_reconciles_local_and_currency_effects():
+    from multi_asset_stress import calculate_fx_translation_stress
+    frame = pd.DataFrame([
+        {"Ticker":"AAA","Currency":"USD","Market Value":1000.0,"Local Price Shock %":-10.0,"FX Shock %":5.0},
+        {"Ticker":"BBB","Currency":"IDR","Market Value":500.0,"Local Price Shock %":-5.0,"FX Shock %":0.0},
+    ])
+    result = calculate_fx_translation_stress(frame)
+    assert result["stressed_value"] == pytest.approx(1327.5)
+    assert result["local_price_pnl"] == pytest.approx(-125.0)
+    assert result["fx_translation_pnl"] == pytest.approx(45.0)
+    assert result["pnl"] == pytest.approx(-172.5)
+
+
+def test_fx_translation_stress_rejects_invalid_inputs():
+    from multi_asset_stress import calculate_fx_translation_stress
+    frame = pd.DataFrame([{"Ticker":"AAA","Currency":"USD","Market Value":100,"Local Price Shock %":-101,"FX Shock %":0}])
+    with pytest.raises(ValueError, match="below -100"):
+        calculate_fx_translation_stress(frame)
+
+
+def test_liquidity_adjusted_stress_calculates_cost_and_liquidation_time():
+    from multi_asset_stress import calculate_liquidity_adjusted_stress
+    h = holdings()
+    stress = calculate_portfolio_stress(h, shocks())
+    liquidity = pd.DataFrame([
+        {"Ticker":"AAA","ADV Market Value":100000.0,"Spread bps":20.0},
+        {"Ticker":"BBB","ADV Market Value":200000.0,"Spread bps":10.0},
+    ])
+    result = calculate_liquidity_adjusted_stress(h, stress["positions"], liquidity, participation=0.10,
+                                                  adv_haircut=0.20, spread_multiplier=2.0,
+                                                  impact_coefficient_bps=25.0)
+    assert result["estimated_liquidation_cost"] > 0
+    assert result["liquidity_adjusted_value"] < result["gross_stressed_value"]
+    assert result["max_days_to_liquidate"] > 0
+    assert (result["positions"]["Liquidity-Adjusted Value"] <= result["positions"]["Stressed Value"]).all()
+
+
+def test_liquidity_adjusted_stress_rejects_missing_or_invalid_adv():
+    from multi_asset_stress import calculate_liquidity_adjusted_stress
+    h = holdings()
+    stress = calculate_portfolio_stress(h, shocks())
+    missing = pd.DataFrame([{"Ticker":"AAA","ADV Market Value":1000,"Spread bps":10}])
+    with pytest.raises(ValueError, match="Missing liquidity inputs"):
+        calculate_liquidity_adjusted_stress(h, stress["positions"], missing)
+    bad = pd.DataFrame([
+        {"Ticker":"AAA","ADV Market Value":0,"Spread bps":10},
+        {"Ticker":"BBB","ADV Market Value":1000,"Spread bps":10},
+    ])
+    with pytest.raises(ValueError, match="ADV must be positive"):
+        calculate_liquidity_adjusted_stress(h, stress["positions"], bad)
