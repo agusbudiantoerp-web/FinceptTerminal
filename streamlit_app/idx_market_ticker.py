@@ -110,10 +110,10 @@ def _render_scrolling_ticker(quotes: pd.DataFrame) -> None:
         return
 
     items = []
-    for row in valid.sort_values("Ticker").itertuples(index=False):
-        ticker = escape(str(getattr(row, "Ticker", "")))
-        price = getattr(row, "_2", np.nan)  # Last (IDR), pandas-safe positional fallback below
-        change = getattr(row, "_3", np.nan)
+    for _, row in valid.sort_values("Ticker").iterrows():
+        ticker = escape(str(row.get("Ticker", "")))
+        price = row.get("Last (IDR)", np.nan)
+        change = row.get("Change %", np.nan)
         try:
             price = float(price)
         except (TypeError, ValueError):
