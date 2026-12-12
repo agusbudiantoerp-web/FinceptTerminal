@@ -62,6 +62,8 @@ def strategy_signal(frame: pd.DataFrame, strategy: str, fast: int = 20,
         momentum = close.pct_change(momentum_window)
         return (momentum > 0).astype(float).where(momentum.notna(), 0.0)
     if strategy == "MACD Crossover":
+        if fast >= slow:
+            raise ValueError("Fast EMA harus lebih kecil dari Slow EMA.")
         fast_ema = close.ewm(span=fast, adjust=False, min_periods=fast).mean()
         slow_ema = close.ewm(span=slow, adjust=False, min_periods=slow).mean()
         macd = fast_ema - slow_ema
