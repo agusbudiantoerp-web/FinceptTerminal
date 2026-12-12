@@ -119,6 +119,39 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
     return row, event
 
 
+def amend_order(order: dict, new_quantity: float | None = None,
+                new_limit_price: float | None = None,
+                new_stop_price: float | None = None) -> tuple[dict, dict]:
+    row=dict(order)
+    status=row.get("Status","PAPER NEW")
+    if status not in ACTIVE:
+        raise ValueError("Only active paper orders can be amended.")
+    filled=float(row.get("Filled Quantity",0.0))
+    old_qty=float(row.get("Quantity",0.0))
+    qty=old_qty if new_quantity is None else float(new_quantity)
+    if qty < filled or qty <= 0:
+        raise ValueError("Amended quantity must be positive and cannot be below already filled quantity.")
+    order_type=row.get("Order Type")
+    limit=row.get("Limit Price") if new_limit_price is None else float(new_limit_price)
+    stop=row.get("Stop Price") if new_stop_price is None else float(new_stop_price)
+    if order_type in {"LIMIT","STOP_LIMIT"} and (limit is None or limit <= 0):
+        raise ValueError("A positive limit price is required for this order type.")
+    if order_type in {"STOP","STOP_LIMIT"} and (stop is None or stop <= 0):
+        raise ValueError("A positive stop trigger price is required for this order type.")
+    row["Quantity"]=qty
+    row["Remaining Quantity"]=max(0.0,qty-filled)
+    row["Limit Price"]=limit
+    row["Stop Price"]=stop
+    row["Updated UTC"]=_now()
+    event={"Timestamp UTC":_now(),"Order ID":row.get("Order ID"),
+           "Action":"AMEND","Previous Status":status,"New Status":status,
+           "Previous Quantity":old_qty,"New Quantity":qty,
+           "Previous Limit Price":order.get("Limit Price"),"New Limit Price":limit,
+           "Previous Stop Price":order.get("Stop Price"),"New Stop Price":stop,
+           "Filled Quantity":filled,"Remaining Quantity":row["Remaining Quantity"]}
+    return row,event
+
+
 def order_management_page() -> None:
     if not st.session_state.get("ulil_oms_persistence_loaded"):
         stored_orders, stored_events = load_state()
