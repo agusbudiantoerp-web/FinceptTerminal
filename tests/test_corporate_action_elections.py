@@ -26,7 +26,10 @@ def test_save_accept_all_is_persistent_and_idempotent(tmp_path):
     db = seeded(tmp_path)
     args = ("ELECT-TEST", "RIGHTS-1", "BBCA.JK", "IDR", "ACCEPT_ALL",
             100, 0.2, 500, 20, "2027-01-31", "Issuer circular 01", "FLOOR", db)
+    cash_before = account_snapshot("ELECT-TEST", db)["cash"]
     result = save_corporate_action_election(*args)
+    cash_after = account_snapshot("ELECT-TEST", db)["cash"]
+    assert cash_after == pytest.approx(cash_before)
     assert result["status"] == "saved"
     assert result["estimated_funding"] == pytest.approx(10000)
     assert save_corporate_action_election(*args)["status"] == "duplicate"
