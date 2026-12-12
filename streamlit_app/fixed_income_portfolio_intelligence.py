@@ -191,3 +191,67 @@ def stress_curve_portfolio(bonds, curve, parallel_bps=100.0, spread_widening_bps
                      "credit_spread_shock_pnl": (credit_up - base) * scale,
                      "combined_shock_pnl": (credit_up - base) * scale + (rate_up - base) * scale})
     return pd.DataFrame(rows)
+
+
+
+def build_curve_stress_scenarios(curve, shock_bps=100.0):
+    """Create transparent node-level parallel, slope and curvature shock curves."""
+    base = _validate_curve(curve)
+    shock = _finite(shock_bps, "Curve stress shock")
+    if shock <= 0 or shock > 5000:
+        raise ValueError("Curve stress shock must be >0 and <=5000 bps.")
+    tenors = base["tenor_years"].to_numpy(dtype=float)
+    scale = (tenors - tenors.min()) / max(float(tenors.max() - tenors.min()), 1e-12)
+    short_weight = 1.0 - scale
+    long_weight = scale
+    belly = np.exp(-0.5 * ((scale - 0.5) / 0.22) ** 2)
+    wing = 1.0 - belly
+    bps = shock / 10000.0
+    shocks = {
+        "Parallel Bear": np.full(len(base), bps),
+        "Parallel Bull": np.full(len(base), -bps),
+        "Bear Steepener": bps * (0.25 * short_weight + 1.00 * long_weight),
+        "Bull Steepener": -bps * (1.00 * short_weight + 0.25 * long_weight),
+        "Bear Flattener": bps * (1.00 * short_weight + 0.25 * long_weight),
+        "Bull Flattener": -bps * (0.25 * short_weight + 1.00 * long_weight),
+        "Butterfly Widening": bps * (wing - belly),
+        "Butterfly Narrowing": -bps * (wing - belly),
+    }
+    return {name: base.assign(zero_rate=base.zero_rate.to_numpy(dtype=float) + values)
+            for name, values in shocks.items()}
+
+
+def stress_curve_scenarios(bonds, curve, shock_bps=100.0, spread_widening_bps=100.0):
+    """Full-repricing P&L under parallel, slope, curvature and credit spread scenarios."""
+    detail, _, _ = analyze_bond_universe(bonds)
+    base_curve = _validate_curve(curve)
+    scenarios = build_curve_stress_scenarios(base_curve, shock_bps)
+    spread_shock = _finite(spread_widening_bps, "Credit spread widening")
+    if spread_shock < 0 or spread_shock > 5000:
+        raise ValueError("Credit spread widening must be between 0 and 5000 bps.")
+    rows = []
+    for row in detail.to_dict("records"):
+        spread = float(row["credit_spread_bps"])
+        base_model = curve_price(row["face_value"], row["coupon_rate"], row["maturity_years"],
+                                 int(row["frequency"]), base_curve, spread)
+        if not np.isfinite(base_model) or base_model <= 0:
+            raise ValueError(f"Invalid base curve value for {row['bond_id']}.")
+        scale = float(row["market_value"]) / base_model
+        for name, shocked_curve in scenarios.items():
+            shocked = curve_price(row["face_value"], row["coupon_rate"], row["maturity_years"],
+                                  int(row["frequency"]), shocked_curve, spread)
+            spread_value = curve_price(row["face_value"], row["coupon_rate"], row["maturity_years"],
+                                       int(row["frequency"]), base_curve, spread + spread_shock)
+            combined = curve_price(row["face_value"], row["coupon_rate"], row["maturity_years"],
+                                   int(row["frequency"]), shocked_curve, spread + spread_shock)
+            rows.append({
+                "Scenario": name, "Bond": row["bond_id"], "Market Value": float(row["market_value"]),
+                "Rate Shock P&L": (shocked - base_model) * scale,
+                "Spread Shock P&L": (spread_value - base_model) * scale,
+                "Combined Shock P&L": (combined - base_model) * scale,
+                "Combined Return %": (combined / base_model - 1.0) * 100.0,
+            })
+    result = pd.DataFrame(rows)
+    if result.empty or not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Stress scenario outputs are not finite.")
+    return result
