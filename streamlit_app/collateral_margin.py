@@ -658,9 +658,23 @@ def calculate_portfolio_margin(
         im_credit = min(long_im, short_im) * offset_credit_rate
         mm_credit = min(long_mm, short_mm) * offset_credit_rate
         loss_credit = min(long_loss, short_loss) * offset_credit_rate
-        df.loc[idx, "Initial Margin Offset Credit"] = im_credit * 0.5
-        df.loc[idx, "Maintenance Margin Offset Credit"] = mm_credit * 0.5
-        df.loc[idx, "Scenario Loss Offset Credit"] = loss_credit * 0.5
+        for side, im_total, mm_total, loss_total in [
+            ("LONG", long_im, long_mm, long_loss),
+            ("SHORT", short_im, short_mm, short_loss),
+        ]:
+            side_idx = part.index[part["Side"].eq(side)]
+            if im_total > 0:
+                df.loc[side_idx, "Initial Margin Offset Credit"] = (
+                    df.loc[side_idx, "Gross Initial Margin"] / im_total * im_credit * 0.5
+                )
+            if mm_total > 0:
+                df.loc[side_idx, "Maintenance Margin Offset Credit"] = (
+                    df.loc[side_idx, "Gross Maintenance Margin"] / mm_total * mm_credit * 0.5
+                )
+            if loss_total > 0:
+                df.loc[side_idx, "Scenario Loss Offset Credit"] = (
+                    df.loc[side_idx, "Worst Scenario Loss"] / loss_total * loss_credit * 0.5
+                )
         group_rows.append({
             "Netting Group": group,
             "Gross Initial Margin": long_im + short_im,
