@@ -29,7 +29,14 @@ def test_waterfall_runs_and_preserves_seniority():
     loans=sample_collateral(); total=loans.balance.sum()
     pool,cash,_=run_clo_waterfall(loans,stack(total),years=5,reinvestment_years=0)
     assert len(pool)==5
-    assert (cash.groupby("year").apply(lambda g: list(g.sort_values("tranche").principal_paid),include_groups=False).map(lambda x: x[0]>=x[1])).all()
+    for _, year_cash in cash.groupby("year"):
+        ordered=year_cash.sort_values("opening_balance", ascending=False)
+        by_name=year_cash.set_index("tranche")
+        if by_name.loc["B","principal_paid"] > 1e-8:
+            assert by_name.loc["A","closing_balance"] <= 1e-8
+        if by_name.loc["Equity","principal_paid"] > 1e-8:
+            assert by_name.loc["A","closing_balance"] <= 1e-8
+            assert by_name.loc["B","closing_balance"] <= 1e-8
 
 
 def test_tranche_summary_wal_and_repayment():
