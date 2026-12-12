@@ -190,6 +190,19 @@ def portfolio_optimizer_page(history_fn):
     c2.metric("Aligned daily observations", len(returns))
     c3.metric("Annualized estimation window", f"{len(returns)/252:.2f} years")
     st.caption("Expected returns are historical arithmetic means annualized by 252. Covariance is sample covariance annualized by 252. These estimates are noisy and sensitive to the chosen window.")
+    st.subheader("Current holdings & trading costs")
+    default_holdings = pd.DataFrame({"Asset": returns.columns, "Current weight %": [100.0 / n] * n})
+    current_holdings = st.data_editor(default_holdings, use_container_width=True, hide_index=True,
+                                      key="opt_current_holdings", disabled=["Asset"])
+    current_values = pd.to_numeric(current_holdings["Current weight %"], errors="coerce")
+    if current_values.isna().any() or (current_values < 0).any() or current_values.sum() <= 0:
+        st.error("Current holdings must be non-negative numeric weights with a positive total.")
+        return
+    current_weights = current_values.to_numpy(dtype=float) / current_values.sum()
+    transaction_cost_bps = float(st.number_input("Estimated one-way transaction cost (bps)", min_value=0.0,
+                                                  max_value=500.0, value=10.0, step=1.0,
+                                                  key="opt_transaction_cost_bps"))
+    st.caption("Cost-adjusted return subtracts estimated one-way turnover × transaction cost. Default current holdings are equal-weighted; replace them with actual portfolio weights.")
     st.subheader("Optimization constraints")
     min_weight = float(st.number_input("Minimum weight per asset (%)", 0.0, 100.0, 0.0, 1.0, key="opt_min_weight")) / 100
     max_weight = float(st.number_input("Maximum weight per asset (%)", 1.0, 100.0, 100.0, 1.0, key="opt_max_weight")) / 100
@@ -206,7 +219,8 @@ def portfolio_optimizer_page(history_fn):
             optimized = optimize_long_only(
                 mu, cov, risk_free_rate=rf, min_weight=min_weight,
                 max_weight=max_weight, candidates=sims, seed=2026,
-                target_volatility=(target_vol_pct / 100 if target_vol_pct > 0 else None)
+                target_volatility=(target_vol_pct / 100 if target_vol_pct > 0 else None),
+                current_weights=current_weights, transaction_cost_bps=transaction_cost_bps
             )
         except (ValueError, RuntimeError) as exc:
             st.error(f"Portfolio optimizer: {exc}")
@@ -225,8 +239,8 @@ def portfolio_optimizer_page(history_fn):
             f"Constrained SLSQP solutions · {optimized['candidate_count']:,} feasible Monte Carlo frontier samples "
             "plus numerical optimizer solutions. Covariance is symmetrized and eigenvalue-floored for stability."
         )
-        points = pd.DataFrame({"Volatility %": vol * 100, "Expected return %": exp_ret * 100, "Sharpe": sharpe})
-        fig = px.scatter(points, x="Volatility %", y="Expected return %", color="Sharpe", color_continuous_scale="Viridis", title="Feasible long-only portfolio candidates")
+        points = pd.DataFrame({"Volatility %": vol * 100, "Net expected return %": exp_ret * 100, "Sharpe (net)": sharpe})
+        fig = px.scatter(points, x="Volatility %", y="Net expected return %", color="Sharpe (net)", color_continuous_scale="Viridis", title="Cost-adjusted long-only portfolio candidates")
         for label, idx in selected.items():
             fig.add_trace(go.Scatter(x=[vol[idx] * 100], y=[exp_ret[idx] * 100], mode="markers+text", text=[label], textposition="top center", marker=dict(size=14, symbol="star"), name=label))
         fig.update_layout(template="plotly_dark", height=480)
@@ -238,7 +252,11 @@ def portfolio_optimizer_page(history_fn):
             a, b, c = st.columns(3)
             a.metric("Expected annual return", f"{exp_ret[idx]*100:.2f}%")
             b.metric("Annualized volatility", f"{vol[idx]*100:.2f}%")
-            c.metric("Sharpe (assumed RF)", f"{sharpe[idx]:.3f}")
+            c.metric("Sharpe (net of estimated cost)", f"{sharpe[idx]:.3f}")
+            d, e, f = st.columns(3)
+            d.metric("Gross expected return", f"{optimized['gross_returns'][idx]*100:.2f}%")
+            e.metric("Estimated one-way turnover", f"{optimized['turnover'][idx]*100:.2f}%")
+            f.metric("Estimated cost drag", f"{optimized['transaction_cost'][idx]*100:.2f}%")
             st.dataframe(rows, use_container_width=True, hide_index=True)
             st.download_button(f"EXPORT {label.upper()} WEIGHTS", rows.to_csv(index=False).encode(), f"portfolio_{idx}_weights.csv", "text/csv", key=f"export_opt_{idx}")
-        st.warning("The two selected portfolios are constrained numerical SLSQP solutions; the plotted cloud is a Monte Carlo candidate sample, not a complete efficient frontier or proof of a global optimum. Historical mean/covariance estimates are unstable; transaction costs, taxes, liquidity constraints, turnover penalties, robust estimation, and out-of-sample validation are not included.")
+        st.warning("The two selected portfolios are constrained numerical SLSQP solutions; the plotted cloud is a Monte Carlo candidate sample, not a complete efficient frontier or proof of a global optimum. Historical mean/covariance estimates are unstable; taxes, market impact, liquidity constraints, robust estimation and out-of-sample validation remain outside this model.")
