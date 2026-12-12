@@ -509,7 +509,7 @@
     {
       "name": "Portfolio Performance Attribution",
       "category": "Portfolio & Risk",
-      "scope": "Portfolio NAV and benchmark performance metrics, rolling volatility, drawdown, benchmark-relative risk statistics and holdings-based contribution attribution from uploaded data; no inferred cash flows or full Brinson attribution",
+      "scope": "NAV-based performance scorecard, CAGR, volatility, Sharpe/Sortino, drawdown, benchmark-relative beta, tracking error and information ratio; holdings contribution analysis; single-period Brinson-Fachler sector allocation, selection and interaction effects with exact active-return reconciliation; CSV templates and exports; multi-period geometrically linked Brinson analysis remains in the dedicated institutional attribution module",
       "status": "partial"
     },
     {
@@ -901,6 +901,12 @@
       "category": "Tools",
       "scope": "Configurable session-scoped CSV ETL pipeline with safe allow-listed rename, numeric casting, whitespace trimming, duplicate removal, required-field filtering, numeric range filtering and sorting; step-level row-count audit, transformed-data and audit CSV exports; no arbitrary code execution, persistent scheduling or external-system writes.",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Portfolio Concentration Intelligence",
+      "category": "Portfolio Management",
+      "status": "partial",
+      "scope": "Latest-snapshot holdings concentration by security, sector, industry and issuer; market-value normalized weights; HHI on 0–10,000 scale; effective number of holdings; top-five/top-ten exposure; concentration tables, CSV templates and exports; requires user-supplied market values and classifications; no derivatives look-through or FX conversion"
     }
   ]
 }
