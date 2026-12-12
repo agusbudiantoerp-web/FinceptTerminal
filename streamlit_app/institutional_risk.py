@@ -184,7 +184,9 @@ def calculate_stress_scenarios(
         raise ValueError("A linear stress shock cannot be below -100%.")
     weighted = shock_frame.mul(w, axis=1)
     portfolio_shocks = weighted.sum(axis=1).to_numpy(dtype=float)
-    if not np.isfinite(portfolio_shocks).all() or not np.isfinite(weighted.to_numpy()).all():
+    if (not np.isfinite(portfolio_shocks).all()
+            or not np.isfinite(weighted.to_numpy()).all()
+            or (np.abs(portfolio_shocks) > np.finfo(float).max / 100).any()):
         raise ValueError("Stress aggregation overflowed; check shock magnitudes.")
     result = pd.DataFrame({
         "Scenario": shock_frame.index.astype(str),
