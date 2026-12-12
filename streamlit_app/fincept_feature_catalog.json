@@ -559,6 +559,12 @@
       "category": "Portfolio Operations",
       "scope": "Process user-confirmed spin-off distributions by adding child shares, allocating parent cost basis using a user-supplied official percentage, preserving combined basis and cash, merging existing child holdings, and recording idempotent two-leg audit entries; no historical entitlement, tax-lot election, cash-in-lieu, tax or FX",
       "status": "partial"
+    },
+    {
+      "name": "Cash-in-Lieu & Fractional Share Processor",
+      "category": "Portfolio Operations",
+      "scope": "Settle fractional paper holdings by removing shares, crediting matching-currency net cash, releasing proportional average-cost basis, calculating realized P&L and recording idempotent event audit; no broker entitlement validation, withholding tax or FX",
+      "status": "partial"
     }
   ]
 }
