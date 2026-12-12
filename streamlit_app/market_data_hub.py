@@ -121,7 +121,8 @@ def calculate_cross_asset_risk(close_matrix: pd.DataFrame, annualization: int = 
         if len(series) < 2:
             continue
         wealth = (1.0 + series).cumprod()
-        drawdown = wealth / wealth.cummax() - 1.0
+        running_peak = np.maximum.accumulate(np.r_[1.0, wealth.to_numpy()])[1:]
+        drawdown = wealth.to_numpy() / running_peak - 1.0
         rows.append({
             "Symbol": str(symbol),
             "Observations": int(len(series)),
