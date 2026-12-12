@@ -6,11 +6,17 @@ import plotly.express as px
 import streamlit as st
 from scipy.optimize import minimize
 
+from streamlit_app.portfolio_optimization_engine import project_bounded_simplex
+
 
 def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8) -> dict:
     """Covariance-based Euler volatility contributions for a long-only portfolio."""
     if not isinstance(returns, pd.DataFrame) or returns.empty or returns.shape[1] < 2:
         raise ValueError("Provide at least two asset return columns.")
+    if returns.columns.has_duplicates or any(not str(column).strip() for column in returns.columns):
+        raise ValueError("Asset return columns must have unique, non-empty names.")
+    if not np.isfinite(ridge) or ridge < 0:
+        raise ValueError("Covariance ridge must be finite and non-negative.")
     frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if len(frame) < 30:
         raise ValueError("At least 30 complete observations are required.")
@@ -57,6 +63,8 @@ def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1
         raise ValueError("Each asset needs a finite, positive target risk budget.")
     if not np.isfinite([min_weight, max_weight, ridge]).all() or ridge < 0:
         raise ValueError("Weight bounds and covariance regularization must be finite; ridge cannot be negative.")
+    if not np.isfinite(budget.sum()) or budget.sum() <= 0:
+        raise ValueError("Target risk budgets must have a finite positive total.")
     if min_weight < 0 or max_weight > 1 or min_weight > max_weight:
         raise ValueError("Weight bounds must satisfy 0 <= minimum <= maximum <= 1.")
     if n * min_weight > 1 + 1e-12 or n * max_weight < 1 - 1e-12:
@@ -73,13 +81,17 @@ def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1
                       bounds=[(min_weight, max_weight)] * n,
                       constraints=[{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}],
                       options={"maxiter": 2000, "ftol": 1e-12})
-    if not result.success and objective(result.x) > 1e-6:
-        raise ValueError(f"Risk-budget optimization did not converge: {result.message}")
-    w = np.clip(result.x, 0, None)
-    w = w / w.sum()
+    if not np.isfinite(result.x).all():
+        raise ValueError(f"Risk-budget optimizer returned non-finite weights: {result.message}")
+    w = project_bounded_simplex(result.x, min_weight, max_weight)
     achieved = w * (cov @ w) / float(w @ cov @ w)
+    objective_value = objective(w)
+    if not result.success and objective_value > 1e-6:
+        raise ValueError(f"Risk-budget optimization did not converge: {result.message}")
+    if (w < min_weight - 1e-8).any() or (w > max_weight + 1e-8).any() or abs(float(w.sum()) - 1.0) > 1e-8:
+        raise RuntimeError("Risk-budget optimizer returned infeasible portfolio weights.")
     return {"weights": w, "target_budgets": budget, "achieved_budgets": achieved,
-            "objective": objective(w), "success": bool(result.success), "message": str(result.message),
+            "objective": objective_value, "success": bool(result.success), "message": str(result.message),
             "min_weight": float(min_weight), "max_weight": float(max_weight)}
 
 
