@@ -775,6 +775,12 @@
       "category": "Derivatives & Options Analytics",
       "scope": "European Black-Scholes-Merton call/put valuation with continuous dividend yield; analytic delta, gamma, vega, theta and rho; bounded implied-volatility solver; spot/volatility/time-decay scenario grid; multi-position signed portfolio value and Greek aggregation; CSV templates and exports; flat-rate/constant-volatility European model only, no American exercise, discrete dividends, calibrated volatility surface, market data, margin, clearing or execution",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Futures, Forwards & Commodity Derivatives Intelligence",
+      "category": "Derivatives & Commodity Markets",
+      "scope": "Cost-of-carry fair futures valuation with risk-free rate, storage cost, convenience yield and income yield; market basis, fair-value premium/discount, contango/backwardation classification; futures long/short P&L and notional exposure; initial/maintenance margin and margin-call diagnostics; calendar spread and tenor analysis; portfolio P&L aggregation; futures price shock scenarios; CSV templates and exports; simplified deterministic carry and margin assumptions, no live exchange feeds, delivery/quality/location basis, SPAN offsets, clearing or execution",
+      "status": "implemented"
     }
   ]
 }
