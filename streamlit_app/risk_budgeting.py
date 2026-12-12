@@ -41,7 +41,8 @@ def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8) -> di
             "contributions": table, "observations": len(frame), "returns": frame}
 
 
-def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1e-8) -> dict:
+def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1e-8,
+                         min_weight: float = 0.0, max_weight: float = 1.0) -> dict:
     """Find long-only fully-invested weights matching target Euler risk budgets."""
     if not isinstance(returns, pd.DataFrame) or returns.shape[1] < 2:
         raise ValueError("At least two asset return columns are required.")
@@ -54,6 +55,12 @@ def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1
     n = frame.shape[1]
     if budget.shape != (n,) or not np.isfinite(budget).all() or (budget <= 0).any():
         raise ValueError("Each asset needs a finite, positive target risk budget.")
+    if not np.isfinite([min_weight, max_weight, ridge]).all() or ridge < 0:
+        raise ValueError("Weight bounds and covariance regularization must be finite; ridge cannot be negative.")
+    if min_weight < 0 or max_weight > 1 or min_weight > max_weight:
+        raise ValueError("Weight bounds must satisfy 0 <= minimum <= maximum <= 1.")
+    if n * min_weight > 1 + 1e-12 or n * max_weight < 1 - 1e-12:
+        raise ValueError("Weight bounds are infeasible for a fully invested portfolio.")
     budget = budget / budget.sum()
     cov = frame.cov().to_numpy(dtype=float) + np.eye(n) * float(ridge)
     if not np.isfinite(cov).all() or np.any(np.diag(cov) <= 0):
@@ -63,7 +70,7 @@ def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1
         rc = w * (cov @ w) / variance
         return float(np.sum((rc - budget) ** 2))
     result = minimize(objective, np.full(n, 1/n), method="SLSQP",
-                      bounds=[(1e-8, 1.0)] * n,
+                      bounds=[(min_weight, max_weight)] * n,
                       constraints=[{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}],
                       options={"maxiter": 2000, "ftol": 1e-12})
     if not result.success and objective(result.x) > 1e-6:
@@ -72,7 +79,8 @@ def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1
     w = w / w.sum()
     achieved = w * (cov @ w) / float(w @ cov @ w)
     return {"weights": w, "target_budgets": budget, "achieved_budgets": achieved,
-            "objective": objective(w), "success": bool(result.success), "message": str(result.message)}
+            "objective": objective(w), "success": bool(result.success), "message": str(result.message),
+            "min_weight": float(min_weight), "max_weight": float(max_weight)}
 
 
 def risk_budgeting_page():
@@ -103,13 +111,21 @@ def risk_budgeting_page():
         st.subheader("Target risk budgets")
         default = pd.DataFrame({"Ticker": returns.columns, "Target Risk Budget %": [100/len(returns.columns)]*len(returns.columns)})
         targets = st.data_editor(default, use_container_width=True, hide_index=True, key="ulil_risk_budget_targets")
+        bound_col1, bound_col2 = st.columns(2)
+        with bound_col1:
+            min_weight = st.number_input("Minimum position weight %", min_value=0.0, max_value=100.0,
+                                          value=0.0, step=0.5, key="ulil_risk_budget_min_weight") / 100
+        with bound_col2:
+            max_weight = st.number_input("Maximum position weight %", min_value=0.0, max_value=100.0,
+                                          value=100.0, step=0.5, key="ulil_risk_budget_max_weight") / 100
+        st.caption("Position bounds constrain each asset while keeping the portfolio fully invested.")
         if st.button("OPTIMIZE RISK BUDGET", type="primary", use_container_width=True):
             if targets["Ticker"].astype(str).str.upper().tolist() != list(returns.columns):
                 raise ValueError("Keep one target budget row per ticker, in the displayed order.")
             values = pd.to_numeric(targets["Target Risk Budget %"], errors="coerce")
             if values.isna().any() or (values <= 0).any():
                 raise ValueError("Target budgets must be positive numbers.")
-            optimized = optimize_risk_budget(returns, values.to_numpy())
+            optimized = optimize_risk_budget(returns, values.to_numpy(), min_weight=min_weight, max_weight=max_weight)
             st.session_state["ulil_risk_budget_optimized"] = optimized
             st.session_state["ulil_risk_budget_returns"] = returns
         result = st.session_state.get("ulil_risk_budget_optimized")
