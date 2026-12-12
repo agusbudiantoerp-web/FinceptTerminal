@@ -655,6 +655,12 @@
       "category": "Portfolio & Accounting",
       "scope": "NAV-history based total return, CAGR, annualized volatility, Sharpe, Sortino, Calmar, maximum drawdown and underwater duration; optional benchmark beta, active return, tracking error and information ratio; strict CSV/date/value validation and audit exports; no synthetic NAV, benchmark or risk-free inputs",
       "status": "implemented"
+    },
+    {
+      "name": "Historical Crisis Replay & Reverse Stress",
+      "category": "Risk Management",
+      "scope": "Historical rolling-window replay from aligned user-supplied asset returns; fixed-weight buy-and-hold compounding; worst-window ranking, portfolio drawdown path, worst-day analysis, reverse stress scaling of observed cross-asset shock vector with asset-level loss attribution; strict data validation and CSV exports; no forecasts or fabricated market data",
+      "status": "implemented"
     }
   ]
 }
