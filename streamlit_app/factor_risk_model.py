@@ -38,6 +38,13 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         coef, _, _, _ = np.linalg.lstsq(design, y, rcond=None)
         fitted = design @ coef
         residual = y - fitted
+        degrees_freedom = len(y) - design.shape[1]
+        residual_variance = float(np.sum(residual ** 2) / degrees_freedom)
+        covariance_beta = residual_variance * np.linalg.pinv(design.T @ design)
+        beta_standard_errors = np.sqrt(np.maximum(np.diag(covariance_beta)[1:], 0.0))
+        beta_t_statistics = np.divide(factor_beta, beta_standard_errors,
+                                      out=np.full_like(factor_beta, np.nan),
+                                      where=beta_standard_errors > 0)
         total_var = float(np.var(y, ddof=1))
         systematic_var = float(np.var(fitted, ddof=1))
         residual_var = float(np.var(residual, ddof=1))
@@ -56,7 +63,10 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
             "Idiosyncratic Variance Share %": residual_var/total_var*100 if total_var>0 else np.nan,
         })
         for name, beta, component in zip(x_frame.columns, factor_beta, factor_component):
-            betas.append({"Asset":asset,"Factor":name,"Beta":float(beta)})
+            position = len(betas)
+            betas.append({"Asset":asset,"Factor":name,"Beta":float(beta),
+                          "Beta Std Error":float(beta_standard_errors[position % len(factor_beta)]),
+                          "Beta t-stat":float(beta_t_statistics[position % len(factor_beta)])})
             contributions.append({"Asset":asset,"Factor":name,
                                   "Systematic Variance Contribution %":float(component/systematic_var*100) if systematic_var>0 else np.nan})
     return {"summary":pd.DataFrame(rows),"betas":pd.DataFrame(betas),
