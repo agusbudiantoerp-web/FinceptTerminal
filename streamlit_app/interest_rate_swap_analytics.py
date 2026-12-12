@@ -88,7 +88,7 @@ def price_vanilla_swap(curve, valuation_date, effective_date, maturity_date, not
     down_payer = down_float - down_fixed
     up_npv = up_payer if direction == "PAY_FIXED" else -up_payer
     down_npv = down_payer if direction == "PAY_FIXED" else -down_payer
-    dv01 = (down_npv - up_npv) / 2.0
+    dv01 = (up_npv - down_npv) / 2.0
     rows = pd.DataFrame({
         "payment_date": dates, "accrual_years": accruals, "year_fraction_from_valuation": times,
         "discount_factor": dfs, "fixed_cashflow": n*k*accruals,
