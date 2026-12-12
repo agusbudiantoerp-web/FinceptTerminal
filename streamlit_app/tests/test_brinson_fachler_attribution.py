@@ -28,7 +28,7 @@ class BrinsonFachlerTests(unittest.TestCase):
     def test_rejects_weights_not_summing_to_one(self):
         bad = self.frame.copy()
         bad.loc[0, "Portfolio Weight"] = 0.1
-        with self.assertRaisesRegex(ValueError, "Portfolio harus berjumlah"):
+        with self.assertRaisesRegex(ValueError, "bobot portfolio harus berjumlah"):
             calculate_brinson_fachler(bad)
 
     def test_rejects_duplicate_sector_rows(self):
