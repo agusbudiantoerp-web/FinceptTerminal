@@ -16,6 +16,8 @@ def black_litterman_posterior(returns: pd.DataFrame, market_weights,
     r = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if r.shape[1] < 2 or r.columns.has_duplicates or (r <= -1).any().any():
         raise ValueError("Returns must be complete, unique, and greater than -100%.")
+    if len(r) < 60:
+        raise ValueError("At least 60 complete aligned daily observations are required after cleaning.")
     assets = list(r.columns)
     n = len(assets)
     w = np.asarray(market_weights, dtype=float)
