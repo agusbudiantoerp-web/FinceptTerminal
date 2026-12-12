@@ -455,7 +455,7 @@
     {
       "name": "Order Management & Trade Lifecycle",
       "category": "Trading & Execution",
-      "scope": "Paper order ticket with MARKET/LIMIT/STOP/STOP_LIMIT types, DAY/GTC/IOC/FOK time-in-force labels, validated lifecycle transitions, manual partial/full fill accounting, weighted average fill price, cancel/reject/expire controls, order blotter and session-scoped audit export; no broker acknowledgement, routing or live execution",
+      "scope": "Persistent paper OMS with market/limit/stop/stop-limit order tickets, DAY/GTC/IOC/FOK time-in-force, validated partial/full fills, cancel/reject/expire/trigger transitions, amend/replace of active orders with remaining-quantity and price validation, append-only lifecycle audit, CSV blotter export and paper-ledger fill posting; simulated only, no live broker routing",
       "status": "partial"
     },
     {
