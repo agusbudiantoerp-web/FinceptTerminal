@@ -104,5 +104,40 @@ class ExecutionTcaTests(unittest.TestCase):
         self.assertEqual(summary.iloc[0]["Fill Rate (%)"], 100.0)
 
 
+    def test_ohlcv_parser_rejects_infinite_values_and_invalid_candles(self):
+        infinite = self._csv(
+            "Date,Symbol,Open,High,Low,Close,Volume\\n"
+            "2026-01-01,AAA,10,12,9,11,inf\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "No valid OHLCV"):
+            from execution_intelligence import parse_ohlcv
+            parse_ohlcv(infinite)
+        invalid_candle = self._csv(
+            "Date,Symbol,Open,High,Low,Close,Volume\\n"
+            "2026-01-01,AAA,10,10.5,9,11,100\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "No valid OHLCV"):
+            parse_ohlcv(invalid_candle)
+
+    def test_execution_schedule_rejects_non_numeric_quantity_and_bad_dates(self):
+        bars = pd.DataFrame({
+            "Date": ["2026-01-01"], "Close": [100.0], "Volume": [100.0]
+        })
+        with self.assertRaisesRegex(ValueError, "must be numeric"):
+            build_execution_schedule(bars, "BUY", "not-a-number", "TWAP")
+        bars["Date"] = ["not-a-date"]
+        with self.assertRaisesRegex(ValueError, "valid"):
+            build_execution_schedule(bars, "BUY", 10.0, "TWAP")
+
+    def test_execution_schedule_rejects_overflowing_total_volume(self):
+        bars = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=2, freq="D"),
+            "Close": [100.0, 101.0],
+            "Volume": [1e308, 1e308],
+        })
+        with self.assertRaisesRegex(ValueError, "Total market volume"):
+            build_execution_schedule(bars, "BUY", 10.0, "VWAP")
+
+
 if __name__ == "__main__":
     unittest.main()
