@@ -661,6 +661,12 @@
       "category": "Risk Management",
       "scope": "Historical rolling-window replay from aligned user-supplied asset returns; fixed-weight buy-and-hold compounding; worst-window ranking, portfolio drawdown path, worst-day analysis, reverse stress scaling of observed cross-asset shock vector with asset-level loss attribution; strict data validation and CSV exports; no forecasts or fabricated market data",
       "status": "implemented"
+    },
+    {
+      "name": "Liquidity Stress & Redemption Capacity Engine",
+      "category": "Portfolio Management",
+      "scope": "CSV-driven portfolio liquidation capacity, stressed ADV participation, spread widening and square-root impact cost estimates, liquidation days, liquidity buckets, redemption coverage and funding gap; explicit user-supplied liquidity assumptions; no live executable depth or settlement guarantee",
+      "status": "implemented"
     }
   ]
 }
