@@ -99,8 +99,12 @@ def parse_sovereign_debt(upload) -> pd.DataFrame:
     frame["Year"] = pd.to_numeric(frame["Year"], errors="coerce")
     frame["Government Debt (% GDP)"] = pd.to_numeric(frame["Government Debt (% GDP)"], errors="coerce")
     frame = frame.dropna(subset=["Year", "Government Debt (% GDP)"])
-    if frame.empty or (frame["Government Debt (% GDP)"] < 0).any():
-        raise ValueError("Debt ratio data must contain non-negative numeric percentages.")
+    numeric = frame[["Year", "Government Debt (% GDP)"]].to_numpy(dtype=float)
+    if (frame.empty or not np.isfinite(numeric).all()
+            or (frame["Government Debt (% GDP)"] < 0).any()
+            or (frame["Year"] % 1 != 0).any()
+            or frame["Country"].eq("").any()):
+        raise ValueError("Debt data requires nonblank countries, integer years and finite non-negative debt percentages.")
     return frame.sort_values(["Country", "Year"])
 
 
