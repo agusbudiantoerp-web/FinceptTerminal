@@ -121,12 +121,24 @@ def aggregate_option_portfolio(positions):
                                  row["risk_free_rate"],row["dividend_yield"],
                                  row["implied_volatility"],row["option_type"])
         sign = 1.0 if side=="LONG" else -1.0
-        scale = sign*qty*mult
-        results.append({"position_value":scale*g["price"],"delta_exposure":scale*g["delta"],
-                        "gamma_exposure":scale*g["gamma"],"vega_exposure":scale*g["vega"],
-                        "theta_exposure_per_year":scale*g["theta_per_year"],"rho_exposure":scale*g["rho"]})
+        with np.errstate(over="ignore", invalid="ignore"):
+            scale = sign * qty * mult
+            exposures = {
+                "position_value": scale * g["price"],
+                "delta_exposure": scale * g["delta"],
+                "gamma_exposure": scale * g["gamma"],
+                "vega_exposure": scale * g["vega"],
+                "theta_exposure_per_year": scale * g["theta_per_year"],
+                "rho_exposure": scale * g["rho"],
+            }
+        if not np.isfinite(scale) or not np.isfinite(list(exposures.values())).all():
+            raise ValueError("Option position notional and Greek exposures must remain finite.")
+        results.append(exposures)
     detail = pd.DataFrame(results)
-    totals = {col:float(detail[col].sum()) for col in detail.columns}
+    with np.errstate(over="ignore", invalid="ignore"):
+        totals = {col: float(detail[col].sum()) for col in detail.columns}
+    if not np.isfinite(list(totals.values())).all():
+        raise ValueError("Aggregated option portfolio exposures overflowed or are non-finite.")
     return detail, totals
 
 
@@ -296,7 +308,10 @@ def aggregate_option_portfolio_stress(
                                 shocked_spot, row["strike"], shocked_t, shocked_rate,
                                 row["dividend_yield"], shocked_vol, row["option_type"]
                             )
-                        pnl = sign * qty * multiplier * (shocked_price - base)
+                        with np.errstate(over="ignore", invalid="ignore"):
+                            pnl = sign * qty * multiplier * (shocked_price - base)
+                        if not np.isfinite([base, shocked_price, pnl]).all():
+                            raise ValueError("Option stress repricing produced non-finite price or P&L.")
                         detail.append({
                             "position_index": len(detail), "option_type": str(row["option_type"]).upper(),
                             "side": side, "spot_shock_pct": float(ds) * 100,
@@ -306,5 +321,8 @@ def aggregate_option_portfolio_stress(
                         })
     detail_df = pd.DataFrame(detail)
     group_cols = ["spot_shock_pct", "vol_shock_points", "rate_shock_bps", "days_elapsed"]
-    summary = detail_df.groupby(group_cols, as_index=False)["portfolio_pnl"].sum()
+    with np.errstate(over="ignore", invalid="ignore"):
+        summary = detail_df.groupby(group_cols, as_index=False)["portfolio_pnl"].sum()
+    if not np.isfinite(summary["portfolio_pnl"].to_numpy(dtype=float)).all():
+        raise ValueError("Aggregated option stress P&L overflowed or is non-finite.")
     return detail_df, summary.sort_values(group_cols).reset_index(drop=True)
