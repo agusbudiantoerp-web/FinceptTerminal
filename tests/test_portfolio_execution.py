@@ -32,9 +32,6 @@ class PortfolioExecutionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_orders(pd.DataFrame({"Symbol":["BBCA.JK"]}))
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_twap_vwap_and_pov_schedules_are_labeled_and_respect_lots(self):
         for algo in ['TWAP', 'VWAP', 'POV']:
             summary, schedule = build_execution_schedule(self.orders, slices=5, participation=0.10, algorithm=algo)
@@ -54,3 +51,6 @@ if __name__ == "__main__":
     def test_unknown_execution_algorithm_rejected(self):
         with self.assertRaises(ValueError):
             build_execution_schedule(self.orders, slices=3, algorithm='ICEBERG')
+
+if __name__ == "__main__":
+    unittest.main()
