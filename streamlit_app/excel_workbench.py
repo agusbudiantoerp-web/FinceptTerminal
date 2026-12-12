@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 
-_INVALID_SHEET_CHARS = re.compile(r"[\\[\\]:*?/\\\\]")
+_INVALID_SHEET_CHARS = re.compile(r"[\[\]:*?/\\]")
 
 
 def _safe_sheet_name(name: str, existing=()) -> str:
