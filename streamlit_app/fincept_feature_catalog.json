@@ -239,7 +239,7 @@
     {
       "name": "Data Sources",
       "category": "Tools",
-      "scope": "API, database and websocket connector catalogue",
+      "scope": "Provider registry for public and credentialed market/news/LLM/macro APIs; on-demand connectivity diagnostics with latency and session audit export; CSV market-data quality profiler for timestamp/price validity, duplicates, gaps, OHLC consistency, return outliers and annotated CSV export; credentials remain in Streamlit secrets/environment",
       "status": "partial"
     },
     {
