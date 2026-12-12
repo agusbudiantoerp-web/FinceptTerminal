@@ -323,7 +323,7 @@
     {
       "name": "Portfolio Risk Budgeting",
       "category": "Portfolio Management",
-      "scope": "Long-only fully invested optimization toward target Euler risk budgets; covariance-based component volatility contributions and CSV reporting",
+      "scope": "Long-only fully invested optimization toward target Euler risk budgets; covariance-based component volatility contributions; configurable minimum and maximum per-position weight constraints with feasibility validation; achieved-versus-target risk budget diagnostics and CSV reporting",
       "status": "partial"
     },
     {
