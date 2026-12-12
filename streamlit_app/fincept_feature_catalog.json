@@ -47,7 +47,7 @@
     {
       "name": "Algo Trading",
       "category": "Trading",
-      "scope": "Strategy runner, order router and execution analytics",
+      "scope": "Historical OHLCV signal-to-paper-order engine; moving-average crossover, RSI mean reversion, momentum, MACD crossover, Bollinger breakout and Donchian breakout; next-bar signal lag, risk-budget and maximum-allocation sizing, fee/slippage assumptions, stop-loss/take-profit controls, daily-loss circuit breaker, equity/drawdown/Sharpe/Sortino metrics and CSV paper order ledger; no live broker routing or exchange fills",
       "status": "partial"
     },
     {
