@@ -541,6 +541,12 @@
       "category": "Portfolio Operations",
       "scope": "Compare selected paper portfolio holdings with broker/custodian CSV statements; match symbols, quantities and optional average cost; identify ledger-only, external-only, quantity and cost exceptions; CSV export; no automatic adjustment, broker sync, FX or corporate-action normalization",
       "status": "partial"
+    },
+    {
+      "name": "Corporate Action Processor",
+      "category": "Portfolio Operations",
+      "scope": "Apply stock split and bonus issue share ratios to current open paper positions; preserve aggregate cost basis through proportional average-cost adjustment; idempotent event references and transaction audit; requires user-confirmed event terms; no historical record-date entitlement, rights issue, merger/spin-off, tax or cash-in-lieu",
+      "status": "partial"
     }
   ]
 }
