@@ -359,7 +359,7 @@
     {
       "name": "Walk-Forward Strategy Optimization",
       "category": "Quantitative Research",
-      "scope": "Chronological rolling train/test moving-average parameter selection, stitched out-of-sample returns, fold diagnostics and parameter stability",
+      "scope": "Chronological rolling train/test moving-average parameter selection with frozen per-fold parameters, stitched out-of-sample returns, fold diagnostics and parameter stability; optional aligned benchmark comparison with active return, tracking error, information ratio, beta and annualized alpha; regression-tested configuration and benchmark validation",
       "status": "partial"
     },
     {
