@@ -1,0 +1,22 @@
+name: Ulil Corporate Action Event Intelligence Tests
+on:
+  push:
+    paths:
+      - 'streamlit_app/corporate_action_event_intelligence.py'
+      - 'tests/test_corporate_action_event_intelligence.py'
+      - '.github/workflows/ulil-corporate-action-event-intelligence-tests.yml'
+  pull_request:
+    paths:
+      - 'streamlit_app/corporate_action_event_intelligence.py'
+      - 'tests/test_corporate_action_event_intelligence.py'
+      - '.github/workflows/ulil-corporate-action-event-intelligence-tests.yml'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pandas streamlit pytest
+      - run: python -m pytest -q tests/test_corporate_action_event_intelligence.py
