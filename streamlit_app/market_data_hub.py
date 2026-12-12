@@ -38,8 +38,6 @@ def normalize_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
     data = data.loc[~invalid_ohlc].copy()
     if data.empty:
         raise ValueError(f"{symbol}: no valid positive and internally consistent OHLCV rows.")
-    if data.empty:
-        raise ValueError(f"{symbol}: all rows failed OHLC consistency checks.")
     data.index = pd.to_datetime(data.index, utc=True).tz_convert(None)
     data.index.name = "Date"
     data = data[~data.index.duplicated(keep="last")].sort_index()
@@ -168,6 +166,8 @@ def normalize_uploaded_history(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
         (data["High"] < data[["Open", "Low", "Close"]].max(axis=1)) |
         (data["Low"] > data[["Open", "High", "Close"]].min(axis=1))
     )
+    if "volume" in data.columns:
+        invalid |= data["volume"].notna() & (data["volume"] < 0)
     rejected = int(invalid.sum())
     data = data.loc[~invalid].copy()
     if data.empty:
@@ -246,7 +246,7 @@ def market_data_hub_page() -> None:
         "Period Return %": st.column_config.NumberColumn(format="%+.2f%%"),
     })
     st.subheader("Normalized performance")
-    close_matrix = bars.pivot_table(index="Date", columns="Symbol", values="Close", aggfunc="last").sort_index().ffill()
+    close_matrix = build_close_matrix(bars)
     normalized = normalize_performance(close_matrix)
     if not normalized.empty:
         fig = px.line(normalized, x=normalized.index, y=normalized.columns, title="Rebased close prices · each asset's first observed close = 100")
