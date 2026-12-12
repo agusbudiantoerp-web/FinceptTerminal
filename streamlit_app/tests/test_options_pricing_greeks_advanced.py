@@ -47,8 +47,8 @@ class AdvancedOptionsAnalyticsTests(unittest.TestCase):
     def test_calendar_total_variance_flags_decrease(self):
         surface = pd.DataFrame([
             {"option_type":"CALL","strike":100,"maturity_years":0.25,"spot":100,
-             "risk_free_rate":0.04,"dividend_yield":0.01,"implied_volatility":0.30,
-             "total_variance":0.30**2*0.25,"market_price":10},
+             "risk_free_rate":0.04,"dividend_yield":0.01,"implied_volatility":0.50,
+             "total_variance":0.50**2*0.25,"market_price":10},
             {"option_type":"CALL","strike":100,"maturity_years":1.0,"spot":100,
              "risk_free_rate":0.04,"dividend_yield":0.01,"implied_volatility":0.20,
              "total_variance":0.20**2*1.0,"market_price":8},
