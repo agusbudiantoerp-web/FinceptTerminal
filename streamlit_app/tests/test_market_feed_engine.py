@@ -50,6 +50,26 @@ class MarketFeedEngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_quote("AAPL", "TestFeed", {"last": 0}, timestamp=self.now)
 
+    def test_normalize_quote_rejects_non_finite_change_and_negative_volume(self):
+        with self.assertRaises(ValueError):
+            normalize_quote("AAPL", "TestFeed", {"last": 100, "change": float("inf")}, timestamp=self.now)
+        with self.assertRaises(ValueError):
+            normalize_quote("AAPL", "TestFeed", {"last": 100, "volume": -1}, timestamp=self.now)
+
+    def test_normalize_quote_flags_materially_future_timestamp(self):
+        quote = normalize_quote(
+            "AAPL", "TestFeed",
+            {"last": 100, "timestamp": self.now + timedelta(minutes=2)},
+            timestamp=self.now,
+        )
+        self.assertEqual(quote["Status"], "FUTURE_TIMESTAMP")
+        self.assertEqual(quote["Age seconds"], 0.0)
+
+    def test_normalize_quote_rejects_blank_or_whitespace_symbol(self):
+        for symbol in ("", "AAPL MSFT"):
+            with self.subTest(symbol=symbol), self.assertRaises(ValueError):
+                normalize_quote(symbol, "TestFeed", {"last": 100}, timestamp=self.now)
+
     def test_quote_csv_normalization_rejects_bad_rows(self):
         raw = pd.DataFrame([
             {"Ticker": "aapl", "Price": "200", "Change": "1", "Timestamp": self.now.isoformat()},
