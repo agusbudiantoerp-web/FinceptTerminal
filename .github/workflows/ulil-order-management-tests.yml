@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install --upgrade pip pandas streamlit
+      - run: python -m pip install --upgrade pip pandas streamlit pytest
       - run: python -m compileall -q streamlit_app
       - name: Test order lifecycle and fill accounting
         run: |
@@ -45,3 +45,5 @@ jobs:
           assert stop["Status"] == "PAPER FILLED"
           print("Order management tests passed")
           PY
+      - name: Run full OMS regression tests
+        run: PYTHONPATH=. python -m pytest -q tests/test_order_management.py
