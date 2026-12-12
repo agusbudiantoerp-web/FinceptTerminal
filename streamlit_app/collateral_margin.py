@@ -590,6 +590,47 @@ def collateral_margin_page() -> None:
         except (ValueError, TypeError) as exc:
             st.error(str(exc))
 
+    st.divider()
+    st.header("Institutional Cross-Margin & Portfolio Margin Engine")
+    st.caption("Netting-group offsets, scenario-loss floor, concentration add-ons and maintenance margin. Supply broker/CCP assumptions and per-position worst-scenario loss; this is an illustrative model, not an official clearing methodology.")
+    portfolio_margin_template = pd.DataFrame([
+        {"Symbol":"IDX-FUT-1","Product Group":"IDX Futures","Netting Group":"IDX-BOOK","Side":"LONG","Quantity":10,"Multiplier":100,"Price":7000,"Initial Margin %":12,"Maintenance Margin %":9,"Worst Scenario Loss":420000},
+        {"Symbol":"IDX-FUT-2","Product Group":"IDX Futures","Netting Group":"IDX-BOOK","Side":"SHORT","Quantity":5,"Multiplier":100,"Price":6950,"Initial Margin %":12,"Maintenance Margin %":9,"Worst Scenario Loss":160000},
+        {"Symbol":"GOLD-FUT","Product Group":"Commodity","Netting Group":"COMMODITY-BOOK","Side":"LONG","Quantity":3,"Multiplier":100,"Price":2300,"Initial Margin %":15,"Maintenance Margin %":11,"Worst Scenario Loss":180000},
+    ])
+    st.download_button("DOWNLOAD PORTFOLIO MARGIN TEMPLATE", portfolio_margin_template.to_csv(index=False).encode(), "ulil_portfolio_margin_template.csv", "text/csv")
+    margin_upload = st.file_uploader("Upload positions and scenario loss CSV", type=["csv"], key="ulil_portfolio_margin_upload")
+    margin_positions = pd.read_csv(margin_upload) if margin_upload is not None else portfolio_margin_template.copy()
+    with st.expander("Review margin positions", expanded=margin_upload is not None):
+        st.dataframe(margin_positions, use_container_width=True, hide_index=True)
+    pm1,pm2,pm3 = st.columns(3)
+    with pm1:
+        pm_offset = st.slider("Cross-margin offset credit", 0, 100, 50, key="ulil_pm_offset") / 100
+    with pm2:
+        pm_concentration = st.slider("Concentration threshold", 5, 100, 25, key="ulil_pm_concentration") / 100
+    with pm3:
+        pm_addon = st.slider("Concentration add-on rate", 0, 25, 5, key="ulil_pm_addon") / 100
+    if st.button("CALCULATE CROSS-MARGIN REQUIREMENTS", type="primary", key="ulil_run_portfolio_margin"):
+        try:
+            pm_result = calculate_portfolio_margin(margin_positions, pm_offset, pm_concentration, pm_addon)
+            st.session_state["ulil_portfolio_margin_result"] = pm_result
+        except (ValueError, TypeError, KeyError) as exc:
+            st.error(f"Portfolio margin calculation: {exc}")
+    pm_result = st.session_state.get("ulil_portfolio_margin_result")
+    if pm_result:
+        pm = pm_result["summary"]
+        m1,m2,m3,m4 = st.columns(4)
+        m1.metric("Initial Margin", f'{pm["initial_margin_requirement"]:,.2f}')
+        m2.metric("Maintenance Margin", f'{pm["maintenance_margin_requirement"]:,.2f}')
+        m3.metric("Net Scenario Loss", f'{pm["net_scenario_loss"]:,.2f}')
+        m4.metric("Concentration Add-on", f'{pm["concentration_addon"]:,.2f}')
+        st.subheader("Netting group offsets")
+        st.dataframe(pm_result["netting_groups"], use_container_width=True, hide_index=True)
+        st.subheader("Position-level margin and credit allocation")
+        st.dataframe(pm_result["positions"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT PORTFOLIO MARGIN DETAIL", pm_result["positions"].to_csv(index=False).encode(), "ulil_portfolio_margin_positions.csv", "text/csv")
+        st.download_button("EXPORT NETTING GROUP SUMMARY", pm_result["netting_groups"].to_csv(index=False).encode(), "ulil_portfolio_margin_netting_groups.csv", "text/csv")
+        st.caption(pm["methodology"])
 
 PORTFOLIO_MARGIN_REQUIRED = [
     "Symbol", "Product Group", "Netting Group", "Side", "Quantity", "Multiplier",
@@ -725,45 +766,3 @@ def calculate_portfolio_margin(
     }
     return {"positions": df, "netting_groups": groups, "summary": summary}
 
-
-    st.divider()
-    st.header("Institutional Cross-Margin & Portfolio Margin Engine")
-    st.caption("Netting-group offsets, scenario-loss floor, concentration add-ons and maintenance margin. Supply broker/CCP assumptions and per-position worst-scenario loss; this is an illustrative model, not an official clearing methodology.")
-    portfolio_margin_template = pd.DataFrame([
-        {"Symbol":"IDX-FUT-1","Product Group":"IDX Futures","Netting Group":"IDX-BOOK","Side":"LONG","Quantity":10,"Multiplier":100,"Price":7000,"Initial Margin %":12,"Maintenance Margin %":9,"Worst Scenario Loss":420000},
-        {"Symbol":"IDX-FUT-2","Product Group":"IDX Futures","Netting Group":"IDX-BOOK","Side":"SHORT","Quantity":5,"Multiplier":100,"Price":6950,"Initial Margin %":12,"Maintenance Margin %":9,"Worst Scenario Loss":160000},
-        {"Symbol":"GOLD-FUT","Product Group":"Commodity","Netting Group":"COMMODITY-BOOK","Side":"LONG","Quantity":3,"Multiplier":100,"Price":2300,"Initial Margin %":15,"Maintenance Margin %":11,"Worst Scenario Loss":180000},
-    ])
-    st.download_button("DOWNLOAD PORTFOLIO MARGIN TEMPLATE", portfolio_margin_template.to_csv(index=False).encode(), "ulil_portfolio_margin_template.csv", "text/csv")
-    margin_upload = st.file_uploader("Upload positions and scenario loss CSV", type=["csv"], key="ulil_portfolio_margin_upload")
-    margin_positions = pd.read_csv(margin_upload) if margin_upload is not None else portfolio_margin_template.copy()
-    with st.expander("Review margin positions", expanded=margin_upload is not None):
-        st.dataframe(margin_positions, use_container_width=True, hide_index=True)
-    pm1,pm2,pm3 = st.columns(3)
-    with pm1:
-        pm_offset = st.slider("Cross-margin offset credit", 0, 100, 50, key="ulil_pm_offset") / 100
-    with pm2:
-        pm_concentration = st.slider("Concentration threshold", 5, 100, 25, key="ulil_pm_concentration") / 100
-    with pm3:
-        pm_addon = st.slider("Concentration add-on rate", 0, 25, 5, key="ulil_pm_addon") / 100
-    if st.button("CALCULATE CROSS-MARGIN REQUIREMENTS", type="primary", key="ulil_run_portfolio_margin"):
-        try:
-            pm_result = calculate_portfolio_margin(margin_positions, pm_offset, pm_concentration, pm_addon)
-            st.session_state["ulil_portfolio_margin_result"] = pm_result
-        except (ValueError, TypeError, KeyError) as exc:
-            st.error(f"Portfolio margin calculation: {exc}")
-    pm_result = st.session_state.get("ulil_portfolio_margin_result")
-    if pm_result:
-        pm = pm_result["summary"]
-        m1,m2,m3,m4 = st.columns(4)
-        m1.metric("Initial Margin", f'{pm["initial_margin_requirement"]:,.2f}')
-        m2.metric("Maintenance Margin", f'{pm["maintenance_margin_requirement"]:,.2f}')
-        m3.metric("Net Scenario Loss", f'{pm["net_scenario_loss"]:,.2f}')
-        m4.metric("Concentration Add-on", f'{pm["concentration_addon"]:,.2f}')
-        st.subheader("Netting group offsets")
-        st.dataframe(pm_result["netting_groups"], use_container_width=True, hide_index=True)
-        st.subheader("Position-level margin and credit allocation")
-        st.dataframe(pm_result["positions"], use_container_width=True, hide_index=True)
-        st.download_button("EXPORT PORTFOLIO MARGIN DETAIL", pm_result["positions"].to_csv(index=False).encode(), "ulil_portfolio_margin_positions.csv", "text/csv")
-        st.download_button("EXPORT NETTING GROUP SUMMARY", pm_result["netting_groups"].to_csv(index=False).encode(), "ulil_portfolio_margin_netting_groups.csv", "text/csv")
-        st.caption(pm["methodology"])
