@@ -47,6 +47,20 @@ def apply_spin_off(
         ).fetchone()
         if not account:
             raise ValueError(f"Akun {account_id} tidak ditemukan.")
+        existing = conn.execute(
+            "SELECT * FROM portfolio_transactions WHERE fill_key=?", (fill_key,)
+        ).fetchone()
+        if existing:
+            prior = json.loads(existing["payload_json"])
+            if (prior.get("account_id") != account_id
+                    or prior.get("parent_symbol") != parent_symbol
+                    or prior.get("child_symbol") != child_symbol
+                    or abs(float(prior.get("child_shares_per_parent", 0)) - ratio) > 1e-12
+                    or abs(float(prior.get("basis_allocation_pct", 0)) - allocation) > 1e-12):
+                raise ValueError("Reference spin-off sudah digunakan untuk event atau posisi berbeda.")
+            return {"status": "duplicate", "fill_key": fill_key,
+                    "child_quantity": float(prior["child_quantity"]),
+                    "allocated_basis": float(prior["allocated_basis"])}
         parent = conn.execute(
             "SELECT * FROM portfolio_positions WHERE account_id=? AND symbol=?",
             (account_id, parent_symbol),
@@ -63,9 +77,6 @@ def apply_spin_off(
             "SELECT * FROM portfolio_positions WHERE account_id=? AND symbol=?",
             (account_id, child_symbol),
         ).fetchone()
-        existing = conn.execute(
-            "SELECT * FROM portfolio_transactions WHERE fill_key=?", (fill_key,)
-        ).fetchone()
         payload = {
             "type": "SPIN_OFF", "reference_key": reference_key, "account_id": account_id,
             "parent_symbol": parent_symbol, "child_symbol": child_symbol,
@@ -73,12 +84,6 @@ def apply_spin_off(
             "child_quantity": child_qty, "basis_allocation_pct": allocation,
             "allocated_basis": allocated_basis,
         }
-        if existing:
-            prior = json.loads(existing["payload_json"])
-            if prior != payload:
-                raise ValueError("Reference spin-off sudah digunakan untuk event atau posisi berbeda.")
-            return {"status": "duplicate", "fill_key": fill_key,
-                    "child_quantity": child_qty, "allocated_basis": allocated_basis}
         old_child_qty = float(child_existing["quantity"]) if child_existing else 0.0
         old_child_avg = float(child_existing["average_cost"]) if child_existing else 0.0
         old_child_realized = float(child_existing["realized_pnl"]) if child_existing else 0.0
