@@ -347,7 +347,7 @@
     {
       "name": "Black-Litterman Allocation",
       "category": "Portfolio Management",
-      "scope": "Market-implied equilibrium prior, user-defined relative/absolute views, confidence-scaled Omega, posterior expected returns/covariance and long-only allocation",
+      "scope": "Market-implied equilibrium prior, investor-defined absolute and relative views, confidence-scaled Omega, posterior expected returns/covariance and long-only allocation; minimum 60 complete aligned observations enforced after data cleaning; regression-tested inputs, posterior weights and view validation",
       "status": "partial"
     },
     {
