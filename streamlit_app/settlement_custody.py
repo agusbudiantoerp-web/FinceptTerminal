@@ -228,6 +228,120 @@ def analyze_prime_brokerage(accounts: pd.DataFrame) -> dict:
             "maintenance_margin":float(d["Maintenance Margin Requirement"].sum()),
             "negative_headroom_accounts":int(d["Margin Headroom Proxy"].lt(0).sum())}
 
+
+def analyze_settlement_fails(fails: pd.DataFrame, annual_penalty_rate: float = 0.0,
+                             day_count: int = 360, aging_thresholds: tuple[int,int] = (2,5)) -> dict:
+    cols=["Fail Ref","Trade Ref","Account","Currency","Fail Date","Expected Settle Date",
+          "Open Quantity","Reference Price","Fail Reason","Status"]
+    if not isinstance(fails,pd.DataFrame) or not set(cols).issubset(fails.columns):
+        raise ValueError("Settlement fails require: "+", ".join(cols))
+    if fails.empty: raise ValueError("Settlement fails schedule cannot be empty.")
+    d=fails[cols].copy()
+    for col in ["Fail Ref","Trade Ref","Account","Currency","Fail Reason","Status"]:
+        d[col]=d[col].astype(str).str.strip().str.upper()
+        if d[col].eq("").any(): raise ValueError(f"{col} cannot be blank.")
+    if d["Fail Ref"].duplicated().any(): raise ValueError("Fail Ref must be unique.")
+    for col in ["Fail Date","Expected Settle Date"]: d[col]=pd.to_datetime(d[col],errors="coerce").dt.normalize()
+    for col in ["Open Quantity","Reference Price"]: d[col]=pd.to_numeric(d[col],errors="coerce")
+    if d[["Fail Date","Expected Settle Date","Open Quantity","Reference Price"]].isna().any().any() or not np.isfinite(d[["Open Quantity","Reference Price"]].to_numpy(dtype=float)).all():
+        raise ValueError("Fail dates and numeric exposure must be valid.")
+    if (d[["Open Quantity","Reference Price"]] < 0).any().any() or annual_penalty_rate<0 or day_count<=0:
+        raise ValueError("Fail exposure/rate/day-count cannot be negative or zero.")
+    if (d["Expected Settle Date"]<d["Fail Date"]).any(): raise ValueError("Expected settle date cannot precede fail date.")
+    d["Aging Days"]=(pd.Timestamp.today().normalize()-d["Fail Date"]).dt.days.clip(lower=0)
+    d["Fail Market Value"]=d["Open Quantity"]*d["Reference Price"]
+    d["Estimated Penalty"]=d["Fail Market Value"]*annual_penalty_rate/100*d["Aging Days"]/day_count
+    d["Aging Bucket"]=np.select([d["Aging Days"]<=aging_thresholds[0],d["Aging Days"]<=aging_thresholds[1]],["0–2D","3–5D"],default=">5D")
+    d["Escalation Flag"]=np.where(d["Aging Days"]>aging_thresholds[1],"ESCALATE","MONITOR")
+    summary=d.groupby(["Currency","Aging Bucket"],as_index=False).agg(**{"Fail Market Value":("Fail Market Value","sum"),"Estimated Penalty":("Estimated Penalty","sum"),"Fail Count":("Fail Ref","count")})
+    return {"fails":d,"summary":summary,"total_fail_market_value":float(d["Fail Market Value"].sum()),
+            "estimated_penalty":float(d["Estimated Penalty"].sum()),
+            "escalations":int(d["Escalation Flag"].eq("ESCALATE").sum())}
+
+
+def analyze_ccp_margin(exposures: pd.DataFrame, concentration_addon_pct: float = 0.0,
+                       stress_shock_pct: float = 0.0) -> dict:
+    cols=["Clearing Member","Currency","Net Exposure","Initial Margin Posted","Eligible Collateral","Haircut %","Default Fund Contribution"]
+    if not isinstance(exposures,pd.DataFrame) or not set(cols).issubset(exposures.columns):
+        raise ValueError("CCP exposures require: "+", ".join(cols))
+    if exposures.empty: raise ValueError("CCP exposure schedule cannot be empty.")
+    d=exposures[cols].copy()
+    for col in ["Clearing Member","Currency"]:
+        d[col]=d[col].astype(str).str.strip().str.upper()
+        if d[col].eq("").any(): raise ValueError(f"{col} cannot be blank.")
+    numeric=cols[2:]
+    for col in numeric: d[col]=pd.to_numeric(d[col],errors="coerce")
+    if not np.isfinite(d[numeric].to_numpy(dtype=float)).all(): raise ValueError("CCP numeric inputs must be finite.")
+    if (d[["Initial Margin Posted","Eligible Collateral","Default Fund Contribution"]]<0).any().any() or ((d["Haircut %"]<0)|(d["Haircut %"]>100)).any():
+        raise ValueError("Margin, collateral and default-fund values must be non-negative; haircut 0–100%.")
+    if concentration_addon_pct<0 or stress_shock_pct<0: raise ValueError("CCP add-ons cannot be negative.")
+    d["Net Eligible Collateral"]=d["Eligible Collateral"]*(1-d["Haircut %"]/100)
+    d["Exposure Stress Loss"]=d["Net Exposure"].abs()*stress_shock_pct/100
+    d["Concentration Add-on"]=d["Net Exposure"].abs()*concentration_addon_pct/100
+    d["Indicative Margin Requirement"]=d["Exposure Stress Loss"]+d["Concentration Add-on"]
+    d["Margin Coverage"]=d["Initial Margin Posted"]+d["Net Eligible Collateral"]-d["Indicative Margin Requirement"]
+    d["Margin Status"]=np.where(d["Margin Coverage"]<0,"SHORTFALL","COVERED")
+    summary=d.groupby("Currency",as_index=False).agg(**{"Stress Loss":("Exposure Stress Loss","sum"),"Concentration Add-on":("Concentration Add-on","sum"),"Margin Requirement":("Indicative Margin Requirement","sum"),"Margin Coverage":("Margin Coverage","sum")})
+    return {"members":d,"summary":summary,"total_margin_shortfall":float((-d["Margin Coverage"]).clip(lower=0).sum()),
+            "members_in_shortfall":int(d["Margin Status"].eq("SHORTFALL").sum())}
+
+
+def evaluate_stock_borrow_locates(inventory: pd.DataFrame, requests: pd.DataFrame) -> pd.DataFrame:
+    icols=["Lender","Symbol","Currency","Available Quantity","Borrow Fee %","Recallable"]
+    rcols=["Locate Ref","Account","Symbol","Currency","Requested Quantity","Max Fee %"]
+    if not isinstance(inventory,pd.DataFrame) or not set(icols).issubset(inventory.columns): raise ValueError("Borrow inventory requires: "+", ".join(icols))
+    if not isinstance(requests,pd.DataFrame) or not set(rcols).issubset(requests.columns): raise ValueError("Locate requests require: "+", ".join(rcols))
+    i,r=inventory[icols].copy(),requests[rcols].copy()
+    for frame,cols in [(i,["Available Quantity","Borrow Fee %"]),(r,["Requested Quantity","Max Fee %"])]:
+        for col in cols: frame[col]=pd.to_numeric(frame[col],errors="coerce")
+        if not np.isfinite(frame[cols].to_numpy(dtype=float)).all(): raise ValueError("Locate quantities and rates must be finite.")
+    for frame,cols in [(i,["Lender","Symbol","Currency","Recallable"]),(r,["Locate Ref","Account","Symbol","Currency"])]:
+        for col in cols: frame[col]=frame[col].astype(str).str.strip().str.upper()
+    if i[["Lender","Symbol","Currency"]].duplicated().any() or r["Locate Ref"].duplicated().any(): raise ValueError("Inventory key and Locate Ref must be unique.")
+    if (i["Available Quantity"]<0).any() or (i["Borrow Fee %"]<0).any() or (r["Requested Quantity"]<=0).any() or (r["Max Fee %"]<0).any(): raise ValueError("Borrow quantities and fees are invalid.")
+    rows=[]
+    for _,req in r.iterrows():
+        candidates=i[(i["Symbol"]==req["Symbol"])&(i["Currency"]==req["Currency"])&(i["Borrow Fee %"]<=req["Max Fee %"])&(i["Available Quantity"]>0)].sort_values(["Borrow Fee %","Available Quantity"],ascending=[True,False])
+        remaining=float(req["Requested Quantity"])
+        selected=[]
+        for _,lot in candidates.iterrows():
+            take=min(remaining,float(lot["Available Quantity"]))
+            if take>0: selected.append(f"{lot['Lender']}:{take:g}@{lot['Borrow Fee %']:g}%")
+            remaining-=take
+            if remaining<=1e-9: break
+        filled=float(req["Requested Quantity"])-max(remaining,0)
+        rows.append({"Locate Ref":req["Locate Ref"],"Account":req["Account"],"Symbol":req["Symbol"],"Currency":req["Currency"],"Requested Quantity":req["Requested Quantity"],"Located Quantity":filled,"Unfilled Quantity":max(remaining,0),"Locate Status":"LOCATED" if remaining<=1e-9 else ("PARTIAL" if filled>0 else "UNAVAILABLE"),"Allocation": " | ".join(selected)})
+    return pd.DataFrame(rows)
+
+
+def reconcile_corporate_action_custody(internal: pd.DataFrame, custodian: pd.DataFrame,
+                                       quantity_tolerance: float = 1e-6,
+                                       cash_tolerance: float = 1.0) -> pd.DataFrame:
+    keys=["Event ID","Account","Symbol","Currency","Event Type"]
+    fields=keys+["Entitled Quantity","Cash Entitlement","Status"]
+    for frame,label in [(internal,"Internal CA entitlement"),(custodian,"Custodian CA statement")]:
+        if not isinstance(frame,pd.DataFrame) or not set(fields).issubset(frame.columns): raise ValueError(f"{label} requires: "+", ".join(fields))
+    left,right=internal[fields].copy(),custodian[fields].copy()
+    for frame in [left,right]:
+        for col in keys+["Status"]: frame[col]=frame[col].astype(str).str.strip().str.upper()
+        for col in ["Entitled Quantity","Cash Entitlement"]: frame[col]=pd.to_numeric(frame[col],errors="coerce")
+        if frame.isna().any().any() or not np.isfinite(frame[["Entitled Quantity","Cash Entitlement"]].to_numpy(dtype=float)).all(): raise ValueError("Corporate action records contain invalid values.")
+    if left.duplicated(keys).any() or right.duplicated(keys).any(): raise ValueError("Corporate action keys must be unique.")
+    m=left.merge(right,on=keys,how="outer",suffixes=("_Internal","_Custodian"),indicator=True)
+    rows=[]
+    for _,x in m.iterrows():
+        if x["_merge"]=="left_only": status="MISSING_AT_CUSTODIAN"; reason="Entitlement not present at custodian."
+        elif x["_merge"]=="right_only": status="UNEXPECTED_CUSTODIAN_ENTITLEMENT"; reason="Custodian entitlement not present internally."
+        else:
+            checks=[]
+            if abs(x["Entitled Quantity_Internal"]-x["Entitled Quantity_Custodian"])>quantity_tolerance: checks.append("Entitled Quantity")
+            if abs(x["Cash Entitlement_Internal"]-x["Cash Entitlement_Custodian"])>cash_tolerance: checks.append("Cash Entitlement")
+            if x["Status_Internal"]!=x["Status_Custodian"]: checks.append("Status")
+            status="BREAK" if checks else "MATCHED"
+            reason="Mismatch: "+", ".join(checks) if checks else "Entitlement and status matched."
+        rows.append({"Event ID":x["Event ID"],"Account":x["Account"],"Symbol":x["Symbol"],"Event Type":x["Event Type"],"Reconciliation Status":status,"Exception":reason,"Internal Quantity":x.get("Entitled Quantity_Internal"),"Custodian Quantity":x.get("Entitled Quantity_Custodian"),"Internal Cash":x.get("Cash Entitlement_Internal"),"Custodian Cash":x.get("Cash Entitlement_Custodian")})
+    return pd.DataFrame(rows)
+
 def settlement_custody_page() -> None:
     st.title("Settlement & Custody Operations")
     st.caption("Trade settlement matching, failed-settlement monitoring and independent custody position reconciliation.")
@@ -351,4 +465,66 @@ def settlement_custody_page() -> None:
             d.metric("Negative margin headroom",pb["negative_headroom_accounts"])
             st.dataframe(pb["accounts"],use_container_width=True,hide_index=True)
             st.download_button("Export prime brokerage analysis",pb["accounts"].to_csv(index=False).encode(),"ulil_prime_brokerage.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+
+    st.divider()
+    st.header("7 · Settlement fails & penalty aging")
+    st.caption("Ageing, exposure and indicative fail penalties based on a user-entered annual rate.")
+    fail_template=pd.DataFrame([{"Fail Ref":"FAIL-001","Trade Ref":"T-001","Account":"FUND-A","Currency":"USD","Fail Date":"2026-12-05","Expected Settle Date":"2026-12-15","Open Quantity":1000,"Reference Price":25,"Fail Reason":"SECURITIES_NOT_DELIVERED","Status":"OPEN"}])
+    fail_in=st.data_editor(fail_template,num_rows="dynamic",use_container_width=True,key="ulil_fails")
+    fail_rate=st.number_input("Indicative annual fail penalty (%)",min_value=0.0,value=0.0,step=0.1,key="ulil_fail_rate")
+    if st.button("ANALYZE SETTLEMENT FAILS",key="run_ulil_fails"):
+        try:
+            fr=analyze_settlement_fails(fail_in,fail_rate)
+            a,b,c=st.columns(3)
+            a.metric("Fail market value",f"{fr['total_fail_market_value']:,.2f}")
+            b.metric("Indicative penalty",f"{fr['estimated_penalty']:,.2f}")
+            c.metric("Escalations",fr["escalations"])
+            st.dataframe(fr["fails"],use_container_width=True,hide_index=True)
+            st.download_button("Export fail aging",fr["fails"].to_csv(index=False).encode(),"ulil_settlement_fails.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+    st.divider()
+    st.header("8 · CCP clearing member margin stress")
+    ccp_template=pd.DataFrame([{"Clearing Member":"CM-001","Currency":"USD","Net Exposure":2500000,"Initial Margin Posted":300000,"Eligible Collateral":100000,"Haircut %":5,"Default Fund Contribution":50000}])
+    ccp_in=st.data_editor(ccp_template,num_rows="dynamic",use_container_width=True,key="ulil_ccp")
+    x,y=st.columns(2)
+    with x: ccp_shock=st.number_input("Exposure stress shock (%)",min_value=0.0,value=10.0,step=1.0,key="ulil_ccp_shock")
+    with y: ccp_addon=st.number_input("Concentration add-on (%)",min_value=0.0,value=2.0,step=0.5,key="ulil_ccp_addon")
+    if st.button("RUN CCP MARGIN STRESS",key="run_ulil_ccp"):
+        try:
+            cr=analyze_ccp_margin(ccp_in,ccp_addon,ccp_shock)
+            a,b,c=st.columns(3)
+            a.metric("Margin shortfall",f"{cr['total_margin_shortfall']:,.2f}")
+            b.metric("Members in shortfall",cr["members_in_shortfall"])
+            c.metric("Stress requirement",f"{cr['members']['Indicative Margin Requirement'].sum():,.2f}")
+            st.dataframe(cr["members"],use_container_width=True,hide_index=True)
+            st.download_button("Export CCP stress",cr["members"].to_csv(index=False).encode(),"ulil_ccp_margin_stress.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+    st.divider()
+    st.header("9 · Stock borrow availability & locate")
+    inv=pd.DataFrame([{"Lender":"LENDER-A","Symbol":"BBCA","Currency":"IDR","Available Quantity":50000,"Borrow Fee %":1.5,"Recallable":"YES"},{"Lender":"LENDER-B","Symbol":"BBCA","Currency":"IDR","Available Quantity":30000,"Borrow Fee %":2.0,"Recallable":"YES"}])
+    req=pd.DataFrame([{"Locate Ref":"LOC-001","Account":"FUND-A","Symbol":"BBCA","Currency":"IDR","Requested Quantity":60000,"Max Fee %":2.5}])
+    inv_in=st.data_editor(inv,num_rows="dynamic",use_container_width=True,key="ulil_borrow_inventory")
+    req_in=st.data_editor(req,num_rows="dynamic",use_container_width=True,key="ulil_borrow_requests")
+    if st.button("ALLOCATE STOCK BORROW LOCATES",key="run_ulil_locates"):
+        try:
+            lr=evaluate_stock_borrow_locates(inv_in,req_in)
+            st.dataframe(lr,use_container_width=True,hide_index=True)
+            st.download_button("Export borrow locates",lr.to_csv(index=False).encode(),"ulil_stock_borrow_locates.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+    st.divider()
+    st.header("10 · Corporate action custody reconciliation")
+    ca_fields=["Event ID","Account","Symbol","Currency","Event Type","Entitled Quantity","Cash Entitlement","Status"]
+    ca_i=st.file_uploader("Internal corporate-action entitlement CSV",type=["csv"],key="ulil_ca_internal")
+    ca_c=st.file_uploader("Custodian corporate-action statement CSV",type=["csv"],key="ulil_ca_custodian")
+    st.download_button("Corporate action template",pd.DataFrame(columns=ca_fields).to_csv(index=False).encode(),"ulil_corporate_action_custody_template.csv","text/csv")
+    if ca_i and ca_c:
+        try:
+            ca_result=reconcile_corporate_action_custody(pd.read_csv(ca_i),pd.read_csv(ca_c))
+            st.dataframe(ca_result,use_container_width=True,hide_index=True)
+            st.download_button("Export corporate action breaks",ca_result.to_csv(index=False).encode(),"ulil_corporate_action_custody_breaks.csv","text/csv")
         except (ValueError,TypeError) as exc: st.error(str(exc))
