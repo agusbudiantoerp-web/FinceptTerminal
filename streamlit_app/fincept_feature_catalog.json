@@ -846,7 +846,7 @@
       "name": "Institutional Analytics Suite",
       "category": "Markets, Portfolio Risk & Trading",
       "status": "implemented",
-      "scope": "Cross-asset regime and correlation monitoring; historical portfolio VaR/CVaR and component risk attribution; execution slippage, fees and implementation shortfall calculator. Uses provider history and user-entered execution records; no live broker execution."
+      "scope": "Cross-asset regime and correlation monitoring; historical portfolio VaR/CVaR and component risk attribution; execution slippage, fees and implementation shortfall calculator. Uses provider history and user-entered execution records; no live broker execution. Portfolio liquidity risk from user-supplied holdings, ADV and quoted spread; participation-constrained liquidation horizon and transparent square-root market-impact cost scenario."
     }
   ]
 }
