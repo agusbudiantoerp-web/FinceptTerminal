@@ -47,8 +47,10 @@ def replay_historical_crises(frame: pd.DataFrame, weights: dict[str, float],
     if not np.isfinite(target_loss_pct) or not 0 < target_loss_pct < 100:
         raise ValueError("Target loss harus di atas 0% dan di bawah 100%.")
     asset_returns = data[assets]
-    daily_port = asset_returns.mul(w, axis=1).sum(axis=1)
-    wealth = (1.0 + daily_port).cumprod()
+    asset_wealth = (1.0 + asset_returns).cumprod()
+    wealth = asset_wealth.mul(w, axis=1).sum(axis=1)
+    daily_port = wealth.pct_change()
+    daily_port.iloc[0] = float(wealth.iloc[0] - 1.0)
     drawdown = wealth / wealth.cummax() - 1.0
     daily = pd.DataFrame({"Date": data["Date"], "Portfolio Return": daily_port, "Wealth Index": wealth, "Drawdown": drawdown})
     rows = []
@@ -148,4 +150,4 @@ def historical_crisis_replay_page() -> None:
                 st.download_button("EXPORT REVERSE STRESS ATTRIBUTION", result["reverse_stress"].to_csv(index=False).encode(), "ulil_reverse_stress_attribution.csv", "text/csv")
     except (ValueError, KeyError, TypeError, pd.errors.ParserError) as exc:
         st.error(str(exc))
-    st.caption("Model assumes fixed starting weights and buy-and-hold compounding inside each window. Historical windows are not forecasts; reverse stress scales one observed shock vector and is not a probability estimate.")
+    st.caption("Model assumes fixed starting weights and buy-and-hold compounding for the full daily path and each rolling window. Historical windows are not forecasts; reverse stress scales one observed shock vector and is not a probability estimate.")
