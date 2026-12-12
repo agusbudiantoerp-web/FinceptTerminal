@@ -122,3 +122,71 @@ def analyze_rating_migrations(migrations):
     row_totals = matrix.sum(axis=1)
     probabilities = matrix.div(row_totals.replace(0, np.nan), axis=0)
     return matrix, probabilities
+
+
+def migration_implied_credit_loss(exposures, transition_probabilities, rating_pd_by_rating,
+                                  horizon_years=5, default_rating="D"):
+    """Project obligor rating-state probabilities and migration-implied cumulative default loss."""
+    frame = validate_credit_exposures(exposures)
+    matrix = pd.DataFrame(transition_probabilities).copy()
+    if matrix.empty or matrix.index.has_duplicates or matrix.columns.has_duplicates:
+        raise ValueError("Transition probability matrix must be non-empty with unique rating labels.")
+    matrix.index = matrix.index.astype(str).str.strip()
+    matrix.columns = matrix.columns.astype(str).str.strip()
+    if (matrix.index == "").any() or (matrix.columns == "").any():
+        raise ValueError("Transition matrix rating labels cannot be empty.")
+    states = list(dict.fromkeys(list(matrix.index) + list(matrix.columns) + [str(default_rating)]))
+    matrix = matrix.reindex(index=states, columns=states, fill_value=0.0)
+    matrix = matrix.apply(pd.to_numeric, errors="coerce")
+    values = matrix.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values < 0).any():
+        raise ValueError("Transition probabilities must be finite and non-negative.")
+    totals = matrix.sum(axis=1)
+    non_default = [state for state in states if state != str(default_rating)]
+    if (totals.loc[non_default] <= 0).any():
+        raise ValueError("Every non-default rating row needs positive transition probability.")
+    matrix.loc[non_default] = matrix.loc[non_default].div(totals.loc[non_default], axis=0)
+    matrix.loc[str(default_rating)] = 0.0
+    matrix.loc[str(default_rating), str(default_rating)] = 1.0
+    horizon = int(horizon_years)
+    if horizon < 1 or horizon > 30 or horizon != horizon_years:
+        raise ValueError("Projection horizon must be a whole number from 1 to 30 years.")
+    pd_map = {str(k).strip(): _probability(v, f"PD for rating {k}") for k, v in rating_pd_by_rating.items()}
+    missing_pd = set(non_default) - set(pd_map)
+    if missing_pd:
+        raise ValueError("Missing rating PD assumptions: " + ", ".join(sorted(missing_pd)))
+    if not set(frame.rating).issubset(set(states)):
+        raise ValueError("Every obligor rating must exist in the transition matrix.")
+    transition = matrix.to_numpy(dtype=float)
+    state_index = {state: i for i, state in enumerate(states)}
+    default_idx = state_index[str(default_rating)]
+    rows = []
+    for obligor in frame.to_dict("records"):
+        distribution = np.zeros(len(states), dtype=float)
+        distribution[state_index[obligor["rating"]]] = 1.0
+        previous_default = 0.0
+        for year in range(1, horizon + 1):
+            distribution = distribution @ transition
+            cumulative_default = float(distribution[default_idx])
+            incremental_default = max(0.0, cumulative_default - previous_default)
+            rows.append({
+                "obligor_id": obligor["obligor_id"], "rating": obligor["rating"],
+                "horizon_year": year, "cumulative_default_probability": cumulative_default,
+                "incremental_default_probability": incremental_default,
+                "migration_implied_expected_loss": float(obligor["ead"] * obligor["lgd"] * cumulative_default),
+            })
+            previous_default = cumulative_default
+    result = pd.DataFrame(rows)
+    if not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Migration-implied credit loss projection is not finite.")
+    return result, matrix
+
+
+def _probability(value, label):
+    try:
+        probability = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} must be numeric.")
+    if not np.isfinite(probability) or probability < 0 or probability > 1:
+        raise ValueError(f"{label} must be between 0 and 1.")
+    return probability
