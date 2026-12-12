@@ -571,6 +571,12 @@
       "category": "Portfolio Operations",
       "scope": "Convert an existing source paper holding into target shares plus optional cash consideration; merge target holdings using weighted-average basis, allocate source basis between stock and cash legs, realize cash-leg P&L after fees, and record idempotent two-leg transaction audit; user-confirmed terms only, no historical entitlement, tax, FX, broker confirmation or live execution",
       "status": "partial"
+    },
+    {
+      "name": "Corporate Action Reconciliation Engine",
+      "category": "Portfolio Operations",
+      "scope": "Compare independently maintained official corporate-action register with portfolio ledger event references and symbols; detect missing ledger events, unregistered ledger entries, quantity and cash mismatches; configurable tolerances, exception metrics and CSV export; read-only with no automatic correction or issuer entitlement verification",
+      "status": "partial"
     }
   ]
 }
