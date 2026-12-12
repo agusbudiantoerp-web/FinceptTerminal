@@ -577,6 +577,12 @@
       "category": "Portfolio Operations",
       "scope": "Compare independently maintained official corporate-action register with portfolio ledger event references and symbols; detect missing ledger events, unregistered ledger entries, quantity and cash mismatches; configurable tolerances, exception metrics and CSV export; read-only with no automatic correction or issuer entitlement verification",
       "status": "partial"
+    },
+    {
+      "name": "Corporate Action Event Intelligence",
+      "category": "Portfolio Operations",
+      "scope": "User-supplied corporate-action CSV calendar covering dividends, splits, bonus issues, rights, tender offers, buybacks, mergers, spin-offs and reverse splits; strict event/date/term validation, source attribution, upcoming-event filtering, normalized CSV export and transparent position-level cash/share/funding estimates; no fabricated live issuer feed, entitlement determination, price-impact prediction or automatic ledger posting",
+      "status": "partial"
     }
   ]
 }
