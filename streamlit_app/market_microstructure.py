@@ -92,7 +92,8 @@ def parse_orderbook(upload) -> pd.DataFrame:
             frame["MidPrice"],
         )
     frame["Top Depth"] = total
-    if not np.isfinite(frame[["Top Imbalance", "Microprice", "Top Depth"]].to_numpy(dtype=float)).all():
+    if (not np.isfinite(frame[["Microprice", "Top Depth"]].to_numpy(dtype=float)).all()
+            or not np.isfinite(frame.loc[total > 0, "Top Imbalance"].to_numpy(dtype=float)).all()):
         raise ValueError("Derived order-book imbalance, microprice and depth must remain finite.")
     return frame.sort_values(["Symbol", "Timestamp"]).reset_index(drop=True)
 
