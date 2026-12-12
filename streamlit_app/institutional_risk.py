@@ -288,6 +288,40 @@ def institutional_risk_page():
                     st.dataframe(backtest["detail"], use_container_width=True, hide_index=True)
                     st.download_button("EXPORT VaR BACKTEST CSV", backtest["detail"].to_csv(index=False).encode(), "ulil_var_backtest.csv", "text/csv")
             st.warning("VaR/CVaR are model estimates, not maximum-loss guarantees. Historical estimates depend on the sample; Gaussian VaR assumes normality. Component VaR is Euler allocation of Gaussian volatility-based VaR. Rolling VaR backtest uses a Kupiec proportion-of-failures diagnostic only; it does not test exception independence or constitute full Basel traffic-light validation. No options convexity, liquidity, intraday gaps, or regime shifts are included.")
+            with st.expander("ADVANCED MARKET RISK — EWMA / STRESSED VaR & ES", expanded=True):
+                st.caption("EWMA covariance-based parametric VaR/ES plus worst rolling-window stressed VaR/ES. Uses the same uploaded aligned daily return series and current portfolio weights.")
+                risk_cols = st.columns(3)
+                with risk_cols[0]:
+                    advanced_confidence = st.select_slider("Advanced risk confidence", options=[0.90,0.95,0.975,0.99,0.995,0.999], value=0.99, key="ulil_advanced_risk_confidence")
+                with risk_cols[1]:
+                    ewma_decay = st.slider("EWMA decay lambda", min_value=0.80, max_value=0.99, value=0.94, step=0.01, key="ulil_ewma_decay")
+                with risk_cols[2]:
+                    stress_lookback = st.number_input("Stress window (days)", min_value=20, max_value=min(500, len(returns)), value=min(60, len(returns)), step=5, key="ulil_stress_lookback")
+                if st.button("CALCULATE ADVANCED MARKET RISK", type="primary", key="ulil_run_advanced_market_risk"):
+                    try:
+                        advanced_result = calculate_advanced_market_risk(
+                            returns, dict(zip(returns.columns, weight_values / 100)),
+                            float(advanced_confidence), float(ewma_decay), int(stress_lookback)
+                        )
+                        st.session_state["ulil_advanced_market_risk"] = advanced_result
+                    except (ValueError, TypeError, KeyError) as exc:
+                        st.error(f"Advanced market risk: {exc}")
+                advanced_result = st.session_state.get("ulil_advanced_market_risk")
+                if advanced_result:
+                    a1,a2,a3 = st.columns(3)
+                    a1.metric("EWMA VaR", f'{advanced_result["ewma_var"]*100:.3f}%', f'{advanced_result["confidence"]:.1%} daily')
+                    a2.metric("EWMA Expected Shortfall", f'{advanced_result["ewma_es"]*100:.3f}%')
+                    a3.metric("Stressed VaR", f'{advanced_result["stressed_var"]*100:.3f}%', f'{advanced_result["stress_window"]}-day window')
+                    b1,b2,b3 = st.columns(3)
+                    b1.metric("Historical VaR", f'{advanced_result["historical_var"]*100:.3f}%')
+                    b2.metric("Historical Expected Shortfall", f'{advanced_result["historical_es"]*100:.3f}%')
+                    b3.metric("Stressed Expected Shortfall", f'{advanced_result["stressed_es"]*100:.3f}%')
+                    st.caption(f'Worst rolling stress window: {advanced_result["stress_start"]} to {advanced_result["stress_end"]} · EWMA annualized volatility: {advanced_result["ewma_annualized_volatility"]*100:.2f}%')
+                    st.subheader("EWMA component VaR and historical tail attribution")
+                    st.dataframe(advanced_result["component_attribution"], use_container_width=True, hide_index=True)
+                    st.download_button("EXPORT ADVANCED MARKET RISK ATTRIBUTION", advanced_result["component_attribution"].to_csv(index=False).encode(), "ulil_advanced_market_risk_attribution.csv", "text/csv")
+                    st.download_button("EXPORT STRESSED RETURN WINDOW", advanced_result["stress_window_returns"].to_csv(index=True).encode(), "ulil_stressed_market_return_window.csv", "text/csv")
+
     except (ValueError, TypeError, KeyError) as exc:
         st.error(str(exc))
 
