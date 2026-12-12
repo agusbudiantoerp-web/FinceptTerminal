@@ -461,7 +461,7 @@
     {
       "name": "Portfolio Execution & Allocation",
       "category": "Trading",
-      "scope": "Portfolio parent-order blotter, multi-symbol child-order slicing, ADV participation and lot-size constraints, execution completion monitoring, transparent fee/slippage proxy and CSV exports; planning/paper only, no broker routing",
+      "scope": "Multi-symbol parent-order blotter and child slicing; TWAP equal-weight schedules, VWAP/POV weighted schedules with user-supplied intraday volume curve or transparent U-shaped proxy; ADV participation and lot-size constraints; execution completion monitoring; fee/slippage proxy and CSV exports; planning/paper only, no broker routing or live adaptive participation",
       "status": "partial"
     },
     {
