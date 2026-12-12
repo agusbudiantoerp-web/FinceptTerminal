@@ -685,6 +685,12 @@
       "category": "Portfolio Operations",
       "scope": "Read-only internal trade versus custodian settlement matching; detects missing/unmatched trades, data/quantity/price/net-amount breaks and pending/failed settlement statuses; independent internal-versus-custodian holdings reconciliation with quantity and market-value exceptions; CSV templates and exports; no CSD/CCP connectivity or cash/securities movement",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Fund Administration Control Center",
+      "category": "Fund Administration & Operations",
+      "scope": "Investor registry validation and unique investor IDs; subscription/redemption capital activity audit with investor status, share class currency and unit-price calculation checks; management fee accrual and performance-fee estimate using user-supplied NAV, flows, hurdle and high-water mark; CSV templates and audit exports; no transfer-agent, bank, investor portal, equalization or certified NAV connectivity",
+      "status": "implemented"
     }
   ]
 }
