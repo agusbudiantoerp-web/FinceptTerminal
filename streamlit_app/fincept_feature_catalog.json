@@ -871,6 +871,12 @@
       "category": "Fund Administration",
       "scope": "Internal-versus-administrator NAV, units and cash reconciliation with outer-join missing-record detection, duplicate-key controls and configurable numeric tolerances; NAV correction impact per unit, fund-level and investor-level impact estimates with configurable review threshold; configurable reporting-pack completeness checks and portfolio exposure summaries; source profiling for row counts, duplicate keys, missing key columns and null cells. Manual/uploaded data only; no administrator, custodian, regulator, KYC or filing connectivity, and review thresholds are operational settings rather than legal materiality determinations.",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Fund Data Integration & Close Governance",
+      "category": "Fund Administration",
+      "scope": "Canonical source-field mapping with required-field validation; multi-source append integration with source-system lineage; operational audit log with deterministic SHA-256 hash chaining and previous-hash linkage; period-end readiness checklist with control ownership, evidence completeness, journal approval and reconciliation-break gates. Manual/uploaded data only; hash chaining is not immutable/WORM storage, and there is no direct administrator, custodian, ERP or regulator connectivity.",
+      "status": "implemented"
     }
   ]
 }
