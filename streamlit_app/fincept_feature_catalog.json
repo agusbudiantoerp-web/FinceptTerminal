@@ -703,6 +703,12 @@
       "category": "Fund Accounting & Operations",
       "scope": "Fund close readiness controls with journal maker-checker approval coverage, subledger-to-ledger reconciliation, close checklist and evidence register, exception reporting and downloadable audit pack; user-supplied files only, no immutable audit log or statutory book lock",
       "status": "implemented"
+    },
+    {
+      "name": "Fund Accrual, Fee & Multi-Currency Accounting Engine",
+      "category": "Fund Accounting & Operations",
+      "scope": "Foreign-currency management/performance fee and operating accrual schedules; base-currency double-entry journal generation; partial settlements with realized FX gain/loss; open liability remeasurement with unrealized FX gain/loss; generated journal balancing and GL-import CSV; user-provided FX rates and account mappings, no automatic posting or external data feed",
+      "status": "implemented"
     }
   ]
 }
