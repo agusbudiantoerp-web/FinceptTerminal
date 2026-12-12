@@ -13,6 +13,7 @@ on:
       - "streamlit_app/market_data_reconciliation.py"
       - "streamlit_app/portfolio_optimization_engine.py"
       - "streamlit_app/risk_budgeting.py"
+      - "streamlit_app/factor_risk_model.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
   pull_request:
@@ -22,6 +23,7 @@ on:
       - "streamlit_app/market_data_reconciliation.py"
       - "streamlit_app/portfolio_optimization_engine.py"
       - "streamlit_app/risk_budgeting.py"
+      - "streamlit_app/factor_risk_model.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
 
