@@ -98,7 +98,7 @@ def calculate_xva(exposure_profile, valuation_date=None):
         raise ValueError("Year must be positive and EE/ENE non-negative.")
     if ((frame.discount_factor <= 0) | (frame.discount_factor > 1)).any():
         raise ValueError("Discount factors must be in (0, 1].")
-    for col in ("marginal_pd", "counterparty_lgd", "own_lgd"):
+    for col in ("marginal_pd", "own_marginal_pd", "counterparty_lgd", "own_lgd"):
         if ((frame[col] < 0) | (frame[col] > 1)).any():
             raise ValueError(f"{col} must be between 0 and 1.")
     if (frame.funding_spread_bps < 0).any():
@@ -109,7 +109,7 @@ def calculate_xva(exposure_profile, valuation_date=None):
     frame["cva_contribution"] = (frame.ee * frame.discount_factor *
                                   frame.marginal_pd * frame.counterparty_lgd)
     frame["dva_contribution"] = (frame.ene * frame.discount_factor *
-                                  frame.marginal_pd * frame.own_lgd)
+                                  frame.own_marginal_pd * frame.own_lgd)
     frame["fva_contribution"] = (frame.ee * frame.discount_factor *
                                   frame.funding_spread_bps / 10000.0)
     summary = {
