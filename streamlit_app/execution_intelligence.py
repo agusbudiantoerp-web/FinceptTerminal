@@ -160,20 +160,67 @@ def parse_fills(upload) -> pd.DataFrame:
     missing = required.difference(frame.columns)
     if missing:
         raise ValueError("Missing fill columns: " + ", ".join(sorted(missing)))
+    frame["OrderID"] = frame["OrderID"].astype(str).str.strip()
+    frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
+    frame["Side"] = frame["Side"].astype(str).str.strip().str.upper()
     for col in ("Quantity", "ArrivalPrice", "FillPrice", "FilledQuantity"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    frame["Side"] = frame["Side"].astype(str).str.upper()
-    frame = frame.dropna(subset=list(required))
-    frame = frame[frame["Side"].isin(["BUY", "SELL"]) &
-                  (frame["Quantity"] > 0) & (frame["FilledQuantity"] > 0) &
-                  (frame["ArrivalPrice"] > 0) & (frame["FillPrice"] > 0)]
-    if frame.empty:
-        raise ValueError("No valid fill records.")
+    if "Fees" not in frame:
+        frame["Fees"] = 0.0
+    else:
+        frame["Fees"] = pd.to_numeric(frame["Fees"], errors="coerce")
+    numeric = ["Quantity", "ArrivalPrice", "FillPrice", "FilledQuantity", "Fees"]
+    if frame[["OrderID", "Symbol", "Side"]].isna().any().any() or frame[["OrderID", "Symbol"]].eq("").any().any():
+        raise ValueError("OrderID and Symbol must be populated.")
+    if frame[numeric].isna().any().any() or not np.isfinite(frame[numeric].to_numpy(dtype=float)).all():
+        raise ValueError("Fill quantities, prices and fees must be finite numeric values.")
+    if not frame["Side"].isin(["BUY", "SELL"]).all():
+        raise ValueError("Side must be BUY or SELL.")
+    if (frame[["Quantity", "ArrivalPrice", "FillPrice", "FilledQuantity"]] <= 0).any().any():
+        raise ValueError("Order quantity, fill quantity and prices must be positive.")
+    if (frame["Fees"] < 0).any():
+        raise ValueError("Fees cannot be negative.")
+    grouped = frame.groupby(["OrderID", "Symbol", "Side"], dropna=False)
+    for key, group in grouped:
+        if group["Quantity"].nunique() != 1 or group["ArrivalPrice"].nunique() != 1:
+            raise ValueError(f"Order-level quantity and arrival price must be consistent: {key}.")
+        if group["FilledQuantity"].sum() > group["Quantity"].iloc[0] + 1e-9:
+            raise ValueError(f"Aggregate fills exceed parent order quantity: {key}.")
     sign = np.where(frame["Side"].eq("BUY"), 1.0, -1.0)
     frame["Slippage (bps)"] = (frame["FillPrice"] / frame["ArrivalPrice"] - 1) * sign * 10000
     frame["Shortfall"] = (frame["FillPrice"] - frame["ArrivalPrice"]) * sign * frame["FilledQuantity"]
     frame["Fill Rate (%)"] = frame["FilledQuantity"] / frame["Quantity"] * 100
     return frame
+
+
+def summarize_fills(fills: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate fill-level TCA into parent-order metrics using filled-quantity weights."""
+    required = {"OrderID", "Symbol", "Side", "Quantity", "ArrivalPrice", "FillPrice", "FilledQuantity", "Shortfall", "Fees"}
+    missing = required.difference(fills.columns)
+    if missing:
+        raise ValueError("Missing normalized fill columns: " + ", ".join(sorted(missing)))
+    rows = []
+    for (order_id, symbol, side), group in fills.groupby(["OrderID", "Symbol", "Side"], sort=True):
+        order_qty = float(group["Quantity"].iloc[0])
+        filled_qty = float(group["FilledQuantity"].sum())
+        arrival = float(group["ArrivalPrice"].iloc[0])
+        avg_fill = float((group["FillPrice"] * group["FilledQuantity"]).sum() / filled_qty)
+        shortfall = float(group["Shortfall"].sum())
+        fees = float(group["Fees"].sum())
+        rows.append({
+            "OrderID": order_id, "Symbol": symbol, "Side": side,
+            "Order Qty": order_qty, "Filled Qty": filled_qty,
+            "Unfilled Qty": max(order_qty - filled_qty, 0.0),
+            "Fill Rate (%)": filled_qty / order_qty * 100,
+            "Arrival Price": arrival, "Average Fill Price": avg_fill,
+            "Implementation Shortfall": shortfall,
+            "Slippage (bps)": shortfall / (arrival * filled_qty) * 10000,
+            "Fees": fees,
+            "All-in Shortfall": shortfall + fees,
+            "All-in Shortfall (bps)": (shortfall + fees) / (arrival * filled_qty) * 10000,
+            "Fill Count": len(group),
+        })
+    return pd.DataFrame(rows)
 
 
 def execution_intelligence_page():
@@ -248,16 +295,15 @@ def execution_intelligence_page():
         if fills_upload is not None:
             try:
                 fills = parse_fills(fills_upload)
-                grouped = fills.groupby(["OrderID", "Symbol", "Side"], as_index=False).agg(
-                    OrderQty=("Quantity", "max"), FilledQty=("FilledQuantity", "sum"),
-                    MeanSlippageBps=("Slippage (bps)", "mean"), TotalShortfall=("Shortfall", "sum"))
-                a, b, c = st.columns(3)
+                grouped = summarize_fills(fills)
+                a, b, c, d = st.columns(4)
                 a.metric("FILL RECORDS", f"{len(fills):,}")
-                b.metric("MEAN SLIPPAGE", f"{fills['Slippage (bps)'].mean():.2f} bps")
-                c.metric("TOTAL SHORTFALL", f"{fills['Shortfall'].sum():,.2f}")
-                st.plotly_chart(px.bar(grouped, x="OrderID", y="MeanSlippageBps", color="Side", title="Implementation Shortfall by Order", template="plotly_dark"), use_container_width=True)
+                b.metric("PARENT ORDERS", f"{len(grouped):,}")
+                c.metric("WEIGHTED SLIPPAGE", f"{np.average(grouped['Slippage (bps)'], weights=grouped['Filled Qty']):.2f} bps")
+                d.metric("ALL-IN SHORTFALL", f"{grouped['All-in Shortfall'].sum():,.2f}")
+                st.plotly_chart(px.bar(grouped, x="OrderID", y="All-in Shortfall (bps)", color="Side", title="All-in Implementation Shortfall by Parent Order", template="plotly_dark"), use_container_width=True)
                 st.dataframe(grouped, use_container_width=True, hide_index=True)
-                st.download_button("EXPORT TCA SUMMARY", grouped.to_csv(index=False).encode(), "ulil_tca_summary.csv", "text/csv")
+                st.download_button("EXPORT PARENT-ORDER TCA CSV", grouped.to_csv(index=False).encode(), "ulil_parent_order_tca.csv", "text/csv")
             except ValueError as exc:
                 st.error(str(exc))
     with guide_tab:
