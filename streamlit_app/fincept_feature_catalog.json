@@ -787,6 +787,12 @@
       "category": "Credit Derivatives & Risk",
       "scope": "Single-name CDS protection and premium leg valuation; flat-hazard survival and cumulative default probability; par spread, risky annuity and buyer/seller upfront cashflow convention; spread DV01; credit hazard shock sensitivity; CDS portfolio directional exposure and reference expected-loss aggregation; CSV templates and exports; simplified flat hazard/discount curves and midpoint default/accrual approximations, no calibrated issuer curves, restructuring/legal settlement, counterparty CVA, index tranche waterfall or live dealer data",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Credit Index & Tranche Analytics",
+      "category": "Structured Credit & Securitized Products",
+      "scope": "Synthetic index tranche expected loss across attachment/detachment points; homogeneous obligor pool default distribution using one-factor Gaussian copula and Gaussian quadrature; cumulative default probability, recovery and asset-correlation sensitivity; equity/mezzanine/senior tranche comparison; tranche-level expected loss as percentage of tranche and pool notional; directional tranche portfolio exposure; CSV templates and exports; model assumptions exclude constituent-level curves, stochastic recovery, multi-factor dependence, base-correlation calibration, index roll/series, tranche premium/upfront valuation, CVA, collateral and legal settlement",
+      "status": "implemented"
     }
   ]
 }
