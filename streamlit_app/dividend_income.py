@@ -84,14 +84,18 @@ def add_event(event: dict[str, Any], path: str | Path | None = None) -> int:
         return int(cur.lastrowid)
 
 
-def import_events(frame: pd.DataFrame, path: str | Path | None = None,\n                  expected_account_id: str | None = None) -> tuple[int, list[str]]:
+def import_events(frame: pd.DataFrame, path: str | Path | None = None,
+                  expected_account_id: str | None = None) -> tuple[int, list[str]]:
     missing = [c for c in COLUMNS if c not in frame.columns]
     if missing:
         raise ValueError("Kolom CSV hilang: " + ", ".join(missing))
     added, errors = 0, []
     for idx, row in frame.iterrows():
         try:
-            add_event(row.to_dict(), path)
+            payload = row.to_dict()
+            if expected_account_id and str(payload.get("account_id", "")).strip().upper() != str(expected_account_id).strip().upper():
+                raise ValueError(f"Account ID harus sesuai akun terpilih ({expected_account_id}).")
+            add_event(payload, path)
             added += 1
         except (ValueError, sqlite3.IntegrityError) as exc:
             errors.append(f"Baris {idx + 2}: {exc}")
