@@ -116,7 +116,8 @@ def build_consolidated_cash_forecast(forecast: pd.DataFrame, fx_rates: pd.DataFr
     if len(base_row) != 1 or abs(float(base_row.iloc[0]["Rate to Base"]) - 1.0) > 1e-9:
         raise ValueError(f"FX table must include {base} with Rate to Base = 1.")
     currencies = set(forecast["Currency"].astype(str).str.strip().str.upper())
-    required_currencies = currencies | {base}\n    missing = required_currencies - set(fx["Currency"])
+    required_currencies = currencies | {base}
+    missing = required_currencies - set(fx["Currency"])
     if missing:
         raise ValueError("Missing FX rates for: " + ", ".join(sorted(missing)))
     if fx_shocks is None:
