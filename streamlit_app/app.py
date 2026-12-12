@@ -1276,7 +1276,10 @@ def main():
     group_items=groups[chosen_group]
     with nav_b:
         current_index=group_items.index(current) if current in group_items else 0
-        chosen_module=st.selectbox("SELECT WORKSPACE",group_items,index=current_index,key="terminal_module_picker")
+        # Keep a separate widget state per group so switching groups never leaves
+        # the module selectbox holding a value that is absent from its new options.
+        module_picker_key=f"terminal_module_picker_{chosen_group}"
+        chosen_module=st.selectbox("SELECT WORKSPACE",group_items,index=current_index,key=module_picker_key)
     with nav_c: st.markdown(f'<div class="panel"><div class="metric-label">ACTIVE WORKSPACE</div><div style="font-weight:750;margin-top:7px;color:#efb45f">{chosen_group}</div><div style="font-size:.75rem;color:#aab8c7;margin-top:4px">{len(group_items)} modules in this group</div></div>',unsafe_allow_html=True)
     if chosen_module!=st.session_state.terminal_module:
         st.session_state.terminal_module=chosen_module
