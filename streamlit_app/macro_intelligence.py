@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 
 import pandas as pd
 import plotly.express as px
@@ -40,7 +41,7 @@ def normalize_observations(payload, country_name: str, indicator_name: str) -> p
             year, value = int(item["date"]), float(item["value"])
         except (KeyError, TypeError, ValueError):
             continue
-        if not 1800 <= year <= 2200 or not pd.notna(value) or not pd.api.types.is_number(value) or not __import__("math").isfinite(value):
+        if not 1800 <= year <= 2200 or not pd.notna(value) or not pd.api.types.is_number(value) or not math.isfinite(value):
             continue
         rows.append({
             "Country": country_name,
