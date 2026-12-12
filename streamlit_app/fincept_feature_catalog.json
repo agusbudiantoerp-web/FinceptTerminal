@@ -643,6 +643,12 @@
       "category": "Portfolio & Accounting",
       "scope": "Position-level local-currency price return versus FX translation decomposition using explicit acquisition and current FX marks; exact additive P&L bridge, stale price/FX flags, finite/date validation, CSV template and attribution export; no invented historical FX marks or broker data",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Portfolio NAV Consolidation",
+      "category": "Portfolio & Accounting",
+      "scope": "Consolidated security and cash NAV with explicit mutually exclusive OMS-cash or FX-ledger-cash source election; requires FX ledger integrity PASS, converts security and cash positions using dated user-supplied marks, reports cash mismatch without adding sources, stale input controls and CSV audit exports; no automatic posting or duplicate cash aggregation",
+      "status": "implemented"
     }
   ]
 }
