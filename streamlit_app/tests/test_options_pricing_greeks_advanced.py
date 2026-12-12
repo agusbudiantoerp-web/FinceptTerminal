@@ -92,6 +92,30 @@ class AdvancedOptionsAnalyticsTests(unittest.TestCase):
         self.assertLess(float(summary.portfolio_pnl.iloc[0]), 0.0)
         self.assertAlmostEqual(float(summary.portfolio_pnl.iloc[0]), float(detail.portfolio_pnl.sum()))
 
+    def test_option_portfolio_greek_aggregation_rejects_overflow(self):
+        from streamlit_app.options_pricing_greeks import aggregate_option_portfolio
+        positions = pd.DataFrame([{
+            "option_type": "CALL", "side": "LONG", "quantity": 1e308,
+            "multiplier": 1e308, "spot": 100, "strike": 100,
+            "maturity_years": 0.5, "risk_free_rate": 0.04,
+            "dividend_yield": 0.01, "implied_volatility": 0.25,
+        }])
+        with self.assertRaisesRegex(ValueError, "finite"):
+            aggregate_option_portfolio(positions)
+
+    def test_option_stress_rejects_overflowing_pnl(self):
+        positions = pd.DataFrame([{
+            "option_type": "CALL", "side": "LONG", "quantity": 1e308,
+            "multiplier": 1e308, "spot": 100, "strike": 100,
+            "maturity_years": 0.5, "risk_free_rate": 0.04,
+            "dividend_yield": 0.01, "implied_volatility": 0.25,
+        }])
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            aggregate_option_portfolio_stress(
+                positions, spot_shocks=(0.1,), vol_shocks=(0,),
+                rate_shocks_bps=(0,), day_steps=(0,)
+            )
+
     def test_portfolio_stress_rejects_invalid_scenario(self):
         positions = pd.DataFrame([{
             "option_type":"CALL","side":"LONG","quantity":1,"multiplier":100,
