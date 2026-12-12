@@ -101,3 +101,38 @@ def test_prime_brokerage_rejects_invalid_margin_and_duplicate_account():
     d.loc[0,"Maintenance Margin %"]=10
     d=pd.concat([d,d],ignore_index=True)
     with pytest.raises(ValueError): analyze_prime_brokerage(d)
+
+
+from settlement_custody import (analyze_settlement_fails, analyze_ccp_margin,
+    evaluate_stock_borrow_locates, reconcile_corporate_action_custody)
+
+
+def test_settlement_fails_aging_and_penalty():
+    d=pd.DataFrame([{"Fail Ref":"F1","Trade Ref":"T1","Account":"A","Currency":"USD","Fail Date":(pd.Timestamp.today()-pd.Timedelta(days=10)).date(),"Expected Settle Date":"2026-12-20","Open Quantity":100,"Reference Price":10,"Fail Reason":"NO_DELIVERY","Status":"OPEN"}])
+    out=analyze_settlement_fails(d,3.6)
+    assert out["total_fail_market_value"]==pytest.approx(1000)
+    assert out["estimated_penalty"]==pytest.approx(1)
+    assert out["escalations"]==1
+
+
+def test_ccp_margin_stress_flags_shortfall():
+    d=pd.DataFrame([{"Clearing Member":"CM1","Currency":"USD","Net Exposure":1000000,"Initial Margin Posted":10000,"Eligible Collateral":0,"Haircut %":0,"Default Fund Contribution":5000}])
+    out=analyze_ccp_margin(d,2,10)
+    assert out["members_in_shortfall"]==1
+    assert out["total_margin_shortfall"]==pytest.approx(110000)
+
+
+def test_stock_borrow_locate_partial_and_unavailable():
+    i=pd.DataFrame([{"Lender":"L1","Symbol":"ABC","Currency":"USD","Available Quantity":40,"Borrow Fee %":1,"Recallable":"YES"}])
+    r=pd.DataFrame([{"Locate Ref":"R1","Account":"A","Symbol":"ABC","Currency":"USD","Requested Quantity":50,"Max Fee %":2}])
+    out=evaluate_stock_borrow_locates(i,r)
+    assert out.iloc[0]["Locate Status"]=="PARTIAL"
+    assert out.iloc[0]["Unfilled Quantity"]==pytest.approx(10)
+
+
+def test_corporate_action_custody_reconciliation_break():
+    cols=["Event ID","Account","Symbol","Currency","Event Type","Entitled Quantity","Cash Entitlement","Status"]
+    a=pd.DataFrame([["E1","A","ABC","USD","DIVIDEND",100,20,"PAID"]],columns=cols)
+    b=pd.DataFrame([["E1","A","ABC","USD","DIVIDEND",100,18,"PAID"]],columns=cols)
+    out=reconcile_corporate_action_custody(a,b)
+    assert out.iloc[0]["Reconciliation Status"]=="BREAK"
