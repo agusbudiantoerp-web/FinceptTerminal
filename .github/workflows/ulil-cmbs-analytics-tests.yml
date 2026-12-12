@@ -1,0 +1,25 @@
+name: Ulil CMBS Analytics Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - 'streamlit_app/cmbs_analytics.py'
+      - 'streamlit_app/cmbs_analytics_ui.py'
+      - 'tests/test_cmbs_analytics.py'
+      - '.github/workflows/ulil-cmbs-analytics-tests.yml'
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - 'streamlit_app/cmbs_analytics.py'
+      - 'streamlit_app/cmbs_analytics_ui.py'
+      - 'tests/test_cmbs_analytics.py'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --upgrade pip pandas numpy pytest
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_cmbs_analytics.py
