@@ -793,6 +793,12 @@
       "category": "Structured Credit & Securitized Products",
       "scope": "Synthetic index tranche expected loss across attachment/detachment points; homogeneous obligor pool default distribution using one-factor Gaussian copula and Gaussian quadrature; cumulative default probability, recovery and asset-correlation sensitivity; equity/mezzanine/senior tranche comparison; tranche-level expected loss as percentage of tranche and pool notional; directional tranche portfolio exposure; CSV templates and exports; model assumptions exclude constituent-level curves, stochastic recovery, multi-factor dependence, base-correlation calibration, index roll/series, tranche premium/upfront valuation, CVA, collateral and legal settlement",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Structured Credit & CLO Analytics",
+      "category": "Structured Credit & Securitized Products",
+      "scope": "Loan-level collateral pool validation and projection; senior/mezzanine/equity capital stack; sequential interest and principal waterfall; annual default, recovery, prepayment and maturity stress; OC/IC coverage diagnostics; reinvestment-period assumption; tranche cashflows, repayment and weighted-average life; CSV templates and audit exports; simplified annual-period deterministic model with user-defined triggers, not indenture-calibrated or trustee-certified, excludes manager reinvestment selection, detailed fee/turbo/diversion provisions, correlated defaults, live loan prices, ratings calibration, legal settlement and transaction-specific covenants",
+      "status": "implemented"
     }
   ]
 }
