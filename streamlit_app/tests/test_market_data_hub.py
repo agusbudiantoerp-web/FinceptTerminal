@@ -38,6 +38,15 @@ class UploadedMarketHistoryTests(unittest.TestCase):
         self.assertEqual(len(bars), 1)
         self.assertIn("duplicate rows removed: 1", diagnostics.iloc[0]["Message"])
 
+    def test_rejects_negative_uploaded_volume(self):
+        source = pd.DataFrame([
+            {"date": "2026-01-02", "symbol": "GOOD", "open": 100, "high": 110, "low": 95, "close": 105, "volume": 10},
+            {"date": "2026-01-03", "symbol": "BAD", "open": 100, "high": 110, "low": 95, "close": 105, "volume": -1},
+        ])
+        bars, diagnostics = normalize_uploaded_history(source)
+        self.assertEqual(bars["Symbol"].tolist(), ["GOOD"])
+        self.assertIn("rejected invalid rows: 1", diagnostics.iloc[0]["Message"])
+
     def test_requires_ohlc_columns(self):
         with self.assertRaisesRegex(ValueError, "missing required columns"):
             normalize_uploaded_history(pd.DataFrame([{"date": "2026-01-02", "close": 100}]))
