@@ -114,7 +114,7 @@ def key_rate_durations(face_value, coupon_rate, maturity_years, frequency, curve
     return pd.DataFrame(result)
 
 
-def analyze_bond_universe(bonds, curve=None, shock_bps=100.0):
+def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=1.0):
     frame = pd.DataFrame(bonds).copy()
     required = {"bond_id", "coupon_rate", "maturity_years", "face_value", "ytm", "frequency", "market_value"}
     if not required.issubset(frame.columns):
@@ -160,7 +160,7 @@ def analyze_bond_universe(bonds, curve=None, shock_bps=100.0):
         krd_rows = []
         for row in out.to_dict("records"):
             krd = key_rate_durations(row["face_value"], row["coupon_rate"], row["maturity_years"],
-                                     int(row["frequency"]), curve, row["credit_spread_bps"])
+                                     int(row["frequency"]), curve, row["credit_spread_bps"], key_rate_bump_bps)
             krd["position_dv01"] = krd.dv01_per_100_face * row["market_value"] / row["face_value"]
             krd["bond_id"] = row["bond_id"]
             krd_rows.append(krd)
