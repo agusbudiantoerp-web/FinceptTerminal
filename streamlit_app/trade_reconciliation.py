@@ -22,9 +22,15 @@ def normalize_trades(frame: pd.DataFrame, source: str) -> pd.DataFrame:
         raise ValueError(f"{source}: Order ID dan Symbol tidak boleh kosong.")
     if not data["Side"].isin(["BUY", "SELL"]).all():
         raise ValueError(f"{source}: Side hanya boleh BUY atau SELL.")
+    numeric = data[["Quantity", "Price"]].to_numpy(dtype=float)
+    import numpy as np
+    if not np.isfinite(numeric).all():
+        raise ValueError(f"{source}: Quantity dan Price harus finite.")
     if (data[["Quantity", "Price"]] <= 0).any().any():
         raise ValueError(f"{source}: Quantity dan Price harus positif.")
     data["Notional"] = data["Quantity"] * data["Price"]
+    if not np.isfinite(data["Notional"].to_numpy(dtype=float)).all():
+        raise ValueError(f"{source}: nilai notional overflow atau tidak finite.")
     return data
 
 
@@ -35,15 +41,25 @@ def aggregate_trades(frame: pd.DataFrame, source: str) -> pd.DataFrame:
         "Notional": ("Notional", "sum"),
         "Fill Count": ("Quantity", "size"),
     })
+    import numpy as np
     grouped["Average Price"] = grouped["Notional"] / grouped["Quantity"]
+    if not np.isfinite(grouped[["Quantity", "Notional", "Average Price"]].to_numpy(dtype=float)).all():
+        raise ValueError(f"{source}: agregasi transaksi menghasilkan nilai tidak finite.")
     return grouped
 
 
 def reconcile_trades(broker: pd.DataFrame, ledger: pd.DataFrame,
                      quantity_tolerance: float = 1e-6,
                      price_tolerance_bps: float = 5.0) -> pd.DataFrame:
-    if quantity_tolerance < 0 or price_tolerance_bps < 0:
-        raise ValueError("Tolerance tidak boleh negatif.")
+    import numpy as np
+    try:
+        quantity_tolerance = float(quantity_tolerance)
+        price_tolerance_bps = float(price_tolerance_bps)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Tolerance harus numerik dan finite.") from exc
+    if (not np.isfinite(quantity_tolerance) or not np.isfinite(price_tolerance_bps)
+            or quantity_tolerance < 0 or price_tolerance_bps < 0):
+        raise ValueError("Tolerance harus finite dan tidak boleh negatif.")
     b = aggregate_trades(broker, "Broker")
     l = aggregate_trades(ledger, "Portfolio ledger")
     keys = ["Order ID", "Symbol", "Side"]
