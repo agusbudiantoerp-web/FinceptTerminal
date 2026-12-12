@@ -13,6 +13,8 @@ def process_transfer_agency(investors: pd.DataFrame, transactions: pd.DataFrame)
     inv=investors[ic].copy(); tx=transactions[tc].copy()
     for d,c in [(inv,"Investor ID"),(tx,"Investor ID")]: d[c]=d[c].astype(str).str.strip().str.upper()
     if inv["Investor ID"].eq("").any() or inv["Investor ID"].duplicated().any(): raise ValueError("Investor IDs must be nonblank and unique.")
+    if tx["Transaction ID"].astype(str).str.strip().eq("").any() or tx["Transaction ID"].duplicated().any(): raise ValueError("Transaction IDs must be nonblank and unique.")
+    if not set(tx["Investor ID"]).issubset(set(inv["Investor ID"])): raise ValueError("Transactions contain unknown investor IDs.")
     tx["Amount"]=pd.to_numeric(tx["Amount"],errors="coerce"); tx["NAV per Unit"]=pd.to_numeric(tx["NAV per Unit"],errors="coerce")
     tx["Trade Date"]=pd.to_datetime(tx["Trade Date"],errors="coerce")
     if tx[["Amount","NAV per Unit","Trade Date"]].isna().any().any() or not np.isfinite(tx[["Amount","NAV per Unit"]].to_numpy(dtype=float)).all(): raise ValueError("Invalid transaction amount, NAV or date.")
@@ -54,7 +56,9 @@ def build_unit_registry(holdings: pd.DataFrame, nav_per_unit: float) -> pd.DataF
     d["Units"]=pd.to_numeric(d["Units"],errors="coerce")
     if d["Units"].isna().any() or not np.isfinite(d["Units"].to_numpy(dtype=float)).all() or (d["Units"]<0).any(): raise ValueError("Investor units must be finite and non-negative.")
     if d["Investor ID"].astype(str).str.strip().eq("").any(): raise ValueError("Investor ID cannot be blank.")
-    d["Ownership %"]=d["Units"]/d.groupby("Fund")["Units"].transform("sum").replace(0,np.nan)*100
+    totals=d.groupby("Fund")["Units"].transform("sum")
+    if (totals<=0).any(): raise ValueError("Each fund must have positive total registered units.")
+    d["Ownership %"]=d["Units"]/totals*100
     d["Holding Value"]=d["Units"]*float(nav_per_unit)
     return d
 
@@ -81,6 +85,7 @@ def create_investor_statement(holdings: pd.DataFrame, transactions: pd.DataFrame
     h=holdings[hcols].copy(); t=transactions[tcols].copy()
     h["Units"]=pd.to_numeric(h["Units"],errors="coerce"); t["Units"]=pd.to_numeric(t["Units"],errors="coerce"); t["Amount"]=pd.to_numeric(t["Amount"],errors="coerce")
     t["Date"]=pd.to_datetime(t["Date"],errors="coerce")
+    if not set(t["Investor ID"].astype(str)).issubset(set(h["Investor ID"].astype(str))): raise ValueError("Transactions contain investor IDs absent from the register.")
     if h["Units"].isna().any() or t[["Units","Amount","Date"]].isna().any().any() or not np.isfinite(h["Units"].to_numpy(dtype=float)).all() or not np.isfinite(t[["Units","Amount"]].to_numpy(dtype=float)).all(): raise ValueError("Invalid statement data.")
     if nav_per_unit<0: raise ValueError("NAV per unit cannot be negative.")
     h["Statement NAV"]=float(nav_per_unit); h["Closing Value"]=h["Units"]*float(nav_per_unit)
