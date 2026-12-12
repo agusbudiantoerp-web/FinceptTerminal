@@ -182,8 +182,20 @@ def post_fx_conversion(account_id: str, reference_key: str, source_currency: str
     with _connect(path) as conn:
         if not conn.execute("SELECT 1 FROM fx_cash_accounts WHERE account_id=?",(account_id,)).fetchone():
             raise ValueError("FX cash account tidak ditemukan.")
-        if conn.execute("SELECT 1 FROM fx_cash_journal WHERE reference_key=?",(reference_key,)).fetchone():
-            return {"status":"duplicate","reference_key":reference_key}
+        # A conversion is represented by an OUT/IN journal pair. Check both
+        # legs before touching balances so retries can never apply it twice.
+        existing = conn.execute(
+            "SELECT reference_key,account_id FROM fx_cash_journal WHERE reference_key IN (?,?)",
+            (reference_key+":OUT", reference_key+":IN")
+        ).fetchall()
+        if existing:
+            found = {row["reference_key"]: row["account_id"] for row in existing}
+            expected = {reference_key+":OUT", reference_key+":IN"}
+            if set(found) == expected and all(owner == account_id for owner in found.values()):
+                return {"status":"duplicate","reference_key":reference_key}
+            if any(owner != account_id for owner in found.values()):
+                raise ValueError("Reference konversi sudah digunakan akun lain.")
+            raise sqlite3.IntegrityError("Journal FX conversion tidak lengkap; periksa ledger sebelum retry.")
         src = _balance(conn,account_id,source_currency)
         dst = _balance(conn,account_id,destination_currency)
         if src["quantity"] + 1e-9 < source_amount:
@@ -217,7 +229,7 @@ def post_fx_conversion(account_id: str, reference_key: str, source_currency: str
             (reference_key+":IN",account_id,_now(),"FX_CONVERSION_IN",destination_currency,
              destination_amount,source_cost+fee_base,destination_fair_value,realized,description,json.dumps(payload,allow_nan=False))
         ]
-        # The pair is atomic; the base reference is reserved by the first journal row.
+        # The OUT/IN journal pair is committed atomically.
         conn.execute("""INSERT INTO fx_cash_journal
             (reference_key,account_id,timestamp_utc,event_type,currency,quantity_delta,
              base_cost_delta,base_value,realized_fx,description,payload_json)
