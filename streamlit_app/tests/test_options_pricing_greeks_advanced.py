@@ -125,6 +125,44 @@ class AdvancedOptionsAnalyticsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "remain positive"):
             aggregate_option_portfolio_stress(positions, spot_shocks=(-1.1,))
 
+    def test_pricing_rejects_extreme_maturity_before_discount_overflow(self):
+        with self.assertRaisesRegex(ValueError, "Maturity"):
+            black_scholes_price(100, 100, 1e200, 0.04, 0.01, 0.2)
+
+    def test_pricing_uses_log_difference_for_extreme_spot_strike_ratio(self):
+        price = black_scholes_price(1e300, 1e-300, 0.1, 0.01, 0.0, 0.2)
+        self.assertTrue(pd.notna(price))
+        self.assertGreaterEqual(price, 0.0)
+
+    def test_surface_diagnostics_reject_nonfinite_rate_inputs(self):
+        surface = pd.DataFrame([{
+            "option_type":"CALL","strike":100,"maturity_years":0.5,"spot":100,
+            "risk_free_rate":float("inf"),"dividend_yield":0.01,
+            "implied_volatility":0.2,"total_variance":0.02,
+        }])
+        with self.assertRaisesRegex(ValueError, "finite"):
+            diagnose_option_surface(surface)
+
+    def test_butterfly_check_count_reports_checks_not_only_violations(self):
+        surface = pd.DataFrame([
+            {"option_type":"CALL","strike":strike,"maturity_years":0.5,"spot":100,
+             "risk_free_rate":0.04,"dividend_yield":0.01,"implied_volatility":0.2,
+             "total_variance":0.02,"market_price":price}
+            for strike, price in [(90, 15), (100, 10), (110, 6), (120, 3)]
+        ])
+        result = diagnose_option_surface(surface)
+        self.assertEqual(result["butterfly_check_count"], 2)
+        self.assertEqual(len(result["butterfly_violations"]), 0)
+
+    def test_stress_rejects_spot_shock_at_or_below_minus_one_hundred_percent(self):
+        positions = pd.DataFrame([{
+            "option_type":"CALL","side":"LONG","quantity":1,"multiplier":100,
+            "spot":100,"strike":100,"maturity_years":0.5,"risk_free_rate":0.04,
+            "dividend_yield":0.01,"implied_volatility":0.25,
+        }])
+        with self.assertRaisesRegex(ValueError, "spot shock"):
+            aggregate_option_portfolio_stress(positions, spot_shocks=(-1.0,))
+
 
 if __name__ == "__main__":
     unittest.main()
