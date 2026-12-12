@@ -6,10 +6,30 @@ import plotly.express as px
 import streamlit as st
 
 
-def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: pd.DataFrame) -> dict:
+
+def _newey_west_covariance(design: np.ndarray, residuals: np.ndarray, max_lags: int) -> np.ndarray:
+    """Newey-West HAC covariance for OLS coefficients with Bartlett weights."""
+    n, k = design.shape
+    if not isinstance(max_lags, (int, np.integer)) or isinstance(max_lags, bool) or max_lags < 0 or max_lags >= n:
+        raise ValueError("HAC lags must be an integer from 0 to observations minus one.")
+    scores = design * residuals[:, None]
+    meat = scores.T @ scores
+    for lag in range(1, max_lags + 1):
+        weight = 1.0 - lag / (max_lags + 1.0)
+        gamma = scores[lag:].T @ scores[:-lag]
+        meat += weight * (gamma + gamma.T)
+    bread = np.linalg.pinv(design.T @ design)
+    covariance = bread @ meat @ bread
+    covariance *= n / max(n - k, 1)
+    return (covariance + covariance.T) / 2.0
+
+
+def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: pd.DataFrame, hac_lags: int | None = None) -> dict:
     """OLS factor model with covariance-based systematic/idiosyncratic risk attribution."""
     if not isinstance(asset_returns, pd.DataFrame) or not isinstance(factor_returns, pd.DataFrame):
         raise ValueError("Asset and factor returns must be DataFrames.")
+    if hac_lags is not None and (not isinstance(hac_lags, (int, np.integer)) or isinstance(hac_lags, bool) or hac_lags < 0):
+        raise ValueError("HAC lags must be a non-negative integer or None.")
     if asset_returns.empty or factor_returns.empty or asset_returns.shape[1] < 1 or factor_returns.shape[1] < 1:
         raise ValueError("Select at least one asset and one factor.")
     assets = asset_returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
@@ -49,7 +69,10 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         residual = y - fitted
         degrees_freedom = len(y) - design.shape[1]
         residual_variance = float(np.sum(residual ** 2) / degrees_freedom)
-        covariance_beta = residual_variance * np.linalg.pinv(design.T @ design)
+        if hac_lags is None:
+            covariance_beta = residual_variance * np.linalg.pinv(design.T @ design)
+        else:
+            covariance_beta = _newey_west_covariance(design, residual, min(hac_lags, len(y) - 1))
         beta_standard_errors = np.sqrt(np.maximum(np.diag(covariance_beta)[1:], 0.0))
         factor_beta = coef[1:]
         beta_t_statistics = np.divide(factor_beta, beta_standard_errors,
@@ -115,10 +138,12 @@ def factor_risk_model_page():
         asset_cols=st.multiselect("Asset return columns",list(data.columns),default=[data.columns[0]],key="ulil_factor_asset_cols")
         factor_options=[c for c in data.columns if c not in asset_cols]
         factor_cols=st.multiselect("Factor return columns",factor_options,default=factor_options[:min(3,len(factor_options))],key="ulil_factor_factor_cols")
+        use_hac=st.checkbox("Use Newey-West HAC robust beta standard errors",value=True,key="ulil_factor_hac")
+        hac_lags=st.number_input("HAC lag count",min_value=0,max_value=20,value=5,step=1,key="ulil_factor_hac_lags",disabled=not use_hac)
         if st.button("RUN FACTOR RISK MODEL",type="primary",use_container_width=True):
             if not asset_cols or not factor_cols:
                 raise ValueError("Select at least one asset and one factor.")
-            result=calculate_factor_decomposition(data[asset_cols],data[factor_cols])
+            result=calculate_factor_decomposition(data[asset_cols],data[factor_cols],hac_lags=int(hac_lags) if use_hac else None)
             st.session_state["ulil_factor_model_result"]=result
         result=st.session_state.get("ulil_factor_model_result")
         if result is not None and set(result["summary"]["Asset"]).issubset(set(data.columns)):
@@ -133,6 +158,6 @@ def factor_risk_model_page():
             st.download_button("EXPORT RISK SUMMARY",result["summary"].to_csv(index=False).encode(),"ulil_factor_risk_summary.csv","text/csv")
             st.download_button("EXPORT FACTOR BETAS",result["betas"].to_csv(index=False).encode(),"ulil_factor_betas.csv","text/csv")
             st.download_button("EXPORT FACTOR CONTRIBUTIONS",result["factor_contributions"].to_csv(index=False).encode(),"ulil_factor_contributions.csv","text/csv")
-            st.caption("OLS includes an intercept. Systematic volatility is the standard deviation of fitted returns; idiosyncratic volatility is residual standard deviation. Factor variance contributions can be negative when factors hedge one another. Results are sample- and specification-dependent; no multi-collinearity remedy beyond rejecting rank-deficient designs, no factor timing, transaction costs, or live exposure feed.")
+            st.caption("OLS includes an intercept. Beta standard errors use Newey-West HAC covariance when enabled (Bartlett kernel and selected lag count); disable it for classical OLS standard errors. Systematic volatility is the standard deviation of fitted returns; idiosyncratic volatility is residual standard deviation. Factor variance contributions can be negative when factors hedge one another. Results are sample- and specification-dependent; no multi-collinearity remedy beyond rejecting rank-deficient designs, no factor timing, transaction costs, or live exposure feed.")
     except (ValueError,KeyError,TypeError) as exc:
         st.error(str(exc))
