@@ -50,8 +50,21 @@ def parse_trade_tape(upload) -> pd.DataFrame:
     return frame
 
 
-def parse_l2_book(upload, levels: int = 5) -> tuple[pd.DataFrame, pd.DataFrame]:
+def parse_l2_book(upload, levels: int | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     frame = pd.read_csv(upload)
+    available = []
+    for level in range(1, 21):
+        names = {f"{side}{field}{level}" for side in ("Bid", "Ask") for field in ("Price", "Size")}
+        if names.issubset(frame.columns):
+            available.append(level)
+        elif any(name in frame.columns for name in names):
+            raise ValueError(f"L2 level {level} is incomplete; each level needs Bid/Ask Price and Size.")
+    if not available:
+        raise ValueError("No complete Level-2 columns found. Provide BidPrice1, BidSize1, AskPrice1, AskSize1.")
+    detected_levels = max(available)
+    if available != list(range(1, detected_levels + 1)):
+        raise ValueError("L2 levels must be continuous starting at level 1.")
+    levels = detected_levels if levels is None else min(int(levels), detected_levels)
     required = BOOK_BASE | {f"{side}{field}{i}" for side in ("Bid", "Ask") for field in ("Price", "Size") for i in range(1, levels + 1)}
     missing = required.difference(frame.columns)
     if missing:
@@ -74,6 +87,17 @@ def parse_l2_book(upload, levels: int = 5) -> tuple[pd.DataFrame, pd.DataFrame]:
     frame["Depth Imbalance"] = np.where(total > 0, (frame["Bid Depth"] - frame["Ask Depth"]) / total, np.nan)
     frame["Bid Notional"] = sum(frame[f"BidPrice{i}"].fillna(0) * frame[f"BidSize{i}"].fillna(0) for i in range(1, levels + 1))
     frame["Ask Notional"] = sum(frame[f"AskPrice{i}"].fillna(0) * frame[f"AskSize{i}"].fillna(0) for i in range(1, levels + 1))
+    bid_weighted = sum(frame[f"BidSize{i}"].fillna(0) / np.sqrt(i) for i in range(1, levels + 1))
+    ask_weighted = sum(frame[f"AskSize{i}"].fillna(0) / np.sqrt(i) for i in range(1, levels + 1))
+    weighted_total = bid_weighted + ask_weighted
+    frame["Weighted Book Imbalance"] = np.where(
+        weighted_total > 0, (bid_weighted - ask_weighted) / weighted_total, np.nan
+    )
+    frame["Book Microprice"] = np.where(
+        total > 0,
+        (frame["AskPrice1"] * frame["Bid Depth"] + frame["BidPrice1"] * frame["Ask Depth"]) / total,
+        frame["Mid"],
+    )
     depth_rows = []
     for _, row in frame.iterrows():
         for i in range(1, levels + 1):
@@ -99,6 +123,45 @@ def flow_summary(trades: pd.DataFrame) -> dict:
     }
 
 
+
+def simulate_book_sweep(depth: pd.DataFrame, side: str, quantity: float, mid_price: float) -> tuple[pd.DataFrame, dict]:
+    """Walk displayed L2 levels to estimate a hypothetical market-order sweep."""
+    side = str(side).upper()
+    if side not in {"BUY", "SELL"} or quantity <= 0 or mid_price <= 0:
+        raise ValueError("Side, quantity and mid price must be valid and positive.")
+    levels = depth[depth["Side"].eq("Ask" if side == "BUY" else "Bid")].copy()
+    levels = levels.dropna(subset=["Price", "Size"])
+    levels = levels[(levels["Price"] > 0) & (levels["Size"] > 0)]
+    levels = levels.sort_values("Price", ascending=(side == "BUY"))
+    remaining = float(quantity)
+    fills = []
+    for _, level in levels.iterrows():
+        take = min(remaining, float(level["Size"]))
+        if take <= 0:
+            continue
+        fills.append({
+            "Side": side, "Level": int(level["Level"]), "Price": float(level["Price"]),
+            "Displayed Size": float(level["Size"]), "Simulated Fill": take,
+            "Notional": take * float(level["Price"]),
+        })
+        remaining -= take
+        if remaining <= 1e-12:
+            break
+    result = pd.DataFrame(fills, columns=["Side", "Level", "Price", "Displayed Size", "Simulated Fill", "Notional"])
+    filled = float(result["Simulated Fill"].sum()) if not result.empty else 0.0
+    notional = float(result["Notional"].sum()) if not result.empty else 0.0
+    avg_price = notional / filled if filled else np.nan
+    signed = 1.0 if side == "BUY" else -1.0
+    summary = {
+        "Requested Quantity": float(quantity), "Displayed Quantity Filled": filled,
+        "Unfilled Quantity": max(remaining, 0.0), "Fill Rate (%)": filled / quantity * 100,
+        "Book Sweep VWAP": avg_price,
+        "Slippage vs Mid (bps)": (avg_price / mid_price - 1) * signed * 10000 if filled else np.nan,
+        "Displayed Notional": notional,
+    }
+    return result, summary
+
+
 def market_maker_quotes(mid: float, volatility_bps: float, inventory: float,
                         risk_aversion: float, base_half_spread_bps: float,
                         max_inventory: float) -> dict:
@@ -118,8 +181,8 @@ def market_maker_intelligence_page():
     st.title("MARKET MAKER & TRADE FLOW INTELLIGENCE")
     st.caption("Trade-tape classification, cumulative volume delta, multi-level order-book pressure and inventory-aware indicative quoting.")
     trade_file = st.file_uploader("Trade tape CSV", type=["csv"], key="mm_trade")
-    book_file = st.file_uploader("Optional Level-2 order book CSV (5 levels)", type=["csv"], key="mm_l2")
-    st.caption("Trade tape: Timestamp, Symbol, Price, Size; optional AggressorSide (BUY/SELL) or BidPrice/AskPrice. L2: Timestamp, Symbol, BidPrice1..5, BidSize1..5, AskPrice1..5, AskSize1..5.")
+    book_file = st.file_uploader("Optional Level-2 order book CSV (up to 20 levels)", type=["csv"], key="mm_l2")
+    st.caption("Trade tape: Timestamp, Symbol, Price, Size; optional AggressorSide (BUY/SELL) or BidPrice/AskPrice. L2: Timestamp, Symbol, BidPrice1..N, BidSize1..N, AskPrice1..N, AskSize1..N (N up to 20).")
     if trade_file is None:
         st.info("Unggah trade tape untuk mengaktifkan trade-flow analytics.")
         return
@@ -141,7 +204,7 @@ def market_maker_intelligence_page():
         cols[2].metric("CUMULATIVE DELTA", f"{summary['Net Delta']:,.2f}")
         cols[3].metric("FLOW IMBALANCE", f"{summary['Known-Side Imbalance']:.3f}" if np.isfinite(summary["Known-Side Imbalance"]) else "—")
         cols[4].metric("TRADE COUNT", f"{summary['Trade Count']:,}")
-        tabs = st.tabs(["Trade Flow", "Level-2 Book", "Market Maker Quoting", "Export"])
+        tabs = st.tabs(["Trade Flow", "Level-2 Book", "Depth Sweep", "Market Maker Quoting", "Export"])
         with tabs[0]:
             chart = go.Figure()
             chart.add_trace(go.Scatter(x=trades["Timestamp"], y=trades["Cumulative Delta"], name="Cumulative Volume Delta", line=dict(width=2)))
@@ -170,7 +233,33 @@ def market_maker_intelligence_page():
                 st.plotly_chart(px.line(book, x="Timestamp", y=["Bid Depth", "Ask Depth", "Depth Imbalance"],
                                         title="Depth & Imbalance History", template="plotly_dark"), use_container_width=True)
                 st.dataframe(book.tail(100), use_container_width=True, hide_index=True)
+                st.caption(f"Detected {len([c for c in book.columns if c.startswith('BidPrice')])} book levels. Weighted imbalance gives nearer levels greater influence.")
         with tabs[2]:
+            if book is None or book.empty or depth is None or depth.empty:
+                st.info("Unggah snapshot L2 untuk menghitung sweep terhadap displayed depth.")
+            else:
+                latest = book.iloc[-1]
+                latest_depth = depth[depth["Timestamp"] == latest["Timestamp"]]
+                x, y = st.columns(2)
+                sweep_side = x.selectbox("Aggressive order side", ["BUY", "SELL"], key="mm_sweep_side")
+                sweep_qty = y.number_input("Parent quantity to sweep", min_value=0.000001, value=1000.0, step=100.0, key="mm_sweep_qty")
+                if st.button("SIMULATE L2 BOOK SWEEP", key="mm_sweep_run", type="primary"):
+                    try:
+                        sweep, sweep_metrics = simulate_book_sweep(latest_depth, sweep_side, sweep_qty, float(latest["Mid"]))
+                        st.session_state["mm_sweep_result"] = (sweep, sweep_metrics)
+                    except ValueError as exc:
+                        st.error(str(exc))
+                if "mm_sweep_result" in st.session_state:
+                    sweep, sweep_metrics = st.session_state["mm_sweep_result"]
+                    a, b, c, d = st.columns(4)
+                    a.metric("FILL RATE", f"{sweep_metrics['Fill Rate (%)']:.1f}%")
+                    b.metric("BOOK SWEEP VWAP", f"{sweep_metrics['Book Sweep VWAP']:,.5f}" if pd.notna(sweep_metrics["Book Sweep VWAP"]) else "—")
+                    c.metric("SLIPPAGE VS MID", f"{sweep_metrics['Slippage vs Mid (bps)']:.2f} bps" if pd.notna(sweep_metrics["Slippage vs Mid (bps)"]) else "—")
+                    d.metric("UNFILLED", f"{sweep_metrics['Unfilled Quantity']:,.2f}")
+                    st.dataframe(sweep, use_container_width=True, hide_index=True)
+                    st.json(sweep_metrics)
+                    st.caption("Displayed-book sweep is a snapshot-only estimate. It excludes hidden liquidity, queue priority, cancellations, latency, replenishment and market response; it is not an executable fill.")
+        with tabs[3]:
             mid = float(book.iloc[-1]["Mid"]) if book is not None and not book.empty else float(trades["Price"].iloc[-1])
             vol = trades["Price"].pct_change().dropna().std() * 10000 if len(trades) > 2 else 0.0
             inv_col, risk_col, spread_col, max_col = st.columns(4)
@@ -185,7 +274,7 @@ def market_maker_intelligence_page():
             c.metric("INDICATIVE ASK", f"{q['Indicative Ask']:,.5f}")
             st.json(q)
             st.caption("Indicative quote model for research only. It does not connect to an exchange, submit orders, model queue priority or guarantee a market-making spread.")
-        with tabs[3]:
+        with tabs[4]:
             st.download_button("EXPORT TRADE FLOW", trades.to_csv(index=False).encode(), "ulil_trade_flow.csv", "text/csv")
             if book is not None and not book.empty:
                 st.download_button("EXPORT L2 BOOK", book.to_csv(index=False).encode(), "ulil_l2_book.csv", "text/csv")
