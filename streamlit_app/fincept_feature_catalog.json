@@ -805,6 +805,12 @@
       "category": "Structured Credit & Securitized Products",
       "scope": "Asset-level ABS receivables pool validation and annual projection; senior/mezzanine/junior/equity capital stack; sequential interest and principal waterfalls; default, recovery, prepayment and maturity stress; reserve target, reserve draw and excess-spread build/diversion; OC trigger diagnostics; reverse-seniority realized credit-loss allocation; subordination and credit-enhancement metrics; tranche cashflows, loss allocation, weighted-average life and CSV exports; simplified deterministic annual cash timing, excludes transaction-specific indenture provisions, revolving eligibility, delinquency roll rates, servicing advances, swaps, liquidity facilities, rating-agency stresses, correlated defaults and live data",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Mortgage-Backed Securities (MBS) Analytics",
+      "category": "Fixed Income & Structured Credit",
+      "scope": "Mortgage tape validation; monthly amortization; CPR-to-SMM conversion; 100% PSA benchmark ramp and PSA speed; prepayment/default/recovery scenarios; pass-through pool cashflows; sequential-pay tranche principal and interest waterfall; credit-loss allocation; weighted-average life and exportable cashflows. Deterministic monthly scenario model with simplified servicing and immediate recovery timing.",
+      "status": "implemented"
     }
   ]
 }
