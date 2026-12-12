@@ -77,6 +77,89 @@ def summarize_cash_forecast(forecast: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+
+
+def build_consolidated_cash_forecast(forecast: pd.DataFrame, fx_rates: pd.DataFrame,
+                                     base_currency: str, as_of: str | pd.Timestamp,
+                                     fx_shocks: pd.DataFrame | None = None,
+                                     max_fx_age_days: int = 3) -> dict:
+    """Translate each currency cash ladder to base currency using explicit dated FX rates."""
+    required_forecast = {"Date", "Currency", "Net Cash Flow", "Projected Closing Balance"}
+    if not isinstance(forecast, pd.DataFrame) or forecast.empty or not required_forecast.issubset(forecast.columns):
+        raise ValueError("Forecast input must contain Date, Currency, Net Cash Flow and Projected Closing Balance.")
+    required_fx = {"Currency", "Rate to Base", "Valuation Date"}
+    if not isinstance(fx_rates, pd.DataFrame) or not required_fx.issubset(fx_rates.columns):
+        raise ValueError("FX rates require Currency, Rate to Base and Valuation Date.")
+    base = str(base_currency or "").strip().upper()
+    if len(base) != 3 or not base.isalpha():
+        raise ValueError("Base currency must be a three-letter ISO currency code.")
+    if not isinstance(max_fx_age_days, int) or max_fx_age_days < 0:
+        raise ValueError("Maximum FX age must be a non-negative integer.")
+    start = pd.to_datetime(as_of, errors="coerce")
+    if pd.isna(start):
+        raise ValueError("As-of date is invalid.")
+    start_date = start.date()
+    fx = fx_rates[["Currency", "Rate to Base", "Valuation Date"]].copy()
+    fx["Currency"] = fx["Currency"].astype(str).str.strip().str.upper()
+    fx["Rate to Base"] = pd.to_numeric(fx["Rate to Base"], errors="coerce")
+    parsed = pd.to_datetime(fx["Valuation Date"], errors="coerce", utc=True)
+    if fx.empty or fx["Currency"].eq("").any() or fx["Currency"].duplicated().any():
+        raise ValueError("FX currencies must be non-empty and unique.")
+    if fx["Rate to Base"].isna().any() or not np.isfinite(fx["Rate to Base"].to_numpy(dtype=float)).all() or (fx["Rate to Base"] <= 0).any():
+        raise ValueError("FX rates must be finite and positive.")
+    if parsed.isna().any() or (parsed.dt.date > start_date).any():
+        raise ValueError("FX valuation dates must be valid and not later than the as-of date.")
+    fx["Valuation Date"] = parsed.dt.date.astype(str)
+    fx["FX Age (Days)"] = [(start_date - pd.Timestamp(x).date()).days for x in fx["Valuation Date"]]
+    fx["FX Status"] = np.where(fx["FX Age (Days)"] > max_fx_age_days, "STALE", "CURRENT")
+    base_row = fx[fx["Currency"].eq(base)]
+    if len(base_row) != 1 or abs(float(base_row.iloc[0]["Rate to Base"]) - 1.0) > 1e-9:
+        raise ValueError(f"FX table must include {base} with Rate to Base = 1.")
+    currencies = set(forecast["Currency"].astype(str).str.strip().str.upper())
+    missing = currencies - set(fx["Currency"])
+    if missing:
+        raise ValueError("Missing FX rates for: " + ", ".join(sorted(missing)))
+    if fx_shocks is None:
+        shocks = pd.DataFrame({"Currency": sorted(currencies), "FX Shock %": 0.0})
+    else:
+        if not {"Currency", "FX Shock %"}.issubset(fx_shocks.columns):
+            raise ValueError("FX shocks require Currency and FX Shock %.")
+        shocks = fx_shocks[["Currency", "FX Shock %"]].copy()
+    shocks["Currency"] = shocks["Currency"].astype(str).str.strip().str.upper()
+    shocks["FX Shock %"] = pd.to_numeric(shocks["FX Shock %"], errors="coerce")
+    if shocks.empty or shocks["Currency"].eq("").any() or shocks["Currency"].duplicated().any() or shocks["FX Shock %"].isna().any():
+        raise ValueError("FX shocks must have one finite shock per currency.")
+    if not np.isfinite(shocks["FX Shock %"].to_numpy(dtype=float)).all() or (shocks["FX Shock %"] < -100).any() or (shocks["FX Shock %"] > 500).any():
+        raise ValueError("FX shocks must be between -100% and +500%.")
+    if set(shocks["Currency"]) != currencies:
+        raise ValueError("FX shocks must cover exactly the forecast currencies.")
+    if not np.isclose(float(shocks.loc[shocks["Currency"].eq(base), "FX Shock %"].iloc[0]), 0.0):
+        raise ValueError("Base currency FX shock must be 0%.")
+    fx = fx.merge(shocks, on="Currency", how="inner", validate="one_to_one")
+    fx["Stressed Rate to Base"] = fx["Rate to Base"] * (1 + fx["FX Shock %"] / 100.0)
+    rate_map = fx.set_index("Currency")["Stressed Rate to Base"]
+    detail = forecast.copy()
+    detail["Currency"] = detail["Currency"].astype(str).str.strip().str.upper()
+    detail["FX Rate to Base"] = detail["Currency"].map(rate_map)
+    detail["Closing Cash (Base)"] = detail["Projected Closing Balance"] * detail["FX Rate to Base"]
+    detail["Net Cash Flow (Base)"] = detail["Net Cash Flow"] * detail["FX Rate to Base"]
+    consolidated = detail.groupby("Date", as_index=False).agg(
+        **{"Consolidated Closing Cash (Base)": ("Closing Cash (Base)", "sum"),
+           "Consolidated Net Cash Flow (Base)": ("Net Cash Flow (Base)", "sum")})
+    consolidated["Funding Required (Base)"] = (-consolidated["Consolidated Closing Cash (Base)"]).clip(lower=0)
+    summary = detail.groupby("Currency", as_index=False).agg(
+        **{"Minimum Closing Cash (Base)": ("Closing Cash (Base)", "min"),
+           "Ending Closing Cash (Base)": ("Closing Cash (Base)", "last"),
+           "Peak Negative Cash (Base)": ("Closing Cash (Base)", lambda x: max(0.0, -float(x.min())))})
+    summary = summary.merge(fx[["Currency", "Rate to Base", "FX Shock %", "Stressed Rate to Base", "FX Age (Days)", "FX Status"]], on="Currency", how="left")
+    return {"base_currency": base, "detail": detail, "consolidated": consolidated,
+            "currency_summary": summary, "fx_rates": fx,
+            "minimum_consolidated_cash": float(consolidated["Consolidated Closing Cash (Base)"].min()),
+            "peak_funding_required": float(consolidated["Funding Required (Base)"].max()),
+            "ending_consolidated_cash": float(consolidated["Consolidated Closing Cash (Base)"].iloc[-1]),
+            "stale_fx_count": int(fx["FX Status"].eq("STALE").sum())}
+
+
 def treasury_cash_forecast_page() -> None:
     st.title("Fund Treasury & Cash Forecasting")
     st.caption("Multi-currency daily cash ladder, dated inflows/outflows, liquidity deficits and stress scenarios. Forecasts are only as reliable as user-supplied balances and obligations.")
@@ -123,4 +206,44 @@ def treasury_cash_forecast_page() -> None:
         st.success("No daily cash deficit detected for this currency under the selected assumptions.")
     st.download_button("Export daily cash forecast",forecast.to_csv(index=False).encode(),"ulil_treasury_cash_forecast.csv","text/csv")
     st.download_button("Export treasury summary",summary.to_csv(index=False).encode(),"ulil_treasury_liquidity_summary.csv","text/csv")
-    st.caption("Currencies are forecast independently. No FX conversion, intercompany netting, facility drawdown, interest accrual, settlement-calendar adjustment or automatic payment instruction is performed.")
+
+    st.divider()
+    st.subheader("CONSOLIDATED BASE-CURRENCY CASH & FX STRESS")
+    st.caption("Translate all currency cash ladders into one reporting currency using explicitly supplied FX rates. FX shocks are applied multiplicatively to each non-base currency rate.")
+    fx1,fx2=st.columns(2)
+    with fx1:
+        base_currency=st.text_input("Reporting / base currency",value="IDR",max_chars=3,key="treasury_base_currency").strip().upper()
+        max_fx_age=st.number_input("Maximum FX rate age (days)",min_value=0,max_value=60,value=3,key="treasury_fx_age")
+    currencies=sorted(balances["Currency"].astype(str).str.strip().str.upper().unique().tolist())
+    rate_template=pd.DataFrame([{"Currency":cur,"Rate to Base":1.0 if cur==base_currency else None,
+                                 "Valuation Date":pd.Timestamp(as_of).date().isoformat()} for cur in currencies])
+    fx_upload=st.file_uploader("Upload FX rates CSV (Currency, Rate to Base, Valuation Date)",type=["csv"],key="treasury_consolidated_fx_rates")
+    fx_rates=pd.read_csv(fx_upload) if fx_upload is not None else st.data_editor(rate_template,use_container_width=True,hide_index=True,key="treasury_consolidated_fx_editor")
+    shock_template=pd.DataFrame([{"Currency":cur,"FX Shock %":0.0} for cur in currencies])
+    shock_edit=st.data_editor(shock_template,use_container_width=True,hide_index=True,key="treasury_consolidated_fx_shocks")
+    if st.button("RUN CONSOLIDATED FX CASH LADDER",type="primary",key="treasury_run_consolidated_fx"):
+        try:
+            result=build_consolidated_cash_forecast(forecast,fx_rates,base_currency,as_of,shock_edit,int(max_fx_age))
+            st.session_state["treasury_consolidated_fx_result"]=result
+            st.session_state.pop("treasury_consolidated_fx_error",None)
+        except (ValueError,TypeError,KeyError) as exc:
+            st.session_state["treasury_consolidated_fx_error"]=str(exc)
+            st.session_state.pop("treasury_consolidated_fx_result",None)
+    if st.session_state.get("treasury_consolidated_fx_error"):
+        st.error(st.session_state["treasury_consolidated_fx_error"])
+    fx_result=st.session_state.get("treasury_consolidated_fx_result")
+    if fx_result:
+        q=st.columns(4)
+        q[0].metric("ENDING CONSOLIDATED CASH",f'{fx_result["ending_consolidated_cash"]:,.2f} {fx_result["base_currency"]}')
+        q[1].metric("MINIMUM CONSOLIDATED CASH",f'{fx_result["minimum_consolidated_cash"]:,.2f}')
+        q[2].metric("PEAK FUNDING GAP",f'{fx_result["peak_funding_required"]:,.2f}')
+        q[3].metric("STALE FX RATES",str(fx_result["stale_fx_count"]))
+        st.subheader("Consolidated cash ladder")
+        st.line_chart(fx_result["consolidated"].set_index("Date")["Consolidated Closing Cash (Base)"])
+        st.dataframe(fx_result["consolidated"],use_container_width=True,hide_index=True)
+        st.subheader("Currency-level base valuation and FX contribution")
+        st.dataframe(fx_result["currency_summary"],use_container_width=True,hide_index=True)
+        st.download_button("EXPORT CONSOLIDATED CASH LADDER",fx_result["consolidated"].to_csv(index=False).encode(),"ulil_treasury_consolidated_cash_ladder.csv","text/csv")
+        st.download_button("EXPORT CURRENCY FX ATTRIBUTION",fx_result["currency_summary"].to_csv(index=False).encode(),"ulil_treasury_currency_fx_attribution.csv","text/csv")
+
+    st.caption("Cash events remain forecast independently by currency; consolidation is a reporting translation, not cash pooling, intercompany netting, facility drawdown, settlement-calendar adjustment or payment execution.")
