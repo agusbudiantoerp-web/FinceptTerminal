@@ -1,0 +1,22 @@
+name: Fund Income Corporate Action Tests
+on:
+  push:
+    paths:
+      - "streamlit_app/income_corporate_action.py"
+      - "tests/test_income_corporate_action.py"
+      - ".github/workflows/ulil-income-corporate-action-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/income_corporate_action.py"
+      - "tests/test_income_corporate_action.py"
+      - ".github/workflows/ulil-income-corporate-action-tests.yml"
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pandas numpy pytest streamlit
+      - run: pytest -q tests/test_income_corporate_action.py
