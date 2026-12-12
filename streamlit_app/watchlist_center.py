@@ -174,6 +174,35 @@ def _download_quote(symbol: str) -> dict:
         return {"Symbol": symbol, "Last": np.nan, "Change %": np.nan, "Quote date": None, "Status": "PROVIDER_ERROR"}
 
 
+
+def import_watchlist_csv(frame: pd.DataFrame, db_path: str | Path | None = None) -> dict:
+    required={"symbol"}
+    columns={str(c).strip().lower():c for c in frame.columns}
+    if not required.issubset(columns):
+        raise ValueError("CSV must contain a Symbol column.")
+    added=0; skipped=0
+    for _,row in frame.iterrows():
+        symbol=str(row[columns["symbol"]]).strip()
+        group=str(row[columns["group"]]).strip() if "group" in columns and pd.notna(row[columns["group"]]) else "Default"
+        notes=str(row[columns["notes"]]).strip() if "notes" in columns and pd.notna(row[columns["notes"]]) else ""
+        if not symbol or symbol.lower()=="nan":
+            skipped+=1
+            continue
+        if add_symbol(symbol,group,notes,db_path):
+            added+=1
+        else:
+            skipped+=1
+    return {"added":added,"skipped":skipped}
+
+
+def set_price_alert_enabled(alert_id: int, enabled: bool, db_path: str | Path | None = None) -> bool:
+    with _connect(db_path) as con:
+        cur=con.execute("UPDATE price_alerts SET enabled=?,last_state=NULL WHERE alert_id=?",
+                        (1 if enabled else 0,int(alert_id)))
+        return cur.rowcount==1
+
+
+
 def watchlist_page() -> None:
     st.title("WATCHLIST & PRICE ALERT CENTER")
     st.caption("Persistent symbol lists, grouped watchlists, reference quotes and threshold-crossing alerts.")
