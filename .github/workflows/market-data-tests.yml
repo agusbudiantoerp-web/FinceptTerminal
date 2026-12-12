@@ -14,6 +14,7 @@ on:
       - "streamlit_app/portfolio_optimization_engine.py"
       - "streamlit_app/risk_budgeting.py"
       - "streamlit_app/factor_risk_model.py"
+      - "streamlit_app/multi_asset_risk_intelligence.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
   pull_request:
@@ -24,6 +25,7 @@ on:
       - "streamlit_app/portfolio_optimization_engine.py"
       - "streamlit_app/risk_budgeting.py"
       - "streamlit_app/factor_risk_model.py"
+      - "streamlit_app/multi_asset_risk_intelligence.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
 
