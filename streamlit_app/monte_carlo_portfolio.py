@@ -57,14 +57,23 @@ def simulate_portfolio_paths(returns: pd.DataFrame, weights, initial_value: floa
     loss_distribution = initial_value - terminal
     var95 = float(np.quantile(loss_distribution, 0.95))
     tail = loss_distribution[loss_distribution >= var95]
+    loss_count = int(np.sum(terminal < initial_value))
+    probability_loss = loss_count / paths
+    z = 1.959963984540054
+    denom = 1.0 + z*z/paths
+    center = (probability_loss + z*z/(2*paths)) / denom
+    margin = z * np.sqrt(probability_loss*(1-probability_loss)/paths + z*z/(4*paths*paths)) / denom
     return {
         "wealth_paths": wealth, "terminal_values": terminal, "total_returns": total_returns,
         "max_drawdowns": max_drawdowns, "losses": loss_distribution,
         "mean_terminal": float(np.mean(terminal)), "median_terminal": float(np.median(terminal)),
-        "probability_loss": float(np.mean(terminal < initial_value)),
+        "probability_loss": float(probability_loss),
+        "probability_loss_ci95": (float(max(0.0, center-margin)), float(min(1.0, center+margin))),
         "var95": var95, "cvar95": float(np.mean(tail)) if len(tail) else var95,
-        "p05": float(np.quantile(terminal, 0.05)), "p25": float(np.quantile(terminal, 0.25)),
-        "p75": float(np.quantile(terminal, 0.75)), "p95": float(np.quantile(terminal, 0.95)),
+        "p01": float(np.quantile(terminal, 0.01)), "p05": float(np.quantile(terminal, 0.05)),
+        "p10": float(np.quantile(terminal, 0.10)), "p25": float(np.quantile(terminal, 0.25)),
+        "p75": float(np.quantile(terminal, 0.75)), "p90": float(np.quantile(terminal, 0.90)),
+        "p95": float(np.quantile(terminal, 0.95)), "p99": float(np.quantile(terminal, 0.99)),
         "median_max_drawdown": float(np.median(max_drawdowns)),
         "worst_max_drawdown_5pct": float(np.quantile(max_drawdowns, 0.05)),
         "weights": w, "assets": list(frame.columns), "observations": len(frame),
@@ -149,10 +158,14 @@ def monte_carlo_portfolio_page():
             st.plotly_chart(fig,use_container_width=True)
             hist = pd.DataFrame({"Terminal portfolio value":result["terminal_values"]})
             st.plotly_chart(px.histogram(hist,x="Terminal portfolio value",nbins=60,title="Terminal wealth distribution"),use_container_width=True)
-            st.subheader("Terminal wealth percentiles")
-            st.dataframe(pd.DataFrame([{"Percentile":"5th","Value":result["p05"]},{"Percentile":"25th","Value":result["p25"]},
+            st.subheader("Terminal wealth percentiles and simulation uncertainty")
+            ci_low, ci_high = result["probability_loss_ci95"]
+            st.caption(f"95% Wilson interval for simulated probability of loss: {ci_low:.2%}–{ci_high:.2%}. This quantifies Monte Carlo sampling uncertainty, not forecast confidence.")
+            st.dataframe(pd.DataFrame([{"Percentile":"1st","Value":result["p01"]},{"Percentile":"5th","Value":result["p05"]},
+                                       {"Percentile":"10th","Value":result["p10"]},{"Percentile":"25th","Value":result["p25"]},
                                        {"Percentile":"Median","Value":result["median_terminal"]},{"Percentile":"75th","Value":result["p75"]},
-                                       {"Percentile":"95th","Value":result["p95"]}]),use_container_width=True,hide_index=True)
+                                       {"Percentile":"90th","Value":result["p90"]},{"Percentile":"95th","Value":result["p95"]},
+                                       {"Percentile":"99th","Value":result["p99"]}]),use_container_width=True,hide_index=True)
             st.download_button("EXPORT TERMINAL SCENARIOS CSV",hist.to_csv(index=False).encode(),"ulil_monte_carlo_terminal_scenarios.csv","text/csv")
             st.download_button("EXPORT WEALTH FAN CHART CSV",fan.to_csv(index=False).encode(),"ulil_monte_carlo_fan_chart.csv","text/csv")
             st.caption(f"{result['paths']:,} paths · {result['horizon_days']} trading days · {result['observations']} historical observations · {result['method']} · seed {result['seed']}. Model is scenario analysis, not a forecast. Historical bootstrap preserves observed cross-asset daily co-movement but assumes sampled days are representative; multivariate normal assumes a Gaussian return distribution. Results exclude fees, taxes, liquidity, market impact, regime shifts and rebalancing unless implicit in the fixed-weight daily portfolio calculation.")
