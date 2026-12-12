@@ -17,7 +17,7 @@
     {
       "name": "Watchlist",
       "category": "Core",
-      "scope": "Persistent symbol lists with streaming quotes and alerts",
+      "scope": "Persistent SQLite symbol lists with groups and notes; bulk CSV import and export; reference quotes and change monitoring; threshold price alerts with enable/disable, transition event history and CSV export; alerts evaluated on manual refresh, no push or websocket streaming",
       "status": "partial"
     },
     {
