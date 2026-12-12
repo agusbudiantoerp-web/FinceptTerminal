@@ -93,6 +93,103 @@ def reconcile_custody_positions(internal: pd.DataFrame, statement: pd.DataFrame,
     return merged.drop(columns=["_merge"])
 
 
+
+def calculate_securities_lending(positions: pd.DataFrame, loans: pd.DataFrame) -> dict:
+    pcols = ["Account", "Symbol", "Currency", "Custody Quantity", "Lendable %"]
+    lcols = ["Loan Ref", "Account", "Symbol", "Currency", "Quantity", "Direction",
+             "Fee Rate %", "Start Date", "Due Date", "Collateral Value", "Collateral Haircut %"]
+    if not isinstance(positions, pd.DataFrame) or not set(pcols).issubset(positions.columns):
+        raise ValueError("Securities positions require: " + ", ".join(pcols))
+    if not isinstance(loans, pd.DataFrame) or not set(lcols).issubset(loans.columns):
+        raise ValueError("Securities loan records require: " + ", ".join(lcols))
+    if positions.empty or loans.empty:
+        raise ValueError("Positions and loan records cannot be empty.")
+    p, l = positions[pcols].copy(), loans[lcols].copy()
+    for frame, cols in [(p, ["Custody Quantity", "Lendable %"]),
+                        (l, ["Quantity", "Fee Rate %", "Collateral Value", "Collateral Haircut %"])]:
+        for col in cols:
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+        if not np.isfinite(frame[cols].to_numpy(dtype=float)).all():
+            raise ValueError("Securities lending numeric inputs must be finite.")
+    for frame, cols in [(p, ["Account","Symbol","Currency"]), (l, ["Loan Ref","Account","Symbol","Currency","Direction"])]:
+        for col in cols:
+            frame[col] = frame[col].astype(str).str.strip().str.upper()
+            if frame[col].eq("").any():
+                raise ValueError(f"{col} cannot be blank.")
+    if p.duplicated(["Account","Symbol","Currency"]).any() or l["Loan Ref"].duplicated().any():
+        raise ValueError("Position keys and Loan Ref must be unique.")
+    if (p["Custody Quantity"] < 0).any() or ((p["Lendable %"] < 0) | (p["Lendable %"] > 100)).any():
+        raise ValueError("Custody quantity must be non-negative and lendable percentage 0–100%.")
+    if (l["Quantity"] <= 0).any() or (l["Fee Rate %"] < 0).any() or (l["Collateral Value"] < 0).any() or ((l["Collateral Haircut %"] < 0) | (l["Collateral Haircut %"] > 100)).any():
+        raise ValueError("Loan quantities, fees and collateral values are invalid.")
+    if not l["Direction"].isin({"LEND","BORROW"}).all():
+        raise ValueError("Loan direction must be LEND or BORROW.")
+    l["Start Date"] = pd.to_datetime(l["Start Date"], errors="coerce")
+    l["Due Date"] = pd.to_datetime(l["Due Date"], errors="coerce")
+    if l[["Start Date","Due Date"]].isna().any().any() or (l["Due Date"] < l["Start Date"]).any():
+        raise ValueError("Loan start and due dates must be valid and ordered.")
+    l["Net Collateral Value"] = l["Collateral Value"] * (1-l["Collateral Haircut %"]/100)
+    l["Collateral Coverage %"] = np.where(l["Quantity"]>0, l["Net Collateral Value"]/l["Quantity"]*100, np.nan)
+    l["Annualized Fee Accrual"] = l["Quantity"] * l["Fee Rate %"] / 100
+    lent = l[l["Direction"].eq("LEND")].groupby(["Account","Symbol","Currency"],as_index=False)["Quantity"].sum().rename(columns={"Quantity":"On Loan"})
+    out = p.merge(lent,on=["Account","Symbol","Currency"],how="left").fillna({"On Loan":0.0})
+    out["Lendable Quantity"] = out["Custody Quantity"]*out["Lendable %"]/100
+    out["Available to Lend"] = (out["Lendable Quantity"]-out["On Loan"]).clip(lower=0)
+    out["Over-Lent Quantity"] = (out["On Loan"]-out["Lendable Quantity"]).clip(lower=0)
+    out["Lending Utilization %"] = np.where(out["Lendable Quantity"]>0,out["On Loan"]/out["Lendable Quantity"]*100,0.0)
+    return {"positions":out,"loans":l,"total_on_loan":float(l.loc[l["Direction"].eq("LEND"),"Quantity"].sum()),
+            "total_borrowed":float(l.loc[l["Direction"].eq("BORROW"),"Quantity"].sum()),
+            "annualized_lending_fee":float(l.loc[l["Direction"].eq("LEND"),"Annualized Fee Accrual"].sum()),
+            "annualized_borrow_cost":float(l.loc[l["Direction"].eq("BORROW"),"Annualized Fee Accrual"].sum()),
+            "collateral_shortfall":float((l["Quantity"]-l["Net Collateral Value"]).clip(lower=0).sum()),
+            "over_lent_quantity":float(out["Over-Lent Quantity"].sum())}
+
+
+def analyze_repo_financing(trades: pd.DataFrame) -> dict:
+    cols = ["Repo Ref","Counterparty","Currency","Direction","Start Date","Maturity Date",
+            "Cash Principal","Collateral Market Value","Haircut %","Annual Repo Rate %"]
+    if not isinstance(trades,pd.DataFrame) or not set(cols).issubset(trades.columns):
+        raise ValueError("Repo schedule requires: "+", ".join(cols))
+    if trades.empty:
+        raise ValueError("Repo schedule cannot be empty.")
+    d=trades[cols].copy()
+    for col in ["Repo Ref","Counterparty","Currency","Direction"]:
+        d[col]=d[col].astype(str).str.strip().str.upper()
+        if d[col].eq("").any(): raise ValueError(f"{col} cannot be blank.")
+    if d["Repo Ref"].duplicated().any(): raise ValueError("Repo Ref must be unique.")
+    if not d["Direction"].isin({"REPO","REVERSE REPO"}).all(): raise ValueError("Direction must be REPO or REVERSE REPO.")
+    n=["Cash Principal","Collateral Market Value","Haircut %","Annual Repo Rate %"]
+    for col in n: d[col]=pd.to_numeric(d[col],errors="coerce")
+    if not np.isfinite(d[n].to_numpy(dtype=float)).all(): raise ValueError("Repo numeric inputs must be finite.")
+    if (d[["Cash Principal","Collateral Market Value"]]<=0).any().any() or ((d[["Haircut %","Annual Repo Rate %"]]<0)|(d[["Haircut %","Annual Repo Rate %"]]>100)).any().any():
+        raise ValueError("Repo amounts must be positive and rates/haircuts within 0–100%.")
+    d["Start Date"]=pd.to_datetime(d["Start Date"],errors="coerce")
+    d["Maturity Date"]=pd.to_datetime(d["Maturity Date"],errors="coerce")
+    if d[["Start Date","Maturity Date"]].isna().any().any() or (d["Maturity Date"]<=d["Start Date"]).any():
+        raise ValueError("Repo maturity must be after start date.")
+    d["Days"]=(d["Maturity Date"]-d["Start Date"]).dt.days
+    d["Collateral After Haircut"]=d["Collateral Market Value"]*(1-d["Haircut %"]/100)
+    d["Collateral Coverage %"]=d["Collateral After Haircut"]/d["Cash Principal"]*100
+    d["Initial Margin Excess / (Deficit)"]=d["Collateral After Haircut"]-d["Cash Principal"]
+    d["Implied Financing Cost"]=d["Cash Principal"]*d["Annual Repo Rate %"]/100*d["Days"]/360
+    d["Maturity Bucket"]=pd.cut(d["Days"],bins=[0,1,7,30,90,180,np.inf],labels=["ON","2–7D","8–30D","31–90D","91–180D",">180D"],include_lowest=True)
+    summary=d.groupby(["Currency","Direction"],as_index=False).agg(**{"Cash Principal":("Cash Principal","sum"),"Collateral After Haircut":("Collateral After Haircut","sum"),"Financing Cost":("Implied Financing Cost","sum"),"Trade Count":("Repo Ref","count")})
+    return {"trades":d,"summary":summary,"total_cash_principal":float(d["Cash Principal"].sum()),
+            "total_financing_cost":float(d["Implied Financing Cost"].sum()),
+            "collateral_deficit":float((-d["Initial Margin Excess / (Deficit)"]).clip(lower=0).sum())}
+
+
+def build_settlement_liquidity_exposure(internal: pd.DataFrame, custodian: pd.DataFrame) -> dict:
+    result=reconcile_settlements(internal,custodian)
+    left=_normalize(internal,TRADE_FIELDS,"Internal trade blotter")
+    left["Signed Settlement Cash"]=np.where(left["Side"].eq("BUY"),-left["Net Amount"],left["Net Amount"])
+    exposure=left.groupby(["Settle Date","Currency"],as_index=False).agg(
+        **{"Net Settlement Cash":("Signed Settlement Cash","sum"),"Gross Settlement Amount":("Net Amount","sum"),"Trade Count":("Trade Ref","count")})
+    statuses=result[["Trade Ref","Reconciliation Status","Exception","Settle Date"]].copy()
+    return {"exposure":exposure,"exceptions":statuses,"total_buy_funding":float(left.loc[left["Side"].eq("BUY"),"Net Amount"].sum()),
+            "total_sell_receipts":float(left.loc[left["Side"].eq("SELL"),"Net Amount"].sum()),
+            "failed_or_unmatched":int((~result["Reconciliation Status"].eq("MATCHED_SETTLED")).sum())}
+
 def settlement_custody_page() -> None:
     st.title("Settlement & Custody Operations")
     st.caption("Trade settlement matching, failed-settlement monitoring and independent custody position reconciliation.")
@@ -136,3 +233,63 @@ def settlement_custody_page() -> None:
         except (ValueError,TypeError) as exc:
             st.error(str(exc))
     st.caption("Settlement calendars, market cut-offs, local holidays, CSD/CCP connectivity, corporate-action entitlement and actual cash/securities movement are outside this module. Confirm contractual settlement date and custodian status with authoritative sources.")
+
+
+    st.divider()
+    st.header("3 · Settlement liquidity exposure")
+    st.caption("Projects net settlement cash by contractual date and currency from the internal blotter; matched custodian status remains an exception control.")
+    if internal_file and custodian_file:
+        try:
+            liquidity=build_settlement_liquidity_exposure(pd.read_csv(internal_file),pd.read_csv(custodian_file))
+            x,y,z=st.columns(3)
+            x.metric("Buy-side funding",f"{liquidity['total_buy_funding']:,.2f}")
+            y.metric("Sell-side receipts",f"{liquidity['total_sell_receipts']:,.2f}")
+            z.metric("Unmatched / not settled",liquidity["failed_or_unmatched"])
+            st.dataframe(liquidity["exposure"],use_container_width=True,hide_index=True)
+            st.download_button("Export settlement liquidity",liquidity["exposure"].to_csv(index=False).encode(),"ulil_settlement_liquidity.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+    st.divider()
+    st.header("4 · Securities lending & borrowing")
+    st.caption("Loan-book and lendable inventory analytics. Fee and collateral inputs are supplied assumptions; no agent-lender or triparty connectivity.")
+    lend_positions=pd.DataFrame([
+        {"Account":"FUND-A","Symbol":"BBCA","Currency":"IDR","Custody Quantity":100000,"Lendable %":70},
+        {"Account":"FUND-A","Symbol":"TLKM","Currency":"IDR","Custody Quantity":80000,"Lendable %":60},
+    ])
+    loan_book=pd.DataFrame([
+        {"Loan Ref":"SL-001","Account":"FUND-A","Symbol":"BBCA","Currency":"IDR","Quantity":40000,"Direction":"LEND","Fee Rate %":2.5,"Start Date":"2026-12-01","Due Date":"2026-12-15","Collateral Value":42000,"Collateral Haircut %":5},
+        {"Loan Ref":"SB-001","Account":"FUND-A","Symbol":"TLKM","Currency":"IDR","Quantity":10000,"Direction":"BORROW","Fee Rate %":3.0,"Start Date":"2026-12-05","Due Date":"2026-12-20","Collateral Value":11000,"Collateral Haircut %":5},
+    ])
+    lend_in=st.data_editor(lend_positions,num_rows="dynamic",use_container_width=True,key="ulil_lend_positions")
+    loans_in=st.data_editor(loan_book,num_rows="dynamic",use_container_width=True,key="ulil_lending_book")
+    if st.button("ANALYZE SECURITIES LENDING",key="run_ulil_lending"):
+        try:
+            lending=calculate_securities_lending(lend_in,loans_in)
+            a,b,c,d=st.columns(4)
+            a.metric("On loan",f"{lending['total_on_loan']:,.2f}")
+            b.metric("Borrowed",f"{lending['total_borrowed']:,.2f}")
+            c.metric("Annualized lending fees",f"{lending['annualized_lending_fee']:,.2f}")
+            d.metric("Collateral shortfall",f"{lending['collateral_shortfall']:,.2f}")
+            st.dataframe(lending["positions"],use_container_width=True,hide_index=True)
+            st.dataframe(lending["loans"],use_container_width=True,hide_index=True)
+            st.download_button("Export securities lending",lending["loans"].to_csv(index=False).encode(),"ulil_securities_lending.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+    st.divider()
+    st.header("5 · Repo & reverse-repo financing")
+    repo_template=pd.DataFrame([
+        {"Repo Ref":"REPO-001","Counterparty":"BANK-A","Currency":"IDR","Direction":"REPO","Start Date":"2026-12-12","Maturity Date":"2026-12-19","Cash Principal":1000000000,"Collateral Market Value":1100000000,"Haircut %":5,"Annual Repo Rate %":6.5},
+        {"Repo Ref":"RRP-001","Counterparty":"BANK-B","Currency":"USD","Direction":"REVERSE REPO","Start Date":"2026-12-12","Maturity Date":"2027-01-12","Cash Principal":500000,"Collateral Market Value":550000,"Haircut %":8,"Annual Repo Rate %":5.2},
+    ])
+    repo_in=st.data_editor(repo_template,num_rows="dynamic",use_container_width=True,key="ulil_repo_schedule")
+    if st.button("ANALYZE REPO FINANCING",key="run_ulil_repo"):
+        try:
+            repo=analyze_repo_financing(repo_in)
+            a,b,c=st.columns(3)
+            a.metric("Cash principal",f"{repo['total_cash_principal']:,.2f}")
+            b.metric("Financing cost",f"{repo['total_financing_cost']:,.2f}")
+            c.metric("Collateral deficit",f"{repo['collateral_deficit']:,.2f}")
+            st.dataframe(repo["summary"],use_container_width=True,hide_index=True)
+            st.dataframe(repo["trades"],use_container_width=True,hide_index=True)
+            st.download_button("Export repo financing",repo["trades"].to_csv(index=False).encode(),"ulil_repo_financing.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
