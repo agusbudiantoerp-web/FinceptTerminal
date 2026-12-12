@@ -30,6 +30,11 @@ def validate_holdings(frame: pd.DataFrame) -> pd.DataFrame:
     if d["Symbol"].eq("").any():
         raise ValueError("Symbol holdings wajib diisi.")
     d = _numeric(d, ["Quantity", "Market Price"])
+    if (d["Quantity"] > 0).any() and (d.loc[d["Quantity"] > 0, "Market Price"] <= 0).any():
+        raise ValueError("Market Price untuk posisi dengan quantity positif harus lebih besar dari nol.")
+    market_values = d["Quantity"].to_numpy(dtype=float) * d["Market Price"].to_numpy(dtype=float)
+    if not np.isfinite(market_values).all():
+        raise ValueError("Market value holdings harus finite; periksa overflow pada quantity × price.")
     return d
 
 
@@ -87,6 +92,8 @@ def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
     }
     gross = float(sum(positions.values()))
     cash = float(cash_available)
+    if not np.isfinite(gross):
+        raise ValueError("Total gross exposure holdings harus finite.")
     restricted = {str(x).strip().upper() for x in (restricted_symbols or []) if str(x).strip()}
     allowed = {str(x).strip().upper() for x in (allowed_symbols or []) if str(x).strip()}
     rows = []
@@ -95,6 +102,8 @@ def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
         symbol, side = order["Symbol"], order["Side"]
         qty, price = float(order["Quantity"]), float(order["Reference Price"])
         notional = qty * price
+        if not np.isfinite(notional):
+            raise ValueError(f"Order notional tidak finite untuk {symbol}; quantity × reference price overflow.")
         reasons, warnings = [], []
         if notional > max_order_notional:
             reasons.append("ORDER_NOTIONAL_LIMIT")
@@ -123,6 +132,8 @@ def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
             projected_gross = max(0.0, gross - qty * mark)
             projected_cash = cash + notional
 
+        if not np.isfinite(projected_symbol) or not np.isfinite(projected_gross) or not np.isfinite(projected_cash):
+            raise ValueError(f"Projected exposure/cash tidak finite setelah order {idx + 1} ({symbol}).")
         concentration = projected_symbol / projected_gross * 100 if projected_gross > 0 else 0.0
         if projected_gross > max_gross_exposure:
             reasons.append("GROSS_EXPOSURE_LIMIT")
