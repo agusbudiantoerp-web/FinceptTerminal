@@ -34,3 +34,23 @@ class PortfolioExecutionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_twap_vwap_and_pov_schedules_are_labeled_and_respect_lots(self):
+        for algo in ['TWAP', 'VWAP', 'POV']:
+            summary, schedule = build_execution_schedule(self.orders, slices=5, participation=0.10, algorithm=algo)
+            self.assertEqual(summary.iloc[0]['Algorithm'], algo)
+            self.assertTrue((schedule['Child Qty'] % 100 == 0).all())
+            self.assertEqual(int(summary.iloc[0]['Scheduled Qty']), 1000)
+
+    def test_custom_volume_profile_changes_vwap_slice_weights(self):
+        _, schedule = build_execution_schedule(self.orders, slices=3, participation=0.50, algorithm='VWAP', volume_profile=[1, 3, 1])
+        self.assertEqual(schedule.iloc[0]['Target Weight %'], 20.0)
+        self.assertAlmostEqual(schedule.iloc[1]['Target Weight %'], 60.0)
+
+    def test_invalid_volume_profile_rejected(self):
+        with self.assertRaises(ValueError):
+            build_execution_schedule(self.orders, slices=3, algorithm='VWAP', volume_profile=[1, -1, 2])
+
+    def test_unknown_execution_algorithm_rejected(self):
+        with self.assertRaises(ValueError):
+            build_execution_schedule(self.orders, slices=3, algorithm='ICEBERG')
