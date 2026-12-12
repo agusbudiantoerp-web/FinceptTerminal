@@ -43,7 +43,10 @@ class FixedIncomeCurveStressTests(unittest.TestCase):
         self.assertEqual(result["Scenario"].nunique(), 8)
         self.assertEqual(len(result), 16)
         self.assertTrue(np.isfinite(result.select_dtypes(include=[np.number])).all().all())
-        self.assertTrue((result["Rate Shock P&L"] < 0).all())
+        bear = result[result["Scenario"] == "Parallel Bear"]
+        bull = result[result["Scenario"] == "Parallel Bull"]
+        self.assertTrue((bear["Rate Shock P&L"] < 0).all())
+        self.assertTrue((bull["Rate Shock P&L"] > 0).all())
 
     def test_credit_spread_widening_reduces_bond_value(self):
         result = stress_curve_scenarios(self.bonds, self.curve, 100, 100)
