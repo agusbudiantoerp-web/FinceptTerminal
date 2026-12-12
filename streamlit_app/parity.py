@@ -98,20 +98,29 @@ def load_feature_catalog() -> pd.DataFrame:
         component_id = str(component.get("id", ""))
         title = str(component.get("title") or component_id)
         local_item = local_by_name.get(title.casefold())
-        has_route = WEB_ROUTES.get(component_id, "Not mapped") != "Not yet mapped"
-        status = str(local_item.get("status", "partial")) if local_item and has_route else "missing"
+        route = WEB_ROUTES.get(component_id, "Not mapped")
+        has_route = route not in {"Not mapped", "Not yet mapped"}
+        registered = local_item is not None
+        # A catalogue entry alone is not an implementation: both a local
+        # implementation record and a reachable web route are required.
+        status = str(local_item.get("status", "partial")) if registered and has_route else "missing"
+        if registered and has_route:
+            mapping_note = "Ulil implementation registered and routed; verify workflow-level parity"
+        elif registered:
+            mapping_note = "Local module is registered but no web route is mapped"
+        elif has_route:
+            mapping_note = "Web route is mapped but no local implementation record exists"
+        else:
+            mapping_note = "No local implementation record or web route is mapped"
         rows.append({
             "id": component_id,
             "name": title,
             "category": component.get("category", "Other"),
             "expected_capability": component.get("description", ""),
-            "ulil_menu": WEB_ROUTES.get(component_id, "Not mapped"),
-            "ulil_status": status if local_item else "missing",
-            "ulil_scope": local_item.get("scope", "") if local_item and has_route else "",
-            "mapping_note": (
-                "Ulil implementation registered; workflow parity remains partial"
-                if local_item else "No Ulil implementation registered or routed"
-            ),
+            "ulil_menu": route,
+            "ulil_status": status,
+            "ulil_scope": local_item.get("scope", "") if registered and has_route else "",
+            "mapping_note": mapping_note,
         })
     return pd.DataFrame(rows)
 
@@ -130,11 +139,24 @@ def feature_coverage_page() -> None:
     complete = int(counts.get("complete", 0))
     partial = int(counts.get("partial", 0))
     missing = int(counts.get("missing", 0))
-    a, b, c, d = st.columns(4)
+    a, b, c, d, e = st.columns(5)
     a.metric("UPSTREAM COMPONENTS", total)
     b.metric("COMPLETE", complete)
     c.metric("PARTIAL", partial)
-    d.metric("NOT REGISTERED", missing)
+    d.metric("NOT REGISTERED / ROUTED", missing)
+    e.metric("MAPPED COVERAGE", f"{(complete + partial) / total * 100:.1f}%" if total else "0.0%")
+    st.caption("Mapped coverage means a catalogue capability has both a local implementation record and a web route. It does not mean the upstream desktop workflow is fully replicated.")
+    category_summary = (
+        frame.assign(mapped=frame["ulil_status"].isin(["complete", "partial"]))
+        .groupby("category", dropna=False)
+        .agg(upstream_components=("id", "count"), mapped_components=("mapped", "sum"))
+        .reset_index()
+    )
+    category_summary["coverage_pct"] = (
+        category_summary["mapped_components"] / category_summary["upstream_components"] * 100
+    ).round(1)
+    with st.expander("Coverage by category", expanded=False):
+        st.dataframe(category_summary, use_container_width=True, hide_index=True)
 
     status_filter = st.multiselect(
         "Implementation status",
