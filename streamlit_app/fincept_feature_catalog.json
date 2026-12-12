@@ -749,7 +749,7 @@
     {
       "name": "Institutional Fixed-Income & Bond Portfolio Intelligence",
       "category": "Fixed Income & Portfolio Risk",
-      "scope": "Bond cash-flow price/yield inversion; Macaulay and modified duration, convexity and DV01; user-supplied continuously compounded zero-curve repricing and node key-rate duration/DV01; market-value-weighted portfolio risk; parallel rate and credit-spread repricing stress; CSV templates and exports; simplified coupon schedule and explicit settlement/day-count limitations, no live quotes or execution",
+      "scope": "Bond cash-flow price/yield inversion; Macaulay and modified duration, convexity and DV01; user-supplied continuously compounded zero-curve repricing and node key-rate duration/DV01; market-value-weighted portfolio risk; parallel rate and credit-spread repricing stress; CSV templates and exports; simplified coupon schedule and explicit settlement/day-count limitations, no live quotes or execution; full cashflow repricing under eight parallel, bull/bear steepener, bull/bear flattener and butterfly curve-node stress scenarios; separate rate, credit-spread and combined P&L at bond and portfolio level; scenario CSV export",
       "status": "implemented"
     },
     {
