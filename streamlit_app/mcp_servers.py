@@ -1,97 +1,258 @@
 from __future__ import annotations
 
+import ipaddress
+import json
+import socket
 from urllib.parse import urlparse
+
 import requests
 import streamlit as st
+
+
+PROTOCOL_VERSION = "2024-11-05"
+CLIENT_INFO = {"name": "Ulil Financial Terminal", "version": "1.1.0"}
 
 
 def _validate_endpoint(endpoint: str) -> str:
     value = endpoint.strip()
     parsed = urlparse(value)
-    if parsed.scheme not in {"https", "http"} or not parsed.netloc:
-        raise ValueError("Remote MCP endpoint must be a valid HTTP or HTTPS URL.")
-    if parsed.username or parsed.password:
-        raise ValueError("Do not embed credentials in the endpoint URL; use the token field.")
+    if parsed.scheme != "https" or not parsed.hostname or not parsed.netloc:
+        raise ValueError("Remote MCP endpoint must use a valid HTTPS URL.")
+    if parsed.username or parsed.password or parsed.fragment:
+        raise ValueError("Credentials and URL fragments are not allowed in the endpoint.")
+    host = parsed.hostname.rstrip(".").lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith((".local", ".internal", ".localhost")):
+        raise ValueError("Local and internal network endpoints are blocked in the hosted terminal.")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and not address.is_global:
+        raise ValueError("Private, loopback, link-local and reserved IP addresses are blocked.")
     return value
 
 
-def _initialize_remote(endpoint: str, token: str, timeout: int = 12) -> dict:
-    url = _validate_endpoint(endpoint)
-    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-    if token.strip():
-        headers["Authorization"] = "Bearer " + token.strip()
-    body = {
-        "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": {"name": "Ulil Financial Terminal", "version": "1.0.0"}
-        }
-    }
-    response = requests.post(url, json=body, headers=headers, timeout=timeout)
-    response.raise_for_status()
-    session_id = response.headers.get("Mcp-Session-Id")
-    content_type = response.headers.get("Content-Type", "")
+def _assert_public_dns(endpoint: str) -> None:
+    host = urlparse(_validate_endpoint(endpoint)).hostname
+    try:
+        addresses = {item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except OSError as exc:
+        raise RuntimeError(f"Could not resolve MCP host: {exc}") from exc
+    if not addresses:
+        raise RuntimeError("MCP host did not resolve to an IP address.")
+    for raw in addresses:
+        if not ipaddress.ip_address(raw).is_global:
+            raise ValueError("MCP host resolves to a private or reserved network address; connection blocked.")
+
+
+def _decode_response(response: requests.Response):
+    if response.status_code == 202 or not response.content:
+        return None
+    content_type = response.headers.get("Content-Type", "").lower()
     if "application/json" in content_type:
         payload = response.json()
-    else:
-        payload = {"transport_response": response.text[:5000]}
-    if isinstance(payload, dict) and payload.get("error"):
-        raise RuntimeError(str(payload["error"]))
-    return {"http_status": response.status_code, "content_type": content_type,
-            "session_id_received": bool(session_id), "response": payload}
+        if isinstance(payload, dict) and payload.get("error"):
+            error = payload["error"]
+            raise RuntimeError(f"MCP JSON-RPC error {error.get('code', '')}: {error.get('message', error)}")
+        return payload
+    if "text/event-stream" in content_type:
+        messages = []
+        for line in response.text.splitlines():
+            if line.startswith("data:"):
+                raw = line[5:].strip()
+                if raw and raw != "[DONE]":
+                    try:
+                        messages.append(json.loads(raw))
+                    except json.JSONDecodeError:
+                        continue
+        if not messages:
+            return {"event_stream": response.text[:8000]}
+        last = messages[-1]
+        if isinstance(last, dict) and last.get("error"):
+            error = last["error"]
+            raise RuntimeError(f"MCP JSON-RPC error {error.get('code', '')}: {error.get('message', error)}")
+        return last
+    return {"transport_response": response.text[:8000], "content_type": content_type}
+
+
+def _post_rpc(endpoint: str, body: dict, token: str = "", session_id: str | None = None,
+              timeout: int = 20):
+    _assert_public_dns(endpoint)
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": PROTOCOL_VERSION,
+    }
+    if token.strip():
+        headers["Authorization"] = "Bearer " + token.strip()
+    if session_id:
+        headers["Mcp-Session-Id"] = session_id
+    response = requests.post(endpoint, json=body, headers=headers, timeout=timeout,
+                             allow_redirects=False)
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("MCP endpoint redirects are blocked; use its canonical HTTPS endpoint.")
+    response.raise_for_status()
+    return _decode_response(response), response.headers.get("Mcp-Session-Id") or session_id
+
+
+def _initialize_remote(endpoint: str, token: str = "", timeout: int = 20) -> dict:
+    url = _validate_endpoint(endpoint)
+    payload, session_id = _post_rpc(url, {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": CLIENT_INFO,
+        },
+    }, token, timeout=timeout)
+    if not isinstance(payload, dict) or "result" not in payload:
+        raise RuntimeError("MCP server did not return a valid initialize result.")
+    result = payload["result"]
+    _post_rpc(url, {"jsonrpc": "2.0", "method": "notifications/initialized"}, token,
+              session_id=session_id, timeout=timeout)
+    return {
+        "endpoint": url,
+        "session_id": session_id,
+        "protocol_version": result.get("protocolVersion", PROTOCOL_VERSION),
+        "server_info": result.get("serverInfo", {}),
+        "capabilities": result.get("capabilities", {}),
+        "instructions": result.get("instructions", ""),
+    }
+
+
+def _list_remote_tools(endpoint: str, token: str, session_id: str | None = None,
+                       timeout: int = 20) -> tuple[list[dict], str | None]:
+    tools: list[dict] = []
+    cursor = None
+    next_id = 10
+    for _ in range(20):
+        params = {"cursor": cursor} if cursor else {}
+        payload, session_id = _post_rpc(endpoint, {
+            "jsonrpc": "2.0", "id": next_id, "method": "tools/list", "params": params,
+        }, token, session_id=session_id, timeout=timeout)
+        next_id += 1
+        if not isinstance(payload, dict) or "result" not in payload:
+            raise RuntimeError("MCP server did not return a valid tools/list result.")
+        result = payload["result"]
+        tools.extend(result.get("tools", []))
+        cursor = result.get("nextCursor")
+        if not cursor:
+            break
+    if cursor:
+        raise RuntimeError("MCP tool catalogue exceeded the 20-page safety limit.")
+    return tools, session_id
+
+
+def _call_remote_tool(endpoint: str, token: str, session_id: str | None,
+                      tool_name: str, arguments: dict, timeout: int = 60) -> tuple[dict, str | None]:
+    payload, session_id = _post_rpc(endpoint, {
+        "jsonrpc": "2.0", "id": 100, "method": "tools/call",
+        "params": {"name": tool_name, "arguments": arguments},
+    }, token, session_id=session_id, timeout=timeout)
+    if not isinstance(payload, dict) or "result" not in payload:
+        raise RuntimeError("MCP server did not return a valid tools/call result.")
+    return payload["result"], session_id
 
 
 def mcp_servers_page() -> None:
     st.title("MCP SERVER CONNECTION MANAGER")
-    st.caption("Create remote MCP connection profiles and test the initialization handshake. This hosted app does not launch local stdio processes or run arbitrary server commands.")
+    st.caption("Connect to remote Model Context Protocol servers over HTTPS, inspect their tools and invoke a selected tool with explicit user confirmation. Local stdio processes are not available in this hosted app.")
     if "ulil_mcp_profiles" not in st.session_state:
         st.session_state["ulil_mcp_profiles"] = []
     with st.form("ulil_mcp_add"):
         name = st.text_input("Connection name", placeholder="Research MCP")
-        endpoint = st.text_input("Remote MCP endpoint", placeholder="https://example.com/mcp")
-        transport = st.selectbox("Transport", ["Streamable HTTP", "HTTP/SSE (provider-dependent)"])
+        endpoint = st.text_input("Remote MCP HTTPS endpoint", placeholder="https://example.com/mcp")
         token = st.text_input("Bearer token (optional)", type="password")
         save = st.form_submit_button("SAVE SESSION PROFILE")
     if save:
         try:
             clean = _validate_endpoint(endpoint)
             profiles = st.session_state["ulil_mcp_profiles"]
-            profiles.append({"name": name.strip() or clean, "endpoint": clean,
-                             "transport": transport, "token": token})
-            st.session_state["ulil_mcp_profiles"] = profiles
-            st.success("Connection profile saved in this session. Token is not included in exports.")
+            if any(p["endpoint"] == clean for p in profiles):
+                st.warning("This endpoint is already configured.")
+            else:
+                profiles.append({"name": name.strip() or clean, "endpoint": clean, "token": token})
+                st.session_state["ulil_mcp_profiles"] = profiles
+                st.success("Connection profile saved in this session. Tokens are excluded from exports.")
         except ValueError as exc:
             st.error(str(exc))
     profiles = st.session_state["ulil_mcp_profiles"]
     if not profiles:
         st.info("No MCP connection profiles configured.")
         return
-    labels = [f"{i+1}. {p['name']} · {p['transport']}" for i,p in enumerate(profiles)]
-    index = st.selectbox("Configured connection", range(len(labels)),
-                         format_func=lambda i: labels[i])
+    labels = [f"{i + 1}. {p['name']}" for i, p in enumerate(profiles)]
+    index = st.selectbox("Configured connection", range(len(labels)), format_func=lambda i: labels[i])
     profile = profiles[index]
-    st.code(profile["endpoint"])
+    endpoint, token = profile["endpoint"], profile["token"]
+    st.code(endpoint)
     a, b = st.columns(2)
     with a:
-        if st.button("TEST MCP INITIALIZATION", type="primary"):
+        if st.button("INITIALIZE & DISCOVER TOOLS", type="primary"):
             try:
-                result = _initialize_remote(profile["endpoint"], profile["token"])
-                st.session_state["ulil_mcp_last_result"] = result
-                st.success("Remote endpoint responded to the MCP initialization request.")
+                handshake = _initialize_remote(endpoint, token)
+                tools, session_id = _list_remote_tools(endpoint, token, handshake["session_id"])
+                handshake["session_id"] = session_id
+                st.session_state["ulil_mcp_active"] = {
+                    "endpoint": endpoint, "handshake": handshake, "tools": tools,
+                    "token": token, "session_id": session_id,
+                }
+                st.success(f"Connected. Discovered {len(tools)} tool(s).")
             except Exception as exc:
-                st.error(f"MCP connection test failed: {type(exc).__name__}: {exc}")
+                st.error(f"MCP discovery failed: {type(exc).__name__}: {exc}")
     with b:
         if st.button("REMOVE PROFILE"):
             profiles.pop(index)
             st.session_state["ulil_mcp_profiles"] = profiles
+            active = st.session_state.get("ulil_mcp_active", {})
+            if active.get("endpoint") == endpoint:
+                st.session_state.pop("ulil_mcp_active", None)
             st.rerun()
-    if st.session_state.get("ulil_mcp_last_result"):
-        st.subheader("Last handshake response")
-        st.json(st.session_state["ulil_mcp_last_result"])
-    safe = [{"name": p["name"], "endpoint": p["endpoint"], "transport": p["transport"]}
-            for p in profiles]
+    active = st.session_state.get("ulil_mcp_active", {})
+    if active.get("endpoint") != endpoint:
+        st.info("Initialize the endpoint to retrieve its server capabilities and tool catalogue.")
+    else:
+        handshake = active["handshake"]
+        st.subheader("Server information")
+        st.write(handshake.get("server_info") or {"name": "Not supplied by server"})
+        st.caption(f"Protocol: {handshake.get('protocol_version')} · Tools discovered: {len(active['tools'])}")
+        if handshake.get("instructions"):
+            with st.expander("Server instructions"):
+                st.write(handshake["instructions"])
+        tool_list = active["tools"]
+        if not tool_list:
+            st.info("The server exposes no tools through tools/list.")
+        else:
+            names = [str(item.get("name", "")) for item in tool_list]
+            selected_name = st.selectbox("Available MCP tool", names, key=f"ulil_mcp_tool_{index}")
+            selected = next(item for item in tool_list if item.get("name") == selected_name)
+            st.write(selected.get("description", "No description supplied."))
+            schema = selected.get("inputSchema", {"type": "object", "properties": {}})
+            with st.expander("Tool input schema"):
+                st.json(schema)
+            raw_args = st.text_area("Tool arguments (JSON object)", value="{}", height=150,
+                                    key=f"ulil_mcp_args_{index}_{selected_name}")
+            authorize = st.checkbox("I reviewed the tool and authorize this remote MCP call.",
+                                    key=f"ulil_mcp_authorize_{index}_{selected_name}")
+            if st.button("INVOKE SELECTED MCP TOOL", type="primary",
+                          disabled=not authorize, key=f"ulil_mcp_invoke_{index}_{selected_name}"):
+                try:
+                    arguments = json.loads(raw_args or "{}")
+                    if not isinstance(arguments, dict):
+                        raise ValueError("Tool arguments must be a JSON object.")
+                    result, session_id = _call_remote_tool(
+                        endpoint, token, active.get("session_id"), selected_name, arguments
+                    )
+                    active["session_id"] = session_id
+                    st.session_state["ulil_mcp_active"] = active
+                    st.session_state["ulil_mcp_last_tool_result"] = result
+                    st.success("MCP tool call completed.")
+                except Exception as exc:
+                    st.error(f"MCP tool call failed: {type(exc).__name__}: {exc}")
+        if st.session_state.get("ulil_mcp_last_tool_result") is not None:
+            with st.expander("Last MCP tool result", expanded=True):
+                st.json(st.session_state["ulil_mcp_last_tool_result"])
+    safe = [{"name": p["name"], "endpoint": p["endpoint"]} for p in profiles]
     st.download_button("EXPORT CONNECTION PROFILES (NO TOKENS)",
-                       __import__("json").dumps(safe, indent=2).encode("utf-8"),
+                       json.dumps(safe, indent=2).encode("utf-8"),
                        "ulil_mcp_profiles.json", "application/json")
-    st.caption("Tokens remain in Streamlit session state and are never exported. Use HTTPS endpoints. Connection success only confirms initialization; tool discovery and execution are not enabled in this manager.")
+    st.caption("Remote tool calls may have side effects on the connected server. Review the tool description and arguments before authorizing. Tokens remain in Streamlit session state and are never exported. Private-network destinations and redirects are blocked.")
