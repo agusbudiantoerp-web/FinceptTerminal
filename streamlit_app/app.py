@@ -1274,7 +1274,7 @@ def main():
         if any(k in n for k in ["bond","fixed-income","fixed income","derivative","options","volatility","swap","cds","tranche","clo","securitization","mortgage","mbs","cmbs","futures","rates","yield curve","commodit"]): return "Fixed Income & Derivatives"
         if any(k in n for k in ["ai ","agent","alpha arena","quant","backtest","strategy","factor","statistical","node editor","code editor"]): return "AI & Quant Research"
         if any(k in n for k in ["economic","macro","sovereign","geopolit","government data","dbnomics","asia markets","country intelligence","news","sector","earnings","fundamental","corporate finance","m&a","private markets","equity research","screener","relationship map","prediction"]): return "Research & Intelligence"
-        if any(k in n for k in ["data ","data-","warehouse","file manager","excel","mcp","profile","support","notes","settings","workspace","feature parity","calendar","akshare"]): return "Data & Workspace"
+        if any(k in n for k in ["data ","data-","warehouse","file manager","excel","mcp","profile","support","documentation","about ulil","notes","settings","workspace","feature parity","calendar","akshare"]): return "Data & Workspace"
         return "Markets & Overview"
     groups={}
     for module in modules: groups.setdefault(_module_group(module),[]).append(module)
