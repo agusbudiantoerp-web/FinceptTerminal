@@ -164,7 +164,7 @@ from block_trade_allocation import block_trade_allocation_page
 st.set_page_config(page_title="Ulil Financial Terminal", page_icon="📊", layout="wide", initial_sidebar_state="collapsed")
 
 BG, PANEL, LINE, GOLD, MUTED = "#080d13", "#101923", "#263545", "#e6a34b", "#8294a8"
-st.markdown(f"""
+st.markdown("""
 <style>
 :root{color-scheme:dark}.stApp{background:linear-gradient(180deg,#080e16,#0a111b);color:#dce5ef}
 [data-testid="stSidebar"]{display:none}[data-testid="stHeader"]{background:rgba(8,14,22,.96);border-bottom:1px solid #223246}
