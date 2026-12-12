@@ -129,7 +129,7 @@ def institutional_portfolio_optimization_page():
         freq=a.selectbox("Frequency",[("Daily",252),("Weekly",52),("Monthly",12),("Calendar daily",365)],format_func=lambda x:x[0],key="ulil_optimizer_freq")
         rf=b.number_input("Risk-free rate %",value=3.0,step=.25,key="ulil_optimizer_rf")/100
         minw=c.number_input("Minimum weight %",min_value=0.0,max_value=50.0,value=0.0,step=1.0,key="ulil_optimizer_min")/100
-        maxw=d.number_input("Maximum weight %",min_value=1.0,max_value=100.0,value=min(35.0,100.0/len(assets)*2),step=1.0,key="ulil_optimizer_max")/100
+        maxw=d.number_input("Maximum weight %",min_value=1.0,max_value=100.0,value=min(100.0,max(35.0,100.0/len(assets)*1.5)),step=1.0,key="ulil_optimizer_max")/100
         e,f,g=st.columns(3)
         shrink=e.slider("Covariance shrinkage",0.0,1.0,.10,.05,key="ulil_optimizer_shrink")
         nfront=f.slider("Efficient frontier points",5,40,15,key="ulil_optimizer_frontier")
