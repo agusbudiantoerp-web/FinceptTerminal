@@ -146,7 +146,9 @@ def institutional_fx_valuation_page() -> None:
         st.warning("Upload kedua CSV untuk menghitung valuasi. Tidak ada data harga/FX yang dibuat otomatis.")
         return
     try:
-        account_context = dict(snapshot["account"])\n        account_context["cash"] = snapshot["cash"]\n        result = build_multicurrency_valuation(account_context, snapshot["positions"],
+        account_context = dict(snapshot["account"])
+        account_context["cash"] = snapshot["cash"]
+        result = build_multicurrency_valuation(account_context, snapshot["positions"],
             pd.read_csv(price_file), pd.read_csv(fx_file), as_of, int(max_age))
     except (ValueError, KeyError, TypeError) as exc:
         st.error(str(exc))
