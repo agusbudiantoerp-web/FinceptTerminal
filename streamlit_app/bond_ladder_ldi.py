@@ -130,3 +130,75 @@ def analyze_bond_ladder(holdings, liabilities, as_of_date, discount_rate=0.05, r
         "last_asset_payment": assets.payment_date.max().date().isoformat() if not assets.empty else None,
     }
     return assets, liabs, ladder, summary
+
+
+def build_dated_cashflow_matching(asset_cashflows, liability_cashflows):
+    """Measure cumulative dated asset cash available against liability payments."""
+    assets = pd.DataFrame(asset_cashflows).copy()
+    liabilities = pd.DataFrame(liability_cashflows).copy()
+    required = {"payment_date", "cashflow"}
+    if not required.issubset(assets.columns) or not required.issubset(liabilities.columns):
+        raise ValueError("Asset and liability cashflows require payment_date and cashflow.")
+    rows = []
+    for frame, label in ((assets, "Asset"), (liabilities, "Liability")):
+        frame["payment_date"] = pd.to_datetime(frame.payment_date, errors="coerce")
+        frame["cashflow"] = pd.to_numeric(frame.cashflow, errors="coerce")
+        if frame.empty or frame.payment_date.isna().any() or frame.cashflow.isna().any():
+            if label == "Asset" and frame.empty:
+                continue
+            raise ValueError(f"{label} cashflows must contain valid dated amounts.")
+        values = frame.cashflow.to_numpy(dtype=float)
+        if not np.isfinite(values).all() or (values < 0).any():
+            raise ValueError(f"{label} cashflows must be finite and non-negative.")
+    dates = sorted(set(assets.payment_date.tolist()) | set(liabilities.payment_date.tolist()))
+    if not dates:
+        raise ValueError("At least one dated cashflow is required.")
+    a = assets.groupby("payment_date").cashflow.sum()
+    l = liabilities.groupby("payment_date").cashflow.sum()
+    result = pd.DataFrame({"payment_date": dates})
+    result["asset_cashflow"] = result.payment_date.map(a).fillna(0.0)
+    result["liability_cashflow"] = result.payment_date.map(l).fillna(0.0)
+    result["net_cashflow"] = result.asset_cashflow - result.liability_cashflow
+    result["cumulative_asset_cashflow"] = result.asset_cashflow.cumsum()
+    result["cumulative_liability_cashflow"] = result.liability_cashflow.cumsum()
+    result["cumulative_surplus"] = result.cumulative_asset_cashflow - result.cumulative_liability_cashflow
+    result["cumulative_coverage"] = np.where(
+        result.cumulative_liability_cashflow > 0,
+        result.cumulative_asset_cashflow / result.cumulative_liability_cashflow, np.nan
+    )
+    shortfalls = result[result.cumulative_surplus < -1e-8]
+    metrics = {
+        "total_asset_cashflow": float(result.asset_cashflow.sum()),
+        "total_liability_cashflow": float(result.liability_cashflow.sum()),
+        "terminal_surplus": float(result.cumulative_surplus.iloc[-1]),
+        "minimum_cumulative_surplus": float(result.cumulative_surplus.min()),
+        "minimum_cumulative_coverage": float(result.cumulative_coverage.min()) if result.cumulative_coverage.notna().any() else np.nan,
+        "first_funding_shortfall_date": shortfalls.payment_date.iloc[0].date().isoformat() if not shortfalls.empty else None,
+        "fully_cashflow_matched": bool(shortfalls.empty),
+    }
+    return result, metrics
+
+
+def analyze_ldi_rate_scenarios(holdings, liabilities, as_of_date, base_rate=0.05,
+                               shocks_bps=(-200, -100, -50, 0, 50, 100, 200)):
+    """Parallel-rate sensitivity of economic surplus using full cashflow discounting."""
+    as_of = _date(as_of_date, "Valuation date")
+    assets = build_bond_cashflows(holdings, as_of)
+    liabs = validate_liabilities(liabilities, as_of)
+    rows = []
+    for shock in shocks_bps:
+        shock_value = _finite(shock, "Rate shock")
+        rate = float(base_rate) + shock_value / 10000.0
+        if rate <= -1:
+            raise ValueError("Shocked discount rate must exceed -100%.")
+        asset_pv = _cashflow_pv(assets, as_of, rate)[0]
+        liability_pv = _cashflow_pv(liabs, as_of, rate)[0]
+        rows.append({
+            "Shock (bps)": shock_value, "Discount Rate": rate,
+            "Asset PV": asset_pv, "Liability PV": liability_pv,
+            "Economic Surplus": asset_pv - liability_pv,
+        })
+    result = pd.DataFrame(rows).sort_values("Shock (bps)").reset_index(drop=True)
+    if not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("ALM scenario results must be finite.")
+    return result
