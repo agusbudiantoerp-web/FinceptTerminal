@@ -98,6 +98,17 @@ def import_events(frame: pd.DataFrame, path: str | Path | None = None) -> tuple[
     return added, errors
 
 
+def update_status(event_id: int, status: str, path: str | Path | None = None) -> None:
+    normalized = str(status).upper().strip()
+    if normalized not in {"EXPECTED", "RECEIVED", "CANCELLED"}:
+        raise ValueError("Status harus EXPECTED, RECEIVED, atau CANCELLED.")
+    initialize(path)
+    with _connect(path) as conn:
+        cur = conn.execute("UPDATE dividend_events SET status=? WHERE event_id=?", (normalized, int(event_id)))
+        if cur.rowcount != 1:
+            raise ValueError("Dividend event tidak ditemukan.")
+
+
 def list_events(account_id: str | None = None, path: str | Path | None = None) -> pd.DataFrame:
     initialize(path)
     with _connect(path) as conn:
@@ -174,6 +185,18 @@ def dividend_page() -> None:
         Events=("event_id", "count"), Gross=("gross_amount", "sum"),
         Withholding=("withholding", "sum"), Net=("net_amount", "sum"))
     st.dataframe(summary, use_container_width=True, hide_index=True)
+    st.subheader("Update event status")
+    event_options = {f'#{int(r.event_id)} · {r.symbol} · {r.pay_date} · {r.status}': int(r.event_id)
+                     for r in events.itertuples(index=False)}
+    selected_event = st.selectbox("Dividend event", list(event_options), key="ulil_dividend_status_event")
+    new_status = st.selectbox("New status", ["EXPECTED", "RECEIVED", "CANCELLED"], key="ulil_dividend_new_status")
+    if st.button("UPDATE EVENT STATUS", key="ulil_dividend_update_status"):
+        try:
+            update_status(event_options[selected_event], new_status)
+            st.success("Status event diperbarui.")
+            st.rerun()
+        except ValueError as exc:
+            st.error(str(exc))
     st.subheader("Dividend history & payment calendar")
     st.dataframe(events, use_container_width=True, hide_index=True)
     st.download_button("EXPORT DIVIDEND LEDGER CSV", events.to_csv(index=False).encode("utf-8"),
