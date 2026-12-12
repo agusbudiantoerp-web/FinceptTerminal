@@ -1,4 +1,5 @@
 import pytest
+import sqlite3
 
 from fx_cash_ledger import create_account, post_cash_movement, post_fx_conversion, account_snapshot
 
@@ -54,3 +55,20 @@ def test_conversion_realized_gain_and_fee(tmp_path):
     assert result["realized_fx"] == pytest.approx(690000)
     snap=account_snapshot("A",db)
     assert len(snap["journal"]) == 3
+
+
+def test_partial_conversion_journal_blocks_retry_without_balance_change(tmp_path):
+    db=tmp_path/"fx.sqlite"
+    create_account("A","Global","IDR",db)
+    post_cash_movement("A","fund","USD",10,15000,"DEPOSIT","fund",db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("""INSERT INTO fx_cash_journal
+            (reference_key,account_id,timestamp_utc,event_type,currency,quantity_delta,
+             base_cost_delta,base_value,realized_fx,description,payload_json)
+            VALUES ('partial:OUT','A','2026-12-12T00:00:00+00:00','FX_CONVERSION_OUT',
+                    'USD',-5,-75000,75000,0,'partial','{}')""")
+    before=account_snapshot("A",db)["balances"]
+    with pytest.raises(sqlite3.IntegrityError,match="tidak lengkap"):
+        post_fx_conversion("A","partial","USD",5,"SGD",6,15000,11000,0,"retry",db)
+    after=account_snapshot("A",db)["balances"]
+    assert after == before
