@@ -677,7 +677,7 @@
     {
       "name": "Fund Treasury & Cash Forecasting",
       "category": "Fund Treasury & Operations",
-      "scope": "Multi-currency daily cash ladder from user-provided opening balances and dated inflows/outflows; stressed outflow uplift, inflow realization haircut, projected closing cash, deficit days and peak funding gap by currency; CSV templates and exports; no FX netting, bank connectivity or payment execution",
+      "scope": "Multi-currency daily cash ladder from user-provided opening balances and dated inflows/outflows; stressed outflow uplift and inflow realization haircut; projected closing cash, deficit days and peak funding gap by currency; consolidated reporting-currency cash ladder using dated explicit FX rates, currency-level FX shocks, stale-rate flags, consolidated funding gap and currency attribution; CSV templates and exports; no cash pooling, bank connectivity or payment execution",
       "status": "implemented"
     },
     {
