@@ -847,6 +847,12 @@
       "category": "Markets, Portfolio Risk & Trading",
       "status": "implemented",
       "scope": "Cross-asset regime and correlation monitoring; historical and Gaussian parametric portfolio VaR/Expected Shortfall (CVaR), with per-asset component volatility, historical CVaR and parametric CVaR tail-loss attribution; execution slippage, fees and implementation shortfall; participation-constrained liquidity horizon and square-root impact cost; stressed liquidity scenario with configurable ADV haircut and spread widening, incremental liquidation cost and stressed liquidation days. Uses provider history and user-supplied holdings/execution records; Gaussian estimates assume normally distributed daily returns; no live broker execution."
+    },
+    {
+      "name": "Institutional Post-Trade Control Tower",
+      "category": "Settlement & Custody Operations",
+      "scope": "Triparty collateral allocation ranked by liquidity and haircut; margin-call dispute register with outstanding resolution and undisputed payable; counterparty/currency/date settlement netting and gross-to-net funding benefit; internal-to-custodian cash reconciliation with balance arithmetic integrity; transparent rules-based settlement-fail triage. User-supplied data only; no triparty/CCP/CSD/custodian connectivity, legal netting validation or calibrated failure probability.",
+      "status": "implemented"
     }
   ]
 }
