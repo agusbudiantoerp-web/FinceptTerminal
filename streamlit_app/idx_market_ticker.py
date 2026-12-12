@@ -54,20 +54,10 @@ def default_membership() -> pd.DataFrame:
 
 @st.cache_data(ttl=45, show_spinner=False)
 def fetch_idx_quotes(symbols: tuple[str, ...]) -> tuple[pd.DataFrame, str]:
-    """Fetch Yahoo Finance intraday and previous close quotes in bounded batches."""
+    """Fetch Yahoo Finance intraday quotes in small batches to limit provider timeouts."""
     symbols = tuple(dict.fromkeys(symbols))
-    if not symbols:
-        return pd.DataFrame(), "No symbols"
-    intraday = yf.download(
-        tickers=list(symbols), period="1d", interval="1m", group_by="ticker",
-        auto_adjust=False, prepost=False, progress=False, threads=True, timeout=25,
-    )
-    daily = yf.download(
-        tickers=list(symbols), period="5d", interval="1d", group_by="ticker",
-        auto_adjust=False, prepost=False, progress=False, threads=True, timeout=25,
-    )
-
-    def series_for(frame: pd.DataFrame, symbol: str, field: str) -> pd.Series:
+    rows = []
+    def series_for(frame: pd.DataFrame, symbol: str, field: str, batch_size: int) -> pd.Series:
         if frame is None or frame.empty:
             return pd.Series(dtype=float)
         try:
@@ -77,39 +67,37 @@ def fetch_idx_quotes(symbols: tuple[str, ...]) -> tuple[pd.DataFrame, str]:
                 if (field, symbol) in frame.columns:
                     return pd.to_numeric(frame[(field, symbol)], errors="coerce").dropna()
                 return pd.Series(dtype=float)
-            if field in frame.columns and len(symbols) == 1:
+            if field in frame.columns and batch_size == 1:
                 return pd.to_numeric(frame[field], errors="coerce").dropna()
         except Exception:
             pass
         return pd.Series(dtype=float)
-
-    rows = []
-    for symbol in symbols:
-        close = series_for(intraday, symbol, "Close")
-        volume = series_for(intraday, symbol, "Volume")
-        high = series_for(intraday, symbol, "High")
-        low = series_for(intraday, symbol, "Low")
-        daily_close = series_for(daily, symbol, "Close")
-        last = float(close.iloc[-1]) if len(close) else np.nan
-        previous = float(daily_close.iloc[-2]) if len(daily_close) >= 2 else np.nan
-        if not np.isfinite(last):
-            # Fallback: latest daily close, explicitly labelled as daily fallback.
-            last = float(daily_close.iloc[-1]) if len(daily_close) else np.nan
-            quote_type = "DAILY FALLBACK" if np.isfinite(last) else "NO DATA"
-        else:
-            quote_type = "INTRADAY 1-MIN"
-        change = (last / previous - 1) * 100 if np.isfinite(last) and np.isfinite(previous) and previous else np.nan
-        rows.append({
-            "Ticker": symbol.removesuffix(".JK"), "Yahoo Symbol": symbol,
-            "Last (IDR)": last, "Change %": change,
-            "Day High": float(high.max()) if len(high) else np.nan,
-            "Day Low": float(low.min()) if len(low) else np.nan,
-            "Volume": int(volume.sum()) if len(volume) else np.nan,
-            "Quote Type": quote_type,
-            "Quote Time": str(close.index[-1]) if len(close) else (str(daily_close.index[-1]) if len(daily_close) else ""),
-        })
+    for offset in range(0, len(symbols), 20):
+        batch = symbols[offset:offset + 20]
+        try:
+            intraday = yf.download(tickers=list(batch), period="1d", interval="1m", group_by="ticker", auto_adjust=False, prepost=False, progress=False, threads=True, timeout=25)
+        except Exception:
+            intraday = pd.DataFrame()
+        try:
+            daily = yf.download(tickers=list(batch), period="5d", interval="1d", group_by="ticker", auto_adjust=False, prepost=False, progress=False, threads=True, timeout=25)
+        except Exception:
+            daily = pd.DataFrame()
+        for symbol in batch:
+            close = series_for(intraday, symbol, "Close", len(batch))
+            volume = series_for(intraday, symbol, "Volume", len(batch))
+            high = series_for(intraday, symbol, "High", len(batch))
+            low = series_for(intraday, symbol, "Low", len(batch))
+            daily_close = series_for(daily, symbol, "Close", len(batch))
+            last = float(close.iloc[-1]) if len(close) else np.nan
+            previous = float(daily_close.iloc[-2]) if len(daily_close) >= 2 else np.nan
+            if not np.isfinite(last):
+                last = float(daily_close.iloc[-1]) if len(daily_close) else np.nan
+                quote_type = "DAILY FALLBACK" if np.isfinite(last) else "NO DATA"
+            else:
+                quote_type = "INTRADAY 1-MIN"
+            change = (last / previous - 1) * 100 if np.isfinite(last) and np.isfinite(previous) and previous else np.nan
+            rows.append({"Ticker": symbol.removesuffix(".JK"), "Yahoo Symbol": symbol, "Last (IDR)": last, "Change %": change, "Day High": float(high.max()) if len(high) else np.nan, "Day Low": float(low.min()) if len(low) else np.nan, "Volume": int(volume.sum()) if len(volume) else np.nan, "Quote Type": quote_type, "Quote Time": str(close.index[-1]) if len(close) else (str(daily_close.index[-1]) if len(daily_close) else "")})
     return pd.DataFrame(rows), datetime.now(timezone.utc).isoformat()
-
 
 def _render_index_table(title: str, members: pd.DataFrame, quotes: pd.DataFrame, key: str) -> None:
     st.subheader(title)
@@ -145,6 +133,7 @@ def _render_index_table(title: str, members: pd.DataFrame, quotes: pd.DataFrame,
     )
 
 
+@st.fragment(run_every="60s")
 def idx_market_ticker_strip() -> None:
     st.markdown(
         """
@@ -183,7 +172,7 @@ def idx_market_ticker_strip() -> None:
             quotes, refreshed = fetch_idx_quotes(symbols)
         st.caption(f"Last retrieval: {refreshed} · Cache: 45 detik · Auto refresh: {'aktif' if auto_refresh else 'nonaktif'}")
         if auto_refresh:
-            st.info("Auto refresh pilihan ini akan aktif setelah aplikasi di-refresh; gunakan tombol REFRESH untuk mengambil data terbaru. Interval otomatis bergantung pada rerun Streamlit.")
+            st.caption("Auto refresh 60 detik aktif saat halaman terminal terbuka. Harga intraday Yahoo tersedia jika feed simbol tersebut aktif.")
         if quotes.empty or quotes["Last (IDR)"].notna().sum() == 0:
             st.warning("Yahoo Finance belum mengembalikan harga untuk simbol IDX pada sesi ini. Coba refresh saat jam perdagangan.")
             return
