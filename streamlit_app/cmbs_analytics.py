@@ -40,8 +40,12 @@ def validate_cmbs_loans(loans: pd.DataFrame) -> pd.DataFrame:
             raise ValueError(f"{c} must be between zero and one.")
     d["term_months"] = d.term_months.astype(int)
     d["amortization_months"] = d.amortization_months.astype(int)
-    d["DSCR"] = np.where(d.annual_noi > 0,
-        d.annual_noi / (d.balance * d.coupon.clip(lower=.000001)), np.inf)
+    monthly_rate = d.coupon.to_numpy(dtype=float) / 12
+    scheduled_payment = np.array([b*r/(1-(1+r)**(-n)) if r else b/n
+        for b,r,n in zip(d.balance.to_numpy(dtype=float), monthly_rate, d.amortization_months.to_numpy(dtype=int))])
+    d["annual_debt_service"] = scheduled_payment * 12
+    d["DSCR"] = np.where(d.annual_debt_service > 0,
+        d.annual_noi / d.annual_debt_service, np.inf)
     d["LTV"] = d.balance / d.property_value
     return d
 
@@ -82,20 +86,20 @@ def project_cmbs_pool(loans: pd.DataFrame, months: int = 120, cpr: float = .02,
             scheduled_i = min(bal, max(0.0, payment[i] - int_i))
             after_sched = max(0.0, bal - scheduled_i)
             is_maturity = month >= term[i]
-            if is_maturity:
-                scheduled_i = bal
-                after_sched = 0.0
-                balloon_due += bal
             base_hazard = 1 - (1 - min(d.annual_default_rate.iloc[i] * default_multiplier, .999999)) ** (1/12)
             default_i = min(after_sched, after_sched * base_hazard)
             if is_maturity:
+                balloon = max(0.0, after_sched - default_i)
+                balloon_due += balloon
                 maturity_prob = min(.999, d.maturity_default_rate.iloc[i] * default_multiplier
                     + .35 * dscr_penalty[i] + .25 * ltv_penalty[i])
-                maturity_default = max(0.0, after_sched - default_i) * maturity_prob
+                maturity_default = balloon * maturity_prob
                 default_i += maturity_default
-            prepay_i = max(0.0, after_sched - default_i) * (1-(1-cpr)**(1/12))
-            default_i = min(after_sched, default_i)
-            prepay_i = min(max(0.0, after_sched-default_i), prepay_i)
+                scheduled_i += balloon - maturity_default
+                prepay_i = 0.0
+            else:
+                prepay_i = max(0.0, after_sched - default_i) * (1-(1-cpr)**(1/12))
+                prepay_i = min(max(0.0, after_sched-default_i), prepay_i)
             collateral = d.property_value.iloc[i] * property_value_stress
             recovery_rate = min(1.0, d.recovery_rate.iloc[i] * (1-recovery_haircut))
             recovery_i = min(default_i, collateral * recovery_rate * (1 - d.LTV.iloc[i] * 0.0))
@@ -190,6 +194,8 @@ def cmbs_maturity_ladder(loans: pd.DataFrame) -> pd.DataFrame:
         loan_count=("loan_id", "count"), balance=("balance", "sum"),
         annual_noi=("annual_noi", "sum"), property_value=("property_value", "sum"))
     out["weighted_LTV"] = out.balance/out.property_value
-    out["weighted_DSCR"] = out.annual_noi/(out.balance*d.coupon.mean())
+    debt_service = d.assign(debt_service=d.annual_debt_service).groupby("term_months").debt_service.sum().to_numpy()
+    out["weighted_DSCR"] = np.divide(out.annual_noi, debt_service,
+        out=np.full(len(out), np.inf, dtype=float), where=debt_service>0)
     out["maturity_year"] = np.ceil(out.term_months/12).astype(int)
     return out.sort_values("term_months")
