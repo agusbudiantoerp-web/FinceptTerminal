@@ -65,7 +65,7 @@
     {
       "name": "Portfolio",
       "category": "Research",
-      "scope": "Holdings, P&L, allocation, attribution and risk",
+      "scope": "Holdings, P&L, allocation and portfolio optimization with constrained long-only minimum-volatility, maximum-Sharpe and optional target-volatility solutions; historical efficient-frontier candidate sampling, risk metrics and downloadable allocation reports",
       "status": "partial"
     },
     {
