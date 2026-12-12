@@ -1,0 +1,25 @@
+name: Ulil Institutional Portfolio Risk Cockpit Tests
+on:
+  push:
+    paths:
+      - "streamlit_app/institutional_portfolio_risk_cockpit.py"
+      - "tests/test_institutional_portfolio_risk_cockpit.py"
+      - ".github/workflows/ulil-institutional-portfolio-risk-cockpit-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/institutional_portfolio_risk_cockpit.py"
+      - "tests/test_institutional_portfolio_risk_cockpit.py"
+      - ".github/workflows/ulil-institutional-portfolio-risk-cockpit-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: streamlit_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pandas numpy pytest streamlit
+      - run: PYTHONPATH=. pytest -q ../tests/test_institutional_portfolio_risk_cockpit.py
