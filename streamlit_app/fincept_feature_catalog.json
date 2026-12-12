@@ -709,6 +709,12 @@
       "category": "Fund Accounting & Operations",
       "scope": "Foreign-currency management/performance fee and operating accrual schedules; base-currency double-entry journal generation; partial settlements with realized FX gain/loss; open liability remeasurement with unrealized FX gain/loss; generated journal balancing and GL-import CSV; user-provided FX rates and account mappings, no automatic posting or external data feed",
       "status": "implemented"
+    },
+    {
+      "name": "Fund Investment Accounting & NAV Bridge",
+      "category": "Fund Accounting & Operations",
+      "scope": "Trade-date investment accounting with FIFO cost-lot relief, realized and unrealized P&L, multi-currency closing valuation using supplied FX marks, trade-date cash movement, stale-mark checks and NAV-to-GL net-asset reconciliation; user-uploaded trade/mark data only, no broker/custodian/GL posting, corporate-action or accrued-income automation",
+      "status": "implemented"
     }
   ]
 }
