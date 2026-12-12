@@ -44,6 +44,16 @@ class PaperBrokerAdapter(BrokerAdapter):
                                 self.mode, self.capabilities)
 
 
+def _alpaca_paper_endpoint(value: str) -> str:
+    """Accept only Alpaca's official HTTPS paper-trading API origin."""
+    parsed = urlsplit(str(value).strip())
+    if (parsed.scheme != "https" or parsed.hostname != "paper-api.alpaca.markets"
+            or parsed.port not in (None, 443) or parsed.username or parsed.password
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise ValueError("Only https://paper-api.alpaca.markets is allowed for Alpaca diagnostics.")
+    return "https://paper-api.alpaca.markets"
+
+
 class AlpacaAdapter(BrokerAdapter):
     provider = "Alpaca"
     mode = "PAPER ACCOUNT CHECK"
@@ -60,17 +70,24 @@ class AlpacaAdapter(BrokerAdapter):
             return ConnectionResult(self.provider, "NOT CONFIGURED",
                                     "Set ALPACA_API_KEY and ALPACA_SECRET_KEY in deployment secrets.",
                                     self.mode, self.capabilities)
-        base = os.getenv("ALPACA_BASE_URL", "https://paper-api.alpaca.markets").rstrip("/")
-        if "paper" not in base.lower():
-            return ConnectionResult(self.provider, "BLOCKED",
-                                    "Only Alpaca paper endpoint is allowed by this diagnostic adapter.",
+        try:
+            base = _alpaca_paper_endpoint(
+                os.getenv("ALPACA_BASE_URL", "https://paper-api.alpaca.markets")
+            )
+        except ValueError as exc:
+            return ConnectionResult(self.provider, "BLOCKED", str(exc),
                                     self.mode, self.capabilities)
         try:
             response = self.session.get(
                 base + "/v2/account",
                 headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret},
                 timeout=self.timeout,
+                allow_redirects=False,
             )
+            if 300 <= response.status_code < 400:
+                return ConnectionResult(self.provider, "BLOCKED",
+                                        "Unexpected redirect blocked to protect broker credentials.",
+                                        self.mode, self.capabilities)
             if response.status_code == 200:
                 payload = response.json()
                 status = str(payload.get("status", "unknown"))
