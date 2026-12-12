@@ -1385,10 +1385,9 @@ def main():
     elif page=="Fund Accrual, Fee & Multi-Currency Accounting Engine": fund_accrual_fx_page()
     elif page=="Fund Investment Accounting & NAV Bridge": investment_accounting_page()
     elif page=="Fund Income Accrual & Corporate Action Journal Engine": income_corporate_action_page()
+    elif page=="Institutional Corporate Action Accounting & Reconciliation": corporate_action_accounting_page()
     else: backtest_page()
     st.markdown('<div style="border-top:1px solid #263545;margin:18px 0 8px"></div>',unsafe_allow_html=True)
     st.caption(f"ULIL TERMINAL · {page.upper()} · Independent Streamlit adaptation · Provider-dependent market data · Research only; no trade execution.")
 
 if __name__=="__main__": main()
-
-    elif page=="Institutional Corporate Action Accounting & Reconciliation": corporate_action_accounting_page()
