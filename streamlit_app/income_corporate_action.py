@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-EVENT_COLUMNS=["Event ID","Event Type","Symbol","Entitlement Date","Pay Date","Currency","Eligible Quantity","Gross per Unit","Withholding Rate (%)","Recognition FX to Base","Settlement FX to Base","Receivable Account","Income Account","Cash Account","Withholding Account"]
+EVENT_COLUMNS=["Event ID","Event Type","Symbol","Entitlement Date","Pay Date","Currency","Eligible Quantity","Gross per Unit","Withholding Rate (%)","Recognition FX to Base","Settlement FX to Base","Receivable Account","Income Account","Cash Account","Withholding Account","FX Gain Account","FX Loss Account"]
 JOURNAL_COLUMNS=["Journal ID","Line No","Date","Account Code","Description","Debit","Credit","Base Currency","Source Currency","Source Amount","FX Rate"]
 
 def validate_income_events(frame, account_codes):
@@ -27,7 +27,7 @@ def validate_income_events(frame, account_codes):
     if (x[["Eligible Quantity","Gross per Unit","Recognition FX to Base","Settlement FX to Base"]]<=0).any().any(): raise ValueError("Quantity, per-unit amount and FX rates must be positive.")
     if ((x["Withholding Rate (%)"]<0)|(x["Withholding Rate (%)"]>100)).any(): raise ValueError("Withholding rate must be between 0 and 100.")
     accounts=set()
-    for c in ["Receivable Account","Income Account","Cash Account","Withholding Account"]: accounts.update(x[c])
+    for c in ["Receivable Account","Income Account","Cash Account","Withholding Account","FX Gain Account","FX Loss Account"]: accounts.update(x[c])
     if "" in accounts: raise ValueError("All journal account mappings are required.")
     unknown=accounts-set(account_codes)
     if unknown: raise ValueError("Unknown chart-of-account codes: "+", ".join(sorted(unknown)))
@@ -58,10 +58,10 @@ def build_income_journals(events, base_currency):
                {"Journal ID":sid,"Line No":2,"Date":r["Pay Date"],"Account Code":r["Withholding Account"],"Description":"Withholding tax receivable / expense","Debit":paid_tax,"Credit":0.0,**sc}]
         if delta>0:
             lines.append({"Journal ID":sid,"Line No":3,"Date":r["Pay Date"],"Account Code":r["Receivable Account"],"Description":"Clear income receivable at recognition value","Debit":0.0,"Credit":gross_base,**sc})
-            lines.append({"Journal ID":sid,"Line No":4,"Date":r["Pay Date"],"Account Code":r["Income Account"],"Description":"Realized FX gain on income settlement","Debit":0.0,"Credit":delta,**sc})
+            lines.append({"Journal ID":sid,"Line No":4,"Date":r["Pay Date"],"Account Code":r["FX Gain Account"],"Description":"Realized FX gain on income settlement","Debit":0.0,"Credit":delta,**sc})
         elif delta<0:
             lines.append({"Journal ID":sid,"Line No":3,"Date":r["Pay Date"],"Account Code":r["Receivable Account"],"Description":"Clear income receivable at recognition value","Debit":0.0,"Credit":gross_base,**sc})
-            lines.append({"Journal ID":sid,"Line No":4,"Date":r["Income Account"],"Account Code":r["Income Account"],"Description":"Realized FX loss on income settlement","Debit":-delta,"Credit":0.0,**sc})
+            lines.append({"Journal ID":sid,"Line No":4,"Date":r["Income Account"],"Account Code":r["FX Loss Account"],"Description":"Realized FX loss on income settlement","Debit":-delta,"Credit":0.0,**sc})
         else:
             lines.append({"Journal ID":sid,"Line No":3,"Date":r["Pay Date"],"Account Code":r["Receivable Account"],"Description":"Clear income receivable","Debit":0.0,"Credit":gross_base,**sc})
         settlement.extend(lines)
@@ -119,4 +119,4 @@ def income_corporate_action_page():
         st.download_button("Export all income journals",combined.to_csv(index=False),"fund_income_corporate_action_journals.csv","text/csv")
         st.download_button("Export accrual journals",accrual.to_csv(index=False),"fund_income_accrual_journals.csv","text/csv")
         st.download_button("Export settlement journals",settlement.to_csv(index=False),"fund_income_settlement_journals.csv","text/csv")
-    st.caption("Withholding account mapping represents tax receivable or withholding expense according to fund policy. FX settlement difference is routed to the income account in this initial version; map that account to an approved realized FX gain/loss policy before production use.")
+    st.caption("Withholding account mapping represents tax receivable or withholding expense according to fund policy. FX settlement differences are routed to the separately mapped realized FX gain/loss accounts.")
