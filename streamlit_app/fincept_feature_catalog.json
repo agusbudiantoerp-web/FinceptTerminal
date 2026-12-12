@@ -607,6 +607,12 @@
       "category": "Portfolio & Accounting",
       "scope": "Daily NAV from portfolio ledger cash and positions with user-supplied closing price marks; position market value, cost basis, unrealized P&L, weights, stale-mark controls, separate SQLite snapshot history and CSV export; base currency only, no inferred FX or external-flow TWR/MWR",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Performance & TWR / XIRR",
+      "category": "Portfolio & Accounting",
+      "scope": "Links saved NAV snapshots with dated external contributions and withdrawals; sub-period Modified Dietz linked return, annualized linked return, investor-perspective XIRR, cash-flow boundary controls and CSV audit; flow-weighted TWR approximation, not exact TWR without valuations around each external flow",
+      "status": "implemented"
     }
   ]
 }
