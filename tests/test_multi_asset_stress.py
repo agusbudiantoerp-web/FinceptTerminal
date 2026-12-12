@@ -146,10 +146,10 @@ def test_fx_translation_stress_reconciles_local_and_currency_effects():
         {"Ticker":"BBB","Currency":"IDR","Market Value":500.0,"Local Price Shock %":-5.0,"FX Shock %":0.0},
     ])
     result = calculate_fx_translation_stress(frame)
-    assert result["stressed_value"] == pytest.approx(1327.5)
+    assert result["stressed_value"] == pytest.approx(1420.0)
     assert result["local_price_pnl"] == pytest.approx(-125.0)
     assert result["fx_translation_pnl"] == pytest.approx(45.0)
-    assert result["pnl"] == pytest.approx(-172.5)
+    assert result["pnl"] == pytest.approx(-80.0)
 
 
 def test_fx_translation_stress_rejects_invalid_inputs():
