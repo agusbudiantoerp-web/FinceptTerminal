@@ -884,6 +884,13 @@
       "scope": "Daily NAV roll-forward across investment P&L, income, fees, investor flows, FX and other movements; keyed subledger-to-GL reconciliation with missing-record and tolerance breaks; multi-currency balance translation with FX age/future-rate flags; investor subscription/redemption capital bridge; consolidated reporting summary and CSV-ready component outputs. User-supplied data and assumptions only; no administrator/ERP connectivity, official NAV certification, audited consolidation or regulatory filing.",
       "status": "implemented"
     }
+,
+    {
+      "name": "Institutional Portfolio & Fund Operations Control Tower",
+      "category": "Fund Administration & Portfolio Control",
+      "scope": "Executive control dashboard combining holdings market value, issuer and asset-class concentration limits, currency-level 30-day cash coverage and funding gaps, optional operational control register, prioritized exception output and downloadable component reports. Uses uploaded records and user-configured limits; cash currencies are not summed as a common base, and this is not live custodian, administrator, broker, risk or ERP connectivity.",
+      "status": "implemented"
+    }
 
   ]
 }
