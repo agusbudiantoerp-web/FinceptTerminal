@@ -721,6 +721,12 @@
       "category": "Fund Accounting & Operations",
       "scope": "User-supplied dividend and coupon entitlement schedules; gross income receivable and income accrual journals; withholding tax receivable/expense mapping; net cash settlement journals; realized FX gain/loss using dedicated GL accounts; strict event/date/quantity/tax/FX/COA validation and balanced journal export; no inferred entitlement, issuer feed, broker/custodian confirmation or automatic GL posting",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Corporate Action Accounting & Reconciliation",
+      "category": "Fund Accounting & Operations",
+      "scope": "Effective-date corporate-action roll-forward for stock splits and bonus issues, rights entitlement/subscription and cash funding, merger successor-security conversion, spin-off child positions and proportional cost-basis allocation, fractional-share cash-in-lieu with realized gain/loss, balanced journal preview, position audit and CSV exports; user-supplied holdings/event terms/FX only, no issuer/custodian feed, tax determination, market-price NAV revaluation or automatic GL posting",
+      "status": "implemented"
     }
   ]
 }
