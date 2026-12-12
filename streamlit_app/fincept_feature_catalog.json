@@ -353,7 +353,7 @@
     {
       "name": "Monte Carlo Portfolio Simulation",
       "category": "Portfolio Management",
-      "scope": "Correlated historical bootstrap and multivariate-normal portfolio scenarios, terminal wealth distribution, probability of loss, VaR/CVaR, drawdown and percentile fan chart",
+      "scope": "Correlated historical bootstrap and multivariate-normal portfolio scenarios; terminal wealth distribution, loss probability with 95% Wilson sampling interval, 1st–99th percentile tail diagnostics, VaR/CVaR, drawdown and percentile fan chart; deterministic seed and regression tests",
       "status": "partial"
     },
     {
@@ -365,7 +365,7 @@
     {
       "name": "Strategy Performance Attribution",
       "category": "Quantitative Research",
-      "scope": "Multi-strategy portfolio performance, benchmark-relative active return/tracking error/information ratio/beta/alpha, arithmetic daily contribution attribution and reconciled portfolio analytics",
+      "scope": "Multi-strategy portfolio performance, benchmark-relative active return/tracking error/information ratio/beta/alpha, arithmetic daily contribution attribution and reconciliation; rolling 63-day volatility, Sharpe and benchmark tracking error diagnostics with CSV exports",
       "status": "partial"
     },
     {
