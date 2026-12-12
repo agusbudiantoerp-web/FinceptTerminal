@@ -50,7 +50,9 @@ def build_investment_accounting(trades, marks, base_currency, opening_cash, othe
     m=validate_marks(marks,as_of)
     for name,value in [("opening_cash",opening_cash),("other_receivables",other_receivables),("other_liabilities",other_liabilities)]:
         if not np.isfinite(float(value)): raise ValueError(f"{name} must be finite.")
+    if not str(base_currency).strip(): raise ValueError("Base currency is required.")
     if opening_cash<0 or other_receivables<0 or other_liabilities<0: raise ValueError("Opening cash, receivables and liabilities cannot be negative.")
+    if gl_net_assets is not None and not np.isfinite(float(gl_net_assets)): raise ValueError("GL net assets control must be finite.")
     if max_mark_age<0: raise ValueError("Maximum mark age cannot be negative.")
     mark_map=m.set_index("Symbol").to_dict("index")
     lots=defaultdict(deque); cash=float(opening_cash); realized=0.0; realized_rows=[]
@@ -77,7 +79,8 @@ def build_investment_accounting(trades, marks, base_currency, opening_cash, othe
         if qty<=1e-9: continue
         if symbol not in mark_map: missing.append(symbol); continue
         mark=mark_map[symbol]; age=(as_of-mark["Valuation Date"]).days
-        if mark["Currency"] not in {z["currency"] for z in queue}: raise ValueError(f"Currency mismatch between open lots and mark for {symbol}.")
+        lot_currencies={z["currency"] for z in queue}
+        if len(lot_currencies)!=1 or mark["Currency"] not in lot_currencies: raise ValueError(f"Currency mismatch between open lots and mark for {symbol}.")
         cost=sum(z["qty"]*z["unit_cost"] for z in queue)
         market=qty*float(mark["Mark Price"])*float(mark["FX to Base"])
         rows.append({"Symbol":symbol,"Quantity":qty,"FIFO Cost Base":cost,"Mark Price":float(mark["Mark Price"]),"Currency":mark["Currency"],"FX to Base":float(mark["FX to Base"]),"Valuation Date":mark["Valuation Date"],"Mark Age (Days)":age,"Market Value Base":market,"Unrealized P&L Base":market-cost,"Mark Status":"STALE" if age>max_mark_age else "CURRENT"})
