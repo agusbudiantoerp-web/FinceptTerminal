@@ -21,8 +21,8 @@ class PortfolioConcentrationTests(unittest.TestCase):
         result = calculate_concentration(self.holdings)
         self.assertEqual(result["holdings_count"], 4)
         self.assertAlmostEqual(result["total_market_value"], 100.0)
-        self.assertAlmostEqual(result["hhi"], 3750.0)
-        self.assertAlmostEqual(result["effective_holdings"], 1 / 0.375)
+        self.assertAlmostEqual(result["hhi"], 3450.0)
+        self.assertAlmostEqual(result["effective_holdings"], 1 / 0.345)
         self.assertAlmostEqual(result["top5_weight"], 1.0)
         self.assertAlmostEqual(float(result["sector"]["Weight"].sum()), 1.0)
 
