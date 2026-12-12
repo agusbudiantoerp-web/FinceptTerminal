@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import date
+import pandas as pd
+import streamlit as st
+
+from portfolio_ledger import list_accounts as list_oms_accounts, account_snapshot as oms_snapshot
+from fx_cash_ledger import list_accounts as list_fx_accounts, account_snapshot as fx_snapshot
+from fx_cash_reconciliation import audit_fx_cash_ledger
+
+
+def build_unified_multicurrency_view(oms: dict, fx: dict, fx_rates: pd.DataFrame,
+                                     as_of: date, max_age_days: int = 3,
+                                     tolerance: float = 0.01) -> dict:
+    base = str(oms["account"]["currency"]).upper()
+    fx_base = str(fx["account"]["base_currency"]).upper()
+    if base != fx_base:
+        raise ValueError(f"Base currency berbeda: OMS {base}, FX ledger {fx_base}.")
+    if max_age_days < 0 or tolerance < 0:
+        raise ValueError("Batas usia data dan toleransi tidak boleh negatif.")
+    required = {"Currency", "Rate to Base", "Valuation Date"}
+    if not required.issubset(fx_rates.columns):
+        raise ValueError("FX CSV wajib memiliki Currency, Rate to Base, Valuation Date.")
+    rates = fx_rates[list(required)].copy()
+    rates["Currency"] = rates["Currency"].astype(str).str.strip().str.upper()
+    rates["Rate to Base"] = pd.to_numeric(rates["Rate to Base"], errors="coerce")
+    parsed = pd.to_datetime(rates["Valuation Date"], errors="coerce", utc=True)
+    if rates["Currency"].eq("").any() or rates["Currency"].duplicated().any():
+        raise ValueError("Currency FX kosong atau duplikat.")
+    if rates["Rate to Base"].isna().any() or (rates["Rate to Base"] <= 0).any():
+        raise ValueError("FX rate harus numerik dan positif.")
+    if parsed.isna().any() or (parsed.dt.date > as_of).any():
+        raise ValueError("Tanggal FX tidak valid atau setelah tanggal valuasi.")
+    rates["Valuation Date"] = parsed.dt.date.astype(str)
+    rates["Age (Days)"] = [(as_of - date.fromisoformat(x)).days for x in rates["Valuation Date"]]
+    rates["Status"] = rates["Age (Days)"].map(lambda x: "STALE" if x > max_age_days else "CURRENT")
+    rate_map = rates.set_index("Currency").to_dict("index")
+    if base not in rate_map:
+        raise ValueError(f"FX rate base currency {base} wajib tersedia.")
+    if abs(float(rate_map[base]["Rate to Base"]) - 1.0) > 1e-9:
+        raise ValueError(f"FX rate base currency {base} harus 1.0.")
+    rows = []
+    missing = []
+    for row in fx["balances"]:
+        cur = row["currency"]
+        if cur not in rate_map:
+            missing.append(cur)
+            continue
+        rate = float(rate_map[cur]["Rate to Base"])
+        rows.append({"Currency": cur, "Quantity": float(row["quantity"]),
+            "Average Cost (Base)": float(row["average_cost_to_base"]),
+            "Carrying Cost (Base)": float(row["base_cost"]),
+            "FX Rate to Base": rate, "Market Value (Base)": float(row["quantity"]) * rate,
+            "Unrealized FX vs Carrying Cost (Base)": float(row["quantity"]) * rate - float(row["base_cost"]),
+            "FX Date": rate_map[cur]["Valuation Date"], "FX Age (Days)": rate_map[cur]["Age (Days)"],
+            "FX Status": rate_map[cur]["Status"]})
+    if missing:
+        raise ValueError("FX rates belum tersedia untuk currency: " + ", ".join(sorted(missing)))
+    cash_frame = pd.DataFrame(rows)
+    fx_cash_value = float(cash_frame["Market Value (Base)"].sum()) if not cash_frame.empty else 0.0
+    fx_carrying_cost = float(cash_frame["Carrying Cost (Base)"].sum()) if not cash_frame.empty else 0.0
+    oms_cash = float(oms["cash"])
+    base_cash_row = next((r for r in fx["balances"] if r["currency"] == base), None)
+    fx_base_cash = float(base_cash_row["quantity"]) if base_cash_row else 0.0
+    difference = oms_cash - fx_base_cash
+    reconciliation = "MATCHED" if abs(difference) <= tolerance else "CASH_MISMATCH"
+    return {"base_currency": base, "oms_cash": oms_cash, "fx_base_cash": fx_base_cash,
+        "cash_difference": difference, "cash_reconciliation": reconciliation,
+        "fx_cash": cash_frame, "fx_cash_market_value": fx_cash_value,
+        "fx_cash_carrying_cost": fx_carrying_cost,
+        "fx_cash_unrealized": fx_cash_value - fx_carrying_cost,
+        "fx_stale_count": int((cash_frame["FX Status"] == "STALE").sum()) if not cash_frame.empty else 0,
+        "fx_rates": rates.sort_values("Currency").reset_index(drop=True)}
+
+
+def unified_multicurrency_portfolio_page():
+    st.title("UNIFIED MULTI-CURRENCY PORTFOLIO ACCOUNTING")
+    st.caption("Read-only control tower across OMS positions/cash and the separate FX cash sub-ledger. No automatic posting, merging, or double-counting.")
+    oms_accounts = list_oms_accounts()
+    fx_accounts = list_fx_accounts()
+    if not oms_accounts or not fx_accounts:
+        st.info("Diperlukan minimal satu akun OMS dan satu FX cash account. Buat akun melalui modul masing-masing.")
+        return
+    left, right = st.columns(2)
+    oms_labels = {a["account_id"]: f'{a["account_id"]} · {a["account_name"]} · {a["currency"]}' for a in oms_accounts}
+    fx_labels = {a["account_id"]: f'{a["account_id"]} · {a["account_name"]} · {a["base_currency"]}' for a in fx_accounts}
+    oms_id = left.selectbox("OMS portfolio account", list(oms_labels), format_func=lambda x: oms_labels[x])
+    fx_id = right.selectbox("FX cash account", list(fx_labels), format_func=lambda x: fx_labels[x])
+    if oms_labels[oms_id].split(" · ")[-1] != fx_labels[fx_id].split(" · ")[-1]:
+        st.error("Pilih akun dengan base currency yang sama.")
+        return
+    try:
+        oms = oms_snapshot(oms_id)
+        fx = fx_snapshot(fx_id)
+        integrity = audit_fx_cash_ledger(fx_id)
+    except (ValueError, sqlite3.Error) as exc:
+        st.error(str(exc))
+        return
+    if integrity["status"] != "PASS":
+        st.error("FX cash ledger memiliki exception. Selesaikan investigasi sebelum menggunakan ringkasan terpadu.")
+        st.dataframe(integrity["exceptions"], use_container_width=True, hide_index=True)
+        return
+    st.subheader("Cash reconciliation")
+    st.caption("Membandingkan saldo OMS dengan saldo FX ledger dalam base currency. Ini adalah kontrol potensi duplikasi, bukan instruksi untuk menjumlahkan keduanya.")
+    as_of = st.date_input("FX valuation date", value=date.today(), max_value=date.today(), key="ulil_unified_fx_date")
+    max_age = st.number_input("Maximum FX age (days)", min_value=0, max_value=90, value=3, key="ulil_unified_fx_age")
+    tolerance = st.number_input("Cash reconciliation tolerance", min_value=0.0, value=0.01, format="%.4f")
+    st.subheader("FX rate marks")
+    st.caption("CSV: Currency, Rate to Base, Valuation Date. Rate = base currency per 1 unit currency.")
+    fx_file = st.file_uploader("Upload FX rates CSV", type=["csv"], key="ulil_unified_fx_rates")
+    if fx_file is None:
+        st.info("Upload FX rates untuk valuasi seluruh saldo mata uang. Rate tidak diambil atau direka secara otomatis.")
+        return
+    try:
+        result = build_unified_multicurrency_view(oms, fx, pd.read_csv(fx_file), as_of, int(max_age), float(tolerance))
+    except (ValueError, KeyError, TypeError) as exc:
+        st.error(str(exc))
+        return
+    cols = st.columns(4)
+    cols[0].metric("OMS CASH", f'{result["oms_cash"]:,.2f} {result["base_currency"]}')
+    cols[1].metric("FX BASE CASH", f'{result["fx_base_cash"]:,.2f} {result["base_currency"]}')
+    cols[2].metric("CASH DIFFERENCE", f'{result["cash_difference"]:,.2f} {result["base_currency"]}')
+    cols[3].metric("RECONCILIATION", result["cash_reconciliation"])
+    st.dataframe(pd.DataFrame([{"Control":"OMS cash vs FX base-currency cash",
+        "OMS cash":result["oms_cash"],"FX cash":result["fx_base_cash"],
+        "Difference":result["cash_difference"],"Status":result["cash_reconciliation"]}]),
+        use_container_width=True, hide_index=True)
+    st.subheader("FX cash portfolio valuation")
+    metrics = st.columns(3)
+    metrics[0].metric("FX CASH MARKET VALUE", f'{result["fx_cash_market_value"]:,.2f} {result["base_currency"]}')
+    metrics[1].metric("FX CASH CARRYING COST", f'{result["fx_cash_carrying_cost"]:,.2f} {result["base_currency"]}')
+    metrics[2].metric("UNREALIZED FX", f'{result["fx_cash_unrealized"]:,.2f} {result["base_currency"]}')
+    if result["fx_stale_count"]:
+        st.warning(f'{result["fx_stale_count"]} currency FX mark(s) stale.')
+    st.dataframe(result["fx_cash"], use_container_width=True, hide_index=True)
+    positions = pd.DataFrame(oms["positions"])
+    st.subheader("OMS securities inventory (not revalued here)")
+    if positions.empty:
+        st.info("Tidak ada posisi terbuka pada akun OMS.")
+    else:
+        st.dataframe(positions, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT UNIFIED FX CASH VALUATION",
+        result["fx_cash"].to_csv(index=False).encode("utf-8"),
+        "ulil_unified_multicurrency_cash_valuation.csv", "text/csv")
+    st.download_button("EXPORT FX RATE AUDIT",
+        result["fx_rates"].to_csv(index=False).encode("utf-8"),
+        "ulil_unified_multicurrency_fx_rates.csv", "text/csv")
+    st.warning("NAV gabungan belum dihitung otomatis: pastikan dulu apakah OMS cash sudah direpresentasikan di FX cash ledger. Modul ini sengaja memisahkan kedua saldo untuk mencegah double counting.")
