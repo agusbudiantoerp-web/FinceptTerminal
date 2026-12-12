@@ -3,11 +3,15 @@ from __future__ import annotations
 import math
 import streamlit as st
 
+try:
+    from .portfolio_ledger import _db, _now, initialize_ledger, account_snapshot, list_accounts
+except ImportError:
+    from portfolio_ledger import _db, _now, initialize_ledger, account_snapshot, list_accounts
+
 def apply_share_ratio(account_id: str, symbol: str, reference_key: str,
                       action_type: str, new_shares_per_old_share: float,
                       path=None) -> dict:
     """Apply a split/bonus ratio to a current paper position, with immutable audit and idempotency."""
-    from portfolio_ledger import _db, _now, initialize_ledger
     account_id=str(account_id or "").strip().upper()
     symbol=str(symbol or "").strip().upper()
     reference_key=str(reference_key or "").strip()
@@ -56,7 +60,6 @@ def apply_share_ratio(account_id: str, symbol: str, reference_key: str,
             "new_quantity":new_qty,"old_average_cost":old_cost,"new_average_cost":new_cost}
 
 def corporate_action_processor_page() -> None:
-    from portfolio_ledger import account_snapshot,list_accounts
     st.title("CORPORATE ACTION PROCESSOR")
     st.caption("Controlled share-ratio adjustments for current paper positions. Every event is audited and idempotent.")
     accounts=list_accounts()
