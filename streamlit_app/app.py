@@ -117,9 +117,10 @@ from institutional_nav import institutional_nav_page
 try:
     from institutional_performance import institutional_performance_page
 except Exception as _institutional_performance_import_error:
+    _institutional_performance_import_error_text = repr(_institutional_performance_import_error)
     def institutional_performance_page():
         st.error("Institutional Performance module failed to load.")
-        st.exception(_institutional_performance_import_error)
+        st.code(_institutional_performance_import_error_text)
 
 from institutional_fx_valuation import institutional_fx_valuation_page
 from fx_cash_ledger import fx_cash_ledger_page
