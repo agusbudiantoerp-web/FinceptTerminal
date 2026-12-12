@@ -73,6 +73,52 @@ def fetch_market_history(symbols: tuple[str, ...], period: str = "1y", interval:
     return bars, pd.DataFrame(diagnostics)
 
 
+def normalize_uploaded_history(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Normalize user-supplied multi-symbol OHLCV CSV with explicit row-level QA."""
+    if frame is None or frame.empty:
+        raise ValueError("Uploaded CSV is empty.")
+    data = frame.copy()
+    data.columns = [str(column).strip().lower().replace(" ", "_") for column in data.columns]
+    aliases = {"datetime": "date", "timestamp": "date", "ticker": "symbol"}
+    data = data.rename(columns={key: value for key, value in aliases.items() if key in data.columns})
+    if "symbol" not in data.columns:
+        data["symbol"] = "UPLOADED"
+    required = {"date", "open", "high", "low", "close", "symbol"}
+    missing = sorted(required - set(data.columns))
+    if missing:
+        raise ValueError("CSV is missing required columns: " + ", ".join(missing))
+    data["Date"] = pd.to_datetime(data["date"], errors="coerce", utc=True).dt.tz_convert(None)
+    data["Symbol"] = data["symbol"].astype(str).str.strip().str.upper()
+    for column in ["open", "high", "low", "close", "adj_close", "volume"]:
+        if column in data.columns:
+            data[column] = pd.to_numeric(data[column], errors="coerce")
+    for column in ["Open", "High", "Low", "Close"]:
+        data[column] = data[column.lower()]
+    invalid = (
+        data["Date"].isna() | data["Symbol"].eq("") |
+        data[["Open", "High", "Low", "Close"]].isna().any(axis=1) |
+        (data[["Open", "High", "Low", "Close"]] <= 0).any(axis=1) |
+        (data["High"] < data[["Open", "Low", "Close"]].max(axis=1)) |
+        (data["Low"] > data[["Open", "High", "Close"]].min(axis=1))
+    )
+    rejected = int(invalid.sum())
+    data = data.loc[~invalid].copy()
+    if data.empty:
+        raise ValueError("No valid OHLCV rows remain after date, price and OHLC checks.")
+    data["Volume"] = data["volume"] if "volume" in data.columns else np.nan
+    data["Adj Close"] = data["adj_close"] if "adj_close" in data.columns else data["Close"]
+    data = data[["Date", "Symbol", "Open", "High", "Low", "Close", "Adj Close", "Volume"]]
+    duplicates = int(data.duplicated(["Date", "Symbol"], keep="last").sum())
+    data = data.drop_duplicates(["Date", "Symbol"], keep="last").sort_values(["Date", "Symbol"])
+    diagnostics = pd.DataFrame([{
+        "Symbol": "ALL UPLOADED",
+        "Status": "OK" if rejected == 0 and duplicates == 0 else "PARTIAL",
+        "Rows": len(data),
+        "Latest date": data["Date"].max().strftime("%Y-%m-%d"),
+        "Message": f"User CSV; rejected invalid rows: {rejected}; duplicate rows removed: {duplicates}",
+    }])
+    return data.reset_index(drop=True), diagnostics
+
 def _symbols(raw: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(part.strip().upper() for part in str(raw).replace("\n", ",").split(",") if part.strip()))[:30]
 
@@ -80,20 +126,34 @@ def _symbols(raw: str) -> tuple[str, ...]:
 def market_data_hub_page() -> None:
     st.title("UNIFIED MARKET DATA HUB")
     st.caption("Normalized multi-asset price history, source diagnostics and export. Provider: Yahoo Finance; data may be delayed, incomplete or unavailable for some instruments.")
-    left, right = st.columns([3, 1])
-    with left:
-        raw = st.text_area("Tickers · comma separated", DEFAULT_SYMBOLS, height=85, key="mdh_symbols")
-    with right:
-        period = st.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=3, key="mdh_period")
-        interval = st.selectbox("Interval", ["1d", "1wk", "1mo"], index=0, key="mdh_interval")
-    symbols = _symbols(raw)
-    if not symbols:
-        st.warning("Enter at least one ticker.")
-        return
-    if st.button("FETCH / REFRESH DATA", type="primary", key="mdh_fetch"):
-        fetch_market_history.clear()
-    with st.spinner("Retrieving provider history and validating OHLC data..."):
-        bars, diagnostics = fetch_market_history(symbols, period, interval)
+    source_mode = st.radio("Market data source", ["Yahoo Finance", "Upload OHLCV CSV"], horizontal=True, key="mdh_source_mode")
+    if source_mode == "Yahoo Finance":
+        left, right = st.columns([3, 1])
+        with left:
+            raw = st.text_area("Tickers · comma separated", DEFAULT_SYMBOLS, height=85, key="mdh_symbols")
+        with right:
+            period = st.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=3, key="mdh_period")
+            interval = st.selectbox("Interval", ["1d", "1wk", "1mo"], index=0, key="mdh_interval")
+        symbols = _symbols(raw)
+        if not symbols:
+            st.warning("Enter at least one ticker.")
+            return
+        if st.button("FETCH / REFRESH DATA", type="primary", key="mdh_fetch"):
+            fetch_market_history.clear()
+        with st.spinner("Retrieving provider history and validating OHLC data..."):
+            bars, diagnostics = fetch_market_history(symbols, period, interval)
+    else:
+        uploaded = st.file_uploader("Upload multi-asset OHLCV CSV", type=["csv"],
+            help="Required: date (or datetime/timestamp), open, high, low, close. Optional: symbol/ticker, volume, adj_close.",
+            key="mdh_ohlcv_upload")
+        if uploaded is None:
+            st.info("Upload a CSV to run normalized multi-asset analytics.")
+            return
+        try:
+            bars, diagnostics = normalize_uploaded_history(pd.read_csv(uploaded))
+        except Exception as exc:
+            st.error(f"Unable to normalize uploaded market history: {exc}")
+            return
     if diagnostics.empty or bars.empty:
         st.error("No valid market history was returned. Check ticker symbols or provider availability.")
         if not diagnostics.empty:
