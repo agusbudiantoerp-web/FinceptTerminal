@@ -40,7 +40,7 @@ def normalize_observations(payload, country_name: str, indicator_name: str) -> p
             year, value = int(item["date"]), float(item["value"])
         except (KeyError, TypeError, ValueError):
             continue
-        if not 1800 <= year <= 2200 or not pd.notna(value):
+        if not 1800 <= year <= 2200 or not pd.notna(value) or not pd.api.types.is_number(value) or not __import__("math").isfinite(value):
             continue
         rows.append({
             "Country": country_name,
@@ -71,6 +71,12 @@ def fetch_world_bank_indicator(country_code: str, indicator_code: str, start_yea
 
 
 def load_macro_panel(country_codes, indicator_names, start_year: int, end_year: int) -> pd.DataFrame:
+    if not isinstance(start_year, int) or not isinstance(end_year, int) or not 1800 <= start_year <= end_year <= 2200:
+        raise ValueError("Macro observation years must be integers between 1800 and 2200, with start_year <= end_year.")
+    unknown_countries = set(country_codes).difference(COUNTRIES.values())
+    unknown_indicators = set(indicator_names).difference(INDICATORS)
+    if unknown_countries or unknown_indicators:
+        raise ValueError("Unknown macro country codes or indicator names.")
     frames = []
     errors = []
     for code in country_codes:
