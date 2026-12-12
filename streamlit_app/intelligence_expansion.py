@@ -31,7 +31,10 @@ BINANCE_FUTURES_BASE = "https://fapi.binance.com"
 
 
 def _crypto_pair(value: str) -> str:
-    pair = str(value).strip().upper().replace("/", "")
+    raw = str(value).strip().upper()
+    if raw.count("/") > 1:
+        raise ValueError("Enter a valid Binance pair such as BTCUSDT.")
+    pair = raw.replace("/", "")
     if not pair.isalnum() or len(pair) < 5 or len(pair) > 20:
         raise ValueError("Enter a valid Binance pair such as BTCUSDT.")
     return pair
