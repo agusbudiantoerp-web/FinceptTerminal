@@ -31,7 +31,7 @@ PROFILE_SAMPLE = pd.DataFrame([
     {"counterparty":"BANK-B","netting_set":"CSA-002","year":1,"ee":500000,"ene":150000,
      "discount_factor":0.96,"marginal_pd":0.006,"own_marginal_pd":0.006,"counterparty_lgd":0.55,"own_lgd":0.45,"funding_spread_bps":75},
     {"counterparty":"BANK-B","netting_set":"CSA-002","year":2,"ee":650000,"ene":180000,
-     "discount_factor":0.91,"marginal_pd":0.008,"counterparty_lgd":0.55,"own_lgd":0.45,"funding_spread_bps":80},
+     "discount_factor":0.91,"marginal_pd":0.008,"own_marginal_pd":0.008,"counterparty_lgd":0.55,"own_lgd":0.45,"funding_spread_bps":80},
     {"counterparty":"BANK-B","netting_set":"CSA-002","year":3,"ee":600000,"ene":160000,
      "discount_factor":0.86,"marginal_pd":0.009,"own_marginal_pd":0.009,"counterparty_lgd":0.55,"own_lgd":0.45,"funding_spread_bps":85},
 ])
