@@ -60,8 +60,8 @@ WEB_ROUTES = {
     "profile": "Profile",
     "settings": "Terminal Notes & Settings",
     "support": "Support",
-    "docs": "Not yet mapped",
-    "about": "Not yet mapped",
+    "docs": "Terminal Documentation",
+    "about": "About ULIL Terminal",
 }
 
 
@@ -231,6 +231,53 @@ def feature_coverage_page() -> None:
         "Upstream reference: Fincept-Corporation/FinceptTerminal, "
         "fincept-qt/resources/component_catalog.json. AGPL-3.0-or-later attribution and obligations remain applicable."
     )
+
+
+def documentation_page() -> None:
+    """In-app guide to the web terminal's major workflows and data boundaries."""
+    st.title("ULIL TERMINAL DOCUMENTATION")
+    st.caption("Quick guide to the Streamlit web edition. Availability and data depth depend on each provider and module.")
+    guides = {
+        "Market data & charting": [
+            "Use Unified Market Data Hub to retrieve multi-symbol OHLCV history, inspect per-symbol diagnostics, compare normalized performance and export correlation/risk tables.",
+            "Use Advanced Charting, Market Breadth and Global Market Intelligence for price, technical and cross-market context.",
+            "Yahoo Finance is a reference-data source; quotes can be delayed, incomplete or unavailable. It is not an exchange-grade consolidated feed."
+        ],
+        "Research & AI": [
+            "Equity Research and AI Research Desk combine available provider facts, price history and financial statements. Inspect the source facts and dates before relying on generated analysis.",
+            "AI Agents run selected analyst roles sequentially. Configure GROQ_API_KEY in Streamlit Secrets for the deployed app; do not commit credentials.",
+            "AI output is a research aid, not verified facts or personalized investment advice."
+        ],
+        "Portfolio, quant & risk": [
+            "Portfolio Analytics, Optimization, Backtesting, Factor Risk, Monte Carlo and Walk-Forward workspaces support scenario analysis using supplied or provider history.",
+            "Check assumptions for frequency, fees, slippage, survivorship bias, corporate actions and missing data. Historical simulations do not predict future performance."
+        ],
+        "Trading & execution": [
+            "Paper Trading, Algo Trading, Order Management, VWAP/TWAP/POV and Market Microstructure provide research or simulated workflows.",
+            "A CSV order book is a snapshot, not a live venue feed. Simulated orders and fills are not routed to a broker or exchange unless an explicitly configured and verified integration says otherwise.",
+            "Never paste broker passwords, private keys or API secrets into public files, prompts or CSV exports."
+        ],
+        "Institutional operations": [
+            "Use NAV, fund accounting, cash/FX, custody, reconciliation, corporate actions, fixed income and derivatives workspaces for controlled analytical workflows.",
+            "Validate imported positions, prices, FX rates, accrual conventions, calendars and accounting policies against authoritative records before operational use."
+        ],
+    }
+    for heading, bullets in guides.items():
+        with st.expander(heading, expanded=heading == "Market data & charting"):
+            for bullet in bullets:
+                st.markdown(f"- {bullet}")
+    st.info("Navigation: choose a module group, then select a workspace. Use each module's CSV export for reproducible offline review where available.")
+
+
+def about_page() -> None:
+    """Product identity, attribution and operational disclaimer."""
+    st.title("ABOUT ULIL FINANCIAL INTELLIGENCE TERMINAL")
+    st.markdown("### Independent financial research and portfolio workflow platform")
+    st.write("ULIL Terminal is an independently developed Streamlit web application that brings market monitoring, investment research, quantitative analytics, risk management, trading simulation and institutional portfolio operations into one workspace.")
+    st.markdown("**Reference compatibility:** Fincept Terminal component inventory is used as a capability benchmark. ULIL is not the native Fincept desktop application and does not claim complete feature or runtime parity.")
+    st.markdown("**Open-source notice:** Where upstream Fincept-derived material is adapted, preserve applicable AGPL-3.0-or-later attribution and license obligations. Review the repository license and notices before redistribution.")
+    st.warning("Research and simulation only. Market data may be delayed or incomplete. No live order execution, custody, broker connectivity or investment outcome is guaranteed by the presence of a menu or simulator.")
+    st.caption("ULIL Financial Intelligence Terminal · Streamlit web edition")
 
 
 if __name__ == "__main__":
