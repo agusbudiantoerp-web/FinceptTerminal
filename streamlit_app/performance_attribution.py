@@ -117,6 +117,58 @@ def prepare_holdings_attribution(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.
     return data.sort_values(["Date", "Symbol"]), summary
 
 
+def calculate_brinson_fachler(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, float]]:
+    """Single-period Brinson-Fachler attribution by sector.
+
+    Required columns: Sector, Portfolio Weight, Portfolio Return,
+    Benchmark Weight, Benchmark Return. Weights are decimal fractions.
+    """
+    required = {"Sector", "Portfolio Weight", "Portfolio Return", "Benchmark Weight", "Benchmark Return"}
+    if frame is None or not required.issubset(frame.columns):
+        raise ValueError("Brinson CSV wajib memuat Sector, Portfolio Weight, Portfolio Return, Benchmark Weight, Benchmark Return.")
+    data = frame[list(required)].copy()
+    data["Sector"] = data["Sector"].astype(str).str.strip()
+    if data.empty or data["Sector"].eq("").any():
+        raise ValueError("Sector tidak boleh kosong.")
+    numeric = ["Portfolio Weight", "Portfolio Return", "Benchmark Weight", "Benchmark Return"]
+    for col in numeric:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    values = data[numeric].to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("Semua bobot dan return Brinson harus finite dan numerik.")
+    if (data[["Portfolio Weight", "Benchmark Weight"]] < 0).any().any():
+        raise ValueError("Bobot portfolio dan benchmark tidak boleh negatif.")
+    if (data[["Portfolio Weight", "Benchmark Weight"]] > 1).any().any():
+        raise ValueError("Bobot portfolio dan benchmark harus berada antara 0 dan 1.")
+    if (data[["Portfolio Return", "Benchmark Return"]] <= -1).any().any():
+        raise ValueError("Return sektor harus lebih besar dari -100%.")
+    if data["Sector"].duplicated().any():
+        raise ValueError("Setiap sektor harus muncul tepat satu kali dalam periode atribusi.")
+    if not np.isclose(data["Portfolio Weight"].sum(), 1.0, atol=0.01):
+        raise ValueError("Total bobot portfolio harus berjumlah 100% (toleransi 1%).")
+    if not np.isclose(data["Benchmark Weight"].sum(), 1.0, atol=0.01):
+        raise ValueError("Total bobot benchmark harus berjumlah 100% (toleransi 1%).")
+    benchmark_return = float((data["Benchmark Weight"] * data["Benchmark Return"]).sum())
+    data["Allocation Effect"] = (data["Portfolio Weight"] - data["Benchmark Weight"]) * (data["Benchmark Return"] - benchmark_return)
+    data["Selection Effect"] = data["Benchmark Weight"] * (data["Portfolio Return"] - data["Benchmark Return"])
+    data["Interaction Effect"] = (data["Portfolio Weight"] - data["Benchmark Weight"]) * (data["Portfolio Return"] - data["Benchmark Return"])
+    data["Total Active Effect"] = data["Allocation Effect"] + data["Selection Effect"] + data["Interaction Effect"]
+    portfolio_return = float((data["Portfolio Weight"] * data["Portfolio Return"]).sum())
+    active_return = portfolio_return - benchmark_return
+    effects = {
+        "portfolio_return": portfolio_return,
+        "benchmark_return": benchmark_return,
+        "active_return": active_return,
+        "allocation_effect": float(data["Allocation Effect"].sum()),
+        "selection_effect": float(data["Selection Effect"].sum()),
+        "interaction_effect": float(data["Interaction Effect"].sum()),
+    }
+    effects["total_attribution"] = effects["allocation_effect"] + effects["selection_effect"] + effects["interaction_effect"]
+    if not np.isclose(effects["total_attribution"], active_return, rtol=1e-8, atol=1e-10):
+        raise RuntimeError("Brinson-Fachler effects do not reconcile to portfolio active return.")
+    return data.sort_values("Total Active Effect", ascending=False), effects
+
+
 def performance_attribution_page() -> None:
     st.title("PORTFOLIO PERFORMANCE ATTRIBUTION")
     st.caption("NAV performance · benchmark-relative analytics · drawdown · rolling risk · holdings contribution.")
@@ -182,4 +234,24 @@ def performance_attribution_page() -> None:
                                "ulil_holdings_attribution_summary.csv", "text/csv")
         except Exception as exc:
             st.error(f"Attribution analysis failed: {exc}")
+    st.divider()
+    st.subheader("Brinson-Fachler sector attribution")
+    st.caption("Single-period allocation, selection and interaction effects. Upload one row per sector with portfolio and benchmark weights/returns.")
+    brinson_template = pd.DataFrame(columns=["Sector", "Portfolio Weight", "Portfolio Return", "Benchmark Weight", "Benchmark Return"])
+    st.download_button("DOWNLOAD BRINSON TEMPLATE", brinson_template.to_csv(index=False).encode(), "ulil_brinson_fachler_template.csv", "text/csv")
+    brinson_upload = st.file_uploader("Upload sector attribution CSV", type=["csv"], key="ulil_brinson_sector_attribution")
+    if brinson_upload is not None:
+        try:
+            brinson_detail, brinson = calculate_brinson_fachler(pd.read_csv(brinson_upload))
+            m = st.columns(4)
+            m[0].metric("PORTFOLIO RETURN", f'{brinson["portfolio_return"]:.2%}')
+            m[1].metric("BENCHMARK RETURN", f'{brinson["benchmark_return"]:.2%}')
+            m[2].metric("ACTIVE RETURN", f'{brinson["active_return"]:.2%}')
+            m[3].metric("ATTRIBUTION RECONCILIATION", f'{brinson["total_attribution"]:.2%}')
+            st.dataframe(brinson_detail, use_container_width=True, hide_index=True)
+            st.bar_chart(brinson_detail.set_index("Sector")[["Allocation Effect", "Selection Effect", "Interaction Effect"]])
+            st.download_button("EXPORT BRINSON DETAIL CSV", brinson_detail.to_csv(index=False).encode(), "ulil_brinson_fachler_detail.csv", "text/csv")
+        except (ValueError, KeyError, TypeError, pd.errors.ParserError) as exc:
+            st.error(f"Brinson attribution failed: {exc}")
+    st.caption("Brinson-Fachler output is single-period arithmetic attribution. Multi-period geometric linking, cash flows, fees and FX effects are not inferred.")
     st.caption("CAGR and annualized ratios assume the selected observation frequency. Sharpe/Sortino depend on the chosen risk-free rate. Benchmark metrics require aligned benchmark NAV observations. No tax, external flows, FX translation, or Brinson sector attribution is inferred.")
