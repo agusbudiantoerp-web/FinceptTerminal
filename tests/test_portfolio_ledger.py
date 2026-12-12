@@ -52,3 +52,17 @@ def test_fill_idempotency_and_fee_accounting(tmp_path):
     assert snap["cash"] == 795
     assert snap["positions"][0]["average_cost"] == 102.5
     assert len(snap["transactions"]) == 1
+
+
+def test_cash_adjustment_is_idempotent_and_does_not_create_position(tmp_path):
+    from streamlit_app.portfolio_ledger import post_cash_adjustment
+    db = tmp_path / "portfolio.sqlite3"
+    create_account("A1", "Test", 500, path=db)
+    first = post_cash_adjustment("A1", "DIVIDEND:1", 25, "IDR", "Dividend BBCA", path=db)
+    second = post_cash_adjustment("A1", "DIVIDEND:1", 25, "IDR", "Dividend BBCA", path=db)
+    assert first["status"] == "posted"
+    assert second["status"] == "duplicate"
+    snap = account_snapshot("A1", db)
+    assert snap["cash"] == 525
+    assert snap["positions"] == []
+    assert snap["transactions"][0]["side"] == "DIVIDEND"
