@@ -94,6 +94,23 @@ class ExecutionTcaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-negative"):
             build_execution_schedule(bars, "BUY", 10.0, "TWAP", half_spread_bps=-1.0)
 
+    def test_parse_fills_rejects_overflowing_derived_shortfall(self):
+        raw = self._csv(
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity\\n"
+            "O-1,AAA,BUY,1e308,1,1e308,1e308\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Derived fill"):
+            parse_fills(raw)
+
+    def test_summarize_fills_rejects_overflowing_weighted_notional(self):
+        fills = pd.DataFrame([{
+            "OrderID": "O-1", "Symbol": "AAA", "Side": "BUY",
+            "Quantity": 10.0, "ArrivalPrice": 1.0, "FillPrice": 1e308,
+            "FilledQuantity": 2.0, "Shortfall": 1.0, "Fees": 0.0,
+        }])
+        with self.assertRaisesRegex(ValueError, "overflowed"):
+            summarize_fills(fills)
+
     def test_missing_fees_default_to_zero(self):
         raw = self._csv(
             "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity\n"
