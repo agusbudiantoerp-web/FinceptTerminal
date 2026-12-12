@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from market_data_reconciliation import build_session_calendar, normalize_provider_quotes, reconcile_quotes
 from market_data_warehouse import ingest_bars, normalize_ohlcv, read_bars, warehouse_integrity_check
-from institutional_risk import calculate_portfolio_risk, backtest_historical_var
+from institutional_risk import calculate_portfolio_risk, backtest_historical_var, calculate_stress_scenarios
 
 
 class MarketDataReconciliationTests(unittest.TestCase):
@@ -91,6 +91,22 @@ class InstitutionalRiskTests(unittest.TestCase):
     def test_risk_rejects_weights_that_do_not_match_assets(self):
         with self.assertRaises(ValueError):
             calculate_portfolio_risk(self.returns, {"AAA": 1.0})
+
+    def test_stress_scenarios_calculate_weighted_loss_and_contributions(self):
+        shocks = pd.DataFrame(
+            {"AAA": [-0.20, 0.10], "BBB": [-0.10, 0.20]},
+            index=["Risk-off", "Recovery"],
+        )
+        result = calculate_stress_scenarios(self.weights, shocks)
+        risk_off = result[result["Scenario"] == "Risk-off"].iloc[0]
+        self.assertAlmostEqual(risk_off["Portfolio Shock %"], -16.0)
+        self.assertEqual(risk_off["Loss Severity"], "HIGH")
+        self.assertAlmostEqual(risk_off["AAA Contribution %"], -12.0)
+
+    def test_stress_scenarios_reject_shocks_below_total_loss(self):
+        shocks = pd.DataFrame({"AAA": [-1.1], "BBB": [-0.1]}, index=["Invalid"])
+        with self.assertRaises(ValueError):
+            calculate_stress_scenarios(self.weights, shocks)
 
 
 if __name__ == "__main__":
