@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 import pandas as pd
-from streamlit_app.market_feed_engine import normalize_quote, validate_quote_frame, fetch_with_failover
+from streamlit_app.market_feed_engine import normalize_quote, validate_quote_frame, fetch_with_failover, compare_provider_quotes
 
 
 class Adapter:
@@ -54,6 +54,35 @@ class MarketFeedEngineTests(unittest.TestCase):
         quote, attempts = fetch_with_failover("AAPL", [Adapter("One", error=TimeoutError())])
         self.assertIsNone(quote)
         self.assertEqual(attempts[0]["Status"], "FAILED")
+
+
+    def test_provider_comparison_reports_median_and_divergence(self):
+        now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+        adapters = [
+            Adapter("Provider A", {"last": 100, "timestamp": now}),
+            Adapter("Provider B", {"last": 101, "timestamp": now - timedelta(minutes=2)}),
+        ]
+        frame, audit = compare_provider_quotes("ABC", adapters, now=now,
+                                               price_tolerance_bps=50,
+                                               max_timestamp_skew_seconds=60)
+        self.assertEqual(len(frame), 2)
+        self.assertEqual(frame["Consensus Median"].iloc[0], 100.5)
+        self.assertEqual(frame["Consensus Status"].tolist(), ["WITHIN_TOLERANCE", "PRICE_DIVERGENCE|TIMESTAMP_SKEW"])
+        self.assertEqual([x["Status"] for x in audit], ["SUCCESS", "SUCCESS"])
+
+    def test_provider_comparison_keeps_success_when_another_provider_fails(self):
+        now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+        frame, audit = compare_provider_quotes("ABC", [
+            Adapter("Primary", {"last": 100, "timestamp": now}),
+            Adapter("Backup", error=TimeoutError("offline")),
+        ], now=now)
+        self.assertEqual(len(frame), 1)
+        self.assertEqual(frame.iloc[0]["Provider"], "Primary")
+        self.assertEqual([x["Status"] for x in audit], ["SUCCESS", "FAILED"])
+
+    def test_provider_comparison_rejects_negative_tolerance(self):
+        with self.assertRaises(ValueError):
+            compare_provider_quotes("ABC", [], price_tolerance_bps=-1)
 
 
 if __name__ == "__main__":
