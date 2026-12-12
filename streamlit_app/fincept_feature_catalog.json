@@ -523,6 +523,12 @@
       "category": "Markets & Workflow",
       "scope": "SQLite-backed symbol watchlists with groups and notes, Yahoo Finance reference quote refresh, above/below threshold-crossing alerts and event history; alerts are evaluated on manual refresh, not streaming or push notifications",
       "status": "partial"
+    },
+    {
+      "name": "Tax Lot & Capital Gains Analytics",
+      "category": "Portfolio & Tax",
+      "scope": "Paper-ledger FIFO/LIFO/HIFO disposal matching, fee-inclusive cost basis, realized gain/loss by disposal and symbol, open-lot inventory and CSV exports; no jurisdiction-specific tax calculation, wash-sale rules, tax filing or FX translation",
+      "status": "partial"
     }
   ]
 }
