@@ -877,6 +877,13 @@
       "category": "Fund Administration",
       "scope": "Canonical source-field mapping with required-field validation; multi-source append integration with source-system lineage; operational audit log with deterministic SHA-256 hash chaining and previous-hash linkage; period-end readiness checklist with control ownership, evidence completeness, journal approval and reconciliation-break gates. Manual/uploaded data only; hash chaining is not immutable/WORM storage, and there is no direct administrator, custodian, ERP or regulator connectivity.",
       "status": "implemented"
+    },
+    {
+      "name": "Fund Consolidated Reporting & NAV Control",
+      "category": "Fund Administration",
+      "scope": "Daily NAV roll-forward across investment P&L, income, fees, investor flows, FX and other movements; keyed subledger-to-GL reconciliation with missing-record and tolerance breaks; multi-currency balance translation with FX age/future-rate flags; investor subscription/redemption capital bridge; consolidated reporting summary and CSV-ready component outputs. User-supplied data and assumptions only; no administrator/ERP connectivity, official NAV certification, audited consolidation or regulatory filing.",
+      "status": "implemented"
     }
+
   ]
 }
