@@ -1,0 +1,25 @@
+name: Ulil Historical Crisis Replay Tests
+on:
+  push:
+    paths:
+      - "streamlit_app/historical_crisis_replay.py"
+      - "tests/test_historical_crisis_replay.py"
+      - ".github/workflows/ulil-historical-crisis-replay-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/historical_crisis_replay.py"
+      - "tests/test_historical_crisis_replay.py"
+      - ".github/workflows/ulil-historical-crisis-replay-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: streamlit_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pandas numpy pytest streamlit
+      - run: PYTHONPATH=. pytest -q ../tests/test_historical_crisis_replay.py
