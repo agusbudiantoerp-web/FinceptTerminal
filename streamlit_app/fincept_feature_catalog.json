@@ -667,6 +667,12 @@
       "category": "Portfolio Management",
       "scope": "CSV-driven portfolio liquidation capacity, stressed ADV participation, spread widening and square-root impact cost estimates, liquidation days, liquidity buckets, redemption coverage and funding gap; explicit user-supplied liquidity assumptions; no live executable depth or settlement guarantee",
       "status": "implemented"
+    },
+    {
+      "name": "Collateral & Margin Management",
+      "category": "Portfolio & Risk Operations",
+      "scope": "Position-level eligible collateral after haircuts, initial and maintenance margin, concentration add-ons, stress loss, margin headroom and shortfall estimates; CSV inputs and exports; broker/CCP policy rates supplied by user; no clearing-house connectivity or live margin calls",
+      "status": "implemented"
     }
   ]
 }
