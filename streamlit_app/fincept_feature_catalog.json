@@ -745,6 +745,12 @@
       "category": "Portfolio Management",
       "scope": "Unified long-only fully invested institutional allocation workbench; constrained minimum-volatility and maximum-Sharpe optimization; numerical efficient frontier; covariance shrinkage; equal Euler risk-contribution portfolio; asset weight bounds; optional current-to-target rebalance analysis, turnover and estimated transaction cost; annualized historical expected-return assumptions; CSV templates and exports; no broker routing, tax, liquidity or live execution",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Fixed-Income & Bond Portfolio Intelligence",
+      "category": "Fixed Income & Portfolio Risk",
+      "scope": "Bond cash-flow price/yield inversion; Macaulay and modified duration, convexity and DV01; user-supplied continuously compounded zero-curve repricing and node key-rate duration/DV01; market-value-weighted portfolio risk; parallel rate and credit-spread repricing stress; CSV templates and exports; simplified coupon schedule and explicit settlement/day-count limitations, no live quotes or execution",
+      "status": "implemented"
     }
   ]
 }
