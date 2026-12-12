@@ -16,7 +16,7 @@ class EtlPipelineTests(unittest.TestCase):
             {"operation": "trim_text", "columns": ["symbol"]},
             {"operation": "cast_numeric", "column": "close"},
             {"operation": "drop_duplicates", "subset": ["symbol", "close"]},
-            {"operation": "drop_missing", "columns": ["volume"]},
+            {"operation": "drop_missing", "columns": ["volume", "close"]},
         ])
         self.assertEqual(out["symbol"].tolist(), ["BBCA.JK"])
         self.assertEqual(len(audit), 4)
