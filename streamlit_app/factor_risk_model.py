@@ -16,8 +16,17 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
     factors = factor_returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
     if assets.columns.has_duplicates or factors.columns.has_duplicates:
         raise ValueError("Asset and factor names must be unique.")
+    if assets.index.has_duplicates or factors.index.has_duplicates:
+        raise ValueError("Asset and factor return dates must be unique.")
+    overlap = set(assets.columns).intersection(set(factors.columns))
+    if overlap:
+        raise ValueError("Asset and factor columns must have distinct names: " + ", ".join(sorted(map(str, overlap))))
     common = assets.index.intersection(factors.index)
+    if len(common) == 0:
+        raise ValueError("Asset and factor datasets have no matching dates.")
     joined = pd.concat([assets.loc[common], factors.loc[common]], axis=1).dropna()
+    if not np.isfinite(joined.to_numpy(dtype=float)).all():
+        raise ValueError("Aligned asset and factor returns must be finite.")
     if len(joined) < max(60, 5 * (factors.shape[1] + 1)):
         raise ValueError("Insufficient aligned observations; provide at least 60 and five per model parameter.")
     y_frame = joined.loc[:, assets.columns]
@@ -50,9 +59,12 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         systematic_var = float(np.var(fitted, ddof=1))
         residual_var = float(np.var(residual, ddof=1))
         factor_component = factor_beta * (factor_cov @ factor_beta)
-        # Factor components reconcile to systematic variance (within floating tolerance).
-        scale = systematic_var / factor_component.sum() if abs(factor_component.sum()) > 1e-18 else 1.0
-        factor_component = factor_component * scale
+        explained_variance = float(factor_beta @ factor_cov @ factor_beta)
+        if not np.isfinite(explained_variance) or explained_variance < -1e-12:
+            raise ValueError(f"Factor covariance produced invalid explained variance for {asset}.")
+        # With an intercept, Var(X beta) equals beta' Cov(X) beta.
+        if not np.isclose(systematic_var, max(explained_variance, 0.0), rtol=1e-6, atol=1e-12):
+            raise RuntimeError(f"Factor variance attribution does not reconcile for {asset}.")
         r2 = 1.0 - float(np.sum(residual**2) / np.sum((y-y.mean())**2)) if total_var > 0 else np.nan
         rows.append({
             "Asset": asset, "Observations": len(y), "Alpha (daily %)": coef[0]*100,
@@ -62,11 +74,10 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
             "Systematic Variance Share %": systematic_var/total_var*100 if total_var>0 else np.nan,
             "Idiosyncratic Variance Share %": residual_var/total_var*100 if total_var>0 else np.nan,
         })
-        for name, beta, component in zip(x_frame.columns, factor_beta, factor_component):
-            position = len(betas)
+        for position, (name, beta, component) in enumerate(zip(x_frame.columns, factor_beta, factor_component)):
             betas.append({"Asset":asset,"Factor":name,"Beta":float(beta),
-                          "Beta Std Error":float(beta_standard_errors[position % len(factor_beta)]),
-                          "Beta t-stat":float(beta_t_statistics[position % len(factor_beta)])})
+                          "Beta Std Error":float(beta_standard_errors[position]),
+                          "Beta t-stat":float(beta_t_statistics[position])})
             contributions.append({"Asset":asset,"Factor":name,
                                   "Systematic Variance Contribution %":float(component/systematic_var*100) if systematic_var>0 else np.nan})
     return {"summary":pd.DataFrame(rows),"betas":pd.DataFrame(betas),
