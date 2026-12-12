@@ -128,3 +128,183 @@ def aggregate_option_portfolio(positions):
     detail = pd.DataFrame(results)
     totals = {col:float(detail[col].sum()) for col in detail.columns}
     return detail, totals
+
+
+def build_implied_volatility_surface(option_chain: pd.DataFrame) -> pd.DataFrame:
+    """Calibrate a European BSM IV surface from user-supplied option market prices."""
+    required = {"option_type", "strike", "maturity_years", "market_price",
+                "spot", "risk_free_rate", "dividend_yield"}
+    if not isinstance(option_chain, pd.DataFrame) or not required.issubset(option_chain.columns):
+        raise ValueError("Option chain requires: " + ", ".join(sorted(required)))
+    if option_chain.empty:
+        raise ValueError("Option chain cannot be empty.")
+    frame = option_chain[list(required)].copy()
+    frame["option_type"] = frame["option_type"].astype(str).str.strip().str.upper()
+    if not frame["option_type"].isin(["CALL", "PUT"]).all():
+        raise ValueError("option_type values must be CALL or PUT.")
+    numeric = ["strike", "maturity_years", "market_price", "spot",
+               "risk_free_rate", "dividend_yield"]
+    for col in numeric:
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    values = frame[numeric].to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("Option chain numeric fields must be finite.")
+    if (frame[["strike", "maturity_years", "spot"]] <= 0).any().any():
+        raise ValueError("Strike, maturity and spot must be positive.")
+    if (frame["market_price"] < 0).any():
+        raise ValueError("Market option prices cannot be negative.")
+    if frame.duplicated(["option_type", "strike", "maturity_years"]).any():
+        raise ValueError("Duplicate option type/strike/maturity rows are not allowed.")
+    rows = []
+    for row in frame.to_dict("records"):
+        iv = implied_volatility(
+            row["market_price"], row["spot"], row["strike"], row["maturity_years"],
+            row["risk_free_rate"], row["dividend_yield"], row["option_type"]
+        )
+        model_price = black_scholes_price(
+            row["spot"], row["strike"], row["maturity_years"],
+            row["risk_free_rate"], row["dividend_yield"], iv, row["option_type"]
+        )
+        rows.append({
+            **row, "implied_volatility": float(iv),
+            "moneyness": float(row["strike"] / row["spot"]),
+            "log_moneyness": float(math.log(row["strike"] / row["spot"])),
+            "total_variance": float(iv * iv * row["maturity_years"]),
+            "model_price": float(model_price),
+            "pricing_residual": float(model_price - row["market_price"]),
+        })
+    result = pd.DataFrame(rows)
+    if not np.isfinite(result[["implied_volatility", "total_variance", "model_price"]].to_numpy()).all():
+        raise ValueError("Surface calibration produced non-finite values.")
+    return result.sort_values(["maturity_years", "log_moneyness", "option_type"]).reset_index(drop=True)
+
+
+def diagnose_option_surface(surface: pd.DataFrame, calendar_tolerance: float = 1e-8) -> dict:
+    """Run transparent discrete calendar-total-variance and call convexity diagnostics."""
+    required = {"option_type", "strike", "maturity_years", "spot", "implied_volatility", "total_variance"}
+    if not isinstance(surface, pd.DataFrame) or not required.issubset(surface.columns):
+        raise ValueError("Surface is missing required calibrated columns.")
+    if surface.empty:
+        raise ValueError("Surface cannot be empty.")
+    tol = float(calendar_tolerance)
+    if not np.isfinite(tol) or tol < 0:
+        raise ValueError("calendar_tolerance must be finite and non-negative.")
+    df = surface.copy()
+    numeric = ["strike", "maturity_years", "spot", "implied_volatility", "total_variance"]
+    for col in numeric:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    if not np.isfinite(df[numeric].to_numpy(dtype=float)).all():
+        raise ValueError("Surface numeric values must be finite.")
+    if (df[["strike", "maturity_years", "spot", "implied_volatility"]] <= 0).any().any():
+        raise ValueError("Strike, maturity, spot and implied volatility must be positive.")
+    calendar_violations = []
+    # Compare nearest identical log-moneyness buckets only; no extrapolation/interpolation is implied.
+    if "log_moneyness" not in df:
+        df["log_moneyness"] = np.log(df["strike"] / df["spot"])
+    df["moneyness_bucket"] = df["log_moneyness"].round(3)
+    for bucket, group in df.groupby("moneyness_bucket"):
+        ordered = group.groupby("maturity_years")["total_variance"].mean().sort_index()
+        vals = ordered.to_numpy(dtype=float)
+        expiries = ordered.index.to_list()
+        for i in range(1, len(vals)):
+            if vals[i] + tol < vals[i - 1]:
+                calendar_violations.append({
+                    "moneyness_bucket": float(bucket),
+                    "shorter_maturity": float(expiries[i - 1]),
+                    "longer_maturity": float(expiries[i]),
+                    "shorter_total_variance": float(vals[i - 1]),
+                    "longer_total_variance": float(vals[i]),
+                })
+    butterfly_violations = []
+    calls = df[df["option_type"].astype(str).str.upper() == "CALL"]
+    for maturity, group in calls.groupby("maturity_years"):
+        # Use only a single spot/rate/dividend slice to avoid mixing underlyings or curves.
+        for (spot, rate, dividend), slice_df in group.groupby(
+            ["spot", "risk_free_rate", "dividend_yield"]
+        ):
+            ordered = slice_df.sort_values("strike").drop_duplicates("strike")
+            if len(ordered) < 3:
+                continue
+            strikes = ordered["strike"].to_numpy(dtype=float)
+            prices = ordered["market_price"].to_numpy(dtype=float) if "market_price" in ordered else ordered["model_price"].to_numpy(dtype=float)
+            slopes = np.diff(prices) / np.diff(strikes)
+            for i in range(1, len(slopes)):
+                if slopes[i] < slopes[i - 1] - tol:
+                    butterfly_violations.append({
+                        "maturity_years": float(maturity), "spot": float(spot),
+                        "left_strike": float(strikes[i - 1]),
+                        "middle_strike": float(strikes[i]),
+                        "right_strike": float(strikes[i + 1]),
+                        "left_slope": float(slopes[i - 1]),
+                        "right_slope": float(slopes[i]),
+                    })
+    return {
+        "calendar_violations": pd.DataFrame(calendar_violations),
+        "butterfly_violations": pd.DataFrame(butterfly_violations),
+        "calendar_check_count": int(sum(max(len(g.groupby("maturity_years")) - 1, 0) for _, g in df.groupby("moneyness_bucket"))),
+        "butterfly_check_count": int(len(butterfly_violations)),
+        "calendar_pass": len(calendar_violations) == 0,
+        "butterfly_pass": len(butterfly_violations) == 0,
+        "warning": "Discrete diagnostics on supplied strikes/expiries only; not a proof of continuous surface arbitrage-freedom.",
+    }
+
+
+def aggregate_option_portfolio_stress(
+    positions: pd.DataFrame,
+    spot_shocks=(-0.2, -0.1, 0.0, 0.1, 0.2),
+    vol_shocks=(-0.1, 0.0, 0.1),
+    rate_shocks_bps=(-100.0, 0.0, 100.0),
+    day_steps=(0, 7, 30),
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Full BSM repricing of every option position across spot/vol/rate/time scenarios."""
+    frame = pd.DataFrame(positions).copy()
+    required = {"option_type", "side", "quantity", "multiplier", "spot", "strike",
+                "maturity_years", "risk_free_rate", "dividend_yield", "implied_volatility"}
+    if frame.empty or not required.issubset(frame.columns):
+        raise ValueError("Positions are empty or missing required option portfolio columns.")
+    detail = []
+    totals = []
+    for row in frame.to_dict("records"):
+        side = str(row["side"]).upper()
+        if side not in ("LONG", "SHORT"):
+            raise ValueError("Position side must be LONG or SHORT.")
+        qty, multiplier = float(row["quantity"]), float(row["multiplier"])
+        if not np.isfinite([qty, multiplier]).all() or qty <= 0 or multiplier <= 0:
+            raise ValueError("Quantity and multiplier must be finite and positive.")
+        base = black_scholes_price(row["spot"], row["strike"], row["maturity_years"],
+                                   row["risk_free_rate"], row["dividend_yield"],
+                                   row["implied_volatility"], row["option_type"])
+        sign = 1.0 if side == "LONG" else -1.0
+        for ds in spot_shocks:
+            for dv in vol_shocks:
+                for dr in rate_shocks_bps:
+                    for days in day_steps:
+                        shocks = np.asarray([ds, dv, dr, days], dtype=float)
+                        if not np.isfinite(shocks).all() or days < 0:
+                            raise ValueError("Scenario shocks must be finite and elapsed days non-negative.")
+                        shocked_t = float(row["maturity_years"]) - float(days) / 365.0
+                        shocked_spot = float(row["spot"]) * (1.0 + float(ds))
+                        shocked_vol = float(row["implied_volatility"]) + float(dv)
+                        shocked_rate = float(row["risk_free_rate"]) + float(dr) / 10000.0
+                        if shocked_spot <= 0 or shocked_vol <= 0:
+                            raise ValueError("Scenario spot and volatility must remain positive.")
+                        if shocked_t <= 0:
+                            intrinsic = max(shocked_spot - float(row["strike"]), 0.0) if str(row["option_type"]).upper() == "CALL" else max(float(row["strike"]) - shocked_spot, 0.0)
+                            shocked_price = intrinsic
+                        else:
+                            shocked_price = black_scholes_price(
+                                shocked_spot, row["strike"], shocked_t, shocked_rate,
+                                row["dividend_yield"], shocked_vol, row["option_type"]
+                            )
+                        pnl = sign * qty * multiplier * (shocked_price - base)
+                        detail.append({
+                            "position_index": len(detail), "option_type": str(row["option_type"]).upper(),
+                            "side": side, "spot_shock_pct": float(ds) * 100,
+                            "vol_shock_points": float(dv) * 100, "rate_shock_bps": float(dr),
+                            "days_elapsed": int(days), "base_price": float(base),
+                            "shocked_price": float(shocked_price), "portfolio_pnl": float(pnl),
+                        })
+    detail_df = pd.DataFrame(detail)
+    group_cols = ["spot_shock_pct", "vol_shock_points", "rate_shock_bps", "days_elapsed"]
+    summary = detail_df.groupby(group_cols, as_index=False)["portfolio_pnl"].sum()
+    return detail_df, summary.sort_values(group_cols).reset_index(drop=True)
