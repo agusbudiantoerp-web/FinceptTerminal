@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timedelta
 from io import BytesIO
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -116,8 +117,20 @@ def build_session_calendar(
     calendar_name: str = "Configurable reference",
 ) -> pd.DataFrame:
     """Generate configurable local sessions. Holidays must be supplied; this is not an official exchange calendar."""
+    if not isinstance(start_date, date) or not isinstance(end_date, date):
+        raise ValueError("Start and end dates must be date values.")
     if end_date < start_date:
         raise ValueError("End date must be on or after start date.")
+    if (end_date - start_date).days > 3660:
+        raise ValueError("Calendar range cannot exceed 10 years.")
+    if (not isinstance(weekdays, tuple) or not weekdays
+            or any(isinstance(day, bool) or not isinstance(day, int) or day < 0 or day > 6 for day in weekdays)
+            or len(set(weekdays)) != len(weekdays)):
+        raise ValueError("Weekdays must be a unique non-empty tuple of integers from 0 to 6.")
+    if not isinstance(open_time, time) or not isinstance(close_time, time):
+        raise ValueError("Session open and close must be local time values.")
+    if open_time.tzinfo is not None or close_time.tzinfo is not None:
+        raise ValueError("Session times must be timezone-naive local times.")
     if close_time <= open_time:
         raise ValueError("Close time must be later than open time; overnight sessions are not supported.")
     try:
@@ -125,6 +138,8 @@ def build_session_calendar(
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"Unknown timezone: {timezone_name}") from exc
     holiday_map: dict[date, str] = {}
+    if holidays is not None and not isinstance(holidays, pd.DataFrame):
+        raise ValueError("Holiday input must be a dataframe.")
     if holidays is not None and not holidays.empty:
         cols = _column_map(holidays)
         date_col = next((cols[k] for k in ("date", "holiday date") if k in cols), None)
