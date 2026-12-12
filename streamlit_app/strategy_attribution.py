@@ -89,10 +89,17 @@ def calculate_strategy_attribution(returns: pd.DataFrame, weights, benchmark: st
                           "Beta":beta,
                           "Annualized Alpha %":float((port.mean()-rf_daily-beta*(benchmark_returns.mean()-rf_daily))*annualization*100) if np.isfinite(beta) else np.nan})
     daily=pd.DataFrame({"Portfolio Return":port,"Portfolio Equity":portfolio_wealth,"Drawdown":portfolio_dd})
+    rolling = pd.DataFrame(index=frame.index)
+    rolling["Rolling Volatility %"] = port.rolling(63, min_periods=20).std(ddof=1) * np.sqrt(annualization) * 100
+    rolling["Rolling Sharpe"] = ((port - rf_daily).rolling(63, min_periods=20).mean() * annualization /
+                                  (port.rolling(63, min_periods=20).std(ddof=1) * np.sqrt(annualization))).replace([np.inf,-np.inf],np.nan)
+    if benchmark_returns is not None:
+        rolling["Rolling Tracking Error %"] = (port-benchmark_returns).rolling(63, min_periods=20).std(ddof=1) * np.sqrt(annualization) * 100
+    daily = daily.join(rolling)
     for ticker in strategies:
         daily[f"{ticker} Contribution"]=contribution_daily[ticker]
     return {"strategy_metrics":pd.DataFrame(rows),"contribution":contribution,
-            "portfolio_metrics":portfolio,"daily":daily,"strategies":strategies,
+            "portfolio_metrics":portfolio,"daily":daily,"rolling_metrics":rolling.reset_index(names="Date"),"strategies":strategies,
             "benchmark":benchmark,"observations":len(frame),"annualization":annualization}
 
 
@@ -156,6 +163,10 @@ def strategy_attribution_page():
             st.plotly_chart(px.bar(chart,x="Strategy",y="Arithmetic Contribution %",title="Strategy arithmetic contribution"),use_container_width=True)
             st.plotly_chart(px.line(result["daily"],y="Portfolio Equity",title="Multi-strategy portfolio equity curve"),use_container_width=True)
             st.plotly_chart(px.area(result["daily"],y="Drawdown",title="Portfolio drawdown"),use_container_width=True)
+            st.subheader("Rolling 63-day risk diagnostics")
+            rolling_cols = [c for c in ["Rolling Volatility %","Rolling Sharpe","Rolling Tracking Error %"] if c in result["rolling_metrics"]]
+            st.plotly_chart(px.line(result["rolling_metrics"],x="Date",y=rolling_cols,title="Rolling 63-day risk and active-risk metrics"),use_container_width=True)
+            st.download_button("EXPORT ROLLING RISK CSV",result["rolling_metrics"].to_csv(index=False).encode(),"ulil_strategy_rolling_risk.csv","text/csv")
             st.download_button("EXPORT STRATEGY METRICS CSV",result["strategy_metrics"].to_csv(index=False).encode(),"ulil_strategy_metrics.csv","text/csv")
             st.download_button("EXPORT CONTRIBUTION ATTRIBUTION CSV",result["contribution"].to_csv(index=False).encode(),"ulil_strategy_attribution.csv","text/csv")
             st.download_button("EXPORT DAILY PORTFOLIO CSV",result["daily"].to_csv(index=True).encode(),"ulil_strategy_daily_performance.csv","text/csv")
