@@ -1,0 +1,64 @@
+import unittest
+
+import numpy as np
+import pandas as pd
+
+from streamlit_app.factor_risk_model import calculate_factor_decomposition
+
+
+class FactorRiskModelTests(unittest.TestCase):
+    def setUp(self):
+        rng = np.random.default_rng(2026)
+        self.index = pd.date_range("2022-01-01", periods=300, freq="B")
+        self.factors = pd.DataFrame({
+            "MARKET": rng.normal(0.0003, 0.01, len(self.index)),
+            "VALUE": rng.normal(0.0001, 0.006, len(self.index)),
+            "MOMENTUM": rng.normal(0.0002, 0.008, len(self.index)),
+        }, index=self.index)
+        x = self.factors.to_numpy()
+        self.assets = pd.DataFrame({
+            "FUND_A": 0.0001 + x @ np.array([1.1, 0.3, -0.2]) + rng.normal(0, 0.004, len(x)),
+            "FUND_B": -0.0001 + x @ np.array([0.7, -0.1, 0.8]) + rng.normal(0, 0.006, len(x)),
+        }, index=self.index)
+
+    def test_factor_betas_and_variance_contributions_reconcile(self):
+        result = calculate_factor_decomposition(self.assets, self.factors)
+        self.assertEqual(len(result["summary"]), 2)
+        self.assertEqual(len(result["betas"]), 6)
+        for _, group in result["factor_contributions"].groupby("Asset"):
+            self.assertAlmostEqual(float(group["Systematic Variance Contribution %"].sum()), 100.0, places=5)
+        self.assertTrue(np.isfinite(result["betas"]["Beta"]).all())
+        self.assertTrue((result["summary"]["R-squared %"] > 0).all())
+
+    def test_rejects_duplicate_dates(self):
+        assets = pd.concat([self.assets, self.assets.iloc[[0]]])
+        factors = pd.concat([self.factors, self.factors.iloc[[0]]])
+        with self.assertRaisesRegex(ValueError, "dates must be unique"):
+            calculate_factor_decomposition(assets, factors)
+
+    def test_rejects_overlapping_asset_and_factor_names(self):
+        factors = self.factors.rename(columns={"MARKET": "FUND_A"})
+        with self.assertRaisesRegex(ValueError, "distinct names"):
+            calculate_factor_decomposition(self.assets, factors)
+
+    def test_rejects_nonfinite_aligned_returns(self):
+        assets = self.assets.copy()
+        assets.iloc[0, 0] = float("inf")
+        with self.assertRaisesRegex(ValueError, "finite"):
+            calculate_factor_decomposition(assets, self.factors)
+
+    def test_rejects_collinear_factor_design(self):
+        factors = self.factors.copy()
+        factors["MARKET_COPY"] = factors["MARKET"] * 2
+        with self.assertRaisesRegex(ValueError, "rank deficient"):
+            calculate_factor_decomposition(self.assets, factors)
+
+    def test_rejects_no_common_dates(self):
+        shifted = self.factors.copy()
+        shifted.index = shifted.index + pd.Timedelta(days=1000)
+        with self.assertRaisesRegex(ValueError, "no matching dates"):
+            calculate_factor_decomposition(self.assets, shifted)
+
+
+if __name__ == "__main__":
+    unittest.main()
