@@ -60,7 +60,7 @@ def validate_events(frame):
     return x.sort_values(["Effective Date","Event ID"],kind="stable").reset_index(drop=True)
 
 def process_corporate_actions(holdings, events, as_of=None, fractional_precision=6):
-    as_of=as_of or date.today()
+    as_of=pd.Timestamp(as_of or date.today()).date()
     h=validate_holdings(holdings)
     e=validate_events(events)
     if not isinstance(fractional_precision,int) or fractional_precision<0 or fractional_precision>10: raise ValueError("Fractional precision must be an integer from 0 to 10.")
@@ -88,10 +88,12 @@ def process_corporate_actions(holdings, events, as_of=None, fractional_precision
             new_qty=whole
             note="Share ratio applied; fractional entitlement settled as cash-in-lieu." if fractional>0 else "Share ratio applied; aggregate cost basis preserved."
             if fractional>0:
-                journals.extend([
-                    {"Event ID":event_id,"Effective Date":ev["Effective Date"],"Account":"Cash / Receivable","Debit Base":cash,"Credit Base":0.0,"Currency":currency},
-                    {"Event ID":event_id,"Effective Date":ev["Effective Date"],"Account":"Investment Cost / Realized P&L","Debit Base":0.0,"Credit Base":cash,"Currency":currency},
-                ])
+                journals.append({"Event ID":event_id,"Effective Date":ev["Effective Date"],"Account":"Cash / Receivable","Debit Base":cash,"Credit Base":0.0,"Currency":currency})
+                journals.append({"Event ID":event_id,"Effective Date":ev["Effective Date"],"Account":"Investment Cost","Debit Base":0.0,"Credit Base":fractional_cost,"Currency":currency})
+                if realized>0:
+                    journals.append({"Event ID":event_id,"Effective Date":ev["Effective Date"],"Account":"Realized Gain","Debit Base":0.0,"Credit Base":realized,"Currency":currency})
+                elif realized<0:
+                    journals.append({"Event ID":event_id,"Effective Date":ev["Effective Date"],"Account":"Realized Loss","Debit Base":-realized,"Credit Base":0.0,"Currency":currency})
         elif typ=="RIGHTS_ISSUE":
             entitlement=old_qty*ratio; subscribe=float(ev["Subscription Quantity"])
             if subscribe>entitlement+1e-9: raise ValueError(f"{event_id}: subscription quantity exceeds rights entitlement ({entitlement:.8f}).")
