@@ -739,6 +739,12 @@
       "category": "Portfolio Risk & Performance",
       "scope": "Long-only multi-asset covariance risk decomposition; marginal and component contribution to risk; historical and parametric VaR and expected shortfall; drawdown and portfolio return path; optional OLS factor exposure regression and benchmark-relative beta, tracking error and information ratio; CSV templates and exports; requires aligned user-supplied asset, factor and benchmark returns; no proprietary vendor factor model or inferred market data",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Portfolio Optimization & Allocation Intelligence",
+      "category": "Portfolio Management",
+      "scope": "Unified long-only fully invested institutional allocation workbench; constrained minimum-volatility and maximum-Sharpe optimization; numerical efficient frontier; covariance shrinkage; equal Euler risk-contribution portfolio; asset weight bounds; optional current-to-target rebalance analysis, turnover and estimated transaction cost; annualized historical expected-return assumptions; CSV templates and exports; no broker routing, tax, liquidity or live execution",
+      "status": "implemented"
     }
   ]
 }
