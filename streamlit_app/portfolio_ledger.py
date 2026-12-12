@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -85,29 +86,41 @@ def create_account(account_id: str, account_name: str, initial_cash: float,
         raise ValueError("Account ID/nama terlalu panjang.")
     if currency not in {"IDR", "USD", "SGD", "AUD", "EUR", "GBP"}:
         raise ValueError("Mata uang akun tidak didukung.")
-    if not float(initial_cash) >= 0:
-        raise ValueError("Initial cash tidak boleh negatif.")
+    try:
+        initial_cash = float(initial_cash)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Initial cash harus berupa angka finite dan non-negatif.") from exc
+    if not math.isfinite(initial_cash) or initial_cash < 0:
+        raise ValueError("Initial cash harus finite dan tidak boleh negatif.")
     initialize_ledger(path)
     with _db(path) as conn:
         conn.execute(
             """INSERT INTO portfolio_accounts
                (account_id, account_name, currency, initial_cash, created_utc)
                VALUES (?, ?, ?, ?, ?)""",
-            (account_id, account_name, currency, float(initial_cash), _now()),
+            (account_id, account_name, currency, initial_cash, _now()),
         )
 
 
 def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
               fees: float = 0.0, path: str | Path | None = None) -> dict[str, Any]:
     account_id = str(account_id or "PAPER-DEFAULT").strip().upper()
-    qty = float(event.get("Fill Quantity") or 0)
-    price = float(event.get("Fill Price") or 0)
-    fees = float(fees)
-    side = str(order.get("Side", "")).upper()
-    symbol = str(order.get("Symbol", "")).upper()
-    order_id = str(order.get("Order ID", ""))
-    if qty <= 0 or price <= 0 or fees < 0 or side not in {"BUY", "SELL"} or not symbol or not order_id:
-        raise ValueError("Fill OMS tidak valid untuk portfolio ledger.")
+    try:
+        qty = float(event.get("Fill Quantity") or 0)
+        price = float(event.get("Fill Price") or 0)
+        fees = float(fees)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Fill quantity, price, dan fees harus numerik.") from exc
+    side = str(order.get("Side", "")).strip().upper()
+    symbol = str(order.get("Symbol", "")).strip().upper()
+    order_id = str(order.get("Order ID", "")).strip()
+    if (not all(math.isfinite(x) for x in (qty, price, fees)) or qty <= 0 or price <= 0
+            or fees < 0 or side not in {"BUY", "SELL"} or not symbol or len(symbol) > 40
+            or any(ch.isspace() for ch in symbol) or not order_id):
+        raise ValueError("Fill OMS tidak valid: nilai harus finite, simbol dan identitas wajib valid.")
+    gross = qty * price
+    if not math.isfinite(gross) or not math.isfinite(gross + fees):
+        raise ValueError("Fill notional harus finite; quantity × price overflow.");
     cumulative = float(order.get("Filled Quantity", 0))
     fill_key = f"{order_id}:{cumulative:.10f}"
     initialize_ledger(path)
@@ -126,7 +139,6 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
         old_qty = float(pos["quantity"]) if pos else 0.0
         avg_cost = float(pos["average_cost"]) if pos else 0.0
         realized = 0.0
-        gross = qty * price
         if side == "BUY":
             cash_delta = -(gross + fees)
             new_qty = old_qty + qty
@@ -145,6 +157,8 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
             (account_id,),
         ).fetchone()[0]
         available_cash = float(account["initial_cash"]) + float(cash)
+        if not math.isfinite(available_cash) or not all(math.isfinite(x) for x in (new_qty, new_avg, new_realized, cash_delta, realized)):
+            raise ValueError("Hasil posting fill menghasilkan nilai portfolio non-finite.")
         if side == "BUY" and gross + fees > available_cash + 1e-9:
             raise ValueError(f"BUY ditolak: cash tersedia {available_cash:.2f}, kebutuhan {gross+fees:.2f}.")
         conn.execute(
@@ -182,12 +196,15 @@ def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
     reference_key = str(reference_key or "").strip()
     currency = str(currency or "").strip().upper()
     description = str(description or "").strip()
-    amount = float(amount)
+    try:
+        amount = float(amount)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Nominal cash adjustment harus numerik.") from exc
     if not account_id or not reference_key or not description:
         raise ValueError("Account, reference, dan deskripsi wajib diisi.")
     if len(reference_key) > 160 or len(description) > 240:
         raise ValueError("Reference atau deskripsi terlalu panjang.")
-    if not pd.notna(amount) or amount <= 0 or amount == float("inf"):
+    if not math.isfinite(amount) or amount <= 0:
         raise ValueError("Nominal cash adjustment harus positif dan finite.")
     if currency not in {"IDR", "USD", "SGD", "AUD", "EUR", "GBP"}:
         raise ValueError("Currency tidak didukung.")
