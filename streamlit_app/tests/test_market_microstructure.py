@@ -9,7 +9,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from market_microstructure import parse_ohlcv, parse_orderbook
+from market_microstructure import microstructure_metrics, parse_ohlcv, parse_orderbook
 
 
 class MarketMicrostructureInputTests(unittest.TestCase):
@@ -87,6 +87,26 @@ class MarketMicrostructureInputTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Derived order-book"):
             parse_orderbook(csv)
+
+
+    def test_microstructure_metrics_rejects_invalid_bins_and_empty_data(self):
+        empty = pd.DataFrame(columns=["Date", "Open", "High", "Low", "Close", "Volume"])
+        with self.assertRaisesRegex(ValueError, "non-empty"):
+            microstructure_metrics(empty)
+        bars = pd.DataFrame([{
+            "Date": "2026-01-01", "Open": 100, "High": 105,
+            "Low": 98, "Close": 103, "Volume": 1000,
+        }])
+        with self.assertRaisesRegex(ValueError, "bins"):
+            microstructure_metrics(bars, bins=1)
+
+    def test_microstructure_metrics_rejects_dollar_volume_overflow(self):
+        bars = pd.DataFrame([{
+            "Date": "2026-01-01", "Open": 1e200, "High": 1.1e200,
+            "Low": 0.9e200, "Close": 1e200, "Volume": 1e200,
+        }])
+        with self.assertRaisesRegex(ValueError, "Dollar volume"):
+            microstructure_metrics(bars)
 
     def test_orderbook_parser_rejects_duplicate_snapshots(self):
         csv = io.StringIO(
