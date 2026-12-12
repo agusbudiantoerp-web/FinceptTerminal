@@ -1,0 +1,32 @@
+name: ULIL Factor Risk and Multi-Asset Stress Tests
+
+on:
+  push:
+    paths:
+      - "streamlit_app/factor_risk_model.py"
+      - "streamlit_app/multi_asset_stress.py"
+      - "tests/test_factor_risk_model.py"
+      - "tests/test_multi_asset_stress.py"
+      - ".github/workflows/ulil-factor-risk-stress-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/factor_risk_model.py"
+      - "streamlit_app/multi_asset_stress.py"
+      - "tests/test_factor_risk_model.py"
+      - "tests/test_multi_asset_stress.py"
+      - ".github/workflows/ulil-factor-risk-stress-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: streamlit_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install numpy pandas plotly streamlit pytest
+      - run: PYTHONPATH=. pytest -q ../tests/test_factor_risk_model.py ../tests/test_multi_asset_stress.py
