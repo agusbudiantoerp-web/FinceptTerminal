@@ -71,6 +71,23 @@ class MarketMicrostructureInputTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite"):
             parse_orderbook(infinite)
 
+
+    def test_orderbook_parser_rejects_derived_depth_overflow(self):
+        csv = io.StringIO(
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\\n"
+            "2026-01-01T09:00:00,AAA,99,1e308,101,1e308\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Derived order-book"):
+            parse_orderbook(csv)
+
+    def test_orderbook_parser_rejects_microprice_overflow(self):
+        csv = io.StringIO(
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\\n"
+            "2026-01-01T09:00:00,AAA,1e308,1e308,1.1e308,1e308\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Derived order-book"):
+            parse_orderbook(csv)
+
     def test_orderbook_parser_rejects_duplicate_snapshots(self):
         csv = io.StringIO(
             "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
