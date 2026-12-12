@@ -296,21 +296,26 @@ def evaluate_stock_borrow_locates(inventory: pd.DataFrame, requests: pd.DataFram
         for col in cols: frame[col]=pd.to_numeric(frame[col],errors="coerce")
         if not np.isfinite(frame[cols].to_numpy(dtype=float)).all(): raise ValueError("Locate quantities and rates must be finite.")
     for frame,cols in [(i,["Lender","Symbol","Currency","Recallable"]),(r,["Locate Ref","Account","Symbol","Currency"])]:
-        for col in cols: frame[col]=frame[col].astype(str).str.strip().str.upper()
+        for col in cols:
+            frame[col]=frame[col].astype(str).str.strip().str.upper()
+            if frame[col].eq("").any(): raise ValueError(f"{col} cannot be blank.")
     if i[["Lender","Symbol","Currency"]].duplicated().any() or r["Locate Ref"].duplicated().any(): raise ValueError("Inventory key and Locate Ref must be unique.")
     if (i["Available Quantity"]<0).any() or (i["Borrow Fee %"]<0).any() or (r["Requested Quantity"]<=0).any() or (r["Max Fee %"]<0).any(): raise ValueError("Borrow quantities and fees are invalid.")
+    i=i.reset_index(drop=True)
     rows=[]
     for _,req in r.iterrows():
         candidates=i[(i["Symbol"]==req["Symbol"])&(i["Currency"]==req["Currency"])&(i["Borrow Fee %"]<=req["Max Fee %"])&(i["Available Quantity"]>0)].sort_values(["Borrow Fee %","Available Quantity"],ascending=[True,False])
         remaining=float(req["Requested Quantity"])
         selected=[]
-        for _,lot in candidates.iterrows():
-            take=min(remaining,float(lot["Available Quantity"]))
-            if take>0: selected.append(f"{lot['Lender']}:{take:g}@{lot['Borrow Fee %']:g}%")
+        for idx,lot in candidates.iterrows():
+            take=min(remaining,float(i.at[idx,"Available Quantity"]))
+            if take>0:
+                selected.append(f"{lot['Lender']}:{take:g}@{lot['Borrow Fee %']:g}%")
+                i.at[idx,"Available Quantity"]-=take
             remaining-=take
             if remaining<=1e-9: break
         filled=float(req["Requested Quantity"])-max(remaining,0)
-        rows.append({"Locate Ref":req["Locate Ref"],"Account":req["Account"],"Symbol":req["Symbol"],"Currency":req["Currency"],"Requested Quantity":req["Requested Quantity"],"Located Quantity":filled,"Unfilled Quantity":max(remaining,0),"Locate Status":"LOCATED" if remaining<=1e-9 else ("PARTIAL" if filled>0 else "UNAVAILABLE"),"Allocation": " | ".join(selected)})
+        rows.append({"Locate Ref":req["Locate Ref"],"Account":req["Account"],"Symbol":req["Symbol"],"Currency":req["Currency"],"Requested Quantity":req["Requested Quantity"],"Located Quantity":filled,"Unfilled Quantity":max(remaining,0),"Locate Status":"LOCATED" if remaining<=1e-9 else ("PARTIAL" if filled>0 else "UNAVAILABLE"),"Allocation":" | ".join(selected)})
     return pd.DataFrame(rows)
 
 
