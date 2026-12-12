@@ -108,3 +108,39 @@ def test_consolidated_cash_forecast_supports_base_currency_without_cash_balance(
     shocks = pd.DataFrame([{"Currency":"IDR","FX Shock %":0.0},{"Currency":"USD","FX Shock %":0.0}])
     result = build_consolidated_cash_forecast(forecast, rates, "IDR", "2026-12-12", shocks)
     assert result["ending_consolidated_cash"] == pytest.approx(1500000.0)
+
+
+def test_monte_carlo_cashflow_at_risk_is_reproducible_and_reports_funding_tail():
+    from treasury_cash_forecast import simulate_cashflow_at_risk
+    balances = pd.DataFrame([{"Currency":"IDR","Opening Balance":100.0}])
+    events = pd.DataFrame([
+        {"Date":"2026-12-13","Currency":"IDR","Event Type":"OUTFLOW","Description":"Large settlement","Amount":150.0},
+        {"Date":"2026-12-14","Currency":"IDR","Event Type":"INFLOW","Description":"Collection","Amount":80.0},
+    ])
+    a = simulate_cashflow_at_risk(balances,events,"2026-12-12",5,1000,0.2,0.8,0.1,seed=77)
+    b = simulate_cashflow_at_risk(balances,events,"2026-12-12",5,1000,0.2,0.8,0.1,seed=77)
+    assert a["summary"].equals(b["summary"])
+    row = a["summary"].iloc[0]
+    assert 0 <= row["Probability of Any Deficit %"] <= 100
+    assert row["Peak Funding Gap P95"] > 0
+    assert row["Peak Funding Gap ES95"] >= row["Peak Funding Gap P95"]
+    assert len(a["daily_percentiles"]) == 6
+
+
+def test_monte_carlo_cashflow_at_risk_no_events_has_no_funding_gap():
+    from treasury_cash_forecast import simulate_cashflow_at_risk
+    balances = pd.DataFrame([{"Currency":"USD","Opening Balance":500.0}])
+    events = pd.DataFrame(columns=["Date","Currency","Event Type","Description","Amount"])
+    result = simulate_cashflow_at_risk(balances,events,"2026-12-12",3,100,0.2,0.8,0.1)
+    assert result["summary"].iloc[0]["Probability of Any Deficit %"] == 0
+    assert result["summary"].iloc[0]["Peak Funding Gap P95"] == 0
+    assert (result["daily_percentiles"]["Cash P05"] == 500).all()
+
+
+def test_monte_carlo_cashflow_at_risk_rejects_invalid_simulation_settings():
+    from treasury_cash_forecast import simulate_cashflow_at_risk
+    balances, events = inputs()
+    with pytest.raises(ValueError, match="100 and 50,000"):
+        simulate_cashflow_at_risk(balances,events,"2026-12-12",5,50)
+    with pytest.raises(ValueError, match="assumptions"):
+        simulate_cashflow_at_risk(balances,events,"2026-12-12",5,100,outflow_volatility=2.0)
