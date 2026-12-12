@@ -5,7 +5,7 @@ from io import BytesIO
 import pandas as pd
 import streamlit as st
 
-from fixed_income_portfolio_intelligence import analyze_bond_universe, stress_curve_portfolio
+from fixed_income_portfolio_intelligence import analyze_bond_universe, stress_curve_portfolio, stress_curve_scenarios
 
 
 BOND_TEMPLATE = pd.DataFrame([
@@ -64,10 +64,20 @@ def fixed_income_portfolio_intelligence_page():
         try:
             detail, portfolio, key_rates = analyze_bond_universe(bonds, curve, key_rate_bump_bps=krd_bump)
             stress = stress_curve_portfolio(bonds, curve, rate_shock, spread_shock)
+            curve_scenarios = stress_curve_scenarios(bonds, curve, abs(rate_shock), spread_shock)
+            stress_summary = curve_scenarios.groupby("Scenario", as_index=False).agg(
+                Portfolio_PnL=("Combined Shock P&L", "sum"),
+                Rate_PnL=("Rate Shock P&L", "sum"),
+                Spread_PnL=("Spread Shock P&L", "sum"),
+                Market_Value=("Market Value", "sum"),
+            )
+            stress_summary["Portfolio Return %"] = stress_summary["Portfolio_PnL"] / stress_summary["Market_Value"] * 100.0
             st.session_state["ulil_fi_detail"] = detail
             st.session_state["ulil_fi_portfolio"] = portfolio
             st.session_state["ulil_fi_krd"] = key_rates
             st.session_state["ulil_fi_stress"] = stress
+            st.session_state["ulil_fi_curve_scenarios"] = curve_scenarios
+            st.session_state["ulil_fi_stress_summary"] = stress_summary
             st.success("Bond portfolio analytics completed.")
         except Exception as exc:
             st.error(f"Analysis failed: {type(exc).__name__}: {exc}")
@@ -86,7 +96,12 @@ def fixed_income_portfolio_intelligence_page():
         st.dataframe(st.session_state["ulil_fi_krd"], use_container_width=True, hide_index=True)
         st.subheader("Repricing stress results")
         st.dataframe(st.session_state["ulil_fi_stress"], use_container_width=True, hide_index=True)
+        st.subheader("Non-parallel yield-curve stress scenarios")
+        st.caption("Full cashflow repricing under parallel, steepener, flattener and butterfly node shocks, with separate credit-spread widening.")
+        st.dataframe(st.session_state["ulil_fi_stress_summary"], use_container_width=True, hide_index=True)
+        st.dataframe(st.session_state["ulil_fi_curve_scenarios"], use_container_width=True, hide_index=True)
         st.download_button("EXPORT BOND RISK DETAIL CSV", st.session_state["ulil_fi_detail"].to_csv(index=False).encode(), "ulil_bond_risk_detail.csv", "text/csv")
         st.download_button("EXPORT KEY-RATE DV01 CSV", st.session_state["ulil_fi_krd"].to_csv(index=False).encode(), "ulil_key_rate_dv01.csv", "text/csv")
         st.download_button("EXPORT STRESS RESULTS CSV", st.session_state["ulil_fi_stress"].to_csv(index=False).encode(), "ulil_bond_stress_results.csv", "text/csv")
+        st.download_button("EXPORT CURVE SCENARIO RESULTS CSV", st.session_state["ulil_fi_curve_scenarios"].to_csv(index=False).encode(), "ulil_curve_stress_scenarios.csv", "text/csv")
     st.caption("Conventions and limitations: annual nominal coupon/YTM with periodic compounding for bond risk; user-supplied continuously compounded zero rates for curve valuation; linear zero-rate interpolation with flat endpoint extrapolation; simplified regular coupon schedule without settlement date, accrued-interest/clean-dirty price, business-day calendar or day-count conventions. Credit spread is a parallel additive spread assumption, not a calibrated Z-spread or default model. No live quotes, ratings, custody feed or trade execution.")
