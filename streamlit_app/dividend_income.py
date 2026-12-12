@@ -231,7 +231,8 @@ def dividend_page() -> None:
                 if result["status"] == "duplicate":
                     st.info("Cash dividend ini sudah pernah diposting; tidak ada penambahan saldo.")
                 else:
-                    st.success(f"Cash dividend diposting satu kali · {result['cash_delta']:,.2f} {events.loc[events["event_id"]==selected_event_id,"currency"].iloc[0]}.")
+                    currency_label = str(events.loc[events["event_id"] == selected_event_id, "currency"].iloc[0])
+                    st.success(f"Cash dividend diposting satu kali · {result['cash_delta']:,.2f} {currency_label}.")
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
