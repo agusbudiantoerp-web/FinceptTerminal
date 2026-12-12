@@ -637,6 +637,12 @@
       "category": "Portfolio & Accounting",
       "scope": "Read-only control tower linking OMS positions/cash with the separate multi-currency cash sub-ledger; validates matching base currency, reconciles OMS cash against FX base-currency cash, translates all FX cash balances and OMS security positions using dated user-supplied FX marks, flags stale rates and cash mismatches, and exports valuation/audit CSV; deliberately does not sum cash sources or compute combined NAV until duplicate-cash treatment is explicitly resolved; no automatic OMS posting or repairs.",
       "status": "partial"
+    },
+    {
+      "name": "Institutional FX Attribution & Return Bridge",
+      "category": "Portfolio & Accounting",
+      "scope": "Position-level local-currency price return versus FX translation decomposition using explicit acquisition and current FX marks; exact additive P&L bridge, stale price/FX flags, finite/date validation, CSV template and attribution export; no invented historical FX marks or broker data",
+      "status": "implemented"
     }
   ]
 }
