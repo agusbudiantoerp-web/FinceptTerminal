@@ -1,0 +1,30 @@
+name: Ulil Historical Entitlement Replay Tests
+on:
+  push:
+    paths:
+      - 'streamlit_app/historical_entitlement_replay.py'
+      - 'tests/test_historical_entitlement_replay.py'
+      - 'streamlit_app/portfolio_ledger.py'
+      - 'streamlit_app/rights_subscription.py'
+      - 'streamlit_app/corporate_action_processor.py'
+      - 'streamlit_app/cash_in_lieu.py'
+      - '.github/workflows/ulil-historical-entitlement-replay-tests.yml'
+  pull_request:
+    paths:
+      - 'streamlit_app/historical_entitlement_replay.py'
+      - 'tests/test_historical_entitlement_replay.py'
+      - 'streamlit_app/portfolio_ledger.py'
+      - 'streamlit_app/rights_subscription.py'
+      - 'streamlit_app/corporate_action_processor.py'
+      - 'streamlit_app/cash_in_lieu.py'
+      - '.github/workflows/ulil-historical-entitlement-replay-tests.yml'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pandas streamlit pytest
+      - run: python -m pytest -q tests/test_historical_entitlement_replay.py
