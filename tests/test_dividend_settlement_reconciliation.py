@@ -55,4 +55,4 @@ def test_currency_mismatch_and_missing_account_rejected(tmp_path):
     with pytest.raises(ValueError, match="tidak ditemukan"):
         reconcile_dividend_settlements("MISSING", dividend_db, portfolio_db)
     result = reconcile_dividend_settlements("DIV-TEST", dividend_db, portfolio_db)
-    assert result.iloc[0]["Reconciliation"] == "RECEIVED_NOT_POSTED"
+    assert result.iloc[0]["Reconciliation"] == "ACCOUNT_CURRENCY_MISMATCH"
