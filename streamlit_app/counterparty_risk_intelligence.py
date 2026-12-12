@@ -11,7 +11,7 @@ TRADE_REQUIRED = {
 }
 PROFILE_REQUIRED = {
     "counterparty", "netting_set", "year", "ee", "ene",
-    "discount_factor", "marginal_pd", "counterparty_lgd",
+    "discount_factor", "marginal_pd", "own_marginal_pd", "counterparty_lgd",
     "own_lgd", "funding_spread_bps",
 }
 
@@ -91,7 +91,7 @@ def calculate_xva(exposure_profile, valuation_date=None):
         frame[col] = frame[col].astype(str).str.strip()
         if frame[col].eq("").any():
             raise ValueError(f"{col} cannot be empty.")
-    numeric = ["year", "ee", "ene", "discount_factor", "marginal_pd",
+    numeric = ["year", "ee", "ene", "discount_factor", "marginal_pd", "own_marginal_pd",
                "counterparty_lgd", "own_lgd", "funding_spread_bps"]
     frame = _numeric(frame, numeric, "Exposure profile")
     if (frame.year <= 0).any() or (frame.ee < 0).any() or (frame.ene < 0).any():
@@ -131,10 +131,7 @@ def calculate_xva(exposure_profile, valuation_date=None):
 def wrong_way_risk_stress(exposure_profile, ee_multiplier=1.5,
                           pd_multiplier=1.5, lgd_uplift=0.05):
     """Deterministic wrong-way stress: jointly increase EE, marginal PD and LGD."""
-    frame = pd.DataFrame(exposure_profile).copy()
-    missing = PROFILE_REQUIRED - set(frame.columns)
-    if missing:
-        raise ValueError("Exposure profile missing: " + ", ".join(sorted(missing)))
+    frame, _ = calculate_xva(exposure_profile)
     ee_mult, pd_mult, uplift = map(float, (ee_multiplier, pd_multiplier, lgd_uplift))
     if not np.isfinite([ee_mult, pd_mult, uplift]).all():
         raise ValueError("Wrong-way stress assumptions must be finite.")
