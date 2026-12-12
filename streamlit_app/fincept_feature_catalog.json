@@ -865,6 +865,12 @@
       "category": "Fund Administration",
       "scope": "Investor distribution allocation and withholding estimate; multi-share-class NAV allocation and optional class expenses; threshold-based swing pricing; investor-level high-water-mark and hurdle performance fee estimates; configurable issuer/asset class/country/rating concentration checks; investor onboarding checklist workflow. No official fund administrator/transfer agent, KYC vendor, sanctions data, legal interpretation or regulatory filing integration.",
       "status": "implemented"
+    },
+    {
+      "name": "Fund Administrator Reconciliation & NAV Restatement Control",
+      "category": "Fund Administration",
+      "scope": "Internal-versus-administrator NAV, units and cash reconciliation with outer-join missing-record detection, duplicate-key controls and configurable numeric tolerances; NAV correction impact per unit, fund-level and investor-level impact estimates with configurable review threshold; configurable reporting-pack completeness checks and portfolio exposure summaries; source profiling for row counts, duplicate keys, missing key columns and null cells. Manual/uploaded data only; no administrator, custodian, regulator, KYC or filing connectivity, and review thresholds are operational settings rather than legal materiality determinations.",
+      "status": "implemented"
     }
   ]
 }
