@@ -13,6 +13,8 @@ def optimize_long_only(
     candidates: int = 5000,
     seed: int = 2026,
     target_volatility: float | None = None,
+    current_weights=None,
+    transaction_cost_bps: float = 0.0,
 ):
     """Generate feasible portfolios and solve minimum-volatility / maximum-Sharpe weights."""
     mu = np.asarray(expected_returns, dtype=float).reshape(-1)
@@ -32,6 +34,15 @@ def optimize_long_only(
         raise ValueError("At least 100 candidate portfolios are required.")
     if target_volatility is not None and (not np.isfinite(target_volatility) or target_volatility <= 0):
         raise ValueError("Target annualized volatility must be a positive finite decimal.")
+    if not np.isfinite(transaction_cost_bps) or transaction_cost_bps < 0 or transaction_cost_bps > 10000:
+        raise ValueError("Transaction cost must be between 0 and 10,000 basis points.")
+    if current_weights is None:
+        prior = np.full(n, 1.0 / n)
+    else:
+        prior = np.asarray(current_weights, dtype=float).reshape(-1)
+        if prior.shape != (n,) or not np.isfinite(prior).all() or (prior < 0).any() or prior.sum() <= 0:
+            raise ValueError("Current weights must be finite, non-negative, and match the asset count.")
+        prior = prior / prior.sum()
 
     cov = (cov + cov.T) / 2.0
     eigenvalues, eigenvectors = np.linalg.eigh(cov)
@@ -51,9 +62,17 @@ def optimize_long_only(
     def variance(w):
         return float(w @ cov @ w)
 
+    cost_rate = float(transaction_cost_bps) / 10000.0
+
+    def turnover(w):
+        return float(0.5 * np.abs(w - prior).sum())
+
+    def net_return(w):
+        return float(w @ mu - cost_rate * turnover(w))
+
     def negative_sharpe(w):
         vol = np.sqrt(max(variance(w), 1e-16))
-        return -float((w @ mu - risk_free_rate) / vol)
+        return -float((net_return(w) - risk_free_rate) / vol)
 
     min_result = minimize(variance, initial, method="SLSQP", bounds=bounds,
                           constraints=[constraint], options={"maxiter": 1500, "ftol": 1e-12})
@@ -66,7 +85,7 @@ def optimize_long_only(
     target_result = None
     if target_volatility is not None:
         target_constraint = {"type": "ineq", "fun": lambda w: float(target_volatility**2 - variance(w))}
-        target_result = minimize(lambda w: -float(w @ mu), min_result.x.copy(), method="SLSQP",
+        target_result = minimize(lambda w: -net_return(w), min_result.x.copy(), method="SLSQP",
                                  bounds=bounds, constraints=[constraint, target_constraint],
                                  options={"maxiter": 2000, "ftol": 1e-12})
         if not target_result.success or not np.isfinite(target_result.x).all():
@@ -87,13 +106,21 @@ def optimize_long_only(
     if target_result is not None:
         solutions.append(target_result.x)
     weights = np.vstack([random_weights, *solutions])
-    returns = weights @ mu
+    gross_returns = weights @ mu
+    turnovers = np.asarray([turnover(w) for w in weights], dtype=float)
+    costs = turnovers * cost_rate
+    returns = gross_returns - costs
     volatility = np.sqrt(np.maximum(0.0, np.einsum("ij,jk,ik->i", weights, cov, weights)))
     sharpe = np.divide(returns - risk_free_rate, volatility,
                        out=np.full_like(returns, -np.inf), where=volatility > 0)
     return {
         "weights": weights,
         "returns": returns,
+        "gross_returns": gross_returns,
+        "turnover": turnovers,
+        "transaction_cost": costs,
+        "current_weights": prior,
+        "transaction_cost_bps": float(transaction_cost_bps),
         "volatility": volatility,
         "sharpe": sharpe,
         "minimum_volatility_index": len(weights) - 2,
