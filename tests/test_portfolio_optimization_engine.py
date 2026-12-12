@@ -45,3 +45,29 @@ def test_infeasible_target_volatility_fails_explicitly():
     mu, cov = inputs()
     with pytest.raises(RuntimeError, match="Target-volatility optimizer failed"):
         optimize_long_only(mu, cov, candidates=500, target_volatility=0.001)
+
+
+def test_transaction_costs_reduce_net_return_and_report_turnover():
+    mu, cov = inputs()
+    current = np.array([1.0, 0.0, 0.0])
+    result = optimize_long_only(mu, cov, candidates=500, current_weights=current,
+                                transaction_cost_bps=50)
+    assert np.all(result["transaction_cost"] >= 0)
+    assert np.allclose(result["returns"], result["gross_returns"] - result["transaction_cost"])
+    assert np.all(result["turnover"] >= 0)
+    assert np.all(result["turnover"] <= 1.0 + 1e-9)
+
+
+def test_zero_transaction_cost_preserves_gross_return():
+    mu, cov = inputs()
+    result = optimize_long_only(mu, cov, candidates=500, transaction_cost_bps=0)
+    assert np.allclose(result["returns"], result["gross_returns"])
+    assert np.allclose(result["transaction_cost"], 0)
+
+
+def test_invalid_current_weights_and_cost_are_rejected():
+    mu, cov = inputs()
+    with pytest.raises(ValueError, match="Current weights"):
+        optimize_long_only(mu, cov, current_weights=[0.5, -0.1, 0.6])
+    with pytest.raises(ValueError, match="Transaction cost"):
+        optimize_long_only(mu, cov, transaction_cost_bps=-1)
