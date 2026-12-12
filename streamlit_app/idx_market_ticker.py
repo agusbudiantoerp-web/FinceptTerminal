@@ -38,7 +38,8 @@ def _normalize_membership(frame: pd.DataFrame) -> pd.DataFrame:
     data = data[data["Index"].isin(["LQ45", "KOMPAS100"])]
     data["Ticker"] = data["Ticker"].str.replace(r"\.JK$", "", regex=True)
     data = data[data["Ticker"].str.fullmatch(r"[A-Z0-9]+", na=False)]
-    data["Yahoo Ticker"] = data["Ticker"] + ".JK"
+    data["Yahoo Symbol"] = data["Ticker"] + ".JK"
+    data["Yahoo Ticker"] = data["Yahoo Symbol"]  # Backward-compatible alias
     if "Company" not in data:
         data["Company"] = ""
     return data.drop_duplicates(["Index", "Ticker"]).reset_index(drop=True)
