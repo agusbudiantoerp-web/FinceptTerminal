@@ -29,7 +29,7 @@
     {
       "name": "Crypto Center",
       "category": "Crypto",
-      "scope": "Wallet balances, token prices and on-chain activity",
+      "scope": "Yahoo Finance historical crypto price monitor, multi-asset returns/annualized volatility/correlation, candlestick history, drawdown and historical VaR/CVaR; Binance public REST spot ticker, top-20 bid/ask depth, recent public trades, bid/ask spread, quote-notional depth imbalance and perpetual mark/index/last funding reference; no private API keys, wallet signing, custody, on-chain data or order execution.",
       "status": "partial"
     },
     {
