@@ -763,6 +763,12 @@
       "category": "Credit Risk & Portfolio Analytics",
       "scope": "Obligor-level exposure at default, probability of default and loss given default; expected loss and stressed expected loss; one-factor Gaussian copula Monte Carlo portfolio loss VaR/ES; obligor, sector and rating concentration; spread DV01 and first-order spread shock loss; user-supplied rating migration count and probability matrix; CSV templates and exports; explicit non-calibrated model limitations",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Interest Rate Swap Analytics",
+      "category": "Derivatives & Fixed Income",
+      "scope": "Vanilla fixed-for-floating interest rate swap valuation from user-supplied continuously compounded zero curve; fixed-leg schedule and discount factors; floating-leg single-curve telescoping approximation; par swap rate, payer/receiver NPV and parallel curve DV01; parallel curve shock scenarios; CSV curve template and exports; explicit single-curve and convention limitations, no collateral valuation or execution",
+      "status": "implemented"
     }
   ]
 }
