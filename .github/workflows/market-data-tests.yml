@@ -10,12 +10,14 @@ on:
       - "streamlit_app/execution_intelligence.py"
       - "streamlit_app/market_microstructure.py"
       - "streamlit_app/market_data_warehouse.py"
+      - "streamlit_app/market_data_reconciliation.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
   pull_request:
     paths:
       - "streamlit_app/market_data_hub.py"
       - "streamlit_app/market_data_warehouse.py"
+      - "streamlit_app/market_data_reconciliation.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
 
