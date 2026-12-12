@@ -533,3 +533,161 @@ def settlement_custody_page() -> None:
             st.dataframe(ca_result,use_container_width=True,hide_index=True)
             st.download_button("Export corporate action breaks",ca_result.to_csv(index=False).encode(),"ulil_corporate_action_custody_breaks.csv","text/csv")
         except (ValueError,TypeError) as exc: st.error(str(exc))
+
+
+    st.divider()
+    st.header("11 · Triparty collateral allocation")
+    tri=pd.DataFrame([{"Account":"FUND-A","Currency":"USD","Asset ID":"UST-01","Market Value":600000,"Haircut %":2,"Eligible":"YES","Liquidity Rank":1},{"Account":"FUND-A","Currency":"USD","Asset ID":"CORP-01","Market Value":500000,"Haircut %":8,"Eligible":"YES","Liquidity Rank":2}])
+    tri_in=st.data_editor(tri,num_rows="dynamic",use_container_width=True,key="ulil_triparty_assets")
+    tri_req=st.number_input("Required collateral credit",min_value=0.0,value=750000.0,key="ulil_triparty_req")
+    if st.button("ALLOCATE TRIPARTY COLLATERAL",key="run_ulil_triparty"):
+        try:
+            x=allocate_triparty_collateral(tri_in,tri_req); st.metric("Uncovered requirement",f"{x['shortfall']:,.2f}"); st.dataframe(x["allocation"],use_container_width=True)
+            st.download_button("Export triparty allocation",x["allocation"].to_csv(index=False).encode(),"ulil_triparty_allocation.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+    st.divider()
+    st.header("12 · Margin call dispute workflow")
+    md=pd.DataFrame([{"Call ID":"MC-001","Counterparty":"BANK-A","Currency":"USD","Call Amount":250000,"Disputed Amount":50000,"Status":"DISPUTED","Reason":"VALUATION_DIFFERENCE","Resolution Amount":0}])
+    md_in=st.data_editor(md,num_rows="dynamic",use_container_width=True,key="ulil_margin_disputes")
+    if st.button("PROCESS MARGIN DISPUTES",key="run_ulil_margin_disputes"):
+        try:
+            x=process_margin_call_disputes(md_in); st.dataframe(x,use_container_width=True)
+            st.download_button("Export dispute register",x.to_csv(index=False).encode(),"ulil_margin_disputes.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+    st.divider()
+    st.header("13 · Settlement netting")
+    net=pd.DataFrame([{"Settlement ID":"S-001","Counterparty":"BANK-A","Currency":"USD","Settle Date":"2026-12-15","Direction":"PAY","Amount":150000},{"Settlement ID":"S-002","Counterparty":"BANK-A","Currency":"USD","Settle Date":"2026-12-15","Direction":"RECEIVE","Amount":110000}])
+    net_in=st.data_editor(net,num_rows="dynamic",use_container_width=True,key="ulil_netting")
+    if st.button("CALCULATE SETTLEMENT NETTING",key="run_ulil_netting"):
+        try:
+            x=calculate_settlement_netting(net_in); a,b,c=st.columns(3); a.metric("Gross",f"{x['gross_amount']:,.2f}"); b.metric("Net funding",f"{x['net_funding']:,.2f}"); c.metric("Netting benefit",f"{x['netting_benefit']:,.2f}")
+            st.dataframe(x["netting"],use_container_width=True)
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+    st.divider()
+    st.header("14 · Custody cash reconciliation")
+    cashcols=["Account","Custodian","Currency","Value Date","Opening Balance","Receipts","Payments","Closing Balance"]
+    ci=st.file_uploader("Internal cash ledger CSV",type=["csv"],key="ulil_cash_i"); cc=st.file_uploader("Custodian cash statement CSV",type=["csv"],key="ulil_cash_c")
+    st.download_button("Cash reconciliation template",pd.DataFrame(columns=cashcols).to_csv(index=False).encode(),"ulil_cash_template.csv","text/csv")
+    if ci and cc:
+        try:
+            x=reconcile_custody_cash(pd.read_csv(ci),pd.read_csv(cc)); st.dataframe(x,use_container_width=True)
+            st.download_button("Export cash breaks",x.to_csv(index=False).encode(),"ulil_custody_cash_breaks.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+    st.divider()
+    st.header("15 · Settlement fails risk triage")
+    st.caption("Rules-based operational priority, not a statistically calibrated probability.")
+    if fail_in is not None and not fail_in.empty:
+        try:
+            x=predict_settlement_fail_risk(fail_in); st.dataframe(x,use_container_width=True)
+            st.download_button("Export fail-risk triage",x.to_csv(index=False).encode(),"ulil_fail_risk.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+
+def allocate_triparty_collateral(assets: pd.DataFrame, required_credit: float) -> dict:
+    cols=["Account","Currency","Asset ID","Market Value","Haircut %","Eligible","Liquidity Rank"]
+    if not isinstance(assets,pd.DataFrame) or not set(cols).issubset(assets.columns) or assets.empty:
+        raise ValueError("Triparty assets require: "+", ".join(cols))
+    if not np.isfinite(float(required_credit)) or required_credit<0: raise ValueError("Required credit must be finite and non-negative.")
+    d=assets[cols].copy()
+    for c in ["Account","Currency","Asset ID","Eligible"]: d[c]=d[c].astype(str).str.strip().str.upper()
+    for c in ["Market Value","Haircut %","Liquidity Rank"]: d[c]=pd.to_numeric(d[c],errors="coerce")
+    n=["Market Value","Haircut %","Liquidity Rank"]
+    if d[n].isna().any().any() or not np.isfinite(d[n].to_numpy(dtype=float)).all(): raise ValueError("Triparty numeric inputs must be finite.")
+    if (d["Market Value"]<0).any() or ((d["Haircut %"]<0)|(d["Haircut %"]>=100)).any() or (d["Liquidity Rank"]<0).any(): raise ValueError("Invalid collateral value, haircut or rank.")
+    if not d["Eligible"].isin(["YES","NO"]).all() or d["Asset ID"].duplicated().any(): raise ValueError("Eligible must be YES/NO and Asset ID unique.")
+    d["Eligible Credit"]=np.where(d["Eligible"].eq("YES"),d["Market Value"]*(1-d["Haircut %"]/100),0.0)
+    d=d.sort_values(["Eligible","Liquidity Rank","Haircut %"],ascending=[False,True,True]).reset_index(drop=True)
+    remaining=float(required_credit); alloc=[]
+    for _,r in d.iterrows():
+        used=min(float(r["Eligible Credit"]),remaining) if r["Eligible"]=="YES" else 0.0
+        alloc.append(used); remaining=max(0.0,remaining-used)
+    d["Allocated Credit"]=alloc; d["Unallocated Eligible Credit"]=d["Eligible Credit"]-d["Allocated Credit"]
+    total=float(d["Allocated Credit"].sum())
+    return {"allocation":d,"allocated_credit":total,"shortfall":max(0.0,float(required_credit)-total)}
+
+
+def process_margin_call_disputes(calls: pd.DataFrame) -> pd.DataFrame:
+    cols=["Call ID","Counterparty","Currency","Call Amount","Disputed Amount","Status","Reason","Resolution Amount"]
+    if not isinstance(calls,pd.DataFrame) or not set(cols).issubset(calls.columns) or calls.empty: raise ValueError("Margin dispute register requires: "+", ".join(cols))
+    d=calls[cols].copy()
+    for c in ["Call ID","Counterparty","Currency","Status","Reason"]: d[c]=d[c].astype(str).str.strip().str.upper()
+    if d["Call ID"].eq("").any() or d["Call ID"].duplicated().any(): raise ValueError("Call ID must be nonblank and unique.")
+    n=["Call Amount","Disputed Amount","Resolution Amount"]
+    for c in n: d[c]=pd.to_numeric(d[c],errors="coerce")
+    if d[n].isna().any().any() or not np.isfinite(d[n].to_numpy(dtype=float)).all() or (d[n]<0).any().any(): raise ValueError("Margin amounts must be finite and non-negative.")
+    if (d["Disputed Amount"]>d["Call Amount"]).any() or (d["Resolution Amount"]>d["Disputed Amount"]).any(): raise ValueError("Dispute/resolution amount exceeds allowed amount.")
+    if not d["Status"].isin(["OPEN","DISPUTED","RESOLVED","REJECTED"]).all(): raise ValueError("Invalid dispute status.")
+    d["Outstanding Dispute"]=d["Disputed Amount"]-d["Resolution Amount"]
+    d["Undisputed Payable"]=d["Call Amount"]-d["Disputed Amount"]
+    d["Workflow Status"]=np.select([d["Status"].eq("REJECTED"),d["Outstanding Dispute"].eq(0),d["Disputed Amount"].gt(0)],["REJECTED","RESOLVED","UNDER_DISPUTE"],default="OPEN")
+    return d
+
+
+def calculate_settlement_netting(settlements: pd.DataFrame) -> dict:
+    cols=["Settlement ID","Counterparty","Currency","Settle Date","Direction","Amount"]
+    if not isinstance(settlements,pd.DataFrame) or not set(cols).issubset(settlements.columns) or settlements.empty: raise ValueError("Settlement netting requires: "+", ".join(cols))
+    d=settlements[cols].copy()
+    for c in ["Settlement ID","Counterparty","Currency","Direction"]: d[c]=d[c].astype(str).str.strip().str.upper()
+    if d["Settlement ID"].eq("").any() or d["Settlement ID"].duplicated().any(): raise ValueError("Settlement IDs must be nonblank and unique.")
+    d["Settle Date"]=pd.to_datetime(d["Settle Date"],errors="coerce").dt.normalize(); d["Amount"]=pd.to_numeric(d["Amount"],errors="coerce")
+    if d[["Settle Date","Amount"]].isna().any().any() or not np.isfinite(d["Amount"].to_numpy(dtype=float)).all() or (d["Amount"]<0).any(): raise ValueError("Invalid settlement date or amount.")
+    if not d["Direction"].isin(["PAY","RECEIVE"]).all(): raise ValueError("Direction must be PAY or RECEIVE.")
+    d["Signed Amount"]=np.where(d["Direction"].eq("PAY"),d["Amount"],-d["Amount"])
+    d["Pay"]=np.where(d["Direction"].eq("PAY"),d["Amount"],0.0); d["Receive"]=np.where(d["Direction"].eq("RECEIVE"),d["Amount"],0.0)
+    g=d.groupby(["Counterparty","Currency","Settle Date"],as_index=False).agg(**{"Gross Pay":("Pay","sum"),"Gross Receive":("Receive","sum"),"Net Payable":("Signed Amount","sum"),"Instruction Count":("Settlement ID","count")})
+    g["Net Funding"]=g["Net Payable"].abs()
+    gross=float(d["Amount"].sum()); net=float(g["Net Funding"].sum())
+    return {"instructions":d,"netting":g,"gross_amount":gross,"net_funding":net,"netting_benefit":max(0.0,gross-net)}
+
+
+def reconcile_custody_cash(internal: pd.DataFrame, statement: pd.DataFrame, amount_tolerance: float=1.0) -> pd.DataFrame:
+    cols=["Account","Custodian","Currency","Value Date","Opening Balance","Receipts","Payments","Closing Balance"]
+    if amount_tolerance<0: raise ValueError("Tolerance cannot be negative.")
+    def prep(frame,label):
+        if not isinstance(frame,pd.DataFrame) or not set(cols).issubset(frame.columns): raise ValueError(label+" requires: "+", ".join(cols))
+        d=frame[cols].copy()
+        for c in ["Account","Custodian","Currency"]: d[c]=d[c].astype(str).str.strip().str.upper()
+        d["Value Date"]=pd.to_datetime(d["Value Date"],errors="coerce").dt.normalize()
+        n=cols[4:]
+        for c in n: d[c]=pd.to_numeric(d[c],errors="coerce")
+        if d[["Value Date"]+n].isna().any().any() or not np.isfinite(d[n].to_numpy(dtype=float)).all(): raise ValueError(label+" has invalid/non-finite values.")
+        if d.duplicated(cols[:4]).any() or (d[["Receipts","Payments"]]<0).any().any(): raise ValueError(label+" has duplicate keys or negative receipts/payments.")
+        d["Calculated Closing"]=d["Opening Balance"]+d["Receipts"]-d["Payments"]
+        d["Ledger Integrity Difference"]=d["Calculated Closing"]-d["Closing Balance"]
+        return d
+    a=prep(internal,"Internal cash ledger"); b=prep(statement,"Custodian statement"); keys=cols[:4]
+    m=a.merge(b,on=keys,how="outer",suffixes=("_Internal","_Custodian"),indicator=True); rows=[]
+    for _,r in m.iterrows():
+        if r["_merge"]=="left_only": status,reason="MISSING_AT_CUSTODIAN","Internal cash record missing at custodian."
+        elif r["_merge"]=="right_only": status,reason="UNRECOGNIZED_CUSTODIAN_CASH","Custodian cash record missing internally."
+        else:
+            breaks=[c for c in cols[4:] if abs(float(r[c+"_Internal"])-float(r[c+"_Custodian"]))>amount_tolerance]
+            if abs(float(r["Ledger Integrity Difference_Internal"]))>amount_tolerance: breaks.append("Internal closing arithmetic")
+            if abs(float(r["Ledger Integrity Difference_Custodian"]))>amount_tolerance: breaks.append("Custodian closing arithmetic")
+            status="BREAK" if breaks else "MATCHED"; reason="Mismatch: "+", ".join(breaks) if breaks else "Cash balances and movements matched."
+        rows.append({"Account":r["Account"],"Custodian":r["Custodian"],"Currency":r["Currency"],"Value Date":r["Value Date"],"Reconciliation Status":status,"Exception":reason,"Internal Closing":r.get("Closing Balance_Internal"),"Custodian Closing":r.get("Closing Balance_Custodian")})
+    return pd.DataFrame(rows)
+
+
+def predict_settlement_fail_risk(fails: pd.DataFrame) -> pd.DataFrame:
+    cols=["Fail Ref","Trade Ref","Account","Currency","Fail Date","Expected Settle Date","Open Quantity","Reference Price","Fail Reason","Status"]
+    if not isinstance(fails,pd.DataFrame) or not set(cols).issubset(fails.columns) or fails.empty: raise ValueError("Fail triage requires: "+", ".join(cols))
+    d=fails[cols].copy()
+    for c in ["Fail Ref","Trade Ref","Account","Currency","Fail Reason","Status"]: d[c]=d[c].astype(str).str.strip().str.upper()
+    d["Fail Date"]=pd.to_datetime(d["Fail Date"],errors="coerce"); d["Expected Settle Date"]=pd.to_datetime(d["Expected Settle Date"],errors="coerce")
+    for c in ["Open Quantity","Reference Price"]: d[c]=pd.to_numeric(d[c],errors="coerce")
+    n=["Open Quantity","Reference Price"]
+    if d[["Fail Date","Expected Settle Date"]].isna().any().any() or d[n].isna().any().any() or not np.isfinite(d[n].to_numpy(dtype=float)).all() or (d[n]<0).any().any(): raise ValueError("Invalid fail dates or numeric values.")
+    today=pd.Timestamp.today().normalize(); d["Fail Age Days"]=(today-d["Fail Date"].dt.normalize()).dt.days.clip(lower=0); d["Open Market Value"]=d["Open Quantity"]*d["Reference Price"]
+    score=np.minimum(d["Fail Age Days"],10)*5
+    score+=np.where(d["Fail Reason"].str.contains("CASH|FUND|PAYMENT",regex=True),20,0)
+    score+=np.where(d["Fail Reason"].str.contains("SECURITIES|DELIVERY|STOCK",regex=True),15,0)
+    score+=np.where(d["Status"].isin(["OPEN","PARTIAL","PENDING"]),15,0)
+    score+=np.where(d["Expected Settle Date"].dt.normalize()<today,10,0)
+    d["Rule-Based Risk Score"]=np.minimum(score,100).astype(int); d["Risk Tier"]=np.select([d["Rule-Based Risk Score"]>=70,d["Rule-Based Risk Score"]>=40],["HIGH","MEDIUM"],default="LOW")
+    d["Triage Note"]="Transparent operational priority score; not a calibrated failure probability."
+    return d.sort_values(["Rule-Based Risk Score","Open Market Value"],ascending=False).reset_index(drop=True)
