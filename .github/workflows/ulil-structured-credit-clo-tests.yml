@@ -1,0 +1,25 @@
+name: Ulil CLO Analytics Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - 'streamlit_app/structured_credit_clo.py'
+      - 'streamlit_app/structured_credit_clo_ui.py'
+      - 'tests/test_structured_credit_clo.py'
+      - '.github/workflows/ulil-structured-credit-clo-tests.yml'
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - 'streamlit_app/structured_credit_clo.py'
+      - 'streamlit_app/structured_credit_clo_ui.py'
+      - 'tests/test_structured_credit_clo.py'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --upgrade pip pandas numpy pytest
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_structured_credit_clo.py
