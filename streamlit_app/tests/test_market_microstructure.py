@@ -108,6 +108,17 @@ class MarketMicrostructureInputTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Dollar volume"):
             microstructure_metrics(bars)
 
+
+    def test_orderbook_parser_allows_zero_displayed_depth(self):
+        csv = io.StringIO(
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\\n"
+            "2026-01-01T09:00:00,AAA,99,0,101,0\\n"
+        )
+        result = parse_orderbook(csv)
+        self.assertEqual(result.iloc[0]["Top Depth"], 0)
+        self.assertTrue(pd.isna(result.iloc[0]["Top Imbalance"]))
+        self.assertEqual(result.iloc[0]["Microprice"], 100)
+
     def test_orderbook_parser_rejects_duplicate_snapshots(self):
         csv = io.StringIO(
             "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
