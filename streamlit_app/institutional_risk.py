@@ -290,3 +290,91 @@ def institutional_risk_page():
             st.warning("VaR/CVaR are model estimates, not maximum-loss guarantees. Historical estimates depend on the sample; Gaussian VaR assumes normality. Component VaR is Euler allocation of Gaussian volatility-based VaR. Rolling VaR backtest uses a Kupiec proportion-of-failures diagnostic only; it does not test exception independence or constitute full Basel traffic-light validation. No options convexity, liquidity, intraday gaps, or regime shifts are included.")
     except (ValueError, TypeError, KeyError) as exc:
         st.error(str(exc))
+
+
+def calculate_advanced_market_risk(
+    returns: pd.DataFrame,
+    weights: dict[str, float],
+    confidence: float = 0.99,
+    ewma_lambda: float = 0.94,
+    stress_window: int = 60,
+) -> dict:
+    """Historical, EWMA parametric and stressed VaR/ES with transparent component attribution."""
+    if not isinstance(returns, pd.DataFrame) or returns.empty or returns.shape[1] < 1:
+        raise ValueError("Provide a non-empty wide asset-return table.")
+    if not np.isfinite([confidence, ewma_lambda]).all() or not 0.90 <= confidence <= 0.999:
+        raise ValueError("Confidence must be between 90% and 99.9%.")
+    if not 0.80 <= ewma_lambda < 1.0:
+        raise ValueError("EWMA lambda must be in [0.80, 1.0).")
+    if not isinstance(stress_window, int) or stress_window < 20:
+        raise ValueError("Stress window must be an integer of at least 20 observations.")
+    cols = list(returns.columns)
+    if set(cols) != set(weights):
+        raise ValueError("Weights must match return columns exactly.")
+    w = pd.Series({str(k): float(v) for k, v in weights.items()}).reindex(cols)
+    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Weights must be finite, non-negative and have a positive sum.")
+    w = w / w.sum()
+    frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna(how="any")
+    if len(frame) < max(30, stress_window):
+        raise ValueError(f"At least {max(30, stress_window)} complete observations are required.")
+    if (frame <= -1).any().any():
+        raise ValueError("Daily returns must be greater than -100%.")
+    matrix = frame.to_numpy(dtype=float)
+    vector = w.to_numpy(dtype=float)
+    portfolio = matrix @ vector
+    alpha = 1.0 - float(confidence)
+    hist_cut = float(np.quantile(portfolio, alpha, method="linear"))
+    hist_tail = portfolio[portfolio <= hist_cut]
+    hist_var = max(0.0, -hist_cut)
+    hist_es = max(0.0, -float(hist_tail.mean()))
+    centered = matrix - matrix.mean(axis=0)
+    cov = np.cov(centered, rowvar=False, ddof=1)
+    if np.ndim(cov) == 0:
+        cov = np.asarray([[float(cov)]])
+    ewma_cov = np.zeros_like(cov, dtype=float)
+    for row in centered:
+        ewma_cov = ewma_lambda * ewma_cov + (1.0 - ewma_lambda) * np.outer(row, row)
+    ewma_cov = (ewma_cov + ewma_cov.T) / 2.0
+    eig_min = float(np.linalg.eigvalsh(ewma_cov).min())
+    if eig_min < -1e-10:
+        raise ValueError("EWMA covariance is not positive semidefinite.")
+    sigma = float(np.sqrt(max(0.0, vector @ ewma_cov @ vector)))
+    if sigma <= 0:
+        raise ValueError("EWMA portfolio volatility must be positive.")
+    z = NormalDist().inv_cdf(float(confidence))
+    mean = float(np.mean(portfolio))
+    ewma_var = max(0.0, z * sigma - mean)
+    ewma_es = max(0.0, -mean + sigma * NormalDist().pdf(z) / alpha)
+    marginal_var = z * (ewma_cov @ vector) / sigma - frame.mean().to_numpy(dtype=float)
+    component_var = vector * marginal_var
+    contributions = pd.DataFrame({
+        "Ticker": cols, "Weight %": vector * 100,
+        "EWMA Volatility %": np.sqrt(np.maximum(np.diag(ewma_cov), 0.0)) * np.sqrt(252) * 100,
+        "Component EWMA VaR %": component_var * 100,
+        "Average Historical Tail Loss Contribution %":
+            -frame.loc[frame.index[np.flatnonzero(portfolio <= hist_cut)]].mul(w, axis=1).mean().to_numpy() * 100,
+    })
+    window_returns = pd.Series(portfolio, index=frame.index)
+    rolling = window_returns.rolling(stress_window).sum().dropna()
+    worst_end = rolling.idxmin()
+    worst_start_pos = max(0, frame.index.get_loc(worst_end) - stress_window + 1)
+    stressed = portfolio[worst_start_pos:worst_start_pos + stress_window]
+    stressed_cut = float(np.quantile(stressed, alpha, method="linear"))
+    stressed_tail = stressed[stressed <= stressed_cut]
+    stress_var = max(0.0, -stressed_cut)
+    stress_es = max(0.0, -float(stressed_tail.mean()))
+    stress_detail = frame.iloc[worst_start_pos:worst_start_pos + stress_window].copy()
+    stress_detail.insert(0, "Portfolio Return", stressed)
+    return {
+        "observations": int(len(frame)), "confidence": float(confidence),
+        "ewma_lambda": float(ewma_lambda), "stress_window": int(stress_window),
+        "historical_var": hist_var, "historical_es": hist_es,
+        "ewma_var": ewma_var, "ewma_es": ewma_es,
+        "stressed_var": stress_var, "stressed_es": stress_es,
+        "ewma_daily_volatility": sigma, "ewma_annualized_volatility": sigma * np.sqrt(252),
+        "stress_start": str(stress_detail.index[0]), "stress_end": str(stress_detail.index[-1]),
+        "component_attribution": contributions,
+        "stress_window_returns": stress_detail,
+        "portfolio_returns": pd.Series(portfolio, index=frame.index, name="Portfolio Return"),
+    }
