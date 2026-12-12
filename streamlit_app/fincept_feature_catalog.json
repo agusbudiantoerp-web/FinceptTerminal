@@ -727,6 +727,12 @@
       "category": "Fund Accounting & Operations",
       "scope": "Effective-date corporate-action roll-forward for stock splits and bonus issues, rights entitlement/subscription and cash funding, merger successor-security conversion, spin-off child positions and proportional cost-basis allocation, fractional-share cash-in-lieu with realized gain/loss, balanced journal preview, position audit and CSV exports; user-supplied holdings/event terms/FX only, no issuer/custodian feed, tax determination, market-price NAV revaluation or automatic GL posting",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Brinson-Fachler Benchmark Attribution",
+      "category": "Portfolio Performance & Attribution",
+      "scope": "Period-level Brinson-Fachler sector allocation, selection and interaction effects; exact per-period active-return reconciliation; sector contribution aggregation; geometrically compounded portfolio and benchmark returns; drawdown and explicit geometric-versus-arithmetic linking residual; CSV templates and audit exports; requires user-supplied sector classifications, weights, benchmark and returns, no inferred market data",
+      "status": "implemented"
     }
   ]
 }
