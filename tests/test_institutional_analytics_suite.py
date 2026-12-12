@@ -48,3 +48,24 @@ def test_execution_cost_rejects_invalid_inputs():
         execution_cost("HOLD", 100, 101, 10)
     with pytest.raises(ValueError):
         execution_cost("BUY", 0, 101, 10)
+
+
+def test_portfolio_liquidity_risk_calculates_horizon_and_cost():
+    holdings = pd.DataFrame([
+        {"Symbol": "AAA", "Quantity": 10000, "Price": 10, "ADV Shares": 50000, "Spread bps": 20},
+        {"Symbol": "BBB", "Quantity": 20000, "Price": 5, "ADV Shares": 100000, "Spread bps": 10},
+    ])
+    result = portfolio_liquidity_risk(holdings, participation=0.10, impact_coefficient_bps=20)
+    assert result["portfolio_market_value"] == pytest.approx(200000)
+    assert result["max_days_to_liquidate"] == pytest.approx(2.0)
+    assert result["estimated_liquidation_cost"] > 0
+    assert result["weighted_liquidation_cost_bps"] > 0
+
+
+def test_portfolio_liquidity_risk_rejects_duplicate_symbols_and_invalid_adv():
+    base = {"Symbol": "AAA", "Quantity": 100, "Price": 10, "ADV Shares": 1000, "Spread bps": 5}
+    with pytest.raises(ValueError):
+        portfolio_liquidity_risk(pd.DataFrame([base, base]))
+    invalid = dict(base, **{"ADV Shares": 0})
+    with pytest.raises(ValueError):
+        portfolio_liquidity_risk(pd.DataFrame([invalid]))
