@@ -149,7 +149,7 @@
     {
       "name": "MCP Servers",
       "category": "AI",
-      "scope": "Remote MCP HTTP connection profiles, initialization handshake test and token-safe profile export; no local stdio process execution",
+      "scope": "Remote MCP over HTTPS with public-DNS/private-network safeguards, initialization and session handling, paginated tools/list discovery, input-schema inspection, explicit-confirmation tools/call invocation, JSON/SSE response parsing and token-safe profile export; no local stdio process execution or persistent credential vault.",
       "status": "partial"
     },
     {
