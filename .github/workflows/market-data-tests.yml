@@ -31,6 +31,8 @@ on:
       - "streamlit_app/fixed_income_portfolio_intelligence_ui.py"
       - "streamlit_app/fixed_income_portfolio_intelligence.py"
       - "streamlit_app/app.py"
+      - "streamlit_app/tests/test_collateral_margin_advanced.py"
+      - "streamlit_app/collateral_margin.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
   pull_request:
@@ -58,6 +60,8 @@ on:
       - "streamlit_app/performance_attribution.py"
       - "streamlit_app/portfolio_concentration.py"
       - "streamlit_app/app.py"
+      - "streamlit_app/tests/test_collateral_margin_advanced.py"
+      - "streamlit_app/collateral_margin.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
 
