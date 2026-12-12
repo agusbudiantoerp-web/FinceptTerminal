@@ -105,6 +105,28 @@ class AlpacaAdapter(BrokerAdapter):
                                     self.mode, self.capabilities)
 
 
+def _ibkr_loopback_endpoint(value: str) -> str:
+    """Allow only a clean loopback origin for the local Client Portal Gateway."""
+    parsed = urlsplit(str(value).strip())
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid IBKR gateway port.") from exc
+    if (parsed.scheme not in ("https", "http")
+            or (parsed.hostname or "").lower() not in ("localhost", "127.0.0.1", "::1")
+            or parsed.username or parsed.password
+            or port == 0
+            or parsed.path not in ("", "/")
+            or parsed.query or parsed.fragment):
+        raise ValueError("Only a clean localhost/loopback IBKR gateway origin is allowed.")
+    host = parsed.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    default_port = 443 if parsed.scheme == "https" else 80
+    port_suffix = f":{port}" if port is not None and port != default_port else ""
+    return f"{parsed.scheme}://{host}{port_suffix}"
+
+
 class IBKRAdapter(BrokerAdapter):
     provider = "Interactive Brokers Client Portal Gateway"
     mode = "LOCAL GATEWAY DIAGNOSTIC"
@@ -115,11 +137,13 @@ class IBKRAdapter(BrokerAdapter):
         self.timeout = timeout
 
     def check(self) -> ConnectionResult:
-        base = os.getenv("IBKR_GATEWAY_URL", "https://127.0.0.1:5000").rstrip("/")
-        parsed = urlsplit(base)
-        if parsed.scheme not in ("https", "http") or parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+        try:
+            base = _ibkr_loopback_endpoint(
+                os.getenv("IBKR_GATEWAY_URL", "https://127.0.0.1:5000")
+            )
+        except ValueError:
             return ConnectionResult(self.provider, "BLOCKED",
-                                    "Only a loopback Client Portal Gateway URL is allowed; remote gateway URLs are blocked.",
+                                    "Only a clean localhost/loopback gateway origin is allowed; credentials, paths, query strings and remote hosts are blocked.",
                                     self.mode, self.capabilities)
         try:
             response = self.session.get(base + "/v1/api/iserver/auth/status",
