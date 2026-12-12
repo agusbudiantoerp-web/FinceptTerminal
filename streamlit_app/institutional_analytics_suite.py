@@ -76,11 +76,17 @@ def portfolio_risk(returns: pd.DataFrame, weights: dict[str, float], confidence:
     marginal = cov.dot(w) / vol if vol > 0 else cov.dot(w) * 0
     component = w * marginal
     component_pct = component / vol if vol > 0 else component * 0
+    tail_assets = aligned.loc[port <= q]
+    component_cvar = -tail_assets.mean() * w
+    cvar_total = float(component_cvar.sum())
+    component_cvar_pct = component_cvar / cvar_total * 100 if abs(cvar_total) > 1e-15 else component_cvar * 0
     contributions = pd.DataFrame({
         "Weight %": w * 100,
         "Annualized Volatility %": aligned.std(ddof=1) * np.sqrt(252) * 100,
         "Component Risk %": component_pct * 100,
-    }).sort_values("Component Risk %", ascending=False)
+        "Component CVaR": component_cvar,
+        "Component CVaR %": component_cvar_pct,
+    }).sort_values("Component CVaR %", ascending=False)
     return {
         "weights": w,
         "portfolio_returns": port,
@@ -119,7 +125,9 @@ def execution_cost(side: str, arrival_price: float, execution_price: float,
 
 
 def portfolio_liquidity_risk(holdings: pd.DataFrame, participation: float = 0.10,
-                             impact_coefficient_bps: float = 25.0) -> dict:
+                             impact_coefficient_bps: float = 25.0,
+                             adv_haircut: float = 0.30,
+                             spread_multiplier: float = 2.0) -> dict:
     required = {"Symbol", "Quantity", "Price", "ADV Shares", "Spread bps"}
     if not isinstance(holdings, pd.DataFrame) or not required.issubset(holdings.columns):
         raise ValueError("holdings must contain Symbol, Quantity, Price, ADV Shares and Spread bps")
@@ -127,6 +135,10 @@ def portfolio_liquidity_risk(holdings: pd.DataFrame, participation: float = 0.10
         raise ValueError("participation must be greater than 0 and no more than 50% of ADV")
     if not np.isfinite(impact_coefficient_bps) or impact_coefficient_bps < 0:
         raise ValueError("impact coefficient must be finite and non-negative")
+    if not np.isfinite(adv_haircut) or not 0 <= adv_haircut < 1:
+        raise ValueError("ADV haircut must be between 0% and less than 100%")
+    if not np.isfinite(spread_multiplier) or spread_multiplier < 1:
+        raise ValueError("spread multiplier must be finite and at least 1.0")
     x = holdings[list(required)].copy()
     x["Symbol"] = x["Symbol"].astype(str).str.strip().str.upper()
     for col in ["Quantity", "Price", "ADV Shares", "Spread bps"]:
@@ -146,15 +158,29 @@ def portfolio_liquidity_risk(holdings: pd.DataFrame, participation: float = 0.10
     x["Estimated Liquidation Cost"] = x["Market Value"] * x["Estimated Cost bps"] / 10000
     x["Portfolio Weight %"] = x["Market Value"] / x["Market Value"].sum() * 100
     x["Weighted Cost Contribution bps"] = x["Portfolio Weight %"] / 100 * x["Estimated Cost bps"]
+    stressed_adv = x["ADV Shares"] * (1.0 - adv_haircut)
+    stressed_spread = x["Spread bps"] * spread_multiplier
+    x["Stressed Days to Liquidate"] = x["Quantity"] / (stressed_adv * participation)
+    x["Stressed Spread Cost bps"] = stressed_spread / 2
+    x["Stressed Impact Cost bps"] = impact_coefficient_bps * np.sqrt(x["Quantity"] / stressed_adv)
+    x["Stressed Estimated Cost bps"] = x["Stressed Spread Cost bps"] + x["Stressed Impact Cost bps"]
+    x["Stressed Liquidation Cost"] = x["Market Value"] * x["Stressed Estimated Cost bps"] / 10000
     total_value = float(x["Market Value"].sum())
     total_cost = float(x["Estimated Liquidation Cost"].sum())
+    stressed_total_cost = float(x["Stressed Liquidation Cost"].sum())
     weighted_cost = total_cost / total_value * 10000 if total_value > 0 else 0.0
+    stressed_weighted_cost = stressed_total_cost / total_value * 10000 if total_value > 0 else 0.0
     return {
         "holdings": x.sort_values("Days to Liquidate", ascending=False).reset_index(drop=True),
         "portfolio_market_value": total_value,
         "estimated_liquidation_cost": total_cost,
         "weighted_liquidation_cost_bps": weighted_cost,
         "max_days_to_liquidate": float(x["Days to Liquidate"].max()),
+        "stressed_estimated_liquidation_cost": stressed_total_cost,
+        "stressed_weighted_liquidation_cost_bps": stressed_weighted_cost,
+        "max_stressed_days_to_liquidate": float(x["Stressed Days to Liquidate"].max()),
+        "liquidity_stress_cost_increase": stressed_total_cost - total_cost,
+        "adv_haircut": float(adv_haircut), "spread_multiplier": float(spread_multiplier),
         "participation": float(participation),
         "impact_coefficient_bps": float(impact_coefficient_bps),
     }
