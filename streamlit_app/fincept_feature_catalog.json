@@ -829,6 +829,12 @@
       "category": "Fixed Income & Structured Credit",
       "scope": "PSA benchmark ramp and CPR-to-SMM conversion; monthly scheduled amortization, prepayment projection and pool factor; loan-vintage delinquency/foreclosure metrics; expected-versus-actual investor remittance reconciliation by period and cash component; tolerance-based breaks and CSV reporting. Assumption-driven analytics only, not an agency or trustee-certified disclosure/remittance system.",
       "status": "implemented"
+    },
+    {
+      "name": "Agency MBS Effective Duration, Convexity & OAS Analytics",
+      "category": "Fixed Income & Structured Credit",
+      "scope": "Scenario-based mortgage cashflow projection with refinance-incentive-sensitive CPR; benchmark curve and mortgage-rate shocks; effective duration and convexity; implied option-adjusted spread bisection solver; cashflow and risk CSV exports. Simplified deterministic prepayment model, not a stochastic-rate lattice or calibrated dealer OAS model.",
+      "status": "implemented"
     }
   ]
 }
