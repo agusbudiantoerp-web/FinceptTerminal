@@ -1,0 +1,25 @@
+name: Institutional Analytics Suite Tests
+on:
+  push:
+    paths:
+      - "streamlit_app/institutional_analytics_suite.py"
+      - "streamlit_app/institutional_analytics_suite_ui.py"
+      - "tests/test_institutional_analytics_suite.py"
+      - ".github/workflows/ulil-institutional-analytics-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/institutional_analytics_suite.py"
+      - "streamlit_app/institutional_analytics_suite_ui.py"
+      - "tests/test_institutional_analytics_suite.py"
+      - ".github/workflows/ulil-institutional-analytics-tests.yml"
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: pip install numpy pandas pytest streamlit plotly
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_institutional_analytics_suite.py
