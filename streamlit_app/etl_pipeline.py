@@ -121,7 +121,7 @@ def etl_pipeline_page():
     with st.expander("3 · Deduplicate and required fields", expanded=True):
         dedupe = st.checkbox("Remove duplicate records", value=True, key="etl_dedupe")
         dedupe_keys = st.multiselect("Duplicate key columns (empty = all columns)", columns, key="etl_dedupe_keys")
-        required = st.multiselect("Drop rows missing required values", [], default=[], options=columns, key="etl_required")
+        required = st.multiselect("Drop rows missing required values", columns, default=[], key="etl_required")
         if dedupe:
             steps.append({"operation": "drop_duplicates", "subset": dedupe_keys or None})
         if required:
