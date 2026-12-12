@@ -116,3 +116,45 @@ def execution_cost(side: str, arrival_price: float, execution_price: float,
         "total_cost": shortfall + fee_cost,
         "total_cost_bps": (shortfall + fee_cost) / (arrival_price * quantity) * 10000,
     }
+
+
+def portfolio_liquidity_risk(holdings: pd.DataFrame, participation: float = 0.10,
+                             impact_coefficient_bps: float = 25.0) -> dict:
+    required = {"Symbol", "Quantity", "Price", "ADV Shares", "Spread bps"}
+    if not isinstance(holdings, pd.DataFrame) or not required.issubset(holdings.columns):
+        raise ValueError("holdings must contain Symbol, Quantity, Price, ADV Shares and Spread bps")
+    if not 0 < participation <= 0.50:
+        raise ValueError("participation must be greater than 0 and no more than 50% of ADV")
+    if not np.isfinite(impact_coefficient_bps) or impact_coefficient_bps < 0:
+        raise ValueError("impact coefficient must be finite and non-negative")
+    x = holdings[list(required)].copy()
+    x["Symbol"] = x["Symbol"].astype(str).str.strip().str.upper()
+    for col in ["Quantity", "Price", "ADV Shares", "Spread bps"]:
+        x[col] = pd.to_numeric(x[col], errors="coerce")
+    numeric = x[["Quantity", "Price", "ADV Shares", "Spread bps"]].to_numpy(dtype=float)
+    if x.empty or x["Symbol"].eq("").any() or not np.isfinite(numeric).all():
+        raise ValueError("holdings must contain finite values and non-empty symbols")
+    if x["Symbol"].duplicated().any():
+        raise ValueError("each symbol must appear once; aggregate duplicate lots first")
+    if (x[["Quantity", "Price", "ADV Shares"]] <= 0).any().any() or (x["Spread bps"] < 0).any():
+        raise ValueError("quantity, price and ADV must be positive; spread cannot be negative")
+    x["Market Value"] = x["Quantity"] * x["Price"]
+    x["Days to Liquidate"] = x["Quantity"] / (x["ADV Shares"] * participation)
+    x["Spread Cost bps"] = x["Spread bps"] / 2
+    x["Impact Cost bps"] = impact_coefficient_bps * np.sqrt(x["Quantity"] / x["ADV Shares"])
+    x["Estimated Cost bps"] = x["Spread Cost bps"] + x["Impact Cost bps"]
+    x["Estimated Liquidation Cost"] = x["Market Value"] * x["Estimated Cost bps"] / 10000
+    x["Portfolio Weight %"] = x["Market Value"] / x["Market Value"].sum() * 100
+    x["Weighted Cost Contribution bps"] = x["Portfolio Weight %"] / 100 * x["Estimated Cost bps"]
+    total_value = float(x["Market Value"].sum())
+    total_cost = float(x["Estimated Liquidation Cost"].sum())
+    weighted_cost = total_cost / total_value * 10000 if total_value > 0 else 0.0
+    return {
+        "holdings": x.sort_values("Days to Liquidate", ascending=False).reset_index(drop=True),
+        "portfolio_market_value": total_value,
+        "estimated_liquidation_cost": total_cost,
+        "weighted_liquidation_cost_bps": weighted_cost,
+        "max_days_to_liquidate": float(x["Days to Liquidate"].max()),
+        "participation": float(participation),
+        "impact_coefficient_bps": float(impact_coefficient_bps),
+    }
