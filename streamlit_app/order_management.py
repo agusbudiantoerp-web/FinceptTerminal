@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 import pandas as pd
 import streamlit as st
 
@@ -25,18 +26,32 @@ def create_order(symbol: str, side: str, order_type: str, quantity: float,
                  stop_price: float | None = None, tif: str = "DAY",
                  account_id: str = "PAPER-DEFAULT") -> dict:
     symbol = str(symbol).strip().upper()
-    if not symbol or side not in {"BUY", "SELL"}:
+    side = str(side).strip().upper()
+    order_type = str(order_type).strip().upper()
+    tif = str(tif).strip().upper()
+    account_id = str(account_id).strip().upper()
+    try:
+        quantity, reference_price = float(quantity), float(reference_price)
+        limit_price = None if limit_price is None else float(limit_price)
+        stop_price = None if stop_price is None else float(stop_price)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Order quantities and prices must be numeric.") from exc
+    if not symbol or len(symbol) > 40 or any(ch.isspace() for ch in symbol) or side not in {"BUY", "SELL"}:
         raise ValueError("Symbol dan side BUY/SELL wajib valid.")
+    if not account_id:
+        raise ValueError("Account ID wajib diisi.")
     if order_type not in {"MARKET", "LIMIT", "STOP", "STOP_LIMIT"}:
         raise ValueError("Order type tidak didukung.")
-    if quantity <= 0 or reference_price <= 0:
-        raise ValueError("Quantity dan reference price harus positif.")
+    if not math.isfinite(quantity) or not math.isfinite(reference_price) or quantity <= 0 or reference_price <= 0:
+        raise ValueError("Quantity dan reference price harus finite dan positif.")
+    if not math.isfinite(quantity * reference_price):
+        raise ValueError("Order notional must be finite; quantity × reference price overflowed.")
     if tif not in {"DAY", "GTC", "IOC", "FOK"}:
         raise ValueError("Time-in-force tidak valid.")
-    if order_type in {"LIMIT", "STOP_LIMIT"} and (limit_price is None or limit_price <= 0):
-        raise ValueError("Limit price wajib positif.")
-    if order_type in {"STOP", "STOP_LIMIT"} and (stop_price is None or stop_price <= 0):
-        raise ValueError("Stop price wajib positif.")
+    if order_type in {"LIMIT", "STOP_LIMIT"} and (limit_price is None or not math.isfinite(limit_price) or limit_price <= 0):
+        raise ValueError("Limit price wajib finite dan positif.")
+    if order_type in {"STOP", "STOP_LIMIT"} and (stop_price is None or not math.isfinite(stop_price) or stop_price <= 0):
+        raise ValueError("Stop price wajib finite dan positif.")
     return {
         "Order ID": f"ULIL-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}",
         "Created UTC": _now(), "Updated UTC": _now(), "Account ID": str(account_id).strip().upper(), "Symbol": symbol,
@@ -129,14 +144,16 @@ def amend_order(order: dict, new_quantity: float | None = None,
     filled=float(row.get("Filled Quantity",0.0))
     old_qty=float(row.get("Quantity",0.0))
     qty=old_qty if new_quantity is None else float(new_quantity)
+    if not math.isfinite(qty) or not math.isfinite(filled) or not math.isfinite(old_qty):
+        raise ValueError("Order quantities must be finite.")
     if qty < filled or qty <= 0:
         raise ValueError("Amended quantity must be positive and cannot be below already filled quantity.")
     order_type=row.get("Order Type")
     limit=row.get("Limit Price") if new_limit_price is None else float(new_limit_price)
     stop=row.get("Stop Price") if new_stop_price is None else float(new_stop_price)
-    if order_type in {"LIMIT","STOP_LIMIT"} and (limit is None or limit <= 0):
+    if order_type in {"LIMIT","STOP_LIMIT"} and (limit is None or not math.isfinite(limit) or limit <= 0):
         raise ValueError("A positive limit price is required for this order type.")
-    if order_type in {"STOP","STOP_LIMIT"} and (stop is None or stop <= 0):
+    if order_type in {"STOP","STOP_LIMIT"} and (stop is None or not math.isfinite(stop) or stop <= 0):
         raise ValueError("A positive stop trigger price is required for this order type.")
     row["Quantity"]=qty
     row["Remaining Quantity"]=max(0.0,qty-filled)
