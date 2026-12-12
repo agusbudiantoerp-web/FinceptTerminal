@@ -913,6 +913,12 @@
       "category": "Portfolio Management",
       "status": "partial",
       "scope": "Latest-snapshot holdings concentration by security, sector, industry and issuer; market-value normalized weights; HHI on 0–10,000 scale; effective number of holdings; top-five/top-ten exposure; concentration tables, CSV templates and exports; requires user-supplied market values and classifications; no derivatives look-through or FX conversion"
+    },
+    {
+      "name": "Counterparty Credit Risk & XVA Intelligence",
+      "category": "Counterparty Credit Risk & Valuation Adjustments",
+      "scope": "Trade-level mark-to-market aggregation by counterparty and netting set; collateral received/posted, threshold, independent amount and minimum transfer amount applied once per netting set; current exposure and transparent add-on PFE proxy; supplied expected positive/negative exposure term profiles; simplified CVA, DVA and funding valuation adjustment (FVA) contributions; deterministic wrong-way risk stress jointly increasing EE, marginal PD and LGD; CSV templates and exports. User-supplied netting enforceability and exposure profiles; PFE is not Monte Carlo; CVA/DVA use supplied marginal PD/LGD; FVA is simplified EE × funding spread proxy; no CSA legal validation, collateral haircuts, MPOR, SIMM, stochastic wrong-way dependence, regulatory capital or live trades.",
+      "status": "partial"
     }
   ]
 }
