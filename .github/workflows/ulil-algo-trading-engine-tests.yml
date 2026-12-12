@@ -1,0 +1,25 @@
+name: Ulil Algo Trading Engine Tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/algo_trading_engine.py"
+      - "tests/test_algo_trading_engine.py"
+      - ".github/workflows/ulil-algo-trading-engine-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/algo_trading_engine.py"
+      - "tests/test_algo_trading_engine.py"
+      - ".github/workflows/ulil-algo-trading-engine-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: pip install numpy pandas plotly streamlit
+      - run: PYTHONPATH=. python -m unittest tests.test_algo_trading_engine -v
