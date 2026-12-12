@@ -1,0 +1,23 @@
+name: Ulil Agency MBS Execution Analytics Tests
+on:
+  push:
+    paths:
+      - "streamlit_app/agency_mbs_execution.py"
+      - "streamlit_app/agency_mbs_execution_ui.py"
+      - "tests/test_agency_mbs_execution.py"
+      - ".github/workflows/ulil-agency-mbs-execution-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/agency_mbs_execution.py"
+      - "streamlit_app/agency_mbs_execution_ui.py"
+      - "tests/test_agency_mbs_execution.py"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install pandas numpy pytest
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_agency_mbs_execution.py
