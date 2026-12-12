@@ -116,7 +116,7 @@ def build_consolidated_cash_forecast(forecast: pd.DataFrame, fx_rates: pd.DataFr
     if len(base_row) != 1 or abs(float(base_row.iloc[0]["Rate to Base"]) - 1.0) > 1e-9:
         raise ValueError(f"FX table must include {base} with Rate to Base = 1.")
     currencies = set(forecast["Currency"].astype(str).str.strip().str.upper())
-    missing = currencies - set(fx["Currency"])
+    required_currencies = currencies | {base}\n    missing = required_currencies - set(fx["Currency"])
     if missing:
         raise ValueError("Missing FX rates for: " + ", ".join(sorted(missing)))
     if fx_shocks is None:
@@ -214,7 +214,7 @@ def treasury_cash_forecast_page() -> None:
     with fx1:
         base_currency=st.text_input("Reporting / base currency",value="IDR",max_chars=3,key="treasury_base_currency").strip().upper()
         max_fx_age=st.number_input("Maximum FX rate age (days)",min_value=0,max_value=60,value=3,key="treasury_fx_age")
-    currencies=sorted(balances["Currency"].astype(str).str.strip().str.upper().unique().tolist())
+    currencies=sorted(set(balances["Currency"].astype(str).str.strip().str.upper().unique().tolist()) | {base_currency})
     rate_template=pd.DataFrame([{"Currency":cur,"Rate to Base":1.0 if cur==base_currency else None,
                                  "Valuation Date":pd.Timestamp(as_of).date().isoformat()} for cur in currencies])
     fx_upload=st.file_uploader("Upload FX rates CSV (Currency, Rate to Base, Valuation Date)",type=["csv"],key="treasury_consolidated_fx_rates")
