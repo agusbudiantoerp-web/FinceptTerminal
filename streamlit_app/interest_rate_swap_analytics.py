@@ -97,7 +97,6 @@ def price_vanilla_swap(curve, valuation_date, effective_date, maturity_date, not
         "notional": n, "par_swap_rate": float(par_rate), "contract_fixed_rate": k,
         "fixed_leg_pv": float(fixed_leg_pv), "floating_leg_pv": float(float_leg_pv),
         "npv": float(npv), "direction": direction, "parallel_curve_dv01": float(dv01),
-        "parallel_up_100bp_npv": float((n*(float(_discount_factors(frame,times,0.01)[-1])*-1 + (df_start if start_time==0 else float(_discount_factors(frame,[start_time],0.01)[0]))) - n*k*float(np.sum(accruals*_discount_factors(frame,times,0.01)))) if False else np.nan),
         "annuity": annuity, "maturity_years": float((maturity-valuation).days/365.0),
     }
 
