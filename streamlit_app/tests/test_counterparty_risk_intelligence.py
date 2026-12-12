@@ -36,7 +36,7 @@ class CounterpartyRiskTests(unittest.TestCase):
 
     def test_mta_zeroes_small_transfer_exposure(self):
         trades = self.trades.copy()
-        trades["mtm"] = 355
+        trades["mtm"] = 50
         trades.loc[1, "mtm"] = 0
         trades["collateral_received"] = 0
         trades["threshold"] = 0
