@@ -293,7 +293,7 @@
     {
       "name": "Portfolio Risk & Attribution",
       "category": "Research",
-      "scope": "Native mean-variance analytics, efficient frontier, CAPM, VaR/ES, stress testing and component risk attribution; multi-asset stress testing with position-level and asset-class P&L contributions, stressed portfolio value, downside loss and downloadable class attribution",
+      "scope": "Native mean-variance analytics, efficient frontier, CAPM, VaR/ES, stress testing and component risk attribution; multi-asset stress testing with position-level and asset-class P&L contributions, stressed portfolio value, downside loss and downloadable class attribution; named multi-scenario comparison with completeness validation, worst-case ranking, per-scenario asset-class drilldown and CSV export",
       "status": "partial"
     },
     {
