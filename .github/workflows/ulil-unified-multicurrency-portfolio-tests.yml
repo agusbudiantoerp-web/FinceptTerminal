@@ -1,0 +1,29 @@
+name: Ulil unified multi-currency portfolio tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/unified_multicurrency_portfolio.py"
+      - "streamlit_app/fx_cash_ledger.py"
+      - "streamlit_app/fx_cash_reconciliation.py"
+      - "streamlit_app/portfolio_ledger.py"
+      - "tests/test_unified_multicurrency_portfolio.py"
+      - ".github/workflows/ulil-unified-multicurrency-portfolio-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/unified_multicurrency_portfolio.py"
+      - "streamlit_app/fx_cash_ledger.py"
+      - "streamlit_app/fx_cash_reconciliation.py"
+      - "streamlit_app/portfolio_ledger.py"
+      - "tests/test_unified_multicurrency_portfolio.py"
+      - ".github/workflows/ulil-unified-multicurrency-portfolio-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas streamlit pytest
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_unified_multicurrency_portfolio.py tests/test_fx_cash_reconciliation.py tests/test_fx_cash_ledger.py
