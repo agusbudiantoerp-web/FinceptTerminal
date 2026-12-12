@@ -148,6 +148,63 @@ def store_inventory(path: str | None = None) -> pd.DataFrame:
     return bars, quotes
 
 
+
+_EXPECTED_INTERVAL_SECONDS = {"1m":60,"5m":300,"15m":900,"30m":1800,"1h":3600,"4h":14400,"1d":86400,"1wk":604800,"1mo":2592000}
+
+def build_warehouse_quality_report(frame: pd.DataFrame) -> pd.DataFrame:
+    """Summarize OHLCV integrity, nominal gaps, return outliers and provenance."""
+    columns = ["Symbol","Interval","Rows","Providers","First UTC","Last UTC","Missing Volume","Invalid OHLC","Duplicate Keys","Return Outliers","Estimated Gaps","Quality Status"]
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=columns)
+    if not set(BAR_COLUMNS).issubset(frame.columns):
+        raise ValueError("Warehouse quality input must contain normalized OHLCV columns.")
+    data = frame.copy()
+    data["timestamp"] = pd.to_datetime(data["timestamp"], utc=True, errors="coerce")
+    rows = []
+    for (symbol, interval), group in data.groupby(["symbol","interval"], dropna=False, sort=True):
+        group = group.sort_values("timestamp")
+        ohlc = group[["open","high","low","close"]]
+        invalid = (ohlc.isna().any(axis=1) | (ohlc <= 0).any(axis=1)
+                   | (group["high"] < group[["open","low","close"]].max(axis=1))
+                   | (group["low"] > group[["open","high","close"]].min(axis=1))
+                   | (group["volume"].notna() & (group["volume"] < 0)))
+        returns = pd.to_numeric(group["close"], errors="coerce").pct_change(fill_method=None)
+        outliers = returns.abs().gt(0.50) & returns.notna()
+        duplicates = int(group.duplicated(["symbol","interval","timestamp"]).sum())
+        stamps = group["timestamp"].dropna().sort_values()
+        expected = _EXPECTED_INTERVAL_SECONDS.get(str(interval))
+        gaps = 0
+        if expected and len(stamps) > 1:
+            seconds = stamps.diff().dt.total_seconds().dropna()
+            gaps = int(np.maximum(np.floor(seconds / expected).astype(int) - 1, 0).sum())
+        flags = []
+        if int(invalid.sum()): flags.append("INVALID_OHLCV")
+        if duplicates: flags.append("DUPLICATE_KEYS")
+        if int(outliers.sum()): flags.append("LARGE_RETURN")
+        if gaps: flags.append("TIME_GAPS")
+        rows.append({
+            "Symbol": str(symbol), "Interval": str(interval), "Rows": len(group),
+            "Providers": int(group["provider"].nunique(dropna=True)),
+            "First UTC": stamps.min().isoformat() if len(stamps) else None,
+            "Last UTC": stamps.max().isoformat() if len(stamps) else None,
+            "Missing Volume": int(group["volume"].isna().sum()),
+            "Invalid OHLC": int(invalid.sum()), "Duplicate Keys": duplicates,
+            "Return Outliers": int(outliers.sum()), "Estimated Gaps": gaps,
+            "Quality Status": "|".join(flags) if flags else "PASS",
+        })
+    return pd.DataFrame(rows, columns=columns)
+
+
+def warehouse_integrity_check(path: str | None = None) -> dict[str, str]:
+    with connect_store(path) as conn:
+        quick = str(conn.execute("PRAGMA quick_check").fetchone()[0])
+        foreign = conn.execute("PRAGMA foreign_key_check").fetchall()
+        bars = int(conn.execute("SELECT COUNT(*) FROM market_bars").fetchone()[0])
+        quotes = int(conn.execute("SELECT COUNT(*) FROM quote_snapshots").fetchone()[0])
+    return {"SQLite quick_check": quick,
+            "Foreign-key check": "PASS" if not foreign else f"FAIL ({len(foreign)} violations)",
+            "OHLCV rows": str(bars), "Quote snapshots": str(quotes)}
+
 def fetch_history(symbol: str, period: str = "1y", interval: str = "1d") -> pd.DataFrame:
     raw = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=False)
     if raw is None or raw.empty:
@@ -162,7 +219,7 @@ def warehouse_page() -> None:
     st.title("HISTORICAL MARKET DATA WAREHOUSE")
     st.caption("SQLite OHLCV warehouse · quote snapshot archive · deduplicated ingestion · cross-asset synchronization · data-quality controls.")
     st.info("Storage is local to the Streamlit runtime unless ULIL_MARKET_DB points to a persistent mounted volume. Streamlit-hosted ephemeral storage may reset on restart/redeploy.")
-    tab_ingest, tab_view, tab_sync = st.tabs(["INGEST DATA", "WAREHOUSE INVENTORY", "CROSS-ASSET ANALYTICS"])
+    tab_ingest, tab_view, tab_sync, tab_quality = st.tabs(["INGEST DATA", "WAREHOUSE INVENTORY", "CROSS-ASSET ANALYTICS", "QUALITY & INTEGRITY"])
     with tab_ingest:
         source = st.radio("Ingestion source", ["Yahoo Finance history", "OHLCV CSV", "Latest quote snapshots"], horizontal=True)
         if source == "Yahoo Finance history":
@@ -236,3 +293,21 @@ def warehouse_page() -> None:
                     normalized = aligned.divide(aligned.ffill().bfill().iloc[0]).multiply(100)
                     st.line_chart(normalized, use_container_width=True)
                     st.caption("Forward-fill aligns asynchronous bar timestamps; correlation uses pairwise valid observations. Different exchange calendars and currencies are not FX-adjusted.")
+
+    with tab_quality:
+        st.subheader("Warehouse integrity checks")
+        integrity = warehouse_integrity_check()
+        cols = st.columns(4)
+        for col, (label, value) in zip(cols, integrity.items()):
+            col.metric(label.upper(), value)
+        report = build_warehouse_quality_report(read_bars())
+        st.subheader("OHLCV quality by instrument")
+        if report.empty:
+            st.info("No OHLCV records have been ingested.")
+        else:
+            st.dataframe(report, use_container_width=True, hide_index=True)
+            st.metric("Flagged instrument/interval groups", int((report["Quality Status"] != "PASS").sum()))
+            st.download_button("EXPORT WAREHOUSE QUALITY REPORT",
+                               report.to_csv(index=False).encode("utf-8"),
+                               "ulil_market_warehouse_quality.csv", "text/csv")
+            st.caption("Estimated gaps use nominal elapsed-time intervals and may flag weekends, holidays or market closures. Large returns are review thresholds, not proof of bad data.")
