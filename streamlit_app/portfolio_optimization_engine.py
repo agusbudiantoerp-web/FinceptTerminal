@@ -4,6 +4,42 @@ import numpy as np
 from scipy.optimize import minimize
 
 
+def project_bounded_simplex(values, min_weight: float = 0.0, max_weight: float = 1.0) -> np.ndarray:
+    """Project a finite vector onto sum(w)=1 with per-asset lower/upper bounds."""
+    vector = np.asarray(values, dtype=float).reshape(-1)
+    n = len(vector)
+    if n < 1 or not np.isfinite(vector).all():
+        raise ValueError("Projection input must be a non-empty finite vector.")
+    if (not np.isfinite([min_weight, max_weight]).all()
+            or min_weight < 0 or max_weight > 1 or min_weight > max_weight
+            or min_weight * n > 1 + 1e-10 or max_weight * n < 1 - 1e-10):
+        raise ValueError("Bounds do not admit a feasible fully invested portfolio.")
+    # w_i = clip(x_i - lambda, lower, upper); solve sum(w_i)=1 by bisection.
+    lo = float(np.min(vector) - max_weight - 1.0)
+    hi = float(np.max(vector) - min_weight + 1.0)
+    for _ in range(120):
+        mid = (lo + hi) / 2.0
+        total = float(np.clip(vector - mid, min_weight, max_weight).sum())
+        if total > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    projected = np.clip(vector - (lo + hi) / 2.0, min_weight, max_weight)
+    residual = 1.0 - float(projected.sum())
+    if abs(residual) > 1e-10:
+        free = np.where((projected > min_weight + 1e-12) & (projected < max_weight - 1e-12))[0]
+        if not len(free):
+            free = np.where((projected < max_weight - 1e-12) if residual > 0
+                            else (projected > min_weight + 1e-12))[0]
+        if len(free):
+            projected[free] += residual / len(free)
+    if (abs(float(projected.sum()) - 1.0) > 1e-8
+            or (projected < min_weight - 1e-8).any()
+            or (projected > max_weight + 1e-8).any()):
+        raise RuntimeError("Bounded-simplex projection did not converge to a feasible solution.")
+    return projected
+
+
 def optimize_long_only(
     expected_returns,
     covariance,
@@ -30,8 +66,10 @@ def optimize_long_only(
         raise ValueError("Weights must satisfy 0 <= minimum <= maximum <= 1.")
     if min_weight * n > 1 + 1e-10 or max_weight * n < 1 - 1e-10:
         raise ValueError("Weight bounds are infeasible for the number of assets.")
-    if candidates < 100:
-        raise ValueError("At least 100 candidate portfolios are required.")
+    if not isinstance(candidates, (int, np.integer)) or isinstance(candidates, bool) or candidates < 100 or candidates > 250000:
+        raise ValueError("Candidate count must be an integer between 100 and 250,000.")
+    if not isinstance(seed, (int, np.integer)) or isinstance(seed, bool):
+        raise ValueError("Random seed must be an integer.")
     if target_volatility is not None and (not np.isfinite(target_volatility) or target_volatility <= 0):
         raise ValueError("Target annualized volatility must be a positive finite decimal.")
     if not np.isfinite(transaction_cost_bps) or transaction_cost_bps < 0 or transaction_cost_bps > 10000:
@@ -82,26 +120,31 @@ def optimize_long_only(
         raise RuntimeError(f"Minimum-volatility optimizer failed: {min_result.message}")
     if not sharpe_result.success:
         raise RuntimeError(f"Maximum-Sharpe optimizer failed: {sharpe_result.message}")
+    for label, result in (("Minimum-volatility", min_result), ("Maximum-Sharpe", sharpe_result)):
+        if (not np.isfinite(result.x).all() or abs(float(result.x.sum()) - 1.0) > 1e-6
+                or (result.x < min_weight - 1e-6).any() or (result.x > max_weight + 1e-6).any()):
+            raise RuntimeError(f"{label} optimizer returned infeasible weights.")
     target_result = None
     if target_volatility is not None:
         target_constraint = {"type": "ineq", "fun": lambda w: float(target_volatility**2 - variance(w))}
         target_result = minimize(lambda w: -net_return(w), min_result.x.copy(), method="SLSQP",
                                  bounds=bounds, constraints=[constraint, target_constraint],
                                  options={"maxiter": 2000, "ftol": 1e-12})
-        if not target_result.success or not np.isfinite(target_result.x).all():
-            raise RuntimeError(f"Target-volatility optimizer failed (target may be infeasible): {target_result.message}")
+        target_feasible = (
+            np.isfinite(target_result.x).all()
+            and abs(float(target_result.x.sum()) - 1.0) <= 1e-6
+            and (target_result.x >= min_weight - 1e-6).all()
+            and (target_result.x <= max_weight + 1e-6).all()
+            and variance(target_result.x) <= target_volatility**2 + 1e-8
+        )
+        if not target_result.success or not target_feasible:
+            raise RuntimeError(f"Target-volatility optimizer failed or returned infeasible weights (target may be infeasible): {target_result.message}")
 
-    rng = np.random.default_rng(seed)
-    random_weights = rng.dirichlet(np.ones(n), size=int(candidates))
-    if min_weight > 0:
-        random_weights = min_weight + random_weights * (1.0 - n * min_weight)
-    random_weights = np.clip(random_weights, min_weight, max_weight)
-    sums = random_weights.sum(axis=1)
-    random_weights = random_weights[sums > 0] / sums[sums > 0, None]
-    feasible = np.all(random_weights >= min_weight - 1e-9, axis=1) & np.all(
-        random_weights <= max_weight + 1e-9, axis=1
-    )
-    random_weights = random_weights[feasible]
+    rng = np.random.default_rng(int(seed))
+    raw_weights = rng.dirichlet(np.ones(n), size=int(candidates))
+    random_weights = np.vstack([
+        project_bounded_simplex(row, min_weight, max_weight) for row in raw_weights
+    ])
     solutions = [min_result.x, sharpe_result.x]
     if target_result is not None:
         solutions.append(target_result.x)
