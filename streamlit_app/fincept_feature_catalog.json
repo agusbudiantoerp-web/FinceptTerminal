@@ -371,7 +371,7 @@
     {
       "name": "Advanced Quant Strategy Lab",
       "category": "Quantitative Research",
-      "scope": "Configurable momentum, moving-average crossover and RSI mean-reversion research with lagged signals, long/short toggle, transaction cost modeling, benchmark comparison and trade log",
+      "scope": "Configurable momentum, moving-average crossover and RSI mean-reversion research with one-session lagged signals, long/short toggle, transaction-cost modeling, benchmark comparison, position-change trade log, equity/drawdown/exposure diagnostics and regression-tested input validation; single-instrument historical research, no live execution",
       "status": "partial"
     },
     {
