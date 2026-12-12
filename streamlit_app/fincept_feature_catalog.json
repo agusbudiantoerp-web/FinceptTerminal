@@ -431,7 +431,7 @@
     {
       "name": "Multi-Asset Execution & TCA",
       "category": "Trading & Execution",
-      "scope": "CSV OHLCV validation; VWAP/TWAP/POV parent-order scheduling; simulated fills using transparent spread and square-root participation impact assumptions; fill rate, unfilled quantity, average fill, implementation shortfall and execution-cost analytics; imported execution-fill TCA by order; CSV exports; no order book, venue router, broker connection or live execution",
+      "scope": "CSV OHLCV validation; VWAP/TWAP/POV parent-order scheduling with finite positive market-bar checks, configurable spread/impact assumptions, participation controls and explicit unfilled quantity; simulated fill rate, weighted average fill, implementation shortfall and execution-cost analytics; imported execution-fill TCA with parent-order quantity/arrival-price consistency checks, aggregate overfill rejection, fee validation, fill-weighted average price, parent-order fill rate, slippage, fees and all-in shortfall in currency and bps; CSV exports; regression tests for multi-fill aggregation, fee treatment, VWAP/POV allocation and invalid inputs; no order book, venue router, broker connection or live execution",
       "status": "partial"
     },
     {
