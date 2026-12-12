@@ -90,6 +90,7 @@ def trade_reconciliation_page() -> None:
     snap = account_snapshot(selected)
     ledger = pd.DataFrame(snap["transactions"])
     if not ledger.empty:
+        ledger = ledger[ledger["side"].isin(["BUY", "SELL"])].copy()
         ledger = ledger.rename(columns={"order_id":"Order ID","symbol":"Symbol","side":"Side",
                                         "quantity":"Quantity","price":"Price"})
     st.download_button("DOWNLOAD LEDGER RECON TEMPLATE",
