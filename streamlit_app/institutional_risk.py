@@ -9,6 +9,24 @@ import plotly.express as px
 import streamlit as st
 
 
+def _normalized_weights(columns: list[str], weights: dict[str, float]) -> pd.Series:
+    if not isinstance(weights, dict) or set(columns) != set(weights):
+        raise ValueError("Weights must be supplied for exactly the return columns.")
+    try:
+        values = pd.Series({str(k): float(v) for k, v in weights.items()}, dtype=float).reindex(columns)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Weights must be finite numeric values.") from exc
+    if not np.isfinite(values.to_numpy()).all() or (values < 0).any():
+        raise ValueError("Weights must be finite and non-negative.")
+    total = float(values.sum())
+    if not np.isfinite(total) or total <= 0:
+        raise ValueError("Weights must have a finite positive sum.")
+    normalized = values / total
+    if not np.isfinite(normalized.to_numpy()).all():
+        raise ValueError("Normalized weights must be finite.")
+    return normalized
+
+
 def calculate_portfolio_risk(
     returns: pd.DataFrame,
     weights: dict[str, float],
@@ -23,12 +41,7 @@ def calculate_portfolio_risk(
     if not isinstance(annualization, int) or annualization < 1:
         raise ValueError("Annualization must be a positive integer.")
     cols = list(returns.columns)
-    if set(cols) != set(weights):
-        raise ValueError("Weights must be supplied for exactly the return columns.")
-    w = pd.Series({str(k): float(v) for k, v in weights.items()}, dtype=float).reindex(cols)
-    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or w.sum() <= 0:
-        raise ValueError("Weights must be finite, non-negative, and have a positive sum.")
-    w = w / w.sum()
+    w = _normalized_weights(cols, weights)
     frame = returns.apply(pd.to_numeric, errors="coerce")
     frame = frame.replace([np.inf, -np.inf], np.nan).dropna(how="any")
     if len(frame) < 30:
@@ -38,7 +51,9 @@ def calculate_portfolio_risk(
     if (frame <= -1).any().any():
         raise ValueError("Daily asset returns must be greater than -100%.")
     portfolio = frame.mul(w, axis=1).sum(axis=1)
-    if portfolio.std(ddof=1) <= 0:
+    if not np.isfinite(portfolio.to_numpy()).all():
+        raise ValueError("Portfolio returns overflowed; check the input scale.")
+    if not np.isfinite(float(portfolio.std(ddof=1))) or portfolio.std(ddof=1) <= 0:
         raise ValueError("Portfolio return volatility must be positive.")
     alpha = 1.0 - float(confidence)
     z = NormalDist().inv_cdf(float(confidence))
@@ -51,9 +66,16 @@ def calculate_portfolio_risk(
     param_var = max(0.0, z * vol - mean)
     cov = frame.cov().to_numpy(dtype=float)
     vector = w.to_numpy(dtype=float)
-    port_vol = float(np.sqrt(max(0.0, vector @ cov @ vector)))
+    if not np.isfinite(cov).all():
+        raise ValueError("Return covariance contains non-finite values.")
+    variance = float(vector @ cov @ vector)
+    if not np.isfinite(variance) or variance <= 0:
+        raise ValueError("Portfolio variance must be finite and positive.")
+    port_vol = float(np.sqrt(variance))
     marginal = z * (cov @ vector) / port_vol - frame.mean().to_numpy(dtype=float)
     component = vector * marginal
+    if not np.isfinite(marginal).all() or not np.isfinite(component).all():
+        raise ValueError("Risk contribution calculation overflowed.")
     contribution = pd.DataFrame({
         "Ticker": cols,
         "Weight %": vector * 100,
@@ -94,16 +116,15 @@ def backtest_historical_var(
         raise ValueError("Backtest window must be an integer of at least 30 observations.")
     if not 0.90 <= float(confidence) <= 0.99:
         raise ValueError("Confidence must be between 90% and 99%.")
-    if set(returns.columns) != set(weights):
-        raise ValueError("Weights must match return columns exactly.")
-    w = pd.Series({str(k): float(v) for k, v in weights.items()}).reindex(returns.columns)
-    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or w.sum() <= 0:
-        raise ValueError("Weights must be finite, non-negative, and have a positive sum.")
-    w = w / w.sum()
+    if not isinstance(returns, pd.DataFrame) or returns.empty:
+        raise ValueError("Provide a non-empty returns table.")
+    w = _normalized_weights(list(returns.columns), weights)
     frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna(how="any")
     if len(frame) <= window:
         raise ValueError(f"At least {window + 1} complete observations are required for this backtest.")
     portfolio = frame.mul(w, axis=1).sum(axis=1).reset_index(drop=True)
+    if not np.isfinite(portfolio.to_numpy()).all():
+        raise ValueError("Portfolio returns overflowed; check the input scale.")
     alpha = 1.0 - float(confidence)
     forecasts, realized, dates = [], [], []
     for i in range(window, len(portfolio)):
@@ -155,19 +176,19 @@ def calculate_stress_scenarios(
     columns = list(shocks.columns)
     if set(columns) != set(weights):
         raise ValueError("Stress shock columns must match portfolio weight tickers exactly.")
-    w = pd.Series({str(k): float(v) for k, v in weights.items()}).reindex(columns)
-    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or w.sum() <= 0:
-        raise ValueError("Weights must be finite, non-negative, and have a positive sum.")
-    w = w / w.sum()
+    w = _normalized_weights(columns, weights)
     shock_frame = shocks.apply(pd.to_numeric, errors="coerce")
     if shock_frame.isna().any().any() or not np.isfinite(shock_frame.to_numpy()).all():
         raise ValueError("All stress shocks must be finite numeric returns.")
     if (shock_frame < -1).any().any():
         raise ValueError("A linear stress shock cannot be below -100%.")
     weighted = shock_frame.mul(w, axis=1)
+    portfolio_shocks = weighted.sum(axis=1).to_numpy(dtype=float)
+    if not np.isfinite(portfolio_shocks).all() or not np.isfinite(weighted.to_numpy()).all():
+        raise ValueError("Stress aggregation overflowed; check shock magnitudes.")
     result = pd.DataFrame({
         "Scenario": shock_frame.index.astype(str),
-        "Portfolio Shock %": weighted.sum(axis=1).to_numpy() * 100,
+        "Portfolio Shock %": portfolio_shocks * 100,
     })
     for ticker in columns:
         result[f"{ticker} Contribution %"] = weighted[ticker].to_numpy() * 100
