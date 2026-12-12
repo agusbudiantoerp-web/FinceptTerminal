@@ -553,6 +553,12 @@
       "category": "Portfolio Operations",
       "scope": "Record user-confirmed rights issue subscriptions in the paper portfolio; atomically debit matching-currency cash, add subscribed shares at fee-inclusive weighted-average cost, enforce available-cash checks and idempotent corporate-action references; no entitlement verification, rights trading, oversubscription, fractional entitlement, tax or FX",
       "status": "partial"
+    },
+    {
+      "name": "Spin-off & Basis Allocation Processor",
+      "category": "Portfolio Operations",
+      "scope": "Process user-confirmed spin-off distributions by adding child shares, allocating parent cost basis using a user-supplied official percentage, preserving combined basis and cash, merging existing child holdings, and recording idempotent two-leg audit entries; no historical entitlement, tax-lot election, cash-in-lieu, tax or FX",
+      "status": "partial"
     }
   ]
 }
