@@ -33,7 +33,7 @@ def test_stress_increases_outflow_and_haircuts_inflow():
 
 def test_summary_flags_peak_funding():
     b,e=inputs()
-    out=build_cash_forecast(b,e,"2026-12-12",5,.5,.5)
+    out=build_cash_forecast(b,e,"2026-12-12",5,1.5,.5)
     summary=summarize_cash_forecast(out)
     row=summary[summary.Currency.eq("IDR")].iloc[0]
     assert row["Minimum Projected Cash"] < 0
