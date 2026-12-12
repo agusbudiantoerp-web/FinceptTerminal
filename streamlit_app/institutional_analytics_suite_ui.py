@@ -99,9 +99,14 @@ def institutional_analytics_suite_page(history):
         upload = st.file_uploader("Holdings + liquidity inputs CSV", type=["csv"], key="ias_liquidity_upload")
         participation = st.slider("Maximum participation of ADV", 1, 50, 10, key="ias_liquidity_participation") / 100
         impact = st.number_input("Square-root impact coefficient (bps)", min_value=0.0, value=25.0, step=1.0, key="ias_liquidity_impact")
+        stress_col1, stress_col2 = st.columns(2)
+        with stress_col1:
+            adv_haircut = st.slider("Stress: ADV reduction (%)", 0, 90, 30, 5, key="ias_liquidity_adv_haircut") / 100
+        with stress_col2:
+            spread_multiplier = st.slider("Stress: spread multiplier", 1.0, 5.0, 2.0, 0.25, key="ias_liquidity_spread_multiplier")
         if upload is not None and st.button("RUN LIQUIDITY STRESS", type="primary", key="ias_liquidity_run"):
             try:
-                result = portfolio_liquidity_risk(pd.read_csv(upload), participation, impact)
+                result = portfolio_liquidity_risk(pd.read_csv(upload), participation, impact, adv_haircut, spread_multiplier)
                 st.session_state["ias_liquidity_result"] = result
             except (ValueError, TypeError, pd.errors.ParserError) as exc:
                 st.error(str(exc))
@@ -110,7 +115,11 @@ def institutional_analytics_suite_page(history):
             a, b, c = st.columns(3)
             a.metric("PORTFOLIO MARKET VALUE", f'{result["portfolio_market_value"]:,.2f}')
             b.metric("EST. LIQUIDATION COST", f'{result["estimated_liquidation_cost"]:,.2f}', f'{result["weighted_liquidation_cost_bps"]:.2f} bps')
-            c.metric("SLOWEST LIQUIDATION", f'{result["max_days_to_liquidate"]:.1f} trading days')
+            c.metric("SLOWEST BASE LIQUIDATION", f'{result["max_days_to_liquidate"]:.1f} trading days')
+            d, e, fcol = st.columns(3)
+            d.metric("STRESSED LIQUIDATION COST", f'{result["stressed_estimated_liquidation_cost"]:,.2f}', f'{result["stressed_weighted_liquidation_cost_bps"]:.2f} bps')
+            e.metric("STRESSED MAX DAYS", f'{result["max_stressed_days_to_liquidate"]:.1f} trading days')
+            fcol.metric("INCREMENTAL STRESS COST", f'{result["liquidity_stress_cost_increase"]:,.2f}')
             st.dataframe(result["holdings"], use_container_width=True, hide_index=True)
             st.download_button("EXPORT LIQUIDITY RISK CSV", result["holdings"].to_csv(index=False).encode(), "ulil_portfolio_liquidity_risk.csv", "text/csv")
-            st.caption("Model: half quoted spread plus a square-root participation impact proxy; liquidation horizon assumes constant ADV and selected participation. Excludes volatility regime shifts, market closures, price gaps, nonlinear crowding and actual venue depth.")
+            st.caption(f'Stress assumptions: ADV reduced by {result["adv_haircut"]:.0%}; quoted spread multiplied by {result["spread_multiplier"]:.2f}x. Model: half quoted spread plus a square-root participation impact proxy; liquidation horizon assumes constant stressed ADV and selected participation. Excludes volatility regime shifts, market closures, price gaps, nonlinear crowding and actual venue depth.')
