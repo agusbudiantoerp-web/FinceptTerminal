@@ -5,6 +5,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import yfinance as yf
 
 OHLCV_REQUIRED = {"Date", "Symbol", "Open", "High", "Low", "Close", "Volume"}
 BOOK_REQUIRED = {"Timestamp", "Symbol", "BidPrice", "BidSize", "AskPrice", "AskSize"}
@@ -144,17 +145,81 @@ def liquidity_stress(book: pd.DataFrame | None, bars: pd.DataFrame, order_notion
     return pd.DataFrame(rows)
 
 
+
+@st.cache_data(ttl=60, show_spinner=False)
+def fetch_yahoo_ohlcv(symbol: str, period: str, interval: str) -> pd.DataFrame:
+    """Fetch public Yahoo Finance OHLCV bars; this is not an exchange-grade feed."""
+    symbol = str(symbol).strip().upper()
+    if not symbol:
+        raise ValueError("Masukkan simbol Yahoo Finance yang valid.")
+    frame = yf.download(
+        tickers=symbol, period=period, interval=interval, auto_adjust=False,
+        actions=False, progress=False, threads=False, timeout=25,
+    )
+    if frame is None or frame.empty:
+        raise ValueError(f"Yahoo Finance tidak mengembalikan data untuk {symbol}.")
+    if isinstance(frame.columns, pd.MultiIndex):
+        # yfinance versions may return either (field, ticker) or (ticker, field).
+        if symbol in frame.columns.get_level_values(-1):
+            frame = frame.xs(symbol, axis=1, level=-1)
+        elif symbol in frame.columns.get_level_values(0):
+            frame = frame.xs(symbol, axis=1, level=0)
+        else:
+            frame.columns = [str(col[0]) for col in frame.columns]
+    frame = frame.reset_index()
+    date_col = "Datetime" if "Datetime" in frame.columns else "Date" if "Date" in frame.columns else frame.columns[0]
+    frame = frame.rename(columns={date_col: "Date"})
+    frame["Symbol"] = symbol
+    required = ["Date", "Symbol", "Open", "High", "Low", "Close", "Volume"]
+    missing = set(required).difference(frame.columns)
+    if missing:
+        raise ValueError("Kolom OHLCV Yahoo tidak lengkap: " + ", ".join(sorted(missing)))
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+    for col in ("Open", "High", "Low", "Close", "Volume"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=required)
+    frame = frame[(frame["Open"] > 0) & (frame["High"] >= frame["Low"]) &
+                  (frame["Close"] > 0) & (frame["Volume"] >= 0)]
+    if frame.empty:
+        raise ValueError(f"Tidak ada bar OHLCV valid untuk {symbol}.")
+    return frame.sort_values("Date").reset_index(drop=True)
+
+
 def market_microstructure_page():
     st.title("MARKET MICROSTRUCTURE & LIQUIDITY INTELLIGENCE")
     st.caption("Order-book diagnostics, volume-at-price, liquidity proxies, realized volatility and scenario-based market-impact research.")
-    bars_upload = st.file_uploader("Upload OHLCV bars CSV", type=["csv"], key="micro_ohlcv")
+    data_mode = st.radio(
+        "OHLCV DATA SOURCE", ["Yahoo Finance", "Upload CSV"],
+        horizontal=True, key="micro_data_mode",
+    )
+    bars_upload = None
+    if data_mode == "Yahoo Finance":
+        a, b, c = st.columns([1.5, 1, 1])
+        with a:
+            yahoo_symbol = st.text_input("Yahoo symbol", value="BBCA.JK", key="micro_yahoo_symbol").strip().upper()
+        with b:
+            period = st.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=3, key="micro_yahoo_period")
+        with c:
+            interval = st.selectbox("Bar interval", ["1d", "1h", "30m", "15m", "5m", "1m"], index=0, key="micro_yahoo_interval")
+        if interval == "1m" and period not in ["1d", "5d", "7d"]:
+            st.info("Yahoo Finance membatasi histori interval 1 menit; histori otomatis dibatasi ke 7 hari.")
+            period = "7d"
+        elif interval in ["5m", "15m", "30m", "1h"] and period in ["2y", "5y"]:
+            st.info("Untuk interval intraday, histori dibatasi; periode otomatis disesuaikan menjadi 60 hari.")
+            period = "60d"
+    else:
+        bars_upload = st.file_uploader("Upload OHLCV bars CSV", type=["csv"], key="micro_ohlcv")
     book_upload = st.file_uploader("Upload optional top-of-book snapshots CSV", type=["csv"], key="micro_book")
-    st.caption("OHLCV required: Date, Symbol, Open, High, Low, Close, Volume. Order book required: Timestamp, Symbol, BidPrice, BidSize, AskPrice, AskSize.")
-    if bars_upload is None:
-        st.info("Unggah OHLCV untuk memulai. Tanpa snapshot bid/ask, analisis depth dan spread order book tidak akan diestimasi dari OHLCV.")
+    st.caption("CSV OHLCV: Date, Symbol, Open, High, Low, Close, Volume. Snapshot order book: Timestamp, Symbol, BidPrice, BidSize, AskPrice, AskSize.")
+    if data_mode == "Upload CSV" and bars_upload is None:
+        st.info("Unggah OHLCV CSV atau pilih Yahoo Finance untuk memulai. Tanpa snapshot bid/ask, depth dan spread aktual tidak tersedia.")
         return
     try:
-        all_bars = parse_ohlcv(bars_upload)
+        if data_mode == "Yahoo Finance":
+            with st.spinner(f"Mengambil OHLCV {yahoo_symbol} dari Yahoo Finance…"):
+                all_bars = fetch_yahoo_ohlcv(yahoo_symbol, period, interval)
+        else:
+            all_bars = parse_ohlcv(bars_upload)
         symbols = sorted(all_bars["Symbol"].unique())
         selected = st.selectbox("Instrument", symbols, key="micro_symbol")
         bars = all_bars[all_bars["Symbol"] == selected].sort_values("Date").reset_index(drop=True)
@@ -230,5 +295,5 @@ def market_microstructure_page():
             if book is not None:
                 st.download_button("EXPORT ORDER BOOK DIAGNOSTICS", book.to_csv(index=False).encode("utf-8"), "ulil_orderbook_diagnostics.csv", "text/csv")
             st.json(m)
-    except ValueError as exc:
+    except (ValueError, KeyError, TypeError) as exc:
         st.error(str(exc))
