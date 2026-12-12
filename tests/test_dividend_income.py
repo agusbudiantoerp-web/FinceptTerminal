@@ -44,7 +44,16 @@ def test_import_reports_duplicate_and_bad_rows(tmp_path):
     assert len(list_events(path=path)) == 1
 
 
-def test_import_rejects_rows_for_other_selected_account(tmp_path):\n    frame = pd.DataFrame([event(account_id=\"PAPER-OTHER\")])\n    added, errors = import_events(frame, tmp_path / \"d.sqlite\", expected_account_id=\"PAPER-01\")\n    assert added == 0\n    assert len(errors) == 1\n    assert \"akun terpilih\" in errors[0]\n    assert list_events(path=tmp_path / \"d.sqlite\").empty\n\n\ndef test_currency_and_status_validation():
+def test_import_rejects_rows_for_other_selected_account(tmp_path):
+    frame = pd.DataFrame([event(account_id="PAPER-OTHER")])
+    added, errors = import_events(frame, tmp_path / "d.sqlite", expected_account_id="PAPER-01")
+    assert added == 0
+    assert len(errors) == 1
+    assert "akun terpilih" in errors[0]
+    assert list_events(path=tmp_path / "d.sqlite").empty
+
+
+def test_currency_and_status_validation():
     with pytest.raises(ValueError, match="Currency"):
         validate_event(event(currency="XYZ"))
     with pytest.raises(ValueError, match="Status"):
