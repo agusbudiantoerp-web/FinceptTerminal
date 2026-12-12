@@ -482,7 +482,7 @@ def multi_asset_stress_page():
         st.dataframe(liq_result["positions"], use_container_width=True, hide_index=True)
         st.download_button("EXPORT LIQUIDITY STRESS", liq_result["positions"].to_csv(index=False).encode(), "ulil_liquidity_adjusted_stress.csv", "text/csv")
 
-    st.warning("Model limits: linear percentage shocks only; correlation is historical and not a causal contagion estimate. No option convexity/Greeks, FX translation, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. linear percentage shocks only. No option convexity/Greeks, FX translation, cross-asset contagion, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. Illustrative default holdings are examples only; replace them with actual portfolio values.")
+    st.warning("Model limits: FX and liquidity outputs depend on user-supplied shocks, ADV and spreads; linear price shocks and square-root impact are simplified estimates. Correlation is historical, not a causal contagion estimate. No option convexity/Greeks, funding, taxes, leverage, short positions, dynamic rebalancing, live order-book depth or executable liquidation quotes. Illustrative default holdings are examples only; replace them with actual portfolio values.")
 
 
 def compare_portfolio_scenarios(holdings: pd.DataFrame, scenarios: pd.DataFrame) -> dict:
