@@ -195,6 +195,38 @@ def order_management_page() -> None:
         except (ValueError, TypeError) as exc:
             st.error(str(exc))
 
+    if st.session_state.get("ulil_oms_orders"):
+        st.subheader("Amend / replace active order")
+        current_orders=st.session_state["ulil_oms_orders"]
+        amendable=[i for i,o in enumerate(current_orders) if o.get("Status") in ACTIVE]
+        if amendable:
+            with st.form("ulil_oms_amend_form"):
+                idx=st.selectbox("Order to amend",amendable,
+                    format_func=lambda i:f"{current_orders[i].get('Order ID')} · {current_orders[i].get('Symbol')}")
+                selected_order=current_orders[idx]
+                a,b,c=st.columns(3)
+                new_qty=a.number_input("New total quantity",min_value=float(selected_order.get("Filled Quantity",0))+0.000001,
+                    value=float(selected_order.get("Quantity",1)),key="oms_amend_qty")
+                limit_default=float(selected_order.get("Limit Price") or 0)
+                stop_default=float(selected_order.get("Stop Price") or 0)
+                new_limit=b.number_input("New limit price (0 = unchanged)",min_value=0.0,value=limit_default,key="oms_amend_limit")
+                new_stop=c.number_input("New stop price (0 = unchanged)",min_value=0.0,value=stop_default,key="oms_amend_stop")
+                amend=st.form_submit_button("AMEND / REPLACE PAPER ORDER")
+            if amend:
+                try:
+                    updated,event=amend_order(selected_order,float(new_qty),
+                        float(new_limit) if new_limit>0 else None,
+                        float(new_stop) if new_stop>0 else None)
+                    save_order(updated); append_event(event)
+                    current_orders[idx]=updated
+                    st.session_state["ulil_oms_orders"]=current_orders
+                    st.session_state.setdefault("ulil_oms_events",[]).append(event)
+                    st.success("Paper order amended and audit event recorded.")
+                    st.rerun()
+                except (ValueError,TypeError) as exc:
+                    st.error(str(exc))
+        else:
+            st.caption("No active orders are available to amend.")
     # Existing paper-ticket records are visible in the unified order view but not silently rewritten.
     existing = st.session_state.get("ulil_oms_orders", [])
     legacy = st.session_state.get("ulil_paper_blotter", [])
