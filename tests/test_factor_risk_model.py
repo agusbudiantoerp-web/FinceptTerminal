@@ -27,6 +27,7 @@ def test_factor_model_returns_beta_uncertainty_and_risk_decomposition():
     assert {"Beta Std Error", "Beta t-stat"}.issubset(result["betas"].columns)
     assert (result["betas"]["Beta Std Error"] >= 0).all()
     assert np.isfinite(result["betas"]["Beta t-stat"]).all()
+    assert (result["betas"]["Beta t-stat"].abs() > 0).any()
     assert np.isfinite(result["factor_contributions"]["Systematic Variance Contribution %"]).all()
 
 
