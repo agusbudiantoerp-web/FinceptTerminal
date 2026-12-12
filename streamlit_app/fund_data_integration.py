@@ -94,7 +94,7 @@ def fund_data_integration_page():
     with tabs[0]:
         st.subheader("Source field mapping")
         src = st.data_editor(pd.DataFrame({"Investor Code": ["INV-01"], "Fund Code": ["FUND-A"], "Unit Balance": [125000.0]}), num_rows="dynamic", key="fdi_source")
-        mapping_text = st.text_area("Mapping JSON (source column → canonical column)", '{"Investor Code":"Investor ID","Fund Code":"Fund","Unit Balance":"Units"}', key="fdi_mapping')
+        mapping_text = st.text_area("Mapping JSON (source column → canonical column)", '{"Investor Code":"Investor ID","Fund Code":"Fund","Unit Balance":"Units"}', key="fdi_mapping")
         if st.button("Apply field mapping", key="fdi_map_run"):
             try:
                 mapping = json.loads(mapping_text)
