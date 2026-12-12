@@ -106,3 +106,34 @@ def test_historical_crisis_replay_rejects_missing_tickers_bad_dates_and_short_hi
     invalid = pd.DataFrame({"Date": ["bad", "2025-01-02"], "AAA": [0, 0], "BBB": [0, 0]})
     with pytest.raises(ValueError, match="valid and unique"):
         calculate_historical_crisis_replay(holdings(), invalid)
+
+
+def test_cross_asset_risk_reconciles_euler_contributions_and_correlation():
+    from multi_asset_stress import calculate_cross_asset_risk
+    rng = np.random.default_rng(123)
+    common = rng.normal(0, 0.01, 80)
+    returns = pd.DataFrame({
+        "Date": pd.date_range("2025-01-01", periods=80, freq="B"),
+        "AAA": common + rng.normal(0, 0.002, 80),
+        "BBB": 0.7 * common + rng.normal(0, 0.003, 80),
+    })
+    result = calculate_cross_asset_risk(holdings(), returns)
+    assert result["observations"] == 80
+    assert result["portfolio_volatility_pct"] > 0
+    assert result["risk_contributions"]["Risk Contribution %"].sum() == pytest.approx(100.0)
+    assert result["risk_contributions"]["Component Volatility Contribution %"].sum() == pytest.approx(result["portfolio_volatility_pct"])
+    assert result["correlation"].loc["AAA", "BBB"] > 0
+    assert result["highest_correlation_pair"]["Ticker A"] in {"AAA", "BBB"}
+
+
+def test_cross_asset_risk_rejects_short_history_missing_assets_and_invalid_returns():
+    from multi_asset_stress import calculate_cross_asset_risk
+    short = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=29), "AAA": np.zeros(29), "BBB": np.ones(29) * .01})
+    with pytest.raises(ValueError, match="At least 30"):
+        calculate_cross_asset_risk(holdings(), short)
+    missing = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=40), "AAA": np.zeros(40)})
+    with pytest.raises(ValueError, match="Missing cross-asset returns"):
+        calculate_cross_asset_risk(holdings(), missing)
+    invalid = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=40), "AAA": np.ones(40) * -1, "BBB": np.zeros(40)})
+    with pytest.raises(ValueError, match="greater than -100%"):
+        calculate_cross_asset_risk(holdings(), invalid)
