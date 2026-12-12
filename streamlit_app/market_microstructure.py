@@ -78,24 +78,45 @@ def parse_orderbook(upload) -> pd.DataFrame:
         raise ValueError("Duplicate Symbol/Timestamp order-book snapshots are not allowed.")
     if frame.empty:
         raise ValueError("No valid non-crossed order-book snapshots.")
-    frame["MidPrice"] = (frame["BidPrice"] + frame["AskPrice"]) / 2
+    frame["MidPrice"] = frame["BidPrice"] / 2 + frame["AskPrice"] / 2
     frame["Spread"] = frame["AskPrice"] - frame["BidPrice"]
     frame["Spread (bps)"] = frame["Spread"] / frame["MidPrice"] * 10000
     total = frame["BidSize"] + frame["AskSize"]
+    if not np.isfinite(frame[["MidPrice", "Spread", "Spread (bps)"]].to_numpy(dtype=float)).all() or not np.isfinite(total).all():
+        raise ValueError("Derived order-book spread and depth must remain finite.")
     frame["Top Imbalance"] = np.where(total > 0, (frame["BidSize"] - frame["AskSize"]) / total, np.nan)
-    frame["Microprice"] = np.where(
-        total > 0,
-        (frame["AskPrice"] * frame["BidSize"] + frame["BidPrice"] * frame["AskSize"]) / total,
-        frame["MidPrice"],
-    )
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        frame["Microprice"] = np.where(
+            total > 0,
+            frame["AskPrice"] * (frame["BidSize"] / total) + frame["BidPrice"] * (frame["AskSize"] / total),
+            frame["MidPrice"],
+        )
     frame["Top Depth"] = total
+    if not np.isfinite(frame[["Top Imbalance", "Microprice", "Top Depth"]].to_numpy(dtype=float)).all():
+        raise ValueError("Derived order-book imbalance, microprice and depth must remain finite.")
     return frame.sort_values(["Symbol", "Timestamp"]).reset_index(drop=True)
 
 
 def microstructure_metrics(bars: pd.DataFrame, bins: int = 40) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    if not isinstance(bars, pd.DataFrame) or bars.empty:
+        raise ValueError("OHLCV bars must be a non-empty DataFrame.")
+    if not isinstance(bins, int) or isinstance(bins, bool) or bins < 2 or bins > 500:
+        raise ValueError("Volume profile bins must be an integer between 2 and 500.")
+    required = {"Date", "Open", "High", "Low", "Close", "Volume"}
+    missing = required.difference(bars.columns)
+    if missing:
+        raise ValueError("Missing microstructure fields: " + ", ".join(sorted(missing)))
+    numeric = ["Open", "High", "Low", "Close", "Volume"]
+    values = bars[numeric].to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (bars[["Open", "High", "Low", "Close"]] <= 0).any().any() or (bars["Volume"] < 0).any():
+        raise ValueError("Microstructure OHLCV inputs must be finite with positive prices and non-negative volume.")
     data = bars.sort_values("Date").copy()
+    if data["Date"].isna().any() or data["Date"].duplicated().any():
+        raise ValueError("Microstructure dates must be valid and unique.")
     data["Return"] = data["Close"].pct_change()
     data["Dollar Volume"] = data["Close"] * data["Volume"]
+    if not np.isfinite(data["Dollar Volume"].to_numpy(dtype=float)).all():
+        raise ValueError("Dollar volume calculation overflowed; check price and volume scales.")
     data["Amihud"] = data["Return"].abs() / data["Dollar Volume"].replace(0, np.nan)
     data["True Range"] = pd.concat([
         data["High"] - data["Low"],
@@ -149,7 +170,13 @@ def microstructure_metrics(bars: pd.DataFrame, bins: int = 40) -> tuple[pd.DataF
 
 def liquidity_stress(book: pd.DataFrame | None, bars: pd.DataFrame, order_notional: float,
                      spread_shock: float, impact_coefficient: float) -> pd.DataFrame:
+    if not np.isfinite([order_notional, spread_shock, impact_coefficient]).all() or order_notional < 0 or spread_shock < 0 or impact_coefficient < 0:
+        raise ValueError("Liquidity stress assumptions must be finite and non-negative.")
+    if not isinstance(bars, pd.DataFrame) or bars.empty or not {"Close", "Volume"}.issubset(bars.columns):
+        raise ValueError("Liquidity stress requires non-empty OHLCV bars with Close and Volume.")
     avg_dv = float((bars["Close"] * bars["Volume"]).replace(0, np.nan).mean())
+    if not np.isfinite(avg_dv) and not np.isnan(avg_dv):
+        raise ValueError("Average daily dollar volume overflowed.")
     if book is not None and not book.empty:
         spread_bps = float(book["Spread (bps)"].median())
         depth = float(book["Top Depth"].median())
