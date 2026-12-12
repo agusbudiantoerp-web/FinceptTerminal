@@ -715,6 +715,12 @@
       "category": "Fund Accounting & Operations",
       "scope": "Trade-date investment accounting with FIFO cost-lot relief, realized and unrealized P&L, multi-currency closing valuation using supplied FX marks, trade-date cash movement, stale-mark checks and NAV-to-GL net-asset reconciliation; user-uploaded trade/mark data only, no broker/custodian/GL posting, corporate-action or accrued-income automation",
       "status": "implemented"
+    },
+    {
+      "name": "Fund Income Accrual & Corporate Action Journal Engine",
+      "category": "Fund Accounting & Operations",
+      "scope": "User-supplied dividend and coupon entitlement schedules; gross income receivable and income accrual journals; withholding tax receivable/expense mapping; net cash settlement journals; realized FX gain/loss using dedicated GL accounts; strict event/date/quantity/tax/FX/COA validation and balanced journal export; no inferred entitlement, issuer feed, broker/custodian confirmation or automatic GL posting",
+      "status": "implemented"
     }
   ]
 }
