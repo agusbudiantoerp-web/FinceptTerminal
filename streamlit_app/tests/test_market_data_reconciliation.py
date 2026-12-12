@@ -1,9 +1,11 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 
 import pandas as pd
 
-from streamlit_app.market_data_reconciliation import normalize_provider_quotes, reconcile_quotes
+from streamlit_app.market_data_reconciliation import (
+    build_session_calendar, normalize_provider_quotes, reconcile_quotes,
+)
 
 
 class ProviderReconciliationTests(unittest.TestCase):
@@ -47,6 +49,32 @@ class ProviderReconciliationTests(unittest.TestCase):
         self.assertTrue(result["Quality"].str.contains("PRICE_OUTLIER").any())
         self.assertTrue(result["Quality"].str.contains("TIMESTAMP_SKEW").all())
         self.assertTrue(result["Quality"].str.contains("STALE").all())
+
+
+    def test_quote_normalization_handles_optional_numeric_fields(self):
+        frame = self.quotes()
+        frame.loc[0, "Volume"] = float("inf")
+        frame.loc[1, "Volume"] = -1
+        result = normalize_provider_quotes(frame)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]["Provider"], "Feed A")
+
+    def test_session_calendar_rejects_invalid_weekdays(self):
+        with self.assertRaisesRegex(ValueError, "Weekdays"):
+            build_session_calendar(date(2026, 1, 1), date(2026, 1, 2), weekdays=(0, 0))
+
+    def test_session_calendar_rejects_oversized_date_range(self):
+        with self.assertRaisesRegex(ValueError, "10 years"):
+            build_session_calendar(date(2000, 1, 1), date(2026, 1, 1))
+
+    def test_session_calendar_generates_timezone_aware_sessions(self):
+        result = build_session_calendar(
+            date(2026, 1, 5), date(2026, 1, 5),
+            timezone_name="Asia/Jakarta", open_time=time(9, 0), close_time=time(16, 0),
+        )
+        self.assertEqual(len(result), 1)
+        self.assertIn("+07:00", result.iloc[0]["Open Local"])
+        self.assertIn("02:00:00+00:00", result.iloc[0]["Open UTC"])
 
     def test_rejects_nonfinite_tolerances(self):
         with self.assertRaisesRegex(ValueError, "finite"):
