@@ -649,6 +649,12 @@
       "category": "Portfolio & Accounting",
       "scope": "Consolidated security and cash NAV with explicit mutually exclusive OMS-cash or FX-ledger-cash source election; requires FX ledger integrity PASS, converts security and cash positions using dated user-supplied marks, reports cash mismatch without adding sources, stale input controls and CSV audit exports; no automatic posting or duplicate cash aggregation",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Portfolio Performance & Risk Cockpit",
+      "category": "Portfolio & Accounting",
+      "scope": "NAV-history based total return, CAGR, annualized volatility, Sharpe, Sortino, Calmar, maximum drawdown and underwater duration; optional benchmark beta, active return, tracking error and information ratio; strict CSV/date/value validation and audit exports; no synthetic NAV, benchmark or risk-free inputs",
+      "status": "implemented"
     }
   ]
 }
