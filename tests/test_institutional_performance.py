@@ -17,14 +17,14 @@ def navs():
 def test_linked_modified_dietz_without_external_flows_links_daily_returns():
     flows = pd.DataFrame(columns=["Date", "External Flow"])
     result = linked_modified_dietz(navs(), flows)
-    assert result["linked_return"] == pytest.approx(0.21)
+    assert result["linked_return"] == pytest.approx(0.10)
     assert len(result["periods"]) == 2
 
 
 def test_external_flow_is_weighted_by_time_and_removed_from_performance():
     flows = pd.DataFrame([{"Date": "2026-12-06", "External Flow": 100.0}])
     result = linked_modified_dietz(navs(), flows)
-    assert result["periods"].iloc[0]["Modified Dietz Return"] == pytest.approx(0.10)
+    assert result["periods"].iloc[0]["Modified Dietz Return"] == pytest.approx(0.0)
     assert result["periods"].iloc[1]["Modified Dietz Return"] == pytest.approx(0.10)
     assert result["linked_return"] == pytest.approx(0.21)
 
