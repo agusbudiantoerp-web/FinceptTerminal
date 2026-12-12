@@ -27,6 +27,8 @@ def test_portfolio_risk_normalizes_weights_and_returns_components():
     assert result["annualized_volatility"] > 0
     assert result["historical_cvar"] >= result["historical_var"]
     assert result["contributions"]["Component Risk %"].sum() == pytest.approx(100.0)
+    assert result["contributions"]["Component CVaR"].sum() == pytest.approx(result["historical_cvar"])
+    assert result["contributions"]["Component CVaR %"].sum() == pytest.approx(100.0)
 
 
 def test_portfolio_risk_rejects_negative_weights():
@@ -69,3 +71,24 @@ def test_portfolio_liquidity_risk_rejects_duplicate_symbols_and_invalid_adv():
     invalid = dict(base, **{"ADV Shares": 0})
     with pytest.raises(ValueError):
         portfolio_liquidity_risk(pd.DataFrame([invalid]))
+
+
+
+def test_liquidity_stress_increases_days_and_cost():
+    holdings = pd.DataFrame([
+        {"Symbol": "AAA", "Quantity": 10000, "Price": 10, "ADV Shares": 50000, "Spread bps": 20},
+    ])
+    base = portfolio_liquidity_risk(holdings, 0.10, 20, adv_haircut=0.0, spread_multiplier=1.0)
+    stressed = portfolio_liquidity_risk(holdings, 0.10, 20, adv_haircut=0.50, spread_multiplier=2.0)
+    assert stressed["max_stressed_days_to_liquidate"] > base["max_days_to_liquidate"]
+    assert stressed["stressed_estimated_liquidation_cost"] > base["estimated_liquidation_cost"]
+    assert stressed["liquidity_stress_cost_increase"] > 0
+
+
+@pytest.mark.parametrize("haircut,multiplier", [(-0.1, 2.0), (1.0, 2.0), (0.2, 0.9), (0.2, np.inf)])
+def test_liquidity_stress_rejects_invalid_assumptions(haircut, multiplier):
+    holdings = pd.DataFrame([
+        {"Symbol": "AAA", "Quantity": 100, "Price": 10, "ADV Shares": 1000, "Spread bps": 5},
+    ])
+    with pytest.raises(ValueError):
+        portfolio_liquidity_risk(holdings, adv_haircut=haircut, spread_multiplier=multiplier)
