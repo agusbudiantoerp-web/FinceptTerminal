@@ -82,8 +82,8 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
         resid = y - X @ coef
         ss_total = float(np.sum((y-y.mean())**2))
         r2 = 1 - float(np.sum(resid**2))/ss_total if ss_total > 0 else np.nan
-        factor_result = pd.DataFrame({"Factor": ["Alpha"] + fcols, "Exposure": coef,
-            "Annualized Exposure": np.r_[coef[0]*periods_per_year, coef[1:] * periods_per_year]})
+        factor_result = pd.DataFrame({"Factor": ["Alpha"] + fcols, "Regression Coefficient": coef,
+            "Annualized Alpha / Factor Beta": np.r_[coef[0]*periods_per_year, coef[1:]]})
         factor_result.attrs["r_squared"] = r2
         factor_result.attrs["residual_volatility"] = float(np.std(resid, ddof=1)*np.sqrt(periods_per_year))
     benchmark_result = None
