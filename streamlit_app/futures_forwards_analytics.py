@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+
+def fair_futures_price(spot, risk_free_rate, maturity_years, storage_cost=0.0,
+                       convenience_yield=0.0, income_yield=0.0):
+    vals=np.asarray([spot,risk_free_rate,maturity_years,storage_cost,convenience_yield,income_yield],dtype=float)
+    if not np.isfinite(vals).all():
+        raise ValueError("All futures pricing inputs must be finite.")
+    if spot<=0 or maturity_years<0 or storage_cost<0:
+        raise ValueError("Spot must be positive; maturity and storage cost must be non-negative.")
+    carry=float(risk_free_rate)+float(storage_cost)-float(convenience_yield)-float(income_yield)
+    return float(spot*np.exp(carry*float(maturity_years)))
+
+
+def futures_basis_metrics(spot, futures_price, fair_price):
+    vals=np.asarray([spot,futures_price,fair_price],dtype=float)
+    if not np.isfinite(vals).all() or spot<=0 or futures_price<=0 or fair_price<=0:
+        raise ValueError("Spot and futures prices must be finite and positive.")
+    return {
+        "basis":float(futures_price-spot),
+        "basis_pct_spot":float((futures_price/spot-1)*100),
+        "fair_value_basis":float(futures_price-fair_price),
+        "premium_discount_pct_fair":float((futures_price/fair_price-1)*100),
+        "market_state":"CONTANGO" if futures_price>spot else ("BACKWARDATION" if futures_price<spot else "FLAT"),
+    }
+
+
+def futures_position_pnl(entry_price, mark_price, quantity, multiplier=1.0, side="LONG"):
+    vals=np.asarray([entry_price,mark_price,quantity,multiplier],dtype=float)
+    if not np.isfinite(vals).all() or entry_price<=0 or mark_price<0 or quantity<=0 or multiplier<=0:
+        raise ValueError("Prices must be valid and quantity/multiplier positive.")
+    direction=str(side).upper()
+    if direction not in ("LONG","SHORT"):
+        raise ValueError("side must be LONG or SHORT.")
+    sign=1.0 if direction=="LONG" else -1.0
+    pnl=sign*(float(mark_price)-float(entry_price))*float(quantity)*float(multiplier)
+    notional=float(entry_price)*float(quantity)*float(multiplier)
+    return {"unrealized_pnl":float(pnl),"entry_notional":notional,
+            "mark_notional":float(mark_price)*float(quantity)*float(multiplier),
+            "return_on_entry_notional_pct":float(pnl/notional*100)}
+
+
+def margin_status(entry_price, mark_price, quantity, multiplier, side,
+                  initial_margin_per_contract, maintenance_margin_per_contract,
+                  collateral_balance):
+    vals=np.asarray([initial_margin_per_contract,maintenance_margin_per_contract,collateral_balance],dtype=float)
+    if not np.isfinite(vals).all() or np.any(vals<0) or maintenance_margin_per_contract>initial_margin_per_contract:
+        raise ValueError("Margins/collateral must be non-negative and maintenance <= initial margin.")
+    pnl=futures_position_pnl(entry_price,mark_price,quantity,multiplier,side)["unrealized_pnl"]
+    equity=float(collateral_balance)+pnl
+    initial=float(initial_margin_per_contract)*float(quantity)
+    maintenance=float(maintenance_margin_per_contract)*float(quantity)
+    return {"variation_pnl":pnl,"margin_equity":equity,"initial_margin_requirement":initial,
+            "maintenance_margin_requirement":maintenance,"initial_margin_headroom":equity-initial,
+            "maintenance_margin_shortfall":max(maintenance-equity,0.0),
+            "margin_call_flag":bool(equity<maintenance),
+            "status":"MARGIN CALL" if equity<maintenance else ("BELOW INITIAL" if equity<initial else "HEALTHY")}
+
+
+def calendar_spread_metrics(near_price, far_price, near_maturity, far_maturity):
+    vals=np.asarray([near_price,far_price,near_maturity,far_maturity],dtype=float)
+    if not np.isfinite(vals).all() or near_price<=0 or far_price<=0 or near_maturity<0 or far_maturity<=near_maturity:
+        raise ValueError("Require positive prices and far maturity after near maturity.")
+    spread=float(far_price-near_price)
+    return {"calendar_spread_far_minus_near":spread,
+            "spread_pct_near":float(spread/near_price*100),
+            "tenor_gap_years":float(far_maturity-near_maturity),
+            "annualized_spread":float(spread/(far_maturity-near_maturity))}
+
+
+def futures_portfolio_risk(positions):
+    frame=pd.DataFrame(positions).copy()
+    required={"contract","side","quantity","multiplier","entry_price","mark_price"}
+    if not required.issubset(frame.columns):
+        raise ValueError(f"Positions require columns: {', '.join(sorted(required))}.")
+    rows=[]
+    for row in frame.to_dict("records"):
+        result=futures_position_pnl(row["entry_price"],row["mark_price"],row["quantity"],
+                                    row["multiplier"],row["side"])
+        rows.append({"contract":str(row["contract"]),"side":str(row["side"]).upper(),
+                     "quantity":float(row["quantity"]),"pnl":result["unrealized_pnl"],
+                     "entry_notional":result["entry_notional"],"mark_notional":result["mark_notional"]})
+    detail=pd.DataFrame(rows)
+    summary={"total_unrealized_pnl":float(detail.pnl.sum()),
+             "gross_entry_notional":float(detail.entry_notional.abs().sum()),
+             "gross_mark_notional":float(detail.mark_notional.abs().sum()),
+             "position_count":int(len(detail))}
+    return detail,summary
+
+
+def futures_scenario_grid(spot, futures_price, quantity, multiplier=1.0, side="LONG",
+                          price_shocks=(-0.1,-0.05,0,0.05,0.1)):
+    vals=np.asarray([spot,futures_price,quantity,multiplier],dtype=float)
+    if not np.isfinite(vals).all() or spot<=0 or futures_price<=0 or quantity<=0 or multiplier<=0:
+        raise ValueError("Scenario inputs must be finite and positive.")
+    rows=[]
+    for shock in price_shocks:
+        shocked=float(futures_price)*(1+float(shock))
+        pnl=futures_position_pnl(futures_price,shocked,quantity,multiplier,side)["unrealized_pnl"]
+        rows.append({"futures_price_shock_pct":float(shock)*100,"scenario_futures_price":shocked,
+                     "incremental_pnl":pnl})
+    return pd.DataFrame(rows)
