@@ -24,10 +24,12 @@ def analyze_liquidity(
     vf = float(stressed_volume_factor)
     sm = float(spread_multiplier)
     impact = float(impact_coefficient_bps)
+    if isinstance(horizon_days, (bool, np.bool_)) or not isinstance(horizon_days, (int, np.integer)):
+        raise ValueError("Horizon harus berupa bilangan bulat.")
     horizon = int(horizon_days)
-    if not 0 < p <= 1:
+    if not np.isfinite(p) or not 0 < p <= 1:
         raise ValueError("Participation rate harus >0 dan <=1.")
-    if not 0 < vf <= 1:
+    if not np.isfinite(vf) or not 0 < vf <= 1:
         raise ValueError("Stressed volume factor harus >0 dan <=1.")
     if sm < 1 or not np.isfinite(sm):
         raise ValueError("Spread multiplier harus finite dan >=1.")
@@ -84,6 +86,44 @@ def redemption_summary(result: pd.DataFrame, redemption_amount: float, horizon_d
     }
 
 
+
+def build_redemption_liquidation_plan(result: pd.DataFrame, redemption_amount: float) -> dict:
+    """Allocate a redemption to the lowest estimated-cost positions first, within horizon capacity."""
+    required = {"Symbol", "Market Value", "Capacity Within Horizon", "Estimated Cost bps"}
+    if not isinstance(result, pd.DataFrame) or not required.issubset(result.columns):
+        raise ValueError("Liquidity result is missing required planning columns.")
+    amount = float(redemption_amount)
+    if not np.isfinite(amount) or amount < 0:
+        raise ValueError("Redemption amount must be finite and non-negative.")
+    plan = result.copy()
+    numeric_cols = ["Market Value", "Capacity Within Horizon", "Estimated Cost bps"]
+    for col in numeric_cols:
+        plan[col] = pd.to_numeric(plan[col], errors="coerce")
+    if plan.empty or not np.isfinite(plan[numeric_cols].to_numpy(dtype=float)).all():
+        raise ValueError("Planning inputs must be non-empty and finite.")
+    if (plan["Market Value"] < 0).any() or (plan["Capacity Within Horizon"] < 0).any() or (plan["Estimated Cost bps"] < 0).any():
+        raise ValueError("Market value, capacity and estimated cost cannot be negative.")
+    if plan["Symbol"].astype(str).str.strip().eq("").any() or plan["Symbol"].duplicated().any():
+        raise ValueError("Planning symbols must be non-blank and unique.")
+    plan["Redemption Allocation"] = 0.0
+    remaining = amount
+    order = plan.sort_values(["Estimated Cost bps", "Symbol"], kind="stable").index
+    for idx in order:
+        allocation = min(remaining, float(plan.at[idx, "Capacity Within Horizon"]))
+        plan.at[idx, "Redemption Allocation"] = allocation
+        remaining = max(0.0, remaining - allocation)
+        if remaining <= 1e-9:
+            break
+    plan["Residual Market Value"] = plan["Market Value"] - plan["Redemption Allocation"]
+    plan["Estimated Allocation Cost"] = plan["Redemption Allocation"] * plan["Estimated Cost bps"] / 10000.0
+    plan = plan.sort_values(["Estimated Cost bps", "Symbol"], kind="stable").reset_index(drop=True)
+    allocated = float(plan["Redemption Allocation"].sum())
+    return {"plan": plan, "requested": amount, "allocated": allocated,
+            "funding_gap": max(0.0, amount - allocated),
+            "coverage": allocated / amount if amount > 0 else float("inf"),
+            "estimated_execution_cost": float(plan["Estimated Allocation Cost"].sum()),
+            "fully_funded": amount - allocated <= 1e-8}
+
 def liquidity_redemption_page() -> None:
     st.title("Liquidity Stress & Redemption Capacity Engine")
     st.caption("Scenario estimate from user-supplied holdings, ADV and spreads. Not live executable liquidity or a guarantee of market depth.")
@@ -108,6 +148,7 @@ def liquidity_redemption_page() -> None:
     try:
         result = analyze_liquidity(holdings, participation, volume_factor, spread_mult, impact_bps, horizon)
         summary = redemption_summary(result, redemption, horizon)
+        plan = build_redemption_liquidation_plan(result, redemption)
     except (ValueError, TypeError) as exc:
         st.error(str(exc))
         return
@@ -119,6 +160,15 @@ def liquidity_redemption_page() -> None:
     st.caption(f"Capacity covers {summary['capacity_pct']:.1%} of portfolio value; requested redemption is {summary['redemption_pct']:.1%} of NAV.")
     st.subheader("Position-level liquidation analysis")
     st.dataframe(result, use_container_width=True, hide_index=True)
+
+    st.subheader("Cost-aware redemption liquidation plan")
+    st.metric("Estimated cost of planned sales", f"{plan['estimated_execution_cost']:,.0f}")
+    if plan["fully_funded"]:
+        st.success("Redemption can be covered within the selected horizon under the supplied ADV and spread assumptions.")
+    else:
+        st.warning(f"Estimated funding gap after exhausting modeled capacity: {plan['funding_gap']:,.0f}")
+    st.dataframe(plan["plan"], use_container_width=True, hide_index=True)
+    st.download_button("Export redemption liquidation plan", plan["plan"].to_csv(index=False).encode("utf-8"), "ulil_redemption_liquidation_plan.csv", "text/csv")
     st.subheader("Liquidity buckets")
     bucket = result.groupby("Liquidity Bucket", observed=False)["Market Value"].sum().reset_index()
     st.bar_chart(bucket.set_index("Liquidity Bucket"))
