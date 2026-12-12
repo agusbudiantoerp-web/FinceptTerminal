@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+import yfinance as yf
 
 
 REQUIRED = {"Date", "Symbol", "Open", "High", "Low", "Close", "Volume"}
@@ -28,6 +29,46 @@ def parse_ohlcv(upload) -> pd.DataFrame:
     if frame.empty:
         raise ValueError("No valid OHLCV rows after validation.")
     return frame.sort_values(["Symbol", "Date"]).reset_index(drop=True)
+
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def fetch_execution_ohlcv(symbol: str, period: str, interval: str) -> pd.DataFrame:
+    symbol = str(symbol).strip().upper()
+    if not symbol:
+        raise ValueError("Masukkan simbol Yahoo Finance.")
+    frame = yf.download(
+        tickers=symbol, period=period, interval=interval, auto_adjust=False,
+        actions=False, progress=False, threads=False, timeout=25,
+    )
+    if frame is None or frame.empty:
+        raise ValueError(f"Yahoo Finance tidak mengembalikan OHLCV untuk {symbol}.")
+    if isinstance(frame.columns, pd.MultiIndex):
+        if symbol in frame.columns.get_level_values(-1):
+            frame = frame.xs(symbol, axis=1, level=-1)
+        elif symbol in frame.columns.get_level_values(0):
+            frame = frame.xs(symbol, axis=1, level=0)
+        else:
+            frame.columns = [str(col[0]) for col in frame.columns]
+    frame = frame.reset_index()
+    date_col = "Datetime" if "Datetime" in frame.columns else "Date" if "Date" in frame.columns else frame.columns[0]
+    frame = frame.rename(columns={date_col: "Date"})
+    frame["Symbol"] = symbol
+    required = ["Date", "Symbol", "Open", "High", "Low", "Close", "Volume"]
+    missing = set(required).difference(frame.columns)
+    if missing:
+        raise ValueError("Kolom OHLCV tidak lengkap: " + ", ".join(sorted(missing)))
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+    for col in ("Open", "High", "Low", "Close", "Volume"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=required)
+    frame = frame[(frame["Open"] > 0) & (frame["Close"] > 0) & (frame["Volume"] > 0) &
+                  (frame["High"] >= frame["Low"]) &
+                  (frame["High"] >= frame[["Open", "Close"]].max(axis=1)) &
+                  (frame["Low"] <= frame[["Open", "Close"]].min(axis=1))]
+    if frame.empty:
+        raise ValueError(f"Tidak ada OHLCV valid untuk {symbol}.")
+    return frame.sort_values("Date").reset_index(drop=True)
 
 
 def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
@@ -140,13 +181,33 @@ def execution_intelligence_page():
     st.caption("Research-grade execution simulator and TCA workspace. VWAP/TWAP/POV schedules use uploaded OHLCV bars and an explicit illustrative spread/impact model. No live broker routing.")
     sim_tab, tca_tab, guide_tab = st.tabs(["Execution Simulator", "Transaction Cost Analysis", "Data Specification"])
     with sim_tab:
-        uploaded = st.file_uploader("Upload market OHLCV CSV", type=["csv"], key="exec_ohlcv")
-        st.caption("Required: Date, Symbol, Open, High, Low, Close, Volume. Use chronological bars for one trading session.")
-        if uploaded is not None:
+        source = st.radio("MARKET DATA SOURCE", ["Yahoo Finance", "Upload CSV"], horizontal=True, key="exec_data_source")
+        uploaded = None
+        if source == "Yahoo Finance":
+            a, b, c = st.columns([1.5, 1, 1])
+            with a:
+                yahoo_symbol = st.text_input("Yahoo symbol", "BBCA.JK", key="exec_yahoo_symbol").strip().upper()
+            with b:
+                period = st.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=2, key="exec_yahoo_period")
+            with c:
+                interval = st.selectbox("Bar interval", ["1d", "1h", "30m", "15m", "5m"], index=0, key="exec_yahoo_interval")
+            if interval != "1d" and period in ["2y", "5y"]:
+                st.info("Yahoo Finance membatasi histori intraday; periode disesuaikan menjadi 60 hari.")
+                period = "60d"
+        else:
+            uploaded = st.file_uploader("Upload market OHLCV CSV", type=["csv"], key="exec_ohlcv")
+        st.caption("Required CSV columns: Date, Symbol, Open, High, Low, Close, Volume. Use chronological intraday bars for session-level execution.")
+        ready = source == "Yahoo Finance" or uploaded is not None
+        if ready:
             try:
-                market_all = parse_ohlcv(uploaded)
-                symbols = sorted(market_all["Symbol"].unique())
-                selected = st.selectbox("Instrument", symbols)
+                if source == "Yahoo Finance":
+                    with st.spinner(f"Mengambil OHLCV {yahoo_symbol}…"):
+                        market_all = fetch_execution_ohlcv(yahoo_symbol, period, interval)
+                    selected = yahoo_symbol
+                else:
+                    market_all = parse_ohlcv(uploaded)
+                    symbols = sorted(market_all["Symbol"].unique())
+                    selected = st.selectbox("Instrument", symbols, key="exec_csv_symbol")
                 market = market_all[market_all["Symbol"] == selected].reset_index(drop=True)
                 c1, c2, c3 = st.columns(3)
                 with c1:
