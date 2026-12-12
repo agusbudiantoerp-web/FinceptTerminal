@@ -583,6 +583,12 @@
       "category": "Portfolio Operations",
       "scope": "User-supplied corporate-action CSV calendar covering dividends, splits, bonus issues, rights, tender offers, buybacks, mergers, spin-offs and reverse splits; strict event/date/term validation, source attribution, upcoming-event filtering, normalized CSV export and transparent position-level cash/share/funding estimates; no fabricated live issuer feed, entitlement determination, price-impact prediction or automatic ledger posting",
       "status": "partial"
+    },
+    {
+      "name": "Corporate Action Entitlement & Election Manager",
+      "category": "Portfolio Operations",
+      "scope": "Persistent account-level rights-issue entitlement and election records; floor/exact fractional policies, accept-all/partial/decline/oversubscribe rules, subscription funding estimates, official deadline/source capture, idempotent SQLite storage and paper-cash sufficiency warnings; no broker order submission, entitlement proof or cash debit",
+      "status": "partial"
     }
   ]
 }
