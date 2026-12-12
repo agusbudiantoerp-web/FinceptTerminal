@@ -595,6 +595,12 @@
       "category": "Portfolio Operations",
       "scope": "Reconstruct historical paper-ledger quantities by UTC posting date with event-by-event audit; supports trades, rights subscriptions, merger legs, spin-off child receipts, stock splits, bonus issues and cash-in-lieu; flags unsupported event types rather than guessing; CSV export; not an official broker record-date entitlement determination",
       "status": "partial"
+    },
+    {
+      "name": "Dividend Settlement & Withholding Reconciliation",
+      "category": "Portfolio Operations",
+      "scope": "Read-only reconciliation of RECEIVED dividend events against portfolio cash ledger postings; validates event reference, account, symbol, currency and net cash amount; reports expected, received-not-posted, matched, currency and reference exceptions; withholding-rate analysis by currency; CSV export; no automatic cash posting or legal tax determination",
+      "status": "partial"
     }
   ]
 }
