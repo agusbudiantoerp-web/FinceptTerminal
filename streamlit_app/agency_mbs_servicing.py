@@ -43,12 +43,12 @@ def run_servicing(tape: pd.DataFrame, months: int=60, cpr: float=6.0, default_an
     smm=1-(1-cpr/100)**(1/12)
     default_m=1-(1-default_annual/100)**(1/12)
     rows=[]; adv_receivable=0.0; cumulative_loss=0.0
+    wac=float(np.average(d.rate,weights=d.upb))/1200
     for m in range(1,months+1):
         opening=p+b30+b60+b90
         sched=0.0
         if p>0:
             # Weighted contractual payment using pool WAC and remaining term.
-            wac=float(np.average(d.rate,weights=d.upb))/1200
             term=max(1,int(round(np.average(d.remaining_months,weights=d.upb))))
             payment=(p*wac/(1-(1+wac)**(-term))) if wac>0 else p/term
             interest=p*wac
