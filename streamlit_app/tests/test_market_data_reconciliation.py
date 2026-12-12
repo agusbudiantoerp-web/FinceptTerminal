@@ -1,0 +1,57 @@
+import unittest
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from streamlit_app.market_data_reconciliation import normalize_provider_quotes, reconcile_quotes
+
+
+class ProviderReconciliationTests(unittest.TestCase):
+    def quotes(self):
+        return pd.DataFrame([
+            {"Symbol": "AAPL", "Provider": "Feed A", "Last": 100.0, "Timestamp": "2026-01-01T10:00:00Z", "Bid": 99.9, "Ask": 100.1, "Volume": 1000},
+            {"Symbol": "AAPL", "Provider": "Feed B", "Last": 101.0, "Timestamp": "2026-01-01T10:02:00Z", "Bid": 100.9, "Ask": 101.1, "Volume": 900},
+        ])
+
+    def test_normalizes_provider_quotes_and_optional_depth(self):
+        result = normalize_provider_quotes(self.quotes())
+        self.assertEqual(result["Symbol"].unique().tolist(), ["AAPL"])
+        self.assertEqual(len(result), 2)
+        self.assertAlmostEqual(float(result.iloc[0]["Bid"]), 99.9)
+
+    def test_rejects_nonfinite_last_price_and_blank_identity_rows(self):
+        frame = self.quotes()
+        frame.loc[0, "Last"] = float("inf")
+        frame.loc[1, "Provider"] = " "
+        with self.assertRaisesRegex(ValueError, "No valid quote"):
+            normalize_provider_quotes(frame)
+
+    def test_rejects_crossed_optional_bid_ask(self):
+        frame = self.quotes()
+        frame.loc[0, "Bid"] = 101.0
+        frame.loc[0, "Ask"] = 100.0
+        result = normalize_provider_quotes(frame)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]["Provider"], "Feed B")
+
+    def test_reconciliation_flags_price_skew_and_stale(self):
+        frame = self.quotes()
+        frame.loc[1, "Timestamp"] = "2026-01-01T10:30:00Z"
+        result = reconcile_quotes(
+            frame,
+            price_tolerance_bps=10,
+            max_timestamp_skew_seconds=300,
+            stale_after_seconds=60,
+            as_of=datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc),
+        )
+        self.assertTrue(result["Quality"].str.contains("PRICE_OUTLIER").any())
+        self.assertTrue(result["Quality"].str.contains("TIMESTAMP_SKEW").all())
+        self.assertTrue(result["Quality"].str.contains("STALE").all())
+
+    def test_rejects_nonfinite_tolerances(self):
+        with self.assertRaisesRegex(ValueError, "finite"):
+            reconcile_quotes(self.quotes(), price_tolerance_bps=float("nan"))
+
+
+if __name__ == "__main__":
+    unittest.main()
