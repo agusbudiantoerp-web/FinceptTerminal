@@ -26,6 +26,8 @@ def parse_ohlcv(upload) -> pd.DataFrame:
     for col in ("Open", "High", "Low", "Close", "Volume"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     numeric = ["Open", "High", "Low", "Close", "Volume"]
+    if frame.empty:
+        raise ValueError("OHLCV CSV contains no data rows.")
     if frame["Date"].isna().any() or frame[numeric].isna().any().any():
         raise ValueError("OHLCV dates and numeric fields must be valid.")
     if not np.isfinite(frame[numeric].to_numpy(dtype=float)).all():
@@ -60,6 +62,8 @@ def parse_orderbook(upload) -> pd.DataFrame:
     for col in ("BidPrice", "BidSize", "AskPrice", "AskSize"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     numeric = ["BidPrice", "BidSize", "AskPrice", "AskSize"]
+    if frame.empty:
+        raise ValueError("Order-book CSV contains no data rows.")
     if frame["Timestamp"].isna().any() or frame[numeric].isna().any().any():
         raise ValueError("Order-book timestamps and numeric fields must be valid.")
     if not np.isfinite(frame[numeric].to_numpy(dtype=float)).all():
