@@ -21,6 +21,7 @@ from quantlib_suite import quantlib_suite_page
 from intelligence_expansion import crypto_center_page, geopolitics_maritime_page, portfolio_optimizer_page
 from private_markets import private_markets_page
 from data_studio import data_mapping_page, report_builder_page
+from etl_pipeline import etl_pipeline_page
 from native_connectors import native_data_connectors_page
 from native_backtesting import native_backtesting_page
 from native_quant_lab import native_quant_lab_page
@@ -1332,6 +1333,7 @@ def main():
     elif page=="Portfolio Optimization Lab": portfolio_optimizer_page(history)
     elif page=="Private Markets PE VC": private_markets_page()
     elif page=="Data Mapping Studio": data_mapping_page()
+    elif page=="Data Pipeline & ETL Orchestrator": etl_pipeline_page()
     elif page=="Research Report Builder": report_builder_page()
     elif page=="Native Data Connectors (204)": native_data_connectors_page()
     elif page=="Native Fincept Backtesting": native_backtesting_page()
