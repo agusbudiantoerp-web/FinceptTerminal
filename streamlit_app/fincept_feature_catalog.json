@@ -755,7 +755,7 @@
     {
       "name": "Institutional Bond Ladder & Liability-Driven Investment",
       "category": "Fixed Income & ALM",
-      "scope": "Dated bond coupon and principal cashflow projection; user-supplied liability schedule; annual asset/liability cashflow ladder, coverage and cumulative funding gap; flat-curve discounted asset/liability PV, Macaulay duration gap, surplus DV01 and convexity stress; CSV templates and exports; regular coupon schedule and explicit day-count/settlement/optionality limitations, no actuarial certification",
+      "scope": "Dated bond coupon and principal cashflow projection; user-supplied liability schedule; annual asset/liability cashflow ladder, coverage and cumulative funding gap; flat-curve discounted asset/liability PV, Macaulay duration gap, surplus DV01 and convexity stress; CSV templates and exports; regular coupon schedule and explicit day-count/settlement/optionality limitations, no actuarial certification; exact-date cumulative cashflow matching with dated asset/liability coverage, earliest funding shortfall date, minimum cumulative surplus and terminal funding surplus; parallel rate sensitivity repriced from projected cashflows across configurable basis-point scenarios; CSV exports",
       "status": "implemented"
     },
     {
