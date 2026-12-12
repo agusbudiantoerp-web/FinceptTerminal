@@ -895,6 +895,12 @@
       "category": "Trading",
       "scope": "Institutional block-trade post-execution allocation across funds/accounts; validated Trade Ref matching and 100% instruction weights; lot-aware pro-rata largest-remainder distribution with deterministic priority tie-breaks; notional-based commission apportionment; allocation book, block quantity reconciliation, exception reporting and CSV exports; no live broker/fund-administrator posting",
       "status": "partial"
+    },
+    {
+      "name": "Data Pipeline & ETL Orchestrator",
+      "category": "Tools",
+      "scope": "Configurable session-scoped CSV ETL pipeline with safe allow-listed rename, numeric casting, whitespace trimming, duplicate removal, required-field filtering, numeric range filtering and sorting; step-level row-count audit, transformed-data and audit CSV exports; no arbitrary code execution, persistent scheduling or external-system writes.",
+      "status": "implemented"
     }
   ]
 }
