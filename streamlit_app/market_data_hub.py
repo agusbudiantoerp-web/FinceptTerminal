@@ -73,6 +73,68 @@ def fetch_market_history(symbols: tuple[str, ...], period: str = "1y", interval:
     return bars, pd.DataFrame(diagnostics)
 
 
+
+def build_close_matrix(bars: pd.DataFrame) -> pd.DataFrame:
+    """Build a date-indexed close matrix without inventing prices for pre-listing dates."""
+    if bars is None or bars.empty:
+        return pd.DataFrame()
+    required = {"Date", "Symbol", "Close"}
+    missing = required - set(bars.columns)
+    if missing:
+        raise ValueError("Market bars missing columns: " + ", ".join(sorted(missing)))
+    data = bars[["Date", "Symbol", "Close"]].copy()
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce")
+    data["Symbol"] = data["Symbol"].astype(str).str.strip().str.upper()
+    data["Close"] = pd.to_numeric(data["Close"], errors="coerce")
+    data = data.dropna(subset=["Date", "Symbol", "Close"])
+    data = data[(data["Symbol"] != "") & np.isfinite(data["Close"]) & (data["Close"] > 0)]
+    if data.empty:
+        return pd.DataFrame()
+    return data.pivot_table(index="Date", columns="Symbol", values="Close", aggfunc="last").sort_index()
+
+
+def normalize_performance(close_matrix: pd.DataFrame) -> pd.DataFrame:
+    """Rebase each asset at its own first observed close; never backfill pre-inception prices."""
+    if close_matrix is None or close_matrix.empty:
+        return pd.DataFrame()
+    close = close_matrix.apply(pd.to_numeric, errors="coerce")
+    close = close.replace([np.inf, -np.inf], np.nan).where(lambda frame: frame > 0)
+    first_valid = close.apply(lambda column: column.dropna().iloc[0] if column.notna().any() else np.nan)
+    return close.divide(first_valid).multiply(100)
+
+
+def calculate_cross_asset_risk(close_matrix: pd.DataFrame, annualization: int = 252) -> pd.DataFrame:
+    """Calculate per-asset risk from observed close-to-close returns, without filling missing bars."""
+    if annualization <= 0:
+        raise ValueError("Annualization must be a positive integer.")
+    if close_matrix is None or close_matrix.empty:
+        return pd.DataFrame(columns=[
+            "Symbol", "Observations", "Annualized volatility %", "Maximum drawdown %",
+            "Best day %", "Worst day %"
+        ])
+    close = close_matrix.apply(pd.to_numeric, errors="coerce")
+    close = close.replace([np.inf, -np.inf], np.nan).where(lambda frame: frame > 0)
+    returns = close.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
+    rows = []
+    for symbol in returns.columns:
+        series = returns[symbol].dropna()
+        if len(series) < 2:
+            continue
+        wealth = (1.0 + series).cumprod()
+        drawdown = wealth / wealth.cummax() - 1.0
+        rows.append({
+            "Symbol": str(symbol),
+            "Observations": int(len(series)),
+            "Annualized volatility %": float(series.std(ddof=1) * np.sqrt(annualization) * 100),
+            "Maximum drawdown %": float(drawdown.min() * 100),
+            "Best day %": float(series.max() * 100),
+            "Worst day %": float(series.min() * 100),
+        })
+    return pd.DataFrame(rows, columns=[
+        "Symbol", "Observations", "Annualized volatility %", "Maximum drawdown %",
+        "Best day %", "Worst day %"
+    ])
+
 def normalize_uploaded_history(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Normalize user-supplied multi-symbol OHLCV CSV with explicit row-level QA."""
     if frame is None or frame.empty:
@@ -180,13 +242,13 @@ def market_data_hub_page() -> None:
     })
     st.subheader("Normalized performance")
     close_matrix = bars.pivot_table(index="Date", columns="Symbol", values="Close", aggfunc="last").sort_index().ffill()
-    normalized = close_matrix.divide(close_matrix.bfill().iloc[0]).multiply(100)
+    normalized = normalize_performance(close_matrix)
     if not normalized.empty:
-        fig = px.line(normalized, x=normalized.index, y=normalized.columns, title="Rebased close prices · first common available date = 100")
+        fig = px.line(normalized, x=normalized.index, y=normalized.columns, title="Rebased close prices · each asset's first observed close = 100")
         fig.update_layout(template="plotly_dark", height=480, yaxis_title="Index (100 = start)")
         st.plotly_chart(fig, use_container_width=True)
     st.subheader("Cross-asset risk & correlation")
-    close_matrix = bars.pivot_table(index="Date", columns="Symbol", values="Close", aggfunc="last").sort_index().ffill()
+    close_matrix = build_close_matrix(bars)
     returns = close_matrix.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna(how="all")
     if not returns.empty:
         min_obs = min(20, max(5, len(returns)))
@@ -202,22 +264,9 @@ def market_data_hub_page() -> None:
                                "ulil_market_correlation.csv", "text/csv")
         else:
             st.info(f"At least two instruments need {min_obs} overlapping daily returns for correlation analysis.")
-        risk_rows = []
-        for symbol in returns.columns:
-            series = returns[symbol].dropna()
-            if len(series) < 2:
-                continue
-            wealth = (1 + series).cumprod()
-            drawdown = wealth / wealth.cummax() - 1
-            risk_rows.append({
-                "Symbol": symbol, "Observations": len(series),
-                "Annualized volatility %": float(series.std(ddof=1) * np.sqrt(252) * 100),
-                "Maximum drawdown %": float(drawdown.min() * 100),
-                "Best day %": float(series.max() * 100),
-                "Worst day %": float(series.min() * 100),
-            })
-        if risk_rows:
-            risk_frame = pd.DataFrame(risk_rows).sort_values("Annualized volatility %", ascending=False)
+        risk_frame = calculate_cross_asset_risk(close_matrix)
+        if not risk_frame.empty:
+            risk_frame = risk_frame.sort_values("Annualized volatility %", ascending=False)
             st.dataframe(risk_frame, use_container_width=True, hide_index=True, column_config={
                 "Annualized volatility %": st.column_config.NumberColumn(format="%.2f%%"),
                 "Maximum drawdown %": st.column_config.NumberColumn(format="%.2f%%"),
