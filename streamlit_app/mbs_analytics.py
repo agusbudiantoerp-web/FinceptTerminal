@@ -123,6 +123,7 @@ def build_mbs_tranches(pool: pd.DataFrame, tranches: pd.DataFrame,
     rows = []
     fee_rate = servicing_fee_bps / 10000 / 12
     for _, p in pool.iterrows():
+        tranche_opening = balances.copy()
         available_interest = max(0.0, p.interest - p.opening_balance * fee_rate)
         available_principal = float(p.total_principal)
         loss = max(0.0, p.defaults - p.recoveries)
@@ -143,7 +144,7 @@ def build_mbs_tranches(pool: pd.DataFrame, tranches: pd.DataFrame,
             available_principal -= paid
         for i in range(len(t)):
             rows.append({"month": int(p.month), "tranche": t.tranche.iloc[i],
-                         "opening_balance": balances[i] + 0.0, "interest_paid_cumulative": interest_paid[i],
+                         "opening_balance": tranche_opening[i], "interest_paid_cumulative": interest_paid[i],
                          "principal_paid_cumulative": principal_paid[i],
                          "loss_allocated_cumulative": loss_allocated[i],
                          "ending_balance": balances[i]})
@@ -151,12 +152,29 @@ def build_mbs_tranches(pool: pd.DataFrame, tranches: pd.DataFrame,
     summary = pd.DataFrame({"tranche": t.tranche, "initial_balance": t.initial_balance,
                             "principal_paid": principal_paid, "interest_paid": interest_paid,
                             "loss_allocated": loss_allocated, "ending_balance": balances})
-    summary["WAL_years"] = np.where(principal_paid > 0,
-        np.nan, np.nan)
+    summary["WAL_years"] = np.nan
     if not detail.empty:
-        weighted = detail.assign(principal_increment=detail.groupby("tranche").principal_paid_cumulative.diff().fillna(detail.principal_paid_cumulative))
-        wal = weighted.groupby("tranche").apply(
-            lambda x: float((x.month * x.principal_increment).sum() / x.principal_increment.sum() / 12)
-            if x.principal_increment.sum() > 0 else np.nan, include_groups=False)
-        summary["WAL_years"] = summary.tranche.map(wal)
+        for name in summary.tranche:
+            subset = detail[detail.tranche == name].copy()
+            increments = subset.principal_paid_cumulative.diff().fillna(subset.principal_paid_cumulative)
+            total = float(increments.sum())
+            if total > 0:
+                summary.loc[summary.tranche == name, "WAL_years"] = float((subset.month * increments).sum() / total / 12)
     return detail, summary
+
+
+def prepayment_sensitivity(loans: pd.DataFrame, months: int = 360, base_cpr: float = .06,
+                           psa_speed: float = 1.0, default_multiplier: float = 1.0,
+                           recovery_haircut: float = 0.0) -> pd.DataFrame:
+    rows = []
+    for label, multiplier in [("Slow / extension (0.5x)", .5), ("Base (1.0x)", 1.0),
+                              ("Fast / contraction (2.0x)", 2.0)]:
+        p = project_mortgage_pool(loans, months, min(.999, base_cpr * multiplier),
+                                  psa_speed * multiplier, "CPR", default_multiplier, recovery_haircut)
+        principal = p.total_principal.to_numpy(dtype=float)
+        wal = float((p.month.to_numpy(dtype=float) * principal).sum() / principal.sum() / 12) if principal.sum() else np.nan
+        rows.append({"scenario": label, "ending_pool_balance": float(p.closing_balance.iloc[-1]),
+                     "principal_collected": float(principal.sum()), "pool_WAL_years": wal,
+                     "cumulative_prepayment": float(p.prepayment.sum()),
+                     "cumulative_interest": float(p.interest.sum())})
+    return pd.DataFrame(rows)
