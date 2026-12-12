@@ -30,6 +30,22 @@ class FactorRiskModelTests(unittest.TestCase):
         self.assertTrue(np.isfinite(result["betas"]["Beta"]).all())
         self.assertTrue((result["summary"]["R-squared %"] > 0).all())
 
+
+    def test_newey_west_hac_standard_errors_are_finite(self):
+        result = calculate_factor_decomposition(self.assets, self.factors, hac_lags=5)
+        self.assertTrue(np.isfinite(result["betas"]["Beta Std Error"]).all())
+        self.assertTrue((result["betas"]["Beta Std Error"] >= 0).all())
+
+    def test_hac_lags_zero_is_valid(self):
+        result = calculate_factor_decomposition(self.assets, self.factors, hac_lags=0)
+        self.assertTrue(np.isfinite(result["betas"]["Beta t-stat"]).all())
+
+    def test_rejects_invalid_hac_lags(self):
+        for invalid in (-1, 1.5, True):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "HAC lags"):
+                    calculate_factor_decomposition(self.assets, self.factors, hac_lags=invalid)
+
     def test_rejects_duplicate_dates(self):
         assets = pd.concat([self.assets, self.assets.iloc[[0]]])
         factors = pd.concat([self.factors, self.factors.iloc[[0]]])
