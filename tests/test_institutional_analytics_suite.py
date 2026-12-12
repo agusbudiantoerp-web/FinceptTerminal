@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from institutional_analytics_suite import market_regime, portfolio_risk, execution_cost
+from institutional_analytics_suite import market_regime, portfolio_risk, execution_cost, portfolio_liquidity_risk
 
 
 def test_market_regime_detects_positive_breadth():
