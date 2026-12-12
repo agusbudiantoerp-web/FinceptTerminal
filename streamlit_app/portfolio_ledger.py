@@ -187,7 +187,7 @@ def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
         raise ValueError("Account, reference, dan deskripsi wajib diisi.")
     if len(reference_key) > 160 or len(description) > 240:
         raise ValueError("Reference atau deskripsi terlalu panjang.")
-    if not amount > 0 or not pd.notna(amount):
+    if not pd.notna(amount) or amount <= 0 or amount == float("inf"):
         raise ValueError("Nominal cash adjustment harus positif dan finite.")
     if currency not in {"IDR", "USD", "SGD", "AUD", "EUR", "GBP"}:
         raise ValueError("Currency tidak didukung.")
