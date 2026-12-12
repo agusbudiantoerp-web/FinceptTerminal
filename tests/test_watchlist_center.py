@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
 from watchlist_center import (
     add_symbol, remove_symbol, get_watchlist, add_price_alert,
     remove_price_alert, get_price_alerts, evaluate_price_alerts, get_alert_history,
+    import_watchlist_csv, set_price_alert_enabled,
 )
 
 
@@ -65,3 +66,35 @@ def test_removing_symbol_cascades_alerts_and_history(tmp_path):
     assert get_price_alerts(db).empty
     assert get_alert_history(db_path=db).empty
     assert not remove_price_alert(alert_id, db)
+
+
+def test_bulk_import_normalizes_groups_and_skips_duplicates(tmp_path):
+    db=tmp_path/"watchlist.sqlite3"
+    frame=pd.DataFrame([
+        {"Symbol":" bbca.jk ","Group":"IDX","Notes":"Bank"},
+        {"Symbol":"AAPL","Group":"US","Notes":"Tech"},
+        {"Symbol":"BBCA.JK","Group":"IDX","Notes":"Duplicate"},
+        {"Symbol":"","Group":"IDX","Notes":"Blank"},
+    ])
+    result=import_watchlist_csv(frame,db)
+    assert result=={"added":2,"skipped":2}
+    items=get_watchlist(db)
+    assert set(items["Symbol"])=={"BBCA.JK","AAPL"}
+    assert set(items["Group"])=={"IDX","US"}
+
+
+def test_bulk_import_requires_symbol_column(tmp_path):
+    with pytest.raises(ValueError):
+        import_watchlist_csv(pd.DataFrame({"Ticker":["AAPL"]}),tmp_path/"db.sqlite3")
+
+
+def test_alert_can_be_disabled_and_reenabled(tmp_path):
+    db=tmp_path/"watchlist.sqlite3"
+    add_symbol("BBCA.JK",db_path=db)
+    alert_id=add_price_alert("BBCA.JK","ABOVE",100,db)
+    assert set_price_alert_enabled(alert_id,False,db)
+    assert int(get_price_alerts(db).iloc[0]["Enabled"])==0
+    assert evaluate_price_alerts({"BBCA.JK":110},db).empty
+    assert set_price_alert_enabled(alert_id,True,db)
+    assert len(evaluate_price_alerts({"BBCA.JK":110},db))==1
+    assert not set_price_alert_enabled(99999,True,db)
