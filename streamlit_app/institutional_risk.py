@@ -142,6 +142,42 @@ def backtest_historical_var(
     }
 
 
+
+def calculate_stress_scenarios(
+    weights: dict[str, float],
+    shocks: pd.DataFrame,
+) -> pd.DataFrame:
+    """Calculate transparent one-period linear portfolio shocks; not a repricing engine."""
+    if not isinstance(shocks, pd.DataFrame) or shocks.empty:
+        raise ValueError("Provide at least one named stress scenario.")
+    columns = list(shocks.columns)
+    if set(columns) != set(weights):
+        raise ValueError("Stress shock columns must match portfolio weight tickers exactly.")
+    w = pd.Series({str(k): float(v) for k, v in weights.items()}).reindex(columns)
+    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Weights must be finite, non-negative, and have a positive sum.")
+    w = w / w.sum()
+    shock_frame = shocks.apply(pd.to_numeric, errors="coerce")
+    if shock_frame.isna().any().any() or not np.isfinite(shock_frame.to_numpy()).all():
+        raise ValueError("All stress shocks must be finite numeric returns.")
+    if (shock_frame < -1).any().any():
+        raise ValueError("A linear stress shock cannot be below -100%.")
+    weighted = shock_frame.mul(w, axis=1)
+    result = pd.DataFrame({
+        "Scenario": shock_frame.index.astype(str),
+        "Portfolio Shock %": weighted.sum(axis=1).to_numpy() * 100,
+    })
+    for ticker in columns:
+        result[f"{ticker} Contribution %"] = weighted[ticker].to_numpy() * 100
+    result["Loss Severity"] = np.select(
+        [result["Portfolio Shock %"] <= -20, result["Portfolio Shock %"] <= -10,
+         result["Portfolio Shock %"] < 0],
+        ["SEVERE", "HIGH", "MODERATE"],
+        default="GAIN / NO LOSS",
+    )
+    return result.sort_values("Portfolio Shock %").reset_index(drop=True)
+
+
 def institutional_risk_page():
     st.title("INSTITUTIONAL RISK MANAGEMENT")
     st.caption("Historical and Gaussian Value-at-Risk, Expected Shortfall, and portfolio risk decomposition. Upload actual aligned daily returns; no returns are fabricated.")
@@ -199,7 +235,37 @@ def institutional_risk_page():
             fig.update_layout(template="plotly_dark", paper_bgcolor="#080d13", plot_bgcolor="#080d13")
             st.plotly_chart(fig, use_container_width=True)
             chart = (result["portfolio_returns"] * 100).rename("Portfolio return %").to_frame()
+
             st.line_chart(chart)
+            with st.expander("SCENARIO STRESS TESTING", expanded=True):
+                st.caption("Enter hypothetical one-period asset returns as percentages. Linear shocks do not model options, nonlinear instruments, liquidity or market impact.")
+                tickers = list(returns.columns)
+                defaults = {
+                    "Global risk-off": [-20.0] * len(tickers),
+                    "Rates / valuation shock": [-12.0] * len(tickers),
+                    "Commodity / cyclical drawdown": [-25.0] * len(tickers),
+                    "Bull recovery": [15.0] * len(tickers),
+                }
+                stress_input = pd.DataFrame(defaults, index=tickers).T
+                stress_input.index.name = "Scenario"
+                stress_input = st.data_editor(stress_input, use_container_width=True, key="ulil_stress_scenarios")
+                if st.button("RUN PORTFOLIO STRESS TEST", key="run_portfolio_stress"):
+                    try:
+                        shocks = stress_input.apply(pd.to_numeric, errors="coerce") / 100.0
+                        stress_result = calculate_stress_scenarios(
+                            dict(zip(returns.columns, weight_values / 100)), shocks
+                        )
+                        st.session_state["ulil_stress_result"] = stress_result
+                    except ValueError as exc:
+                        st.error(str(exc))
+                stress_result = st.session_state.get("ulil_stress_result")
+                if stress_result is not None:
+                    st.dataframe(stress_result, use_container_width=True, hide_index=True)
+                    st.download_button(
+                        "EXPORT STRESS TEST CSV",
+                        stress_result.to_csv(index=False).encode("utf-8"),
+                        "ulil_portfolio_stress_test.csv", "text/csv",
+                    )
             st.download_button("EXPORT RISK CONTRIBUTIONS CSV", table.to_csv(index=False).encode(), "ulil_risk_contributions.csv", "text/csv")
             st.download_button("EXPORT PORTFOLIO RETURNS CSV", chart.to_csv(index=True).encode(), "ulil_portfolio_returns.csv", "text/csv")
             with st.expander("ROLLING HISTORICAL VaR BACKTEST", expanded=False):
