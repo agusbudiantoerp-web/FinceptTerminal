@@ -1,0 +1,25 @@
+name: Ulil FX cash reconciliation tests
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/fx_cash_ledger.py"
+      - "streamlit_app/fx_cash_reconciliation.py"
+      - "tests/test_fx_cash_reconciliation.py"
+      - ".github/workflows/ulil-fx-cash-reconciliation-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/fx_cash_ledger.py"
+      - "streamlit_app/fx_cash_reconciliation.py"
+      - "tests/test_fx_cash_reconciliation.py"
+      - ".github/workflows/ulil-fx-cash-reconciliation-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas streamlit pytest
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_fx_cash_reconciliation.py tests/test_fx_cash_ledger.py
