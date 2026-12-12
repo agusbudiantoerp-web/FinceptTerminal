@@ -68,3 +68,35 @@ def test_update_event_status(tmp_path):
     assert list_events("PAPER-01", path).iloc[0]["status"] == "RECEIVED"
     with pytest.raises(ValueError, match="Status"):
         update_status(event_id, "PAID", path)
+
+
+def test_received_dividend_posts_cash_once_and_is_idempotent(tmp_path):
+    from portfolio_ledger import account_snapshot, create_account
+    from dividend_income import update_status, post_received_dividend
+    dividend_db = tmp_path / "dividends.sqlite3"
+    portfolio_db = tmp_path / "portfolio.sqlite3"
+    create_account("PAPER-01", "Test", 1000, currency="IDR", path=portfolio_db)
+    event_id = add_event(event(), dividend_db)
+    with pytest.raises(ValueError, match="RECEIVED"):
+        post_received_dividend(event_id, dividend_db, portfolio_db)
+    update_status(event_id, "RECEIVED", dividend_db)
+    first = post_received_dividend(event_id, dividend_db, portfolio_db)
+    second = post_received_dividend(event_id, dividend_db, portfolio_db)
+    assert first["status"] == "posted"
+    assert second["status"] == "duplicate"
+    snap = account_snapshot("PAPER-01", portfolio_db)
+    assert snap["cash"] == 91000
+    assert len(snap["transactions"]) == 1
+    assert snap["transactions"][0]["side"] == "DIVIDEND"
+
+
+def test_received_dividend_currency_must_match_account(tmp_path):
+    from portfolio_ledger import create_account
+    from dividend_income import update_status, post_received_dividend
+    dividend_db = tmp_path / "dividends.sqlite3"
+    portfolio_db = tmp_path / "portfolio.sqlite3"
+    create_account("PAPER-01", "Test", 1000, currency="USD", path=portfolio_db)
+    event_id = add_event(event(), dividend_db)
+    update_status(event_id, "RECEIVED", dividend_db)
+    with pytest.raises(ValueError, match="berbeda"):
+        post_received_dividend(event_id, dividend_db, portfolio_db)
