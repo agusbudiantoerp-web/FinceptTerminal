@@ -1,0 +1,28 @@
+name: ULIL Advanced Strategy Lab Tests
+
+on:
+  push:
+    paths:
+      - "streamlit_app/advanced_strategy_lab.py"
+      - "tests/test_advanced_strategy_lab.py"
+      - ".github/workflows/ulil-advanced-strategy-lab-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/advanced_strategy_lab.py"
+      - "tests/test_advanced_strategy_lab.py"
+      - ".github/workflows/ulil-advanced-strategy-lab-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: streamlit_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: pip install numpy pandas plotly streamlit pytest
+      - run: PYTHONPATH=. pytest ../tests/test_advanced_strategy_lab.py -q
