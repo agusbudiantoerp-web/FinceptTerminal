@@ -35,59 +35,56 @@ def validate_orders(frame: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
-def build_execution_schedule(orders: pd.DataFrame, slices: int = 6,
-                             participation: float = 0.10, fee_bps: float = 5.0,
-                             impact_bps: float = 10.0) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _execution_weights(slices: int, algorithm: str, volume_profile: list[float] | None = None) -> np.ndarray:
+    algorithm = str(algorithm).upper()
+    if algorithm not in {'TWAP', 'VWAP', 'POV'}:
+        raise ValueError('Algorithm must be TWAP, VWAP or POV.')
+    if algorithm == 'TWAP':
+        weights = np.ones(slices, dtype=float)
+    elif volume_profile is not None:
+        weights = np.asarray(volume_profile, dtype=float)
+        if len(weights) != slices or not np.isfinite(weights).all() or (weights < 0).any() or weights.sum() <= 0:
+            raise ValueError('Volume profile must contain one non-negative weight per slice and a positive total.')
+    else:
+        x = np.linspace(-1.0, 1.0, slices)
+        weights = 0.65 + 0.70 * np.abs(x) ** 1.5
+    return weights / weights.sum()
+
+def build_execution_schedule(orders: pd.DataFrame, slices: int = 6, participation: float = 0.10,
+                             fee_bps: float = 5.0, impact_bps: float = 10.0, algorithm: str = 'TWAP',
+                             volume_profile: list[float] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     if slices < 1 or not 0 < participation <= 1:
-        raise ValueError("Slices must be >= 1 and participation must be in (0, 1].")
+        raise ValueError('Slices must be >= 1 and participation must be in (0, 1].')
+    weights = _execution_weights(slices, algorithm, volume_profile)
     d = validate_orders(orders)
     rows, summaries = [], []
     for order_id, row in d.reset_index(drop=True).iterrows():
-        lot = int(row["Lot Size"])
-        qty = float(row["Quantity"])
-        per_slice_cap = max(0, int((float(row["ADV"]) * participation) / slices / lot) * lot)
-        base = int(qty // lot) * lot
-        remaining = base
+        lot, qty = int(row['Lot Size']), float(row['Quantity'])
+        cap = max(0, int((float(row['ADV']) * participation) / slices / lot) * lot)
+        base, remaining = int(qty // lot) * lot, int(qty // lot) * lot
         for n in range(1, slices + 1):
-            if remaining <= 0:
-                break
-            child = min(remaining, per_slice_cap) if per_slice_cap > 0 else 0
-            child = int(child // lot) * lot
-            if child <= 0:
-                continue
-            participation_pct = child / float(row["ADV"]) * 100
-            vol = float(row["Volatility"])
-            # Transparent planning proxy; not a calibrated market-impact model.
-            volatility_impact = impact_bps * vol / 0.02
-            estimated_slippage_bps = max(0.0, volatility_impact * np.sqrt(participation_pct / 10.0))
-            cost_bps = fee_bps + estimated_slippage_bps
-            gross = child * float(row["Reference Price"])
-            rows.append({
-                "Parent ID": f"P{order_id + 1:03d}", "Slice": n,
-                "Symbol": row["Symbol"], "Side": row["Side"],
-                "Child Qty": child, "Reference Price": float(row["Reference Price"]),
-                "Gross Notional": gross, "Participation %": participation_pct,
-                "Est. Slippage (bps)": estimated_slippage_bps,
-                "Fee (bps)": fee_bps, "Est. Cost": gross * cost_bps / 10000,
-            })
+            if remaining <= 0: break
+            target = remaining if n == slices else min(remaining, max(lot, int((base * float(weights[n-1])) // lot) * lot))
+            child = int(min(target, cap) // lot) * lot
+            if child <= 0: continue
+            part = child / float(row['ADV']) * 100
+            slip = max(0.0, impact_bps * float(row['Volatility']) / 0.02 * np.sqrt(part / 10.0))
+            gross = child * float(row['Reference Price'])
+            rows.append({'Parent ID': f'P{order_id+1:03d}', 'Algorithm': algorithm.upper(), 'Slice': n,
+                         'Target Weight %': float(weights[n-1])*100, 'Symbol': row['Symbol'], 'Side': row['Side'],
+                         'Child Qty': child, 'Reference Price': float(row['Reference Price']), 'Gross Notional': gross,
+                         'Participation %': part, 'Est. Slippage (bps)': slip, 'Fee (bps)': fee_bps,
+                         'Est. Cost': gross * (fee_bps + slip) / 10000})
             remaining -= child
         scheduled = base - remaining
-        notional = scheduled * float(row["Reference Price"])
-        summaries.append({
-            "Parent ID": f"P{order_id + 1:03d}", "Symbol": row["Symbol"],
-            "Side": row["Side"], "Parent Qty": qty, "Scheduled Qty": scheduled,
-            "Unscheduled Qty": max(0.0, qty - scheduled),
-            "Reference Price": float(row["Reference Price"]),
-            "Parent Notional": qty * float(row["Reference Price"]),
-            "Scheduled Notional": notional,
-            "Completion %": scheduled / qty * 100,
-        })
-    schedule = pd.DataFrame(rows)
-    summary = pd.DataFrame(summaries)
-    if not schedule.empty:
-        schedule["Cumulative Child Qty"] = schedule.groupby("Parent ID")["Child Qty"].cumsum()
+        summaries.append({'Parent ID': f'P{order_id+1:03d}', 'Symbol': row['Symbol'], 'Side': row['Side'],
+                          'Parent Qty': qty, 'Scheduled Qty': scheduled, 'Unscheduled Qty': max(0.0, qty-scheduled),
+                          'Reference Price': float(row['Reference Price']), 'Parent Notional': qty*float(row['Reference Price']),
+                          'Scheduled Notional': scheduled*float(row['Reference Price']), 'Completion %': scheduled/qty*100,
+                          'Algorithm': algorithm.upper()})
+    schedule, summary = pd.DataFrame(rows), pd.DataFrame(summaries)
+    if not schedule.empty: schedule['Cumulative Child Qty'] = schedule.groupby('Parent ID')['Child Qty'].cumsum()
     return summary, schedule
-
 
 def portfolio_execution_page():
     st.title("PORTFOLIO EXECUTION & ALLOCATION")
@@ -114,8 +111,16 @@ def portfolio_execution_page():
     with b: participation = st.slider("Max ADV participation (%)", 1, 50, 10) / 100
     with c: fee_bps = st.number_input("Fee assumption (bps)", min_value=0.0, max_value=500.0, value=5.0)
     with d: impact_bps = st.number_input("Impact scale (bps at 2% vol)", min_value=0.0, max_value=500.0, value=10.0)
+    algorithm = st.selectbox('Scheduling algorithm', ['TWAP', 'VWAP', 'POV'], help='VWAP/POV use supplied slice weights or a generic U-shaped curve proxy; planning only.')
+    profile_text = st.text_input('Optional volume weights (comma-separated)', placeholder='1, 1.2, 1.8, 2.0, 1.4, 1')
+    profile = None
+    if profile_text.strip():
+        try: profile = [float(x.strip()) for x in profile_text.split(',')]
+        except ValueError:
+            st.error('Volume weights must be numeric and comma-separated.')
+            return
     try:
-        summary, schedule = build_execution_schedule(orders, int(slices), participation, fee_bps, impact_bps)
+        summary, schedule = build_execution_schedule(orders, int(slices), participation, fee_bps, impact_bps, algorithm, profile)
     except Exception as exc:
         st.error(str(exc))
         return
