@@ -136,3 +136,15 @@ def test_corporate_action_custody_reconciliation_break():
     b=pd.DataFrame([["E1","A","ABC","USD","DIVIDEND",100,18,"PAID"]],columns=cols)
     out=reconcile_corporate_action_custody(a,b)
     assert out.iloc[0]["Reconciliation Status"]=="BREAK"
+
+
+def test_stock_borrow_locates_do_not_overallocate_shared_inventory():
+    i=pd.DataFrame([{"Lender":"L1","Symbol":"ABC","Currency":"USD","Available Quantity":50,"Borrow Fee %":1,"Recallable":"YES"}])
+    r=pd.DataFrame([
+        {"Locate Ref":"R1","Account":"A1","Symbol":"ABC","Currency":"USD","Requested Quantity":40,"Max Fee %":2},
+        {"Locate Ref":"R2","Account":"A2","Symbol":"ABC","Currency":"USD","Requested Quantity":40,"Max Fee %":2},
+    ])
+    out=evaluate_stock_borrow_locates(i,r)
+    assert out["Located Quantity"].sum()==pytest.approx(50)
+    assert out.iloc[1]["Locate Status"]=="PARTIAL"
+    assert out.iloc[1]["Unfilled Quantity"]==pytest.approx(30)
