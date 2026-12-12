@@ -6,6 +6,18 @@ import plotly.express as px
 import streamlit as st
 
 
+def trailing_period_return(close: pd.Series, observations: int = 64) -> float:
+    """Return over the latest N observations; avoids comparing mismatched horizons."""
+    values = pd.to_numeric(close, errors="coerce").dropna()
+    if observations < 2 or len(values) < 2:
+        return float("nan")
+    start = values.iloc[-min(int(observations), len(values))]
+    end = values.iloc[-1]
+    if not np.isfinite(start) or not np.isfinite(end) or start <= 0:
+        return float("nan")
+    return float((end / start - 1.0) * 100.0)
+
+
 def market_breadth_page(history_fn):
     st.title("MARKET BREADTH & RELATIVE STRENGTH")
     st.caption("Cross-sectional market internals from provider-supplied daily prices. Results depend on ticker coverage and are not official exchange breadth statistics.")
@@ -55,8 +67,8 @@ def market_breadth_page(history_fn):
                     "Ticker": symbol,
                     "Last": float(close.iloc[-1]),
                     "Daily Return %": float(returns.iloc[-1] * 100),
-                    "1M Return %": float((close.iloc[-1] / close.iloc[-min(22, len(close))] - 1) * 100) if len(close) > 1 else np.nan,
-                    "3M Return %": float((close.iloc[-1] / close.iloc[-min(64, len(close))] - 1) * 100) if len(close) > 1 else np.nan,
+                    "1M Return %": trailing_period_return(close, 22),
+                    "3M Return %": trailing_period_return(close, 64),
                     "RSI 14": float(rsi.iloc[-1]) if pd.notna(rsi.iloc[-1]) else np.nan,
                     "Above MA20": bool(close.iloc[-1] > ma20.iloc[-1]) if pd.notna(ma20.iloc[-1]) else False,
                     "Above MA50": bool(close.iloc[-1] > ma50.iloc[-1]) if pd.notna(ma50.iloc[-1]) else False,
@@ -74,7 +86,7 @@ def market_breadth_page(history_fn):
         try:
             bdata = history_fn(benchmark, period)
             bclose = pd.to_numeric(bdata["Close"], errors="coerce").dropna() if bdata is not None and not bdata.empty and "Close" in bdata else pd.Series(dtype=float)
-            st.session_state["market_breadth_benchmark_return"] = float((bclose.iloc[-1] / bclose.iloc[0] - 1) * 100) if len(bclose) > 1 else np.nan
+            st.session_state["market_breadth_benchmark_return"] = trailing_period_return(bclose, 64)
         except Exception:
             st.session_state["market_breadth_benchmark_return"] = np.nan
 
