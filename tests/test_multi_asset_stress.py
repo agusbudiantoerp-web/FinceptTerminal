@@ -78,3 +78,31 @@ def test_named_scenario_comparison_rejects_incomplete_or_duplicate_scenarios():
     ])
     with pytest.raises(ValueError, match="only one shock"):
         compare_portfolio_scenarios(holdings(), duplicate)
+
+
+def test_historical_crisis_replay_calculates_portfolio_path_and_tail_metrics():
+    from multi_asset_stress import calculate_historical_crisis_replay
+    returns = pd.DataFrame({
+        "Date": pd.date_range("2025-01-01", periods=4, freq="B"),
+        "AAA": [0.10, -0.20, 0.05, 0.02],
+        "BBB": [0.02, 0.01, -0.03, 0.01],
+    })
+    result = calculate_historical_crisis_replay(holdings(), returns)
+    expected = (1 + (returns["AAA"] * .6 + returns["BBB"] * .4)).prod()
+    assert result["observations"] == 4
+    assert result["total_return_pct"] == pytest.approx((expected - 1) * 100)
+    assert result["max_drawdown_pct"] < 0
+    assert result["worst_day_pct"] == pytest.approx(-11.6)
+
+
+def test_historical_crisis_replay_rejects_missing_tickers_bad_dates_and_short_history():
+    from multi_asset_stress import calculate_historical_crisis_replay
+    missing = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=3), "AAA": [0, .01, -.01]})
+    with pytest.raises(ValueError, match="Missing historical returns"):
+        calculate_historical_crisis_replay(holdings(), missing)
+    short = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=1), "AAA": [0], "BBB": [0]})
+    with pytest.raises(ValueError, match="At least two"):
+        calculate_historical_crisis_replay(holdings(), short)
+    invalid = pd.DataFrame({"Date": ["bad", "2025-01-02"], "AAA": [0, 0], "BBB": [0, 0]})
+    with pytest.raises(ValueError, match="valid and unique"):
+        calculate_historical_crisis_replay(holdings(), invalid)
