@@ -116,6 +116,50 @@ def fetch_with_failover(symbol: str, adapters: list[Any], now: datetime | None =
     return None, attempts
 
 
+def compare_provider_quotes(
+    symbol: str,
+    adapters: list[Any],
+    now: datetime | None = None,
+    price_tolerance_bps: float = 50.0,
+    max_timestamp_skew_seconds: int = 900,
+) -> tuple[pd.DataFrame, list[dict[str, str]]]:
+    """Collect every provider response and compare price/time dispersion for one symbol."""
+    if price_tolerance_bps < 0 or max_timestamp_skew_seconds < 0:
+        raise ValueError("Comparison tolerances must be non-negative.")
+    reference_time = now or datetime.now(timezone.utc)
+    rows: list[dict[str, Any]] = []
+    audit: list[dict[str, str]] = []
+    for adapter in adapters:
+        try:
+            quote = normalize_quote(symbol, adapter.name, adapter.fetch(symbol), timestamp=reference_time)
+            rows.append(quote)
+            audit.append({"Provider": adapter.name, "Status": "SUCCESS", "Message": "Quote collected and normalized"})
+        except Exception as exc:
+            audit.append({"Provider": adapter.name, "Status": "FAILED",
+                          "Message": f"{type(exc).__name__}: {str(exc)[:160]}"})
+    if not rows:
+        return pd.DataFrame(columns=QUOTE_COLUMNS + ["Consensus Median", "Divergence (bps)",
+                                                      "Timestamp Skew (sec)", "Consensus Status"]), audit
+    frame = pd.DataFrame(rows)
+    median = float(frame["Last"].median())
+    stamps = pd.to_datetime(frame["Timestamp UTC"], utc=True)
+    skew = float((stamps.max() - stamps.min()).total_seconds()) if len(stamps) > 1 else 0.0
+    frame["Consensus Median"] = median
+    frame["Divergence (bps)"] = (frame["Last"] / median - 1.0) * 10000 if median else np.nan
+    frame["Timestamp Skew (sec)"] = skew
+    def quality(row):
+        flags = []
+        if abs(float(row["Divergence (bps)"])) > price_tolerance_bps:
+            flags.append("PRICE_DIVERGENCE")
+        if skew > max_timestamp_skew_seconds:
+            flags.append("TIMESTAMP_SKEW")
+        if row["Status"] == "STALE":
+            flags.append("STALE")
+        return "|".join(flags) if flags else "WITHIN_TOLERANCE"
+    frame["Consensus Status"] = frame.apply(quality, axis=1)
+    return frame, audit
+
+
 @st.cache_data(ttl=30, show_spinner=False)
 def _cached_quote(symbol: str, provider: str) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
     adapters = {"Yahoo Finance": YahooQuoteAdapter, "Binance Public": BinancePublicQuoteAdapter}
@@ -147,10 +191,25 @@ def market_feed_engine_page() -> None:
 
     raw = st.text_input("Symbols (comma separated)", "BBCA.JK, BBRI.JK, AAPL, MSFT, BTCUSDT, ETHUSDT", key="feed_symbols")
     symbols = _symbols(raw)
-    provider_mode = st.selectbox("Provider routing policy", ["Auto by asset class", "Yahoo Finance only", "Binance Public only"], key="feed_provider")
+    collection_mode = st.radio(
+        "Collection policy",
+        ["First valid provider (failover)", "Collect all providers (comparison)"],
+        horizontal=True, key="feed_collection_mode",
+    )
+    provider_mode = st.selectbox(
+        "Provider routing policy",
+        ["Auto by asset class", "Yahoo Finance only", "Binance Public only"],
+        key="feed_provider",
+    )
+    tolerance = st.number_input("Cross-provider price tolerance (bps)", min_value=0.0,
+                                 max_value=10000.0, value=50.0, step=5.0,
+                                 key="feed_tolerance_bps")
+    skew_limit = st.number_input("Maximum provider timestamp skew (seconds)",
+                                 min_value=0, value=900, step=60,
+                                 key="feed_skew_seconds")
     if st.button("POLL / REFRESH QUOTES", type="primary", key="feed_refresh"):
         _cached_quote.clear()
-    rows, audit = [], []
+    rows, audit, comparisons = [], [], []
     with st.spinner("Polling providers and validating quotes..."):
         for symbol in symbols:
             if provider_mode == "Yahoo Finance only":
@@ -162,14 +221,29 @@ def market_feed_engine_page() -> None:
             else:
                 providers = ["Yahoo Finance"]
             adapters = [YahooQuoteAdapter() if p == "Yahoo Finance" else BinancePublicQuoteAdapter() for p in providers]
-            quote, attempts = fetch_with_failover(symbol, adapters)
-            audit.extend({"Symbol": symbol, **item} for item in attempts)
-            if quote:
-                rows.append(quote)
+            if collection_mode == "Collect all providers (comparison)":
+                comparison, attempts = compare_provider_quotes(
+                    symbol, adapters, price_tolerance_bps=tolerance,
+                    max_timestamp_skew_seconds=int(skew_limit),
+                )
+                audit.extend({"Symbol": symbol, **item} for item in attempts)
+                if not comparison.empty:
+                    comparisons.append(comparison)
+                    rows.append(comparison.sort_values("Age seconds").iloc[0].to_dict())
+                else:
+                    rows.append({"Symbol": symbol, "Provider": "—", "Last": np.nan,
+                                 "Change": np.nan, "Change %": np.nan, "Volume": np.nan,
+                                 "Timestamp UTC": "—", "Age seconds": np.nan,
+                                 "Status": "UNAVAILABLE", "Message": "All configured providers failed"})
             else:
-                rows.append({"Symbol": symbol, "Provider": "—", "Last": np.nan, "Change": np.nan, "Change %": np.nan,
-                             "Volume": np.nan, "Timestamp UTC": "—", "Age seconds": np.nan, "Status": "UNAVAILABLE",
-                             "Message": "All configured providers failed"})
+                quote, attempts = fetch_with_failover(symbol, adapters)
+                audit.extend({"Symbol": symbol, **item} for item in attempts)
+                if quote:
+                    rows.append(quote)
+                else:
+                    rows.append({"Symbol": symbol, "Provider": "—", "Last": np.nan, "Change": np.nan, "Change %": np.nan,
+                                 "Volume": np.nan, "Timestamp UTC": "—", "Age seconds": np.nan, "Status": "UNAVAILABLE",
+                                 "Message": "All configured providers failed"})
     quotes = pd.DataFrame(rows, columns=QUOTE_COLUMNS)
     if not quotes.empty:
         a,b,c,d = st.columns(4)
@@ -186,6 +260,22 @@ def market_feed_engine_page() -> None:
             "Age seconds": st.column_config.NumberColumn(format="%.1f s"),
         })
         st.download_button("EXPORT QUOTE SNAPSHOT", quotes.to_csv(index=False).encode("utf-8"), "ulil_market_feed_snapshot.csv", "text/csv")
+    if comparisons:
+        comparison_frame = pd.concat(comparisons, ignore_index=True)
+        st.subheader("Cross-provider price & timestamp comparison")
+        st.dataframe(comparison_frame, use_container_width=True, hide_index=True, column_config={
+            "Last": st.column_config.NumberColumn(format="%.8f"),
+            "Consensus Median": st.column_config.NumberColumn(format="%.8f"),
+            "Divergence (bps)": st.column_config.NumberColumn(format="%+.2f bps"),
+            "Timestamp Skew (sec)": st.column_config.NumberColumn(format="%.1f s"),
+            "Age seconds": st.column_config.NumberColumn(format="%.1f s"),
+        })
+        flagged = int(comparison_frame["Consensus Status"].ne("WITHIN_TOLERANCE").sum())
+        st.metric("Provider observations outside configured tolerance", flagged)
+        st.download_button("EXPORT PROVIDER COMPARISON CSV",
+                           comparison_frame.to_csv(index=False).encode("utf-8"),
+                           "ulil_provider_quote_comparison.csv", "text/csv")
+        st.caption("The median is calculated only from providers that responded. Two providers do not establish an independent market consensus; differences may reflect instrument mapping, currency, trading hours or data delays.")
     st.subheader("Provider routing audit")
     st.dataframe(pd.DataFrame(audit, columns=["Symbol", "Provider", "Status", "Message"]), use_container_width=True, hide_index=True)
     st.caption("Yahoo Finance supplies provider-dependent historical/delayed reference bars. Binance endpoint is public 24-hour ticker REST data. This page does not provide consolidated exchange quotes, websocket streaming, guaranteed timestamps, or order execution.")
