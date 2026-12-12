@@ -1,0 +1,29 @@
+name: Ulil Cash-in-Lieu Processor Tests
+on:
+  push:
+    paths:
+      - "streamlit_app/cash_in_lieu.py"
+      - "streamlit_app/portfolio_ledger.py"
+      - "streamlit_app/rights_subscription.py"
+      - "tests/test_cash_in_lieu.py"
+      - ".github/workflows/ulil-cash-in-lieu-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/cash_in_lieu.py"
+      - "streamlit_app/portfolio_ledger.py"
+      - "streamlit_app/rights_subscription.py"
+      - "tests/test_cash_in_lieu.py"
+      - ".github/workflows/ulil-cash-in-lieu-tests.yml"
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install pytest pandas streamlit
+      - run: python -m pytest -q tests/test_cash_in_lieu.py tests/test_portfolio_ledger.py tests/test_rights_subscription.py
