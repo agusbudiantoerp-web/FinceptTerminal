@@ -195,6 +195,9 @@ def portfolio_optimizer_page(history_fn):
     max_weight = float(st.number_input("Maximum weight per asset (%)", 1.0, 100.0, 100.0, 1.0, key="opt_max_weight")) / 100
     rf = float(st.number_input("Risk-free rate (%)", value=0.0, step=0.25, key="opt_rf")) / 100
     sims = int(st.slider("Candidate portfolios", 1000, 30000, 8000, 1000, key="opt_sims"))
+    target_vol_pct = float(st.number_input("Optional target annualized volatility (%)", min_value=0.0,
+                                           max_value=200.0, value=0.0, step=0.5,
+                                           key="opt_target_volatility"))
     if min_weight * n > 1 or max_weight * n < 1 or min_weight > max_weight:
         st.error("Infeasible weight bounds: check minimum/maximum weights against the number of assets.")
         return
@@ -202,7 +205,8 @@ def portfolio_optimizer_page(history_fn):
         try:
             optimized = optimize_long_only(
                 mu, cov, risk_free_rate=rf, min_weight=min_weight,
-                max_weight=max_weight, candidates=sims, seed=2026
+                max_weight=max_weight, candidates=sims, seed=2026,
+                target_volatility=(target_vol_pct / 100 if target_vol_pct > 0 else None)
             )
         except (ValueError, RuntimeError) as exc:
             st.error(f"Portfolio optimizer: {exc}")
@@ -215,9 +219,11 @@ def portfolio_optimizer_page(history_fn):
             "Minimum volatility": optimized["minimum_volatility_index"],
             "Maximum Sharpe": optimized["maximum_sharpe_index"],
         }
+        if optimized["target_volatility_index"] is not None:
+            selected["Target volatility"] = optimized["target_volatility_index"]
         st.caption(
             f"Constrained SLSQP solutions · {optimized['candidate_count']:,} feasible Monte Carlo frontier samples "
-            "plus two numerical optimizer solutions. Covariance is symmetrized and eigenvalue-floored for stability."
+            "plus numerical optimizer solutions. Covariance is symmetrized and eigenvalue-floored for stability."
         )
         points = pd.DataFrame({"Volatility %": vol * 100, "Expected return %": exp_ret * 100, "Sharpe": sharpe})
         fig = px.scatter(points, x="Volatility %", y="Expected return %", color="Sharpe", color_continuous_scale="Viridis", title="Feasible long-only portfolio candidates")
