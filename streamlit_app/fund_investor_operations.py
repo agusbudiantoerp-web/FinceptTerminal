@@ -211,7 +211,11 @@ def run_fund_compliance_checks(portfolio: pd.DataFrame, limits: pd.DataFrame) ->
         if r["Limit Type"]=="ISSUER": subset=subset[subset["Issuer"].astype(str)==str(r["Rule"])]
         elif r["Limit Type"]=="ASSET_CLASS": subset=subset[subset["Asset Class"].astype(str)==str(r["Rule"])]
         elif r["Limit Type"]=="COUNTRY": subset=subset[subset["Country"].astype(str)==str(r["Rule"])]
-        elif r["Limit Type"]=="BELOW_RATING": subset=subset[subset["Rating"].astype(str)>=str(r["Rule"])]
+        elif r["Limit Type"]=="BELOW_RATING":
+            rating_order={"AAA":0,"AA+":1,"AA":2,"AA-":3,"A+":4,"A":5,"A-":6,"BBB+":7,"BBB":8,"BBB-":9,"BB+":10,"BB":11,"BB-":12,"B+":13,"B":14,"B-":15,"CCC":16,"CC":17,"C":18,"D":19}
+            threshold=str(r["Rule"]).upper().strip()
+            if threshold not in rating_order or not subset["Rating"].astype(str).str.upper().isin(rating_order).all(): raise ValueError("BELOW_RATING requires supported ratings from AAA through D.")
+            subset=subset[subset["Rating"].astype(str).str.upper().map(rating_order)>rating_order[threshold]]
         else: raise ValueError("Limit Type must be ISSUER, ASSET_CLASS, COUNTRY or BELOW_RATING.")
         total=float(p[p["Fund"].astype(str)==str(r["Fund"])]["Market Value"].sum()); exposure=float(subset["Market Value"].sum()); pct=exposure/total*100 if total else 0
         rows.append({"Fund":r["Fund"],"Rule":r["Rule"],"Limit Type":r["Limit Type"],"Exposure":exposure,"Exposure %":pct,"Limit %":float(r["Limit %"]),"Headroom %":float(r["Limit %"])-pct,"Status":"BREACH" if pct>float(r["Limit %"])+1e-9 else "PASS"})
