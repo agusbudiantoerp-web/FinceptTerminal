@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import pandas as pd
+import streamlit as st
+
+from counterparty_risk_intelligence import (
+    calculate_netting_exposure,
+    calculate_xva,
+    wrong_way_risk_stress,
+)
+
+
+TRADE_SAMPLE = pd.DataFrame([
+    {"trade_id":"IRS-001","counterparty":"BANK-A","netting_set":"CSA-001","mtm":2500000,
+     "collateral_received":1000000,"collateral_posted":0,"threshold":250000,
+     "independent_amount":100000,"minimum_transfer_amount":50000,"pfe_addon":400000},
+    {"trade_id":"FX-002","counterparty":"BANK-A","netting_set":"CSA-001","mtm":-500000,
+     "collateral_received":1000000,"collateral_posted":0,"threshold":250000,
+     "independent_amount":100000,"minimum_transfer_amount":50000,"pfe_addon":150000},
+    {"trade_id":"IRS-003","counterparty":"BANK-B","netting_set":"CSA-002","mtm":800000,
+     "collateral_received":0,"collateral_posted":100000,"threshold":150000,
+     "independent_amount":0,"minimum_transfer_amount":25000,"pfe_addon":250000},
+])
+PROFILE_SAMPLE = pd.DataFrame([
+    {"counterparty":"BANK-A","netting_set":"CSA-001","year":1,"ee":1200000,"ene":300000,
+     "discount_factor":0.96,"marginal_pd":0.008,"counterparty_lgd":0.60,"own_lgd":0.45,"funding_spread_bps":80},
+    {"counterparty":"BANK-A","netting_set":"CSA-001","year":2,"ee":1500000,"ene":350000,
+     "discount_factor":0.91,"marginal_pd":0.010,"counterparty_lgd":0.60,"own_lgd":0.45,"funding_spread_bps":85},
+    {"counterparty":"BANK-A","netting_set":"CSA-001","year":3,"ee":1300000,"ene":280000,
+     "discount_factor":0.86,"marginal_pd":0.012,"counterparty_lgd":0.60,"own_lgd":0.45,"funding_spread_bps":90},
+    {"counterparty":"BANK-B","netting_set":"CSA-002","year":1,"ee":500000,"ene":150000,
+     "discount_factor":0.96,"marginal_pd":0.006,"counterparty_lgd":0.55,"own_lgd":0.45,"funding_spread_bps":75},
+    {"counterparty":"BANK-B","netting_set":"CSA-002","year":2,"ee":650000,"ene":180000,
+     "discount_factor":0.91,"marginal_pd":0.008,"counterparty_lgd":0.55,"own_lgd":0.45,"funding_spread_bps":80},
+    {"counterparty":"BANK-B","netting_set":"CSA-002","year":3,"ee":600000,"ene":160000,
+     "discount_factor":0.86,"marginal_pd":0.009,"counterparty_lgd":0.55,"own_lgd":0.45,"funding_spread_bps":85},
+])
+
+
+def counterparty_risk_intelligence_page():
+    st.title("COUNTERPARTY CREDIT RISK & XVA INTELLIGENCE")
+    st.caption("Netting-set current exposure, collateral-adjusted PFE proxy, EE/ENE profile, simplified CVA/DVA/FVA and deterministic wrong-way risk stress. Supply legally validated netting sets and calibrated exposure profiles.")
+    st.download_button("DOWNLOAD TRADE / NETTING TEMPLATE", TRADE_SAMPLE.to_csv(index=False).encode(),
+                       "ulil_counterparty_netting_template.csv", "text/csv")
+    st.download_button("DOWNLOAD EE / ENE PROFILE TEMPLATE", PROFILE_SAMPLE.to_csv(index=False).encode(),
+                       "ulil_counterparty_exposure_profile.csv", "text/csv")
+    trade_file = st.file_uploader("Trade and collateral data CSV", type=["csv"], key="ulil_cpty_trades")
+    profile_file = st.file_uploader("Expected exposure profile CSV", type=["csv"], key="ulil_cpty_profile")
+    trades = pd.read_csv(trade_file) if trade_file is not None else TRADE_SAMPLE.copy()
+    profile = pd.read_csv(profile_file) if profile_file is not None else PROFILE_SAMPLE.copy()
+
+    st.subheader("Trade and netting-set data")
+    st.dataframe(trades, use_container_width=True, hide_index=True)
+    st.subheader("Exposure profile")
+    st.dataframe(profile, use_container_width=True, hide_index=True)
+    a, b, c = st.columns(3)
+    with a:
+        pfe_multiplier = st.number_input("PFE add-on multiplier", min_value=0.0, max_value=10.0, value=2.33, step=0.1)
+        ee_multiplier = st.number_input("Wrong-way EE multiplier", min_value=1.0, max_value=10.0, value=1.5, step=0.1)
+    with b:
+        pd_multiplier = st.number_input("Wrong-way PD multiplier", min_value=1.0, max_value=10.0, value=1.5, step=0.1)
+        lgd_uplift = st.number_input("Wrong-way LGD uplift", min_value=0.0, max_value=1.0, value=0.05, step=0.01)
+    with c:
+        st.caption("XVA assumptions")
+        st.info("CVA/DVA use supplied marginal PD and LGD by period. FVA is a simplified EE × funding-spread proxy; no discount-period integration or funding benefit netting.")
+
+    if st.button("RUN COUNTERPARTY & XVA ANALYSIS", type="primary", use_container_width=True):
+        try:
+            netting = calculate_netting_exposure(trades, pfe_multiplier)
+            xva_profile, xva_summary = calculate_xva(profile)
+            wrong_way = wrong_way_risk_stress(profile, ee_multiplier, pd_multiplier, lgd_uplift)
+            st.session_state["ulil_cpty_results"] = (netting, xva_profile, xva_summary, wrong_way)
+            st.success("Counterparty and XVA analysis completed.")
+        except Exception as exc:
+            st.error(f"Analysis failed: {type(exc).__name__}: {exc}")
+
+    if "ulil_cpty_results" in st.session_state:
+        netting, xva_profile, summary, wrong_way = st.session_state["ulil_cpty_results"]
+        st.subheader("Counterparty exposure dashboard")
+        cols = st.columns(4)
+        cols[0].metric("Current exposure", f"{netting.current_exposure.sum():,.0f}")
+        cols[1].metric("PFE proxy", f"{netting.pfe_proxy.sum():,.0f}")
+        cols[2].metric("Peak EE", f"{summary['Peak EE']:,.0f}")
+        cols[3].metric("Peak ENE", f"{summary['Peak ENE']:,.0f}")
+        st.dataframe(netting, use_container_width=True, hide_index=True)
+        st.subheader("XVA valuation summary")
+        cols = st.columns(4)
+        cols[0].metric("CVA", f"{summary['CVA']:,.2f}")
+        cols[1].metric("DVA", f"{summary['DVA']:,.2f}")
+        cols[2].metric("FVA", f"{summary['FVA']:,.2f}")
+        cols[3].metric("Net XVA", f"{summary['Net XVA (CVA-DVA+FVA)']:,.2f}")
+        st.write(summary)
+        st.subheader("Exposure and XVA contributions")
+        st.dataframe(xva_profile, use_container_width=True, hide_index=True)
+        st.subheader("Wrong-way risk stress")
+        base_cva = float(wrong_way.base_cva.sum())
+        stressed_cva = float(wrong_way.stressed_cva.sum())
+        st.metric("Stressed CVA", f"{stressed_cva:,.2f}", f"{stressed_cva-base_cva:,.2f} vs base")
+        st.dataframe(wrong_way, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT NETTING / PFE CSV", netting.to_csv(index=False).encode(),
+                           "ulil_counterparty_netting_pfe.csv", "text/csv")
+        st.download_button("EXPORT XVA PROFILE CSV", xva_profile.to_csv(index=False).encode(),
+                           "ulil_xva_contribution_profile.csv", "text/csv")
+        st.download_button("EXPORT WRONG-WAY STRESS CSV", wrong_way.to_csv(index=False).encode(),
+                           "ulil_wrong_way_risk_stress.csv", "text/csv")
+    st.caption("Limitations: PFE is a transparent current-exposure plus add-on proxy, not a Monte Carlo exposure simulation. Netting is assumed enforceable within each supplied netting set. Collateral terms are applied once per set. CVA/DVA use supplied marginal default probabilities and period exposures; FVA is a simplified undiscounted-in-time spread proxy. No legal opinions, CSA dispute mechanics, collateral haircuts, MPOR, wrong-way stochastic dependence, SIMM, regulatory capital or live trade feed.")
