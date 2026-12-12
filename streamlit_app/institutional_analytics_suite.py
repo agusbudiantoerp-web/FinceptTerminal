@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from statistics import NormalDist
 
 
 def market_regime(prices: pd.DataFrame, lookback: int = 63) -> dict:
@@ -80,12 +81,27 @@ def portfolio_risk(returns: pd.DataFrame, weights: dict[str, float], confidence:
     component_cvar = -tail_assets.mean() * w
     cvar_total = float(component_cvar.sum())
     component_cvar_pct = component_cvar / cvar_total * 100 if abs(cvar_total) > 1e-15 else component_cvar * 0
+    daily_mu = float(port.mean())
+    daily_sigma = float(port.std(ddof=1))
+    tail_probability = 1.0 - confidence
+    z_tail = NormalDist().inv_cdf(tail_probability)
+    density = np.exp(-0.5 * z_tail * z_tail) / np.sqrt(2.0 * np.pi)
+    parametric_var = -(daily_mu + daily_sigma * z_tail)
+    parametric_cvar = -daily_mu + daily_sigma * density / tail_probability
+    if daily_sigma > 1e-15:
+        cov_daily = aligned.cov().dot(w)
+        component_parametric_cvar = -w * (aligned.mean() - cov_daily / daily_sigma * density / tail_probability)
+    else:
+        component_parametric_cvar = -w * aligned.mean()
+    component_parametric_cvar_pct = component_parametric_cvar / component_parametric_cvar.sum() * 100 if abs(float(component_parametric_cvar.sum())) > 1e-15 else component_parametric_cvar * 0
     contributions = pd.DataFrame({
         "Weight %": w * 100,
         "Annualized Volatility %": aligned.std(ddof=1) * np.sqrt(252) * 100,
         "Component Risk %": component_pct * 100,
         "Component CVaR": component_cvar,
         "Component CVaR %": component_cvar_pct,
+        "Component Parametric CVaR": component_parametric_cvar,
+        "Component Parametric CVaR %": component_parametric_cvar_pct,
     }).sort_values("Component CVaR %", ascending=False)
     return {
         "weights": w,
@@ -93,6 +109,8 @@ def portfolio_risk(returns: pd.DataFrame, weights: dict[str, float], confidence:
         "annualized_volatility": vol,
         "historical_var": -q,
         "historical_cvar": -cvar,
+        "parametric_var": float(parametric_var),
+        "parametric_cvar": float(parametric_cvar),
         "max_drawdown": float(((1 + port).cumprod() / (1 + port).cumprod().cummax() - 1).min()),
         "contributions": contributions,
         "observations": len(aligned),
