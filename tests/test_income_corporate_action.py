@@ -1,11 +1,11 @@
 import pandas as pd
 from income_corporate_action import validate_income_events, build_income_journals, validate_journals
 
-CODES={"1200","4000","1000","1300"}
-COLS=["Event ID","Event Type","Symbol","Entitlement Date","Pay Date","Currency","Eligible Quantity","Gross per Unit","Withholding Rate (%)","Recognition FX to Base","Settlement FX to Base","Receivable Account","Income Account","Cash Account","Withholding Account"]
+CODES={"1200","4000","1000","1300","4900","5900"}
+COLS=["Event ID","Event Type","Symbol","Entitlement Date","Pay Date","Currency","Eligible Quantity","Gross per Unit","Withholding Rate (%)","Recognition FX to Base","Settlement FX to Base","Receivable Account","Income Account","Cash Account","Withholding Account","FX Gain Account","FX Loss Account"]
 
 def sample():
-    return pd.DataFrame([["D1","DIVIDEND","ABC","2026-03-01","2026-03-20","EUR",100,2,10,1.1,1.2,"1200","4000","1000","1300"]],columns=COLS)
+    return pd.DataFrame([["D1","DIVIDEND","ABC","2026-03-01","2026-03-20","EUR",100,2,10,1.1,1.2,"1200","4000","1000","1300","4900","5900"]],columns=COLS)
 
 def test_accrual_and_settlement_journals_balance():
     events=validate_income_events(sample(),CODES)
