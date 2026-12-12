@@ -60,15 +60,18 @@ class MarketFeedEngineTests(unittest.TestCase):
         now = datetime(2026, 12, 12, tzinfo=timezone.utc)
         adapters = [
             Adapter("Provider A", {"last": 100, "timestamp": now}),
-            Adapter("Provider B", {"last": 101, "timestamp": now - timedelta(minutes=2)}),
+            Adapter("Provider B", {"last": 100.1, "timestamp": now}),
+            Adapter("Provider C", {"last": 102, "timestamp": now - timedelta(minutes=2)}),
         ]
         frame, audit = compare_provider_quotes("ABC", adapters, now=now,
                                                price_tolerance_bps=50,
                                                max_timestamp_skew_seconds=60)
-        self.assertEqual(len(frame), 2)
-        self.assertEqual(frame["Consensus Median"].iloc[0], 100.5)
-        self.assertEqual(frame["Consensus Status"].tolist(), ["WITHIN_TOLERANCE", "PRICE_DIVERGENCE|TIMESTAMP_SKEW"])
-        self.assertEqual([x["Status"] for x in audit], ["SUCCESS", "SUCCESS"])
+        self.assertEqual(len(frame), 3)
+        self.assertAlmostEqual(frame["Consensus Median"].iloc[0], 100.1)
+        self.assertEqual(frame["Consensus Status"].tolist(), [
+            "WITHIN_TOLERANCE", "WITHIN_TOLERANCE", "PRICE_DIVERGENCE|TIMESTAMP_SKEW"
+        ])
+        self.assertEqual([x["Status"] for x in audit], ["SUCCESS", "SUCCESS", "SUCCESS"])
 
     def test_provider_comparison_keeps_success_when_another_provider_fails(self):
         now = datetime(2026, 12, 12, tzinfo=timezone.utc)
