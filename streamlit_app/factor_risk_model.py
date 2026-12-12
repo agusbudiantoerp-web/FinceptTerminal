@@ -13,15 +13,25 @@ def _newey_west_covariance(design: np.ndarray, residuals: np.ndarray, max_lags: 
     if not isinstance(max_lags, (int, np.integer)) or isinstance(max_lags, bool) or max_lags < 0 or max_lags >= n:
         raise ValueError("HAC lags must be an integer from 0 to observations minus one.")
     scores = design * residuals[:, None]
+    if not np.isfinite(scores).all():
+        raise ValueError("HAC score matrix contains non-finite values.")
     meat = scores.T @ scores
     for lag in range(1, max_lags + 1):
         weight = 1.0 - lag / (max_lags + 1.0)
         gamma = scores[lag:].T @ scores[:-lag]
         meat += weight * (gamma + gamma.T)
-    bread = np.linalg.pinv(design.T @ design)
-    covariance = bread @ meat @ bread
+        if not np.isfinite(meat).all():
+            raise ValueError("Newey-West HAC covariance aggregation overflowed.")
+    try:
+        bread = np.linalg.pinv(design.T @ design)
+        covariance = bread @ meat @ bread
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("Newey-West HAC covariance calculation did not converge.") from exc
     covariance *= n / max(n - k, 1)
-    return (covariance + covariance.T) / 2.0
+    covariance = covariance / 2.0 + covariance.T / 2.0
+    if not np.isfinite(covariance).all():
+        raise ValueError("Newey-West HAC covariance is non-finite.")
+    return covariance
 
 
 def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: pd.DataFrame, hac_lags: int | None = None) -> dict:
@@ -60,6 +70,8 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
     factor_cov = np.cov(x, rowvar=False, ddof=1)
     if np.ndim(factor_cov) == 0:
         factor_cov = np.array([[float(factor_cov)]])
+    if not np.isfinite(factor_cov).all():
+        raise ValueError("Factor covariance contains non-finite values; check return scales.")
     rows, betas, contributions = [], [], []
     annualizer = np.sqrt(252.0)
     for asset in y_frame.columns:
@@ -69,8 +81,12 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         residual = y - fitted
         degrees_freedom = len(y) - design.shape[1]
         residual_variance = float(np.sum(residual ** 2) / degrees_freedom)
+        if not np.isfinite([*coef, residual_variance]).all():
+            raise ValueError(f"Regression coefficients or residual variance overflowed for {asset}.")
         if hac_lags is None:
             covariance_beta = residual_variance * np.linalg.pinv(design.T @ design)
+            if not np.isfinite(covariance_beta).all():
+                raise ValueError(f"OLS coefficient covariance is non-finite for {asset}.")
         else:
             covariance_beta = _newey_west_covariance(design, residual, min(hac_lags, len(y) - 1))
         beta_standard_errors = np.sqrt(np.maximum(np.diag(covariance_beta)[1:], 0.0))
@@ -83,6 +99,8 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         residual_var = float(np.var(residual, ddof=1))
         factor_component = factor_beta * (factor_cov @ factor_beta)
         explained_variance = float(factor_beta @ factor_cov @ factor_beta)
+        if not np.isfinite(factor_component).all():
+            raise ValueError(f"Factor variance contributions overflowed for {asset}.")
         if not np.isfinite(explained_variance) or explained_variance < -1e-12:
             raise ValueError(f"Factor covariance produced invalid explained variance for {asset}.")
         # With an intercept, Var(X beta) equals beta' Cov(X) beta.
@@ -103,8 +121,13 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
                           "Beta t-stat":float(beta_t_statistics[position])})
             contributions.append({"Asset":asset,"Factor":name,
                                   "Systematic Variance Contribution %":float(component/systematic_var*100) if systematic_var>0 else np.nan})
-    return {"summary":pd.DataFrame(rows),"betas":pd.DataFrame(betas),
-            "factor_contributions":pd.DataFrame(contributions),
+    outputs = (pd.DataFrame(rows), pd.DataFrame(betas), pd.DataFrame(contributions))
+    for output in outputs:
+        numeric = output.select_dtypes(include=[np.number]).to_numpy(dtype=float)
+        if np.isinf(numeric).any():
+            raise ValueError("Factor risk output contains infinite derived metrics.")
+    return {"summary":outputs[0],"betas":outputs[1],
+            "factor_contributions":outputs[2],
             "aligned_returns":joined,"factor_covariance":factor_cov}
 
 
