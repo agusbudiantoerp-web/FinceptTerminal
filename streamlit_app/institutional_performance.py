@@ -60,7 +60,7 @@ def linked_modified_dietz(nav_history: pd.DataFrame, external_flows: pd.DataFram
         period_days = (end - start).total_seconds() / 86400.0
         if period_days <= 0:
             raise ValueError("NAV snapshots harus memiliki tanggal berurutan.")
-        period_flows = flows[(flows["Date"] >= start) & (flows["Date"] <= end)].copy()
+        period_flows = flows[(flows["Date"] > start) & (flows["Date"] <= end)].copy()
         elapsed = (period_flows["Date"] - start).dt.total_seconds() / 86400.0
         weights = (period_days - elapsed) / period_days
         net_flow = float(period_flows["External Flow"].sum())
