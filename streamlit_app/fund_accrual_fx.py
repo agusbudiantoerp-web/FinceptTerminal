@@ -52,7 +52,7 @@ def build_accrual_journal(accruals: pd.DataFrame, base_currency: str) -> pd.Data
     return pd.DataFrame(rows,columns=JOURNAL_COLUMNS)
 
 
-def validate_settlements(settlements: pd.DataFrame, accruals: pd.DataFrame) -> tuple[pd.DataFrame,list[str]]:
+def validate_settlements(settlements: pd.DataFrame, accruals: pd.DataFrame, account_codes: set[str] | None = None) -> tuple[pd.DataFrame,list[str]]:
     missing=[c for c in SETTLEMENT_COLUMNS if c not in settlements.columns]
     if missing: return pd.DataFrame(),[f"Missing settlement columns: {', '.join(missing)}"]
     out=settlements[SETTLEMENT_COLUMNS].copy()
@@ -189,7 +189,7 @@ def fund_accrual_fx_page() -> None:
     settlements=pd.DataFrame(columns=SETTLEMENT_COLUMNS)
     settlement_journal=pd.DataFrame(columns=JOURNAL_COLUMNS)
     if settlement_file:
-        settlements,errors=validate_settlements(pd.read_csv(settlement_file),accruals)
+        settlements,errors=validate_settlements(pd.read_csv(settlement_file),accruals,codes)
         if errors:
             for e in errors: st.error(e)
             return
