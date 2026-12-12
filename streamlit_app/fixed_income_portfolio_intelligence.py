@@ -8,7 +8,7 @@ from scipy.optimize import brentq
 def _finite(value, label):
     try:
         x = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"{label} must be numeric.")
     if not np.isfinite(x):
         raise ValueError(f"{label} must be finite.")
@@ -19,8 +19,9 @@ def bond_cashflows(face_value, coupon_rate, maturity_years, frequency=2):
     face = _finite(face_value, "Face value")
     coupon = _finite(coupon_rate, "Coupon rate")
     maturity = _finite(maturity_years, "Maturity")
-    if face <= 0 or coupon < 0 or maturity <= 0 or frequency not in (1, 2, 4, 12):
-        raise ValueError("Face and maturity must be positive, coupon non-negative, frequency in 1/2/4/12.")
+    if (face <= 0 or coupon < 0 or maturity <= 0 or maturity > 200
+            or isinstance(frequency, bool) or frequency not in (1, 2, 4, 12)):
+        raise ValueError("Face must be positive; maturity must be in (0, 200] years; coupon non-negative; frequency in 1/2/4/12.")
     period = 1.0 / frequency
     times = np.arange(period, maturity + 1e-10, period, dtype=float)
     if len(times) == 0 or maturity - times[-1] > 1e-8:
@@ -31,6 +32,8 @@ def bond_cashflows(face_value, coupon_rate, maturity_years, frequency=2):
     accrual = times - previous
     flows = face * coupon * accrual + np.zeros_like(times)
     flows[-1] += face
+    if not np.isfinite(times).all() or not np.isfinite(flows).all():
+        raise ValueError("Bond cash flows exceed the supported numeric range.")
     return times, flows
 
 
@@ -39,8 +42,12 @@ def price_from_yield(face_value, coupon_rate, maturity_years, ytm, frequency=2):
     if y <= -frequency:
         raise ValueError("Yield must be greater than minus the coupon frequency.")
     times, flows = bond_cashflows(face_value, coupon_rate, maturity_years, frequency)
-    discount = np.power(1.0 + y / frequency, times * frequency)
-    return float(np.sum(flows / discount))
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        discount = np.power(1.0 + y / frequency, times * frequency)
+        price = float(np.sum(flows / discount))
+    if not np.isfinite(discount).all() or not np.isfinite(price) or price <= 0:
+        raise ValueError("Bond price is outside the supported numeric range.")
+    return price
 
 
 def yield_from_price(price, face_value, coupon_rate, maturity_years, frequency=2):
@@ -50,7 +57,8 @@ def yield_from_price(price, face_value, coupon_rate, maturity_years, frequency=2
     lower = -frequency + 1e-8
     upper = 10.0
     fn = lambda y: price_from_yield(face_value, coupon_rate, maturity_years, y, frequency) - target
-    if fn(lower) * fn(upper) > 0:
+    low_value, high_value = fn(lower), fn(upper)
+    if not np.isfinite([low_value, high_value]).all() or low_value == 0 or high_value == 0 or np.sign(low_value) == np.sign(high_value):
         raise ValueError("Price is outside the supported yield-solver range.")
     return float(brentq(fn, lower, upper, maxiter=500))
 
@@ -58,15 +66,21 @@ def yield_from_price(price, face_value, coupon_rate, maturity_years, frequency=2
 def bond_risk(face_value, coupon_rate, maturity_years, ytm, frequency=2):
     price = price_from_yield(face_value, coupon_rate, maturity_years, ytm, frequency)
     times, flows = bond_cashflows(face_value, coupon_rate, maturity_years, frequency)
-    pv = flows / np.power(1.0 + float(ytm) / frequency, times * frequency)
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        pv = flows / np.power(1.0 + float(ytm) / frequency, times * frequency)
+    if not np.isfinite(pv).all():
+        raise ValueError("Bond present values exceed the supported numeric range.")
     macaulay = float(np.sum(times * pv) / price)
     bump = 1e-4
     up = price_from_yield(face_value, coupon_rate, maturity_years, float(ytm) + bump, frequency)
     down = price_from_yield(face_value, coupon_rate, maturity_years, float(ytm) - bump, frequency)
     modified = (down - up) / (2 * price * bump)
     convexity = (up + down - 2 * price) / (price * bump * bump)
+    metrics = np.asarray([macaulay, modified, convexity, price * modified * 1e-4], dtype=float)
+    if not np.isfinite(metrics).all():
+        raise ValueError("Bond risk metrics exceed the supported numeric range.")
     return {"price": price, "macaulay_duration": macaulay, "modified_duration": float(modified),
-            "convexity": float(convexity), "dv01_per_face": price * modified * 1e-4}
+            "convexity": float(convexity), "dv01_per_face": float(metrics[3])}
 
 
 def _validate_curve(curve):
@@ -90,7 +104,11 @@ def curve_price(face_value, coupon_rate, maturity_years, frequency, curve, sprea
     spread = _finite(spread_bps, "Credit spread") / 10000.0
     times, flows = bond_cashflows(face_value, coupon_rate, maturity_years, frequency)
     rates = np.interp(times, frame.tenor_years, frame.zero_rate) + spread
-    return float(np.sum(flows * np.exp(-rates * times)))
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        price = float(np.sum(flows * np.exp(-rates * times)))
+    if not np.isfinite(price) or price <= 0:
+        raise ValueError("Curve-priced bond value is outside the supported numeric range.")
+    return price
 
 
 def key_rate_durations(face_value, coupon_rate, maturity_years, frequency, curve, spread_bps=0.0, bump_bps=1.0):
@@ -149,7 +167,10 @@ def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=
         row_out["parallel_down_100bp_pnl"] = mv * (risk["modified_duration"] * 0.01 + 0.5 * risk["convexity"] * 0.01**2)
         metrics.append(row_out)
     out = pd.DataFrame(metrics)
-    total_mv = float(out.market_value.sum())
+    with np.errstate(over="ignore", invalid="ignore"):
+        total_mv = float(out.market_value.sum())
+    if not np.isfinite(total_mv) or total_mv <= 0:
+        raise ValueError("Total bond portfolio market value must be finite and positive.")
     out["portfolio_weight"] = out.market_value / total_mv
     portfolio = {
         "market_value": total_mv,
