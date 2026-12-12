@@ -62,6 +62,8 @@ class CounterpartyRiskTests(unittest.TestCase):
         self.assertGreater(summary["CVA"], 0)
         self.assertGreater(summary["DVA"], 0)
         self.assertGreater(summary["FVA"], 0)
+        expected_dva = float((profile.ene * profile.discount_factor * profile.own_marginal_pd * profile.own_lgd).sum())
+        self.assertAlmostEqual(summary["DVA"], expected_dva)
         self.assertEqual(len(profile), 2)
 
     def test_rejects_invalid_xva_probability(self):
