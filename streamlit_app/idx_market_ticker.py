@@ -12,20 +12,19 @@ import yfinance as yf
 # Default reference baskets. Review constituent membership against the latest IDX
 # announcement; users can replace these lists with an official IDX constituent CSV.
 LQ45_DEFAULT = """
-AADI ADMR ADRO AKRA AMMN AMRT ANTM ASII BBCA BBNI BBRI BBTN BMRI BRIS BRPT
-BUMI CPIN DSSA EMTK ERAA ESSA EXCL GOTO ICBP INCO INDF INKP ISAT ITMG JPFA
-KLBF MBMA MDKA MEDC NCKL PGAS PTBA PWON SMGR TINS TLKM UNTR UNVR
+AADI ADMR ADRO AKRA AMMN AMRT ANTM ASII BBCA BBNI BBRI BBTN BMRI BRPT BUMI
+CPIN DEWA ELSA EMTK ERAA ESSA EXCL GGRM GOTO HRTA ICBP INCO INDF INDY
+INKP ISAT ITMG JPFA KLBF MBMA MDKA MEDC PGAS PTBA PWON SMGR TLKM UNTR UNVR WIFI
 """.split()
 
 KOMPAS100_DEFAULT = """
-AADI ADHI ADMR ADRO AGII AKRA AMMN AMRT ANTM ARTO ASII ASSA AUTO AVIA
-BBCA BBNI BBRI BBTN BBYB BDMN BMRI BNGA BRIS BRPT BSDE BTPS BUKA
-BUMI CTRA CPIN DEWA DOID DSNG DSSA EMTK ENRG ERAA ESSA EXCL FILM
-GGRM GJTL GOTO HEAL HRUM ICBP IMPC INCO INDF INKP INTP ISAT ITMG
-JPFA JSMR KLBF KLBF LINK LSIP MAPI MAPA MBMA MDKA MEDC MIDI MIKA
-MIKA MNCN MTEL MYOR NCKL NICL PGAS PGEO PGEO PTBA PTMP PWON
-RAJA SCMA SIDO SMGR SMRA SMSM SSIA TINS TKIM TLKM TOWR TPIA
-UNTR UNVR WIFI WIKA WOOD
+AADI ACES ADMR ADRO AKRA AMMN AMRT ANTM ARCI ARTO ASII BBCA BBNI BBRI BBTN
+BBYB BFIN BIPI BKSL BMRI BNBR BRIS BRMS BSDE BUKA BULL BUMI BUVA CBDK CMRY
+COIN CPIN CTRA CUAN DEWA DSNG ELSA EMAS EMTK ENRG ERAA ESSA EXCL GGRM GOTO
+HEAL HRTA HRUM ICBP IMPC INCO INDF INDY INET INKP ISAT ITMG JPFA JSMR KIJA
+KLBF KPIG LSIP MAPA MAPI MBMA MDKA MEDC MIKA MINA MYOR NCKL PANI PGAS PGEO
+PNLF PSAB PTBA PTRO PWON RAJA RATU RMKE SCMA SGER SMGR SMIL SMRA SSIA TAPG
+TINS TLKM TOBA TOWR TPIA UNTR UNVR WIFI WIRG
 """.split()
 
 
@@ -160,11 +159,7 @@ def idx_market_ticker_strip() -> None:
                 st.success(f"Daftar konstituen dimuat: {len(membership)} baris.")
             except Exception as exc:
                 st.error(f"File konstituen tidak valid: {exc}")
-        left, right = st.columns([1, 1])
-        with left:
-            refresh = st.button("↻ REFRESH IDX QUOTES", type="primary", use_container_width=True, key="refresh_idx_ticker")
-        with right:
-            auto_refresh = st.checkbox("Auto refresh 60 detik", value=False, key="idx_auto_refresh")
+        refresh = st.button("↻ REFRESH IDX QUOTES", type="primary", use_container_width=True, key="refresh_idx_ticker")
         if refresh:
             fetch_idx_quotes.clear()
         symbols = tuple(sorted(set(membership["Yahoo Symbol"].tolist())))
@@ -172,7 +167,7 @@ def idx_market_ticker_strip() -> None:
             quotes, refreshed = fetch_idx_quotes(symbols)
         st.caption(f"Last retrieval: {refreshed} · Cache: 45 detik · Auto refresh: {'aktif' if auto_refresh else 'nonaktif'}")
         if auto_refresh:
-            st.caption("Auto refresh 60 detik aktif saat halaman terminal terbuka. Harga intraday Yahoo tersedia jika feed simbol tersebut aktif.")
+            st.caption("Harga diperbarui otomatis setiap 60 detik selama halaman terminal terbuka. Harga intraday Yahoo tersedia jika feed simbol tersebut aktif.")
         if quotes.empty or quotes["Last (IDR)"].notna().sum() == 0:
             st.warning("Yahoo Finance belum mengembalikan harga untuk simbol IDX pada sesi ini. Coba refresh saat jam perdagangan.")
             return
@@ -181,5 +176,5 @@ def idx_market_ticker_strip() -> None:
             _render_index_table("LQ45 · CONSTITUENT STOCK PRICES", membership[membership["Index"] == "LQ45"], quotes, "LQ45")
         with comp:
             _render_index_table("KOMPAS100 · CONSTITUENT STOCK PRICES", membership[membership["Index"] == "KOMPAS100"], quotes, "KOMPAS100")
-        st.caption("Sumber harga: Yahoo Finance melalui yfinance. Quote type membedakan intraday 1-menit dan fallback daily close. Keanggotaan default adalah daftar referensi yang perlu dicocokkan dengan evaluasi indeks terbaru BEI; unggah CSV resmi untuk daftar konstituen yang terverifikasi.")
+        st.caption("Sumber harga: Yahoo Finance melalui yfinance. Quote type membedakan intraday 1-menit dan fallback daily close. Daftar LQ45 mengikuti pengumuman insidental BEI efektif 18 Nov 2026–29 Jan 2027; daftar KOMPAS100 mengikuti evaluasi efektif 3 Agu 2026–29 Jan 2027. Unggah CSV BEI terbaru bila ada evaluasi lanjutan.")
     st.markdown("</div>", unsafe_allow_html=True)
