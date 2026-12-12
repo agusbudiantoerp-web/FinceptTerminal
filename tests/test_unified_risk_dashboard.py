@@ -73,3 +73,4 @@ def test_var_cvar_returns_historical_and_parametric_metrics():
     assert result["Historical VaR"] > 0
     assert result["Historical CVaR"] >= result["Historical VaR"]
     assert result["Parametric VaR"] > 0
+    assert result["Parametric CVaR"] >= result["Parametric VaR"]
