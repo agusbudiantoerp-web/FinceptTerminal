@@ -138,6 +138,43 @@ def multi_asset_stress_page():
         fig.update_layout(template="plotly_dark", paper_bgcolor="#080d13", plot_bgcolor="#080d13")
         st.plotly_chart(fig, use_container_width=True)
         st.download_button("EXPORT STRESS RESULTS CSV", positions.to_csv(index=False).encode(), "ulil_portfolio_stress_results.csv", "text/csv")
+
+    st.divider()
+    st.subheader("MULTI-SCENARIO PORTFOLIO COMPARISON")
+    st.caption("Compare several named stress paths against the same holdings. Every scenario must specify a shock for each asset class.")
+    scenario_template = pd.DataFrame([
+        {"Scenario":"Risk-off", "Asset Class":"IDX Equity", "Shock %":-30.0},
+        {"Scenario":"Risk-off", "Asset Class":"Global Equity", "Shock %":-25.0},
+        {"Scenario":"Risk-off", "Asset Class":"Government Bonds", "Shock %":-4.0},
+        {"Scenario":"Risk-off", "Asset Class":"Gold", "Shock %":5.0},
+        {"Scenario":"Inflation shock", "Asset Class":"IDX Equity", "Shock %":-12.0},
+        {"Scenario":"Inflation shock", "Asset Class":"Global Equity", "Shock %":-15.0},
+        {"Scenario":"Inflation shock", "Asset Class":"Government Bonds", "Shock %":-18.0},
+        {"Scenario":"Inflation shock", "Asset Class":"Gold", "Shock %":12.0},
+    ])
+    scenario_edit = st.data_editor(scenario_template, num_rows="dynamic", use_container_width=True, key="stress_scenario_matrix")
+    if st.button("COMPARE ALL SCENARIOS", type="primary", key="stress_compare_scenarios"):
+        try:
+            comparison = compare_portfolio_scenarios(holdings_edit, scenario_edit)
+            st.session_state["ulil_stress_scenario_comparison"] = comparison
+            st.session_state.pop("ulil_stress_scenario_error", None)
+        except (ValueError, TypeError) as exc:
+            st.session_state["ulil_stress_scenario_error"] = str(exc)
+            st.session_state.pop("ulil_stress_scenario_comparison", None)
+    if st.session_state.get("ulil_stress_scenario_error"):
+        st.error(st.session_state["ulil_stress_scenario_error"])
+    comparison = st.session_state.get("ulil_stress_scenario_comparison")
+    if comparison:
+        worst = comparison["summary"].iloc[0]
+        x1, x2, x3 = st.columns(3)
+        x1.metric("SCENARIOS COMPARED", comparison["scenario_count"])
+        x2.metric("WORST SCENARIO", comparison["worst_scenario"])
+        x3.metric("WORST PORTFOLIO RETURN", f'{worst["Portfolio Return %"]:+.2f}%')
+        st.dataframe(comparison["summary"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT SCENARIO COMPARISON", comparison["summary"].to_csv(index=False).encode(), "ulil_stress_scenario_comparison.csv", "text/csv")
+        chosen = st.selectbox("Scenario detail", list(comparison["details"]), key="stress_scenario_detail")
+        st.dataframe(comparison["details"][chosen]["by_asset_class"], use_container_width=True, hide_index=True)
+
     st.warning("Model limits: linear percentage shocks only. No option convexity/Greeks, FX translation, cross-asset contagion, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. Illustrative default holdings are examples only; replace them with actual portfolio values.")
 
 
