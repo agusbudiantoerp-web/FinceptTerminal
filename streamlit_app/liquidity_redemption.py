@@ -124,6 +124,81 @@ def build_redemption_liquidation_plan(result: pd.DataFrame, redemption_amount: f
             "estimated_execution_cost": float(plan["Estimated Allocation Cost"].sum()),
             "fully_funded": amount - allocated <= 1e-8}
 
+
+def calculate_liquidity_adjusted_var(
+    returns_frame: pd.DataFrame,
+    holdings: pd.DataFrame,
+    confidence: float = 0.95,
+    participation_rate: float = 0.10,
+    stressed_volume_factor: float = 0.50,
+    spread_multiplier: float = 2.0,
+    impact_coefficient_bps: float = 25.0,
+    horizon_days: int = 5,
+) -> dict:
+    """Historical portfolio VaR/ES plus modeled cost of liquidating the VaR amount."""
+    if not isinstance(returns_frame, pd.DataFrame) or "Date" not in returns_frame.columns:
+        raise ValueError("Return history harus berupa DataFrame dengan kolom Date.")
+    if not isinstance(holdings, pd.DataFrame):
+        raise ValueError("Holdings harus berupa DataFrame.")
+    confidence = float(confidence)
+    if not np.isfinite(confidence) or not 0.90 <= confidence <= 0.999:
+        raise ValueError("Confidence harus antara 90% dan 99.9%.")
+    positions = analyze_liquidity(
+        holdings, participation_rate, stressed_volume_factor,
+        spread_multiplier, impact_coefficient_bps, horizon_days
+    )
+    symbols = positions["Symbol"].tolist()
+    frame = returns_frame.copy()
+    if len(set(map(str, frame.columns))) != len(frame.columns):
+        raise ValueError("Kolom return harus unik.")
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce", utc=True)
+    if frame["Date"].isna().any() or frame["Date"].duplicated().any():
+        raise ValueError("Tanggal return harus valid dan unik.")
+    missing = [symbol for symbol in symbols if symbol not in frame.columns]
+    if missing:
+        raise ValueError("Return history tidak memiliki kolom untuk: " + ", ".join(missing))
+    frame[symbols] = frame[symbols].apply(pd.to_numeric, errors="coerce")
+    frame = frame.sort_values("Date").dropna(subset=symbols)
+    values = frame[symbols].to_numpy(dtype=float)
+    if len(frame) < 30:
+        raise ValueError("Minimal 30 observasi return lengkap diperlukan.")
+    if not np.isfinite(values).all() or (values <= -1).any():
+        raise ValueError("Return harus finite dan lebih besar dari -100%.")
+    market_values = positions.set_index("Symbol").loc[symbols, "Market Value"].to_numpy(dtype=float)
+    nav = float(market_values.sum())
+    if not np.isfinite(nav) or nav <= 0:
+        raise ValueError("Total market value harus positif dan finite.")
+    weights = market_values / nav
+    portfolio_returns = values @ weights
+    alpha = 1.0 - confidence
+    quantile = float(np.quantile(portfolio_returns, alpha, method="linear"))
+    var_pct = max(0.0, -quantile)
+    tail = portfolio_returns[portfolio_returns <= quantile]
+    es_pct = max(var_pct, -float(tail.mean())) if len(tail) else var_pct
+    var_amount = nav * var_pct
+    es_amount = nav * es_pct
+    plan = build_redemption_liquidation_plan(positions, var_amount)
+    lvar_amount = var_amount + plan["estimated_execution_cost"]
+    # ES liquidation cost is scaled to ES notional; capacity shortfall is separately reported.
+    es_plan = build_redemption_liquidation_plan(positions, es_amount)
+    les_amount = es_amount + es_plan["estimated_execution_cost"]
+    return {
+        "confidence": confidence, "observations": int(len(frame)), "portfolio_value": nav,
+        "historical_var_pct": var_pct, "historical_es_pct": es_pct,
+        "historical_var_amount": var_amount, "historical_es_amount": es_amount,
+        "liquidation_cost_on_var": plan["estimated_execution_cost"],
+        "liquidity_adjusted_var_amount": lvar_amount,
+        "liquidity_adjusted_var_pct": lvar_amount / nav,
+        "liquidation_cost_on_es": es_plan["estimated_execution_cost"],
+        "liquidity_adjusted_es_amount": les_amount,
+        "liquidity_adjusted_es_pct": les_amount / nav,
+        "var_liquidation_funding_gap": plan["funding_gap"],
+        "es_liquidation_funding_gap": es_plan["funding_gap"],
+        "var_liquidation_plan": plan["plan"],
+        "es_liquidation_plan": es_plan["plan"],
+        "portfolio_returns": pd.DataFrame({"Date": frame["Date"], "Portfolio Return": portfolio_returns}),
+    }
+
 def liquidity_redemption_page() -> None:
     st.title("Liquidity Stress & Redemption Capacity Engine")
     st.caption("Scenario estimate from user-supplied holdings, ADV and spreads. Not live executable liquidity or a guarantee of market depth.")
@@ -174,5 +249,26 @@ def liquidity_redemption_page() -> None:
     st.bar_chart(bucket.set_index("Liquidity Bucket"))
     st.subheader("Stress cost estimate")
     st.metric("Estimated cost to liquidate all holdings", f"{summary['estimated_cost_full']:,.0f}")
+
+    st.divider()
+    st.subheader("Liquidity-Adjusted VaR & Expected Shortfall")
+    st.caption("Optional historical return series matched to holdings symbols. Historical tail loss is augmented by modeled spread/impact cost; funding gaps are shown separately.")
+    returns_upload = st.file_uploader("Upload historical asset returns CSV (Date + one column per holding symbol)", type=["csv"], key="ulil_lvar_returns")
+    if returns_upload is not None:
+        try:
+            lvar = calculate_liquidity_adjusted_var(
+                pd.read_csv(returns_upload), holdings, 0.95, participation,
+                volume_factor, spread_mult, impact_bps, horizon
+            )
+            m = st.columns(4)
+            m[0].metric("Historical VaR", f"{lvar['historical_var_pct']:.2%}")
+            m[1].metric("Liquidity-adjusted VaR", f"{lvar['liquidity_adjusted_var_pct']:.2%}")
+            m[2].metric("Historical ES", f"{lvar['historical_es_pct']:.2%}")
+            m[3].metric("Liquidity-adjusted ES", f"{lvar['liquidity_adjusted_es_pct']:.2%}")
+            st.caption(f"VaR liquidation cost {lvar['liquidation_cost_on_var']:,.0f} · VaR liquidation funding gap {lvar['var_liquidation_funding_gap']:,.0f} · {lvar['observations']} observations.")
+            st.dataframe(lvar["var_liquidation_plan"], use_container_width=True, hide_index=True)
+            st.download_button("Export liquidity-adjusted VaR plan", lvar["var_liquidation_plan"].to_csv(index=False).encode("utf-8"), "ulil_liquidity_adjusted_var_plan.csv", "text/csv")
+        except (ValueError, TypeError, KeyError, pd.errors.ParserError) as exc:
+            st.error(f"Liquidity-adjusted VaR: {exc}")
     st.caption("Cost estimate = half-spread × widening multiplier + square-root participation impact coefficient. ADV and spreads are user inputs; taxes, commissions, market gaps, price limits, settlement calendars and correlated selling pressure are not modeled.")
     st.download_button("Export position analysis", result.to_csv(index=False).encode("utf-8"), "ulil_liquidity_redemption_analysis.csv", "text/csv")
