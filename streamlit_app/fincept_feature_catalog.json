@@ -691,6 +691,12 @@
       "category": "Fund Administration & Operations",
       "scope": "Investor registry validation and unique investor IDs; subscription/redemption capital activity audit with investor status, share class currency and unit-price calculation checks; management fee accrual and performance-fee estimate using user-supplied NAV, flows, hurdle and high-water mark; CSV templates and audit exports; no transfer-agent, bank, investor portal, equalization or certified NAV connectivity",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Fund Accounting & General Ledger",
+      "category": "Fund Accounting & Operations",
+      "scope": "Double-entry chart of accounts and journal line validation; balanced journal-ID posting gate; as-of trial balance; period income statement; balance sheet with current-period earnings bridge; NAV-to-ledger net-asset reconciliation; CSV templates and audit exports; base-currency, user-supplied data only with no statutory approval or external bank/custodian integration",
+      "status": "implemented"
     }
   ]
 }
