@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from scipy.special import ndtri
 
 
 REQUIRED = {"obligor_id", "sector", "rating", "ead", "pd", "lgd", "spread_bps", "spread_duration"}
@@ -68,7 +69,7 @@ def analyze_credit_portfolio(exposures, pd_multiplier=1.0, lgd_uplift=0.0, sprea
     common = rng.standard_normal((int(simulations), 1))
     idio = rng.standard_normal((int(simulations), len(frame)))
     latent = np.sqrt(rho) * common + np.sqrt(1.0 - rho) * idio
-    thresholds = np.where(stressed_pd > 0, __import__("scipy").special.ndtri(np.clip(stressed_pd, 1e-12, 1-1e-12)), -np.inf)
+    thresholds = np.where(stressed_pd > 0, ndtri(np.clip(stressed_pd, 1e-12, 1-1e-12)), -np.inf)
     defaults = latent < thresholds.reshape(1, -1)
     losses = defaults @ loss_severity
     var_99 = float(np.quantile(losses, 0.99))
