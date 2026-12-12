@@ -18,13 +18,13 @@ on:
       - "streamlit_app/performance_attribution.py"
       - "streamlit_app/portfolio_concentration.py"
       - "streamlit_app/liquidity_redemption.py"
-      - "streamlit_app/liquidity_redemption.py"
       - "streamlit_app/app.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
   pull_request:
     paths:
       - "streamlit_app/market_data_hub.py"
+      - "streamlit_app/liquidity_redemption.py"
       - "streamlit_app/market_data_warehouse.py"
       - "streamlit_app/market_data_reconciliation.py"
       - "streamlit_app/portfolio_optimization_engine.py"
