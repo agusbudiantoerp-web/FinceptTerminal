@@ -20,7 +20,7 @@ def _strategy_returns(prices: pd.Series, short_window: int, long_window: int, co
 
 def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(30,50,100),
                      train_days: int = 252, test_days: int = 63, step_days: int = 63,
-                     cost_bps: float = 10.0) -> dict:
+                     cost_bps: float = 10.0, benchmark_prices: pd.Series | None = None) -> dict:
     """Rolling walk-forward moving-average selection; each test fold uses frozen train-selected parameters."""
     close = pd.to_numeric(prices, errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
     close = close.sort_index()
@@ -37,6 +37,12 @@ def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(3
         raise ValueError("Training window must exceed the longest moving average by 30 days; test window >=20 days.")
     if not np.isfinite(cost_bps) or not 0 <= cost_bps <= 500:
         raise ValueError("Transaction cost must be between 0 and 500 bps.")
+    benchmark = None
+    if benchmark_prices is not None:
+        benchmark = pd.to_numeric(benchmark_prices, errors="coerce").replace([np.inf,-np.inf],np.nan)
+        benchmark = benchmark.sort_index().reindex(close.index).ffill()
+        if benchmark.isna().any() or (benchmark <= 0).any() or not np.isfinite(benchmark.to_numpy()).all():
+            raise ValueError("Benchmark must contain valid positive prices across the full test history.")
     folds=[]
     out_of_sample=[]
     start=train_days
@@ -86,9 +92,31 @@ def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(3
     cagr=float(equity.iloc[-1]**(252/max(len(stitched),1))-1) if equity.iloc[-1]>0 else -1.0
     vol=float(stitched.std(ddof=1)*np.sqrt(252)) if len(stitched)>1 else 0.0
     sharpe=float(stitched.mean()*252/vol) if vol>1e-12 else np.nan
-    return {"folds":pd.DataFrame(folds),"daily":pd.DataFrame({"Strategy Return":stitched,"Equity Curve":equity,"Drawdown":drawdown}),
+    daily = pd.DataFrame({"Strategy Return":stitched,"Equity Curve":equity,"Drawdown":drawdown})
+    benchmark_metrics = {"benchmark_total_return":np.nan,"benchmark_cagr":np.nan,"active_return":np.nan,
+                         "tracking_error":np.nan,"information_ratio":np.nan,"beta":np.nan,"alpha":np.nan}
+    if benchmark is not None:
+        benchmark_returns = benchmark.pct_change().reindex(stitched.index).fillna(0.0)
+        benchmark_equity = (1 + benchmark_returns).cumprod()
+        active = stitched - benchmark_returns
+        benchmark_vol = float(benchmark_returns.std(ddof=1)*np.sqrt(252)) if len(benchmark_returns)>1 else 0.0
+        tracking_error = float(active.std(ddof=1)*np.sqrt(252)) if len(active)>1 else 0.0
+        covariance = float(np.cov(stitched.to_numpy(), benchmark_returns.to_numpy(), ddof=1)[0,1]) if len(stitched)>1 else 0.0
+        benchmark_variance = float(benchmark_returns.var(ddof=1)) if len(benchmark_returns)>1 else 0.0
+        beta = covariance / benchmark_variance if benchmark_variance>1e-15 else np.nan
+        alpha = float((stitched.mean() - beta*benchmark_returns.mean())*252) if np.isfinite(beta) else np.nan
+        benchmark_total = float(benchmark_equity.iloc[-1]-1)
+        benchmark_cagr = float(benchmark_equity.iloc[-1]**(252/max(len(benchmark_returns),1))-1) if benchmark_equity.iloc[-1]>0 else -1.0
+        daily["Benchmark Return"] = benchmark_returns
+        daily["Benchmark Equity"] = benchmark_equity
+        daily["Active Return"] = active
+        benchmark_metrics = {"benchmark_total_return":benchmark_total,"benchmark_cagr":benchmark_cagr,
+                             "active_return":float(total-benchmark_total),"tracking_error":tracking_error,
+                             "information_ratio":float(active.mean()*252/tracking_error) if tracking_error>1e-12 else np.nan,
+                             "beta":float(beta) if np.isfinite(beta) else np.nan,"alpha":alpha}
+    return {"folds":pd.DataFrame(folds),"daily":daily,
             "total_return":total,"cagr":cagr,"volatility":vol,"sharpe":sharpe,
-            "max_drawdown":float(drawdown.min()),"observations":len(close),"oos_days":len(stitched)}
+            "max_drawdown":float(drawdown.min()),"observations":len(close),"oos_days":len(stitched),**benchmark_metrics}
 
 
 def longest_window(long: int) -> int:
@@ -114,6 +142,8 @@ def walk_forward_lab_page():
         if prices.columns.has_duplicates or not len(prices.columns):
             raise ValueError("Ticker columns must be unique and non-empty.")
         ticker=st.selectbox("Instrument",list(prices.columns),key="ulil_wf_ticker")
+        benchmark_options=["None"]+[c for c in prices.columns if c!=ticker]
+        benchmark_ticker=st.selectbox("Benchmark (optional)",benchmark_options,key="ulil_wf_benchmark")
         c1,c2,c3=st.columns(3)
         with c1: train=st.slider("Training window (days)",120,1000,252,21,key="ulil_wf_train")
         with c2: test=st.slider("Test window (days)",20,252,63,1,key="ulil_wf_test")
@@ -126,7 +156,8 @@ def walk_forward_lab_page():
             try:
                 shorts=[int(x.strip()) for x in short_text.split(",") if x.strip()]
                 longs=[int(x.strip()) for x in long_text.split(",") if x.strip()]
-                result=run_walk_forward(prices[ticker],shorts,longs,train,test,step,costs)
+                benchmark_series=None if benchmark_ticker=="None" else prices[benchmark_ticker]
+                result=run_walk_forward(prices[ticker],shorts,longs,train,test,step,costs,benchmark_series)
                 st.session_state["ulil_wf_result"]=result
                 st.session_state["ulil_wf_ticker_result"]=ticker
             except (ValueError,TypeError) as exc:
@@ -141,6 +172,14 @@ def walk_forward_lab_page():
             for i,(label,value) in enumerate(metrics): cols[i%3].metric(label,value)
             st.plotly_chart(px.line(result["daily"],y="Equity Curve",title="Stitched out-of-sample equity curve"),use_container_width=True)
             st.plotly_chart(px.area(result["daily"],y="Drawdown",title="Out-of-sample drawdown"),use_container_width=True)
+            if benchmark_ticker!="None":
+                st.subheader("Benchmark-relative diagnostics")
+                bcols=st.columns(4)
+                bcols[0].metric("Benchmark CAGR",f"{result['benchmark_cagr']:.1%}")
+                bcols[1].metric("Active return",f"{result['active_return']:.1%}")
+                bcols[2].metric("Tracking error",f"{result['tracking_error']:.1%}")
+                bcols[3].metric("Information ratio",f"{result['information_ratio']:.2f}" if np.isfinite(result['information_ratio']) else "N/A")
+                st.caption(f"Benchmark beta: {result['beta']:.2f} · Annualized alpha: {result['alpha']:.1%}" if np.isfinite(result['beta']) and np.isfinite(result['alpha']) else "Benchmark beta/alpha unavailable for a constant-return benchmark.")
             st.subheader("Fold-by-fold parameter stability")
             st.dataframe(result["folds"],use_container_width=True,hide_index=True)
             st.download_button("EXPORT WALK-FORWARD FOLDS CSV",result["folds"].to_csv(index=False).encode(),"ulil_walk_forward_folds.csv","text/csv")
