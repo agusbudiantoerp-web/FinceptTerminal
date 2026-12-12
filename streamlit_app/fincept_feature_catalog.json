@@ -757,6 +757,12 @@
       "category": "Fixed Income & ALM",
       "scope": "Dated bond coupon and principal cashflow projection; user-supplied liability schedule; annual asset/liability cashflow ladder, coverage and cumulative funding gap; flat-curve discounted asset/liability PV, Macaulay duration gap, surplus DV01 and convexity stress; CSV templates and exports; regular coupon schedule and explicit day-count/settlement/optionality limitations, no actuarial certification",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Credit Portfolio & Default Risk Intelligence",
+      "category": "Credit Risk & Portfolio Analytics",
+      "scope": "Obligor-level exposure at default, probability of default and loss given default; expected loss and stressed expected loss; one-factor Gaussian copula Monte Carlo portfolio loss VaR/ES; obligor, sector and rating concentration; spread DV01 and first-order spread shock loss; user-supplied rating migration count and probability matrix; CSV templates and exports; explicit non-calibrated model limitations",
+      "status": "implemented"
     }
   ]
 }
