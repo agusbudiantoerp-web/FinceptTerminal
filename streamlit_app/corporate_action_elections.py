@@ -84,10 +84,15 @@ def save_corporate_action_election(
         raise ValueError("Deadline tidak valid.") from exc
     terms = calculate_rights_entitlement(
         eligible_shares, rights_per_share, subscription_price,
-        requested_shares, fractional_policy,
+        None, fractional_policy,
     )
-    requested = float(terms["requested_shares"])
+    requested = float(requested_shares)
+    if not math.isfinite(requested) or requested < 0:
+        raise ValueError("Requested shares harus finite dan tidak negatif.")
     entitlement = float(terms["rounded_entitlement"])
+    terms["requested_shares"] = requested
+    terms["unsubscribed_entitlement"] = max(0.0, entitlement - min(requested, entitlement))
+    terms["estimated_funding"] = requested * float(subscription_price)
     if election == "ACCEPT_ALL" and abs(requested - entitlement) > 1e-8:
         raise ValueError("ACCEPT_ALL harus meminta seluruh entitlement.")
     if election == "DECLINE" and requested > 1e-8:
@@ -105,6 +110,13 @@ def save_corporate_action_election(
     }
     initialize_ledger(path)
     with _db(path) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS portfolio_corporate_action_elections (
+            account_id TEXT NOT NULL, event_id TEXT NOT NULL, symbol TEXT NOT NULL,
+            election TEXT NOT NULL, deadline TEXT NOT NULL, source_reference TEXT NOT NULL,
+            payload_json TEXT NOT NULL, created_utc TEXT NOT NULL,
+            PRIMARY KEY(account_id,event_id),
+            FOREIGN KEY(account_id) REFERENCES portfolio_accounts(account_id)
+        )""")
         account = conn.execute("SELECT * FROM portfolio_accounts WHERE account_id=?", (account_id,)).fetchone()
         if not account:
             raise ValueError(f"Akun {account_id} tidak ditemukan.")
@@ -134,6 +146,13 @@ def save_corporate_action_election(
 def list_corporate_action_elections(account_id: str, path: str | Path | None = None) -> list[dict[str, Any]]:
     initialize_ledger(path)
     with _db(path) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS portfolio_corporate_action_elections (
+            account_id TEXT NOT NULL, event_id TEXT NOT NULL, symbol TEXT NOT NULL,
+            election TEXT NOT NULL, deadline TEXT NOT NULL, source_reference TEXT NOT NULL,
+            payload_json TEXT NOT NULL, created_utc TEXT NOT NULL,
+            PRIMARY KEY(account_id,event_id),
+            FOREIGN KEY(account_id) REFERENCES portfolio_accounts(account_id)
+        )""")
         rows = conn.execute(
             """SELECT event_id,symbol,election,deadline,source_reference,payload_json,created_utc
                FROM portfolio_corporate_action_elections WHERE account_id=? ORDER BY deadline,event_id""",
