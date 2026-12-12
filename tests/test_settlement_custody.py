@@ -148,3 +148,41 @@ def test_stock_borrow_locates_do_not_overallocate_shared_inventory():
     assert out["Located Quantity"].sum()==pytest.approx(50)
     assert out.iloc[1]["Locate Status"]=="PARTIAL"
     assert out.iloc[1]["Unfilled Quantity"]==pytest.approx(30)
+
+
+from settlement_custody import (allocate_triparty_collateral, process_margin_call_disputes,
+    calculate_settlement_netting, reconcile_custody_cash, predict_settlement_fail_risk)
+
+
+def test_triparty_collateral_prefers_liquid_asset_and_reports_shortfall():
+    d=pd.DataFrame([{"Account":"A","Currency":"USD","Asset ID":"B","Market Value":100,"Haircut %":10,"Eligible":"YES","Liquidity Rank":2},{"Account":"A","Currency":"USD","Asset ID":"C","Market Value":80,"Haircut %":0,"Eligible":"YES","Liquidity Rank":1}])
+    x=allocate_triparty_collateral(d,100)
+    assert x["allocation"].iloc[0]["Asset ID"]=="C"
+    assert x["allocated_credit"]==pytest.approx(100)
+
+
+def test_margin_dispute_register_calculates_open_dispute_and_payable():
+    d=pd.DataFrame([{"Call ID":"M1","Counterparty":"BANK","Currency":"USD","Call Amount":100,"Disputed Amount":40,"Status":"DISPUTED","Reason":"PRICE","Resolution Amount":10}])
+    x=process_margin_call_disputes(d)
+    assert x.iloc[0]["Outstanding Dispute"]==30
+    assert x.iloc[0]["Undisputed Payable"]==60
+
+
+def test_settlement_netting_offsets_counterparty_payments():
+    d=pd.DataFrame([{"Settlement ID":"1","Counterparty":"BANK","Currency":"USD","Settle Date":"2026-12-15","Direction":"PAY","Amount":100},{"Settlement ID":"2","Counterparty":"BANK","Currency":"USD","Settle Date":"2026-12-15","Direction":"RECEIVE","Amount":70}])
+    x=calculate_settlement_netting(d)
+    assert x["net_funding"]==pytest.approx(30)
+    assert x["netting_benefit"]==pytest.approx(140)
+
+
+def test_custody_cash_reconciliation_detects_balance_break():
+    cols=["Account","Custodian","Currency","Value Date","Opening Balance","Receipts","Payments","Closing Balance"]
+    a=pd.DataFrame([["A","C","USD","2026-12-15",100,50,20,130]],columns=cols)
+    b=pd.DataFrame([["A","C","USD","2026-12-15",100,50,20,125]],columns=cols)
+    assert reconcile_custody_cash(a,b).iloc[0]["Reconciliation Status"]=="BREAK"
+
+
+def test_fail_risk_triage_scores_old_open_delivery_fail_as_high():
+    d=pd.DataFrame([{"Fail Ref":"F1","Trade Ref":"T1","Account":"A","Currency":"USD","Fail Date":pd.Timestamp.today()-pd.Timedelta(days=8),"Expected Settle Date":"2026-12-01","Open Quantity":100,"Reference Price":10,"Fail Reason":"SECURITIES_NOT_DELIVERED","Status":"OPEN"}])
+    x=predict_settlement_fail_risk(d)
+    assert x.iloc[0]["Risk Tier"]=="HIGH"
