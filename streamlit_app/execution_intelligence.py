@@ -23,9 +23,15 @@ def parse_ohlcv(upload) -> pd.DataFrame:
     for col in ("Open", "High", "Low", "Close", "Volume"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     frame = frame.dropna(subset=list(REQUIRED))
-    frame = frame[(frame["Symbol"] != "") & (frame["Close"] > 0) & (frame["Volume"] > 0)]
-    frame = frame[(frame["High"] >= frame["Low"]) & (frame["High"] >= frame["Close"]) &
-                  (frame["Low"] <= frame["Close"])]
+    numeric = frame[["Open", "High", "Low", "Close", "Volume"]].to_numpy(dtype=float)
+    frame = frame[np.isfinite(numeric).all(axis=1)]
+    frame = frame[
+        (frame["Symbol"] != "") &
+        (frame[["Open", "High", "Low", "Close"]] > 0).all(axis=1) &
+        (frame["Volume"] > 0) &
+        (frame["High"] >= frame[["Open", "Low", "Close"]].max(axis=1)) &
+        (frame["Low"] <= frame[["Open", "High", "Close"]].min(axis=1))
+    ]
     if frame.empty:
         raise ValueError("No valid OHLCV rows after validation.")
     return frame.sort_values(["Symbol", "Date"]).reset_index(drop=True)
@@ -81,6 +87,13 @@ def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
         raise ValueError("Side must be BUY or SELL.")
     if algorithm not in {"TWAP", "VWAP", "POV"}:
         raise ValueError("Algorithm must be TWAP, VWAP or POV.")
+    try:
+        quantity = float(quantity)
+        participation = float(participation)
+        half_spread_bps = float(half_spread_bps)
+        impact_bps = float(impact_bps)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Quantity and execution assumptions must be numeric.") from exc
     if not np.isfinite(quantity) or quantity <= 0 or not isinstance(market, pd.DataFrame) or market.empty:
         raise ValueError("Quantity and market data must be finite, positive and non-empty.")
     if not np.isfinite(participation) or not 0 < participation <= 1:
@@ -91,17 +104,22 @@ def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
     if missing:
         raise ValueError("Market bars missing columns: " + ", ".join(sorted(missing)))
     bars = market.copy()
+    bars["Date"] = pd.to_datetime(bars["Date"], errors="coerce", utc=True)
     bars["Close"] = pd.to_numeric(bars["Close"], errors="coerce")
     bars["Volume"] = pd.to_numeric(bars["Volume"], errors="coerce")
     numeric_bars = bars[["Close", "Volume"]].to_numpy(dtype=float)
-    if not np.isfinite(numeric_bars).all() or (bars[["Close", "Volume"]] <= 0).any().any():
-        raise ValueError("Market Close and Volume must be finite and positive.")
+    if (bars["Date"].isna().any() or not np.isfinite(numeric_bars).all()
+            or (bars[["Close", "Volume"]] <= 0).any().any()):
+        raise ValueError("Market dates must be valid and Close/Volume finite and positive.")
     bars = bars.sort_values("Date").reset_index(drop=True)
     volumes = bars["Volume"].astype(float).to_numpy()
+    total_volume = float(volumes.sum())
+    if not np.isfinite(total_volume) or total_volume <= 0:
+        raise ValueError("Total market volume must be finite and positive.")
     if algorithm == "TWAP":
         targets = np.full(len(bars), quantity / len(bars))
     elif algorithm == "VWAP":
-        targets = quantity * volumes / volumes.sum()
+        targets = quantity * volumes / total_volume
     else:
         targets = volumes * participation
     remaining = float(quantity)
@@ -135,6 +153,9 @@ def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
     result = pd.DataFrame(rows)
     if result.empty:
         raise ValueError("No executable simulated quantity in supplied bars.")
+    output_numeric = result[["Filled Qty", "Simulated Fill Price", "Notional"]].to_numpy(dtype=float)
+    if not np.isfinite(output_numeric).all():
+        raise ValueError("Execution simulation produced non-finite quantities or prices.")
     result.attrs["unfilled_qty"] = max(remaining, 0.0)
     result.attrs["requested_qty"] = float(quantity)
     result.attrs["arrival_price"] = float(bars.iloc[0]["Close"])
