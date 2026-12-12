@@ -227,7 +227,7 @@
     {
       "name": "Excel",
       "category": "Tools",
-      "scope": "Multi-sheet XLSX/CSV import, editable tables, calculated columns and workbook export; not a full Excel formula engine",
+      "scope": "Multi-sheet XLSX/XLSM/CSV import, worksheet add/rename/delete, editable tables, numeric calculated columns, column-level missingness/distinct-value profiling, exact duplicate removal, configurable pivot tables, inner/left/right/outer worksheet joins with join-origin flags, multi-sheet XLSX and CSV export; session-scoped and not a full Excel formula/VBA engine.",
       "status": "partial"
     },
     {
