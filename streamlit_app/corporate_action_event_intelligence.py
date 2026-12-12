@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import math
-from datetime import date
+import re
+from datetime import date, datetime
+from urllib.parse import urlparse
 from io import StringIO
 from typing import Any
 
@@ -49,23 +51,59 @@ def normalize_event_register(frame: pd.DataFrame) -> pd.DataFrame:
     if not out["currency"].str.fullmatch(r"[A-Z]{3}").all():
         raise ValueError("Currency harus kode tiga huruf.")
     for col in ["announcement_date", "ex_date", "record_date", "payment_date"]:
-        parsed = pd.to_datetime(out[col].replace("", pd.NA), errors="coerce")
-        bad = out[col].ne("") & parsed.isna()
-        if bad.any():
-            raise ValueError(f"Tanggal {col} harus format tanggal valid (YYYY-MM-DD).")
-        out[col] = parsed.dt.strftime("%Y-%m-%d").fillna("")
+        normalized = []
+        for raw in out[col]:
+            value = str(raw).strip()
+            if not value:
+                normalized.append("")
+                continue
+            if not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", value):
+                raise ValueError(f"Tanggal {col} harus format YYYY-MM-DD.")
+            try:
+                normalized.append(datetime.strptime(value, "%Y-%m-%d").date().isoformat())
+            except ValueError as exc:
+                raise ValueError(f"Tanggal {col} tidak valid: {value}.") from exc
+        out[col] = normalized
+    for _, event in out.iterrows():
+        dates = [event[col] for col in ["announcement_date", "ex_date", "record_date", "payment_date"] if event[col]]
+        if dates != sorted(dates):
+            raise ValueError(f"Urutan tanggal event {event['event_id']} tidak kronologis.")
     for col in NUMERIC:
         if col not in out.columns:
             out[col] = 0.0
-        out[col] = pd.to_numeric(out[col].replace("", 0), errors="coerce").fillna(0.0)
-        vals = out[col].astype(float)
+        raw = out[col].replace("", 0)
+        parsed = pd.to_numeric(raw, errors="coerce")
+        invalid = raw.notna() & parsed.isna()
+        if invalid.any():
+            raise ValueError(f"{col} berisi nilai numerik tidak valid.")
+        vals = parsed.fillna(0.0).astype(float)
         if not all(math.isfinite(v) and v >= 0 for v in vals):
             raise ValueError(f"{col} harus angka finite dan tidak negatif.")
         out[col] = vals
+    for _, event in out.iterrows():
+        kind = event["event_type"]
+        required_terms = {
+            "DIVIDEND": event["cash_per_share"] > 0,
+            "SPLIT": event["stock_ratio"] > 0,
+            "BONUS": event["stock_ratio"] > 0,
+            "REVERSE_SPLIT": event["stock_ratio"] > 0,
+            "RIGHTS_ISSUE": event["rights_ratio"] > 0 and event["subscription_price"] > 0,
+            "TENDER_OFFER": event["offer_price"] > 0,
+            "BUYBACK": event["offer_price"] > 0,
+            "MERGER": event["stock_ratio"] > 0 or event["cash_per_share"] > 0,
+            "SPIN_OFF": event["child_shares_per_parent"] > 0,
+        }
+        if not required_terms[kind]:
+            raise ValueError(f"Terms numerik wajib belum lengkap untuk {kind} pada event {event['event_id']}.")
     for col in ["source_name", "source_url", "notes"]:
         if col not in out.columns:
             out[col] = ""
-        out[col] = out[col].fillna("").astype(str)
+        out[col] = out[col].fillna("").astype(str).str.strip()
+    for url in out["source_url"]:
+        if url:
+            parsed = urlparse(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("source_url harus URL HTTP(S) yang valid.")
     return out[REQUIRED + NUMERIC + ["source_name", "source_url", "notes"]].sort_values(
         ["ex_date", "symbol", "event_id"], na_position="last"
     ).reset_index(drop=True)
@@ -139,12 +177,28 @@ def corporate_action_event_intelligence_page() -> None:
     event_ids = events["event_id"].tolist()
     selected_id = st.selectbox("Select event", event_ids)
     event = events.loc[events["event_id"] == selected_id].iloc[0].to_dict()
-    shares = st.number_input("Current eligible shares (input from verified broker/record-date statement)", min_value=0.0, value=0.0, step=100.0)
+    try:
+        from .portfolio_ledger import account_snapshot, list_accounts
+    except ImportError:
+        from portfolio_ledger import account_snapshot, list_accounts
+    accounts = list_accounts()
+    account_options = ["Manual input"] + [a["account_id"] for a in accounts]
+    account_id = st.selectbox("Optional paper portfolio account", account_options,
+                              format_func=lambda x: x if x == "Manual input" else next(
+                                  f'{a["account_id"]} · {a["account_name"]}' for a in accounts if a["account_id"] == x))
+    default_shares = 0.0
+    if account_id != "Manual input":
+        snapshot = account_snapshot(account_id)
+        holding = next((p for p in snapshot["positions"] if p["symbol"].upper() == event["symbol"]), None)
+        default_shares = float(holding["quantity"]) if holding else 0.0
+        st.caption(f"Ledger quantity for {event['symbol']}: {default_shares:,.6f}. Verify record-date eligible shares with the broker.")
+    shares = st.number_input("Eligible shares (verified record-date quantity)", min_value=0.0,
+                              value=default_shares, step=100.0, format="%.6f")
     if st.button("ESTIMATE EVENT IMPACT"):
         try:
             result = estimate_event_impact(event, shares)
             st.json(result)
-            st.caption("Indicative arithmetic only. Eligibility, fractional entitlements, tax, FX, proration, election deadlines and final settlement must be confirmed from official documents.")
+            st.caption("Indicative arithmetic only. Ledger holdings are a convenience reference, not proof of entitlement. Eligibility, fractional entitlements, tax, FX, proration, election deadlines and final settlement must be confirmed from official documents.")
         except ValueError as exc:
             st.error(str(exc))
     st.caption("Source register is user-supplied. No live issuer verification, price-impact prediction, entitlement determination, or automatic portfolio mutation.")
