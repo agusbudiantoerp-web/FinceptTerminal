@@ -72,8 +72,7 @@ class FactorRiskModelTests(unittest.TestCase):
 
     def test_rejects_factor_covariance_overflow(self):
         factors = pd.DataFrame({
-            "EXTREME_A": np.linspace(1e200, 1.1e200, len(self.index)),
-            "EXTREME_B": np.linspace(1.2e200, 1.3e200, len(self.index)),
+            "EXTREME": np.linspace(1e200, 1.1e200, len(self.index)),
         }, index=self.index)
         with self.assertRaisesRegex(ValueError, "Factor covariance"):
             calculate_factor_decomposition(self.assets, factors)
