@@ -116,6 +116,8 @@ def key_rate_durations(face_value, coupon_rate, maturity_years, frequency, curve
 
 def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=1.0):
     frame = pd.DataFrame(bonds).copy()
+    if frame.empty:
+        raise ValueError("Bond universe must contain at least one holding.")
     required = {"bond_id", "coupon_rate", "maturity_years", "face_value", "ytm", "frequency", "market_value"}
     if not required.issubset(frame.columns):
         raise ValueError("Bond data missing required columns: " + ", ".join(sorted(required - set(frame.columns))))
@@ -126,13 +128,17 @@ def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=
         raise ValueError("Bond numeric fields must be finite.")
     if frame.bond_id.astype(str).str.strip().eq("").any() or frame.bond_id.duplicated().any():
         raise ValueError("Bond identifiers must be non-empty and unique.")
-    if (frame.market_value <= 0).any():
-        raise ValueError("Market values must be positive.")
+    if (frame.market_value <= 0).any() or (frame.face_value <= 0).any() or (frame.maturity_years <= 0).any() or (frame.coupon_rate < 0).any():
+        raise ValueError("Market value, face value and maturity must be positive; coupon rate cannot be negative.")
+    if not frame.frequency.isin([1, 2, 4, 12]).all():
+        raise ValueError("Coupon frequency must be an integer in 1, 2, 4 or 12.")
     if (frame.ytm <= -frame.frequency).any():
         raise ValueError("YTM must be greater than minus its compounding frequency.")
     if "credit_spread_bps" not in frame:
         frame["credit_spread_bps"] = 0.0
-    frame["credit_spread_bps"] = pd.to_numeric(frame.credit_spread_bps, errors="coerce").fillna(0.0)
+    frame["credit_spread_bps"] = pd.to_numeric(frame.credit_spread_bps, errors="coerce")
+    if frame["credit_spread_bps"].isna().any() or not np.isfinite(frame["credit_spread_bps"].to_numpy(dtype=float)).all():
+        raise ValueError("Credit spreads must be finite numeric basis-point values.")
     metrics = []
     for row in frame.to_dict("records"):
         risk = bond_risk(row["face_value"], row["coupon_rate"], row["maturity_years"], row["ytm"], int(row["frequency"]))
