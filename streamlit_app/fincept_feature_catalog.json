@@ -547,6 +547,12 @@
       "category": "Portfolio Operations",
       "scope": "Apply stock split and bonus issue share ratios to current open paper positions; preserve aggregate cost basis through proportional average-cost adjustment; idempotent event references and transaction audit; requires user-confirmed event terms; no historical record-date entitlement, rights issue, merger/spin-off, tax or cash-in-lieu",
       "status": "partial"
+    },
+    {
+      "name": "Rights Issue & Subscription Processor",
+      "category": "Portfolio Operations",
+      "scope": "Record user-confirmed rights issue subscriptions in the paper portfolio; atomically debit matching-currency cash, add subscribed shares at fee-inclusive weighted-average cost, enforce available-cash checks and idempotent corporate-action references; no entitlement verification, rights trading, oversubscription, fractional entitlement, tax or FX",
+      "status": "partial"
     }
   ]
 }
