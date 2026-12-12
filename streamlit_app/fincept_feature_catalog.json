@@ -383,7 +383,7 @@
     {
       "name": "Multi-Asset Strategy Engine",
       "category": "Portfolio Management",
-      "scope": "Multi-instrument strategy portfolio backtesting with per-asset momentum, moving-average, RSI or buy-and-hold signals, lagged execution, periodic rebalancing, turnover costs, benchmark-relative analytics and asset attribution",
+      "scope": "Multi-instrument portfolio backtesting with per-asset momentum, moving-average crossover, RSI mean-reversion, MACD crossover, Bollinger breakout, Donchian breakout or buy-and-hold signals; lagged execution, periodic rebalancing, transaction-cost modeling, long-only/short signal mode, benchmark-relative active return/tracking error/information ratio/beta and asset attribution; CSV daily ledger and attribution exports",
       "status": "partial"
     },
     {
