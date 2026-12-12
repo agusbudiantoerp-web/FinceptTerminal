@@ -160,6 +160,69 @@ def build_consolidated_cash_forecast(forecast: pd.DataFrame, fx_rates: pd.DataFr
             "stale_fx_count": int(fx["FX Status"].eq("STALE").sum())}
 
 
+
+
+def simulate_cashflow_at_risk(balances: pd.DataFrame, events: pd.DataFrame, as_of: str | pd.Timestamp,
+                              horizon_days: int = 30, simulations: int = 5000,
+                              outflow_volatility: float = 0.15,
+                              inflow_realization: float = 0.90,
+                              inflow_volatility: float = 0.10,
+                              seed: int = 2026) -> dict:
+    """Monte Carlo cash ladder with uncertain outflow sizes and inflow realization."""
+    build_cash_forecast(balances, events, as_of, horizon_days, 0.0, 1.0)
+    if not isinstance(simulations, int) or not 100 <= simulations <= 50000:
+        raise ValueError("Simulations must be an integer between 100 and 50,000.")
+    assumptions = [float(outflow_volatility), float(inflow_realization), float(inflow_volatility)]
+    if not np.isfinite(assumptions).all() or not 0 <= outflow_volatility <= 1.5 or not 0 <= inflow_realization <= 1 or not 0 <= inflow_volatility <= 1:
+        raise ValueError("Invalid outflow volatility or inflow realization assumptions.")
+    if not isinstance(seed, int) or seed < 0:
+        raise ValueError("Random seed must be a non-negative integer.")
+    start = pd.to_datetime(as_of).normalize()
+    dates = pd.date_range(start, start + pd.Timedelta(days=int(horizon_days)), freq="D")
+    b = balances[["Currency", "Opening Balance"]].copy()
+    b["Currency"] = b["Currency"].astype(str).str.strip().str.upper()
+    b["Opening Balance"] = pd.to_numeric(b["Opening Balance"], errors="coerce")
+    e = events[EVENT_COLUMNS].copy()
+    e["Date"] = pd.to_datetime(e["Date"], errors="coerce").dt.normalize()
+    e["Currency"] = e["Currency"].astype(str).str.strip().str.upper()
+    e["Event Type"] = e["Event Type"].astype(str).str.strip().str.upper()
+    e["Amount"] = pd.to_numeric(e["Amount"], errors="coerce")
+    rng = np.random.default_rng(seed)
+    daily_rows, summary_rows = [], []
+    for _, balance in b.iterrows():
+        currency = balance["Currency"]
+        flows = np.zeros((simulations, len(dates)), dtype=float)
+        for _, event in e[e["Currency"].eq(currency)].iterrows():
+            day_index = int((event["Date"] - dates[0]).days)
+            amount = float(event["Amount"])
+            if event["Event Type"] == "INFLOW":
+                factor = np.clip(rng.normal(inflow_realization, inflow_volatility, simulations), 0.0, 1.0)
+                flows[:, day_index] += amount * factor
+            else:
+                sigma = float(outflow_volatility)
+                factor = rng.lognormal(mean=-0.5 * sigma * sigma, sigma=sigma, size=simulations)
+                flows[:, day_index] -= amount * factor
+        closing = float(balance["Opening Balance"]) + np.cumsum(flows, axis=1)
+        p05, p50, p95 = np.quantile(closing, [0.05, 0.50, 0.95], axis=0)
+        deficit_probability = (closing < 0).mean(axis=0) * 100.0
+        for i, day in enumerate(dates):
+            daily_rows.append({"Date": day, "Currency": currency, "Cash P05": p05[i],
+                               "Cash P50": p50[i], "Cash P95": p95[i],
+                               "Probability of Deficit %": deficit_probability[i]})
+        peak_gap = np.maximum(0.0, -closing.min(axis=1))
+        q95 = float(np.quantile(peak_gap, 0.95))
+        tail = peak_gap[peak_gap >= q95]
+        summary_rows.append({"Currency": currency,
+            "Probability of Any Deficit %": float((peak_gap > 0).mean() * 100.0),
+            "Peak Funding Gap P95": q95,
+            "Peak Funding Gap ES95": float(tail.mean()) if len(tail) else q95,
+            "Minimum Cash P05": float(np.quantile(closing.min(axis=1), 0.05)),
+            "Ending Cash P50": float(np.median(closing[:, -1]))})
+    return {"daily_percentiles": pd.DataFrame(daily_rows),
+            "summary": pd.DataFrame(summary_rows), "simulations": simulations,
+            "seed": seed, "horizon_days": int(horizon_days)}
+
+
 def treasury_cash_forecast_page() -> None:
     st.title("Fund Treasury & Cash Forecasting")
     st.caption("Multi-currency daily cash ladder, dated inflows/outflows, liquidity deficits and stress scenarios. Forecasts are only as reliable as user-supplied balances and obligations.")
@@ -245,5 +308,37 @@ def treasury_cash_forecast_page() -> None:
         st.dataframe(fx_result["currency_summary"],use_container_width=True,hide_index=True)
         st.download_button("EXPORT CONSOLIDATED CASH LADDER",fx_result["consolidated"].to_csv(index=False).encode(),"ulil_treasury_consolidated_cash_ladder.csv","text/csv")
         st.download_button("EXPORT CURRENCY FX ATTRIBUTION",fx_result["currency_summary"].to_csv(index=False).encode(),"ulil_treasury_currency_fx_attribution.csv","text/csv")
+
+
+    st.divider()
+    st.subheader("MONTE CARLO CASH-FLOW AT RISK")
+    st.caption("Estimate distribution of daily cash balances and peak funding gaps from uncertain outflow sizes and inflow realization. This is a scenario simulation, not a bank-confirmed liquidity forecast.")
+    mc1,mc2,mc3,mc4=st.columns(4)
+    mc_sims=mc1.number_input("Monte Carlo paths",min_value=100,max_value=50000,value=5000,step=500,key="treasury_mc_sims")
+    out_vol=mc2.slider("Outflow size volatility",0.0,1.0,0.15,0.05,key="treasury_mc_out_vol")
+    inflow_mean=mc3.slider("Mean inflow realization",0.0,1.0,0.90,0.05,key="treasury_mc_in_mean")
+    inflow_vol=mc4.slider("Inflow realization volatility",0.0,0.5,0.10,0.05,key="treasury_mc_in_vol")
+    mc_seed=st.number_input("Reproducible random seed",min_value=0,max_value=2147483647,value=2026,step=1,key="treasury_mc_seed")
+    if st.button("RUN MONTE CARLO CASH RISK",type="primary",key="treasury_run_mc"):
+        try:
+            mc_result=simulate_cashflow_at_risk(balances,events,as_of,horizon,int(mc_sims),out_vol,inflow_mean,inflow_vol,int(mc_seed))
+            st.session_state["treasury_mc_result"]=mc_result
+            st.session_state.pop("treasury_mc_error",None)
+        except (ValueError,TypeError,KeyError) as exc:
+            st.session_state["treasury_mc_error"]=str(exc)
+            st.session_state.pop("treasury_mc_result",None)
+    if st.session_state.get("treasury_mc_error"):
+        st.error(st.session_state["treasury_mc_error"])
+    mc_result=st.session_state.get("treasury_mc_result")
+    if mc_result:
+        st.caption(f'{mc_result["simulations"]:,} paths · {mc_result["horizon_days"]}-day horizon · seed {mc_result["seed"]}')
+        st.dataframe(mc_result["summary"],use_container_width=True,hide_index=True)
+        mc_currency=st.selectbox("Monte Carlo currency view",mc_result["summary"]["Currency"].tolist(),key="treasury_mc_currency")
+        mc_view=mc_result["daily_percentiles"][mc_result["daily_percentiles"]["Currency"].eq(mc_currency)].set_index("Date")
+        st.subheader(f"{mc_currency} simulated cash distribution")
+        st.line_chart(mc_view[["Cash P05","Cash P50","Cash P95"]])
+        st.area_chart(mc_view[["Probability of Deficit %"]])
+        st.download_button("EXPORT MONTE CARLO CASH RISK",mc_result["daily_percentiles"].to_csv(index=False).encode(),"ulil_treasury_cashflow_at_risk.csv","text/csv")
+        st.download_button("EXPORT PEAK FUNDING GAP SUMMARY",mc_result["summary"].to_csv(index=False).encode(),"ulil_treasury_peak_funding_gap.csv","text/csv")
 
     st.caption("Cash events remain forecast independently by currency; consolidation is a reporting translation, not cash pooling, intercompany netting, facility drawdown, settlement-calendar adjustment or payment execution.")
