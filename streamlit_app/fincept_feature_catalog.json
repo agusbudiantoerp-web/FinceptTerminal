@@ -799,6 +799,12 @@
       "category": "Structured Credit & Securitized Products",
       "scope": "Loan-level collateral pool validation and projection; senior/mezzanine/equity capital stack; sequential interest and principal waterfall; annual default, recovery, prepayment and maturity stress; OC/IC coverage diagnostics; reinvestment-period assumption; tranche cashflows, repayment and weighted-average life; CSV templates and audit exports; simplified annual-period deterministic model with user-defined triggers, not indenture-calibrated or trustee-certified, excludes manager reinvestment selection, detailed fee/turbo/diversion provisions, correlated defaults, live loan prices, ratings calibration, legal settlement and transaction-specific covenants",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Securitization & ABS Analytics",
+      "category": "Structured Credit & Securitized Products",
+      "scope": "Asset-level ABS receivables pool validation and annual projection; senior/mezzanine/junior/equity capital stack; sequential interest and principal waterfalls; default, recovery, prepayment and maturity stress; reserve target, reserve draw and excess-spread build/diversion; OC trigger diagnostics; reverse-seniority realized credit-loss allocation; subordination and credit-enhancement metrics; tranche cashflows, loss allocation, weighted-average life and CSV exports; simplified deterministic annual cash timing, excludes transaction-specific indenture provisions, revolving eligibility, delinquency roll rates, servicing advances, swaps, liquidity facilities, rating-agency stresses, correlated defaults and live data",
+      "status": "implemented"
     }
   ]
 }
