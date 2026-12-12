@@ -9,7 +9,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from execution_intelligence import parse_fills, summarize_fills
+from execution_intelligence import parse_fills, summarize_fills, build_execution_schedule
 
 
 class ExecutionTcaTests(unittest.TestCase):
@@ -61,6 +61,38 @@ class ExecutionTcaTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Fees cannot be negative"):
             parse_fills(raw)
+
+    def test_vwap_schedule_fully_allocates_parent_order(self):
+        bars = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=3, freq="D"),
+            "Close": [100.0, 101.0, 102.0],
+            "Volume": [100.0, 200.0, 300.0],
+        })
+        schedule = build_execution_schedule(bars, "BUY", 120.0, "VWAP")
+        self.assertAlmostEqual(schedule["Filled Qty"].sum(), 120.0)
+        self.assertAlmostEqual(schedule.iloc[0]["Filled Qty"], 20.0)
+        self.assertAlmostEqual(schedule.iloc[1]["Filled Qty"], 40.0)
+        self.assertAlmostEqual(schedule.iloc[2]["Filled Qty"], 60.0)
+        self.assertAlmostEqual(schedule.attrs["unfilled_qty"], 0.0)
+
+    def test_pov_schedule_respects_bar_participation_and_reports_unfilled(self):
+        bars = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=2, freq="D"),
+            "Close": [100.0, 101.0],
+            "Volume": [100.0, 200.0],
+        })
+        schedule = build_execution_schedule(bars, "SELL", 100.0, "POV", participation=0.1)
+        self.assertTrue((schedule["Participation (%)"] <= 10.0 + 1e-9).all())
+        self.assertAlmostEqual(schedule["Filled Qty"].sum(), 30.0)
+        self.assertAlmostEqual(schedule.attrs["unfilled_qty"], 70.0)
+
+    def test_execution_schedule_rejects_nonfinite_prices_and_negative_costs(self):
+        bars = pd.DataFrame({"Date": ["2026-01-01"], "Close": [float("nan")], "Volume": [100.0]})
+        with self.assertRaisesRegex(ValueError, "finite and positive"):
+            build_execution_schedule(bars, "BUY", 10.0, "TWAP")
+        bars["Close"] = 100.0
+        with self.assertRaisesRegex(ValueError, "non-negative"):
+            build_execution_schedule(bars, "BUY", 10.0, "TWAP", half_spread_bps=-1.0)
 
     def test_missing_fees_default_to_zero(self):
         raw = self._csv(
