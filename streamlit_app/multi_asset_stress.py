@@ -65,8 +65,17 @@ def calculate_portfolio_stress(holdings: pd.DataFrame, shocks: pd.DataFrame) -> 
     merged["Contribution to Portfolio P&L %"] = merged["P&L Impact"] / merged["Market Value"].sum() * 100
     total = float(merged["Market Value"].sum())
     pnl = float(merged["P&L Impact"].sum())
+    by_class = (merged.groupby("Asset Class", as_index=False)
+                .agg(**{"Base Value":("Market Value","sum"),
+                        "P&L Impact":("P&L Impact","sum"),
+                        "Stressed Value":("Stressed Value","sum")}))
+    by_class["Base Weight %"] = by_class["Base Value"] / total * 100
+    by_class["Contribution to Portfolio P&L %"] = by_class["P&L Impact"] / total * 100
+    by_class["Class Return %"] = np.where(by_class["Base Value"] > 0,
+                                            by_class["P&L Impact"] / by_class["Base Value"] * 100, 0.0)
     return {
         "positions": merged,
+        "by_asset_class": by_class.sort_values("P&L Impact").reset_index(drop=True),
         "base_value": total,
         "stressed_value": float(merged["Stressed Value"].sum()),
         "pnl": pnl,
@@ -120,6 +129,9 @@ def multi_asset_stress_page():
         c.metric("SCENARIO P&L", f'{result["pnl"]:+,.0f}', f'{result["return_pct"]:+.2f}%')
         d.metric("DOWNSIDE LOSS", f'{result["loss_pct"]:.2f}%')
         positions = result["positions"]
+        st.subheader("Asset-class risk contribution")
+        st.dataframe(result["by_asset_class"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT ASSET-CLASS SUMMARY", result["by_asset_class"].to_csv(index=False).encode(), "ulil_stress_asset_class_summary.csv", "text/csv")
         st.subheader("Position-level impact")
         st.dataframe(positions, use_container_width=True, hide_index=True)
         fig = px.bar(positions, x="Ticker", y="P&L Impact", color="Asset Class", title="Scenario P&L contribution by position")
