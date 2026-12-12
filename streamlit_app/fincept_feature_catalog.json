@@ -335,7 +335,7 @@
     {
       "name": "Hierarchical Risk Parity",
       "category": "Portfolio Management",
-      "scope": "Correlation-distance hierarchical clustering, quasi-diagonalization and recursive bisection allocation with long-only weights and optional maximum position cap",
+      "scope": "Correlation-distance hierarchical clustering, quasi-diagonalization and recursive bisection allocation with long-only weights; optional maximum position cap with feasibility and covariance-regularization validation; regression tests cover all supported linkage methods and allocation constraints",
       "status": "partial"
     },
     {
