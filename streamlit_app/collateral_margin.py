@@ -151,6 +151,121 @@ def analyze_funding_facilities(facilities: pd.DataFrame, collateral: pd.DataFram
             "borrowing_base_deficit":float(pool["Borrowing Base Deficit"].sum()),
             "covenant_breaches":int(f["Covenant Status"].eq("BREACH").sum())}
 
+
+def build_intraday_liquidity_ladder(events: pd.DataFrame, opening_cash: float,
+                                    currency: str = "USD") -> dict:
+    required = {"Timestamp", "Direction", "Amount", "Reference"}
+    if not isinstance(events, pd.DataFrame) or not required.issubset(events.columns):
+        raise ValueError("Intraday events require Timestamp, Direction, Amount and Reference.")
+    opening_cash = float(opening_cash)
+    if not np.isfinite(opening_cash) or opening_cash < 0:
+        raise ValueError("Opening cash must be finite and non-negative.")
+    df = events[list(required)].copy()
+    if df.empty:
+        raise ValueError("At least one intraday cash event is required.")
+    df["Timestamp"] = pd.to_datetime(df["Timestamp"], errors="coerce")
+    df["Amount"] = pd.to_numeric(df["Amount"], errors="coerce")
+    if df["Timestamp"].isna().any() or not np.isfinite(df["Amount"].to_numpy(dtype=float)).all():
+        raise ValueError("Intraday timestamps and amounts must be valid and finite.")
+    if (df["Amount"] < 0).any():
+        raise ValueError("Event amounts must be non-negative; use Direction for sign.")
+    df["Direction"] = df["Direction"].astype(str).str.strip().str.upper()
+    if not df["Direction"].isin({"INFLOW", "OUTFLOW"}).all():
+        raise ValueError("Direction must be INFLOW or OUTFLOW.")
+    if df["Reference"].astype(str).str.strip().eq("").any():
+        raise ValueError("Every cash event needs a reference.")
+    df["Signed Flow"] = np.where(df["Direction"].eq("INFLOW"), df["Amount"], -df["Amount"])
+    df = df.sort_values(["Timestamp", "Reference"], kind="stable").reset_index(drop=True)
+    df["Closing Cash"] = opening_cash + df["Signed Flow"].cumsum()
+    df["Liquidity Deficit"] = (-df["Closing Cash"]).clip(lower=0)
+    breaches = df[df["Closing Cash"] < 0]
+    return {"events":df, "opening_cash":opening_cash, "ending_cash":float(df["Closing Cash"].iloc[-1]),
+            "intraday_minimum":float(df["Closing Cash"].min()),
+            "peak_intraday_funding_gap":float(df["Liquidity Deficit"].max()),
+            "first_breach":breaches["Timestamp"].iloc[0] if not breaches.empty else None,
+            "currency":str(currency).strip().upper()}
+
+
+def select_collateral_substitution(assets: pd.DataFrame, required_credit: float) -> dict:
+    cols = ["Asset", "Market Value", "Eligible", "Haircut %", "Transfer Cost bps"]
+    if not isinstance(assets, pd.DataFrame) or not set(cols).issubset(assets.columns):
+        raise ValueError("Collateral candidates require: " + ", ".join(cols))
+    required_credit = float(required_credit)
+    if not np.isfinite(required_credit) or required_credit < 0:
+        raise ValueError("Required collateral credit must be finite and non-negative.")
+    df = assets[cols].copy()
+    if df.empty or df["Asset"].astype(str).str.strip().eq("").any() or df["Asset"].duplicated().any():
+        raise ValueError("Collateral candidates must be non-empty with unique asset names.")
+    for col in ["Market Value", "Haircut %", "Transfer Cost bps"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    vals = df[["Market Value", "Haircut %", "Transfer Cost bps"]].to_numpy(dtype=float)
+    if not np.isfinite(vals).all() or (df["Market Value"] < 0).any() or ((df["Haircut %"] < 0) | (df["Haircut %"] > 100)).any() or (df["Transfer Cost bps"] < 0).any():
+        raise ValueError("Market value, haircut and transfer cost inputs are invalid.")
+    eligible = df["Eligible"].astype(str).str.strip().str.lower().isin({"yes","true","1","y","eligible"})
+    df["Eligible Credit Capacity"] = np.where(eligible, df["Market Value"]*(1-df["Haircut %"]/100), 0.0)
+    df["Selected Market Value"] = 0.0
+    df["Selected Credit"] = 0.0
+    df["Estimated Transfer Cost"] = 0.0
+    remaining = required_credit
+    df = df.sort_values(["Transfer Cost bps", "Asset"], kind="stable")
+    for idx, row in df.iterrows():
+        if remaining <= 1e-9:
+            break
+        capacity = float(row["Eligible Credit Capacity"])
+        credit = min(capacity, remaining)
+        if credit > 0:
+            market_value = credit / (1-float(row["Haircut %"])/100)
+            cost = market_value * float(row["Transfer Cost bps"]) / 10_000
+            df.loc[idx, "Selected Market Value"] = market_value
+            df.loc[idx, "Selected Credit"] = credit
+            df.loc[idx, "Estimated Transfer Cost"] = cost
+            remaining -= credit
+    df = df.sort_values("Asset").reset_index(drop=True)
+    selected = df[df["Selected Credit"] > 0].copy()
+    return {"schedule":df, "selected":selected, "required_credit":required_credit,
+            "allocated_credit":float(selected["Selected Credit"].sum()),
+            "remaining_gap":max(0.0, required_credit-float(selected["Selected Credit"].sum())),
+            "estimated_transfer_cost":float(selected["Estimated Transfer Cost"].sum())}
+
+
+def run_margin_call_waterfall(call_amount: float, available_cash: float,
+                              releasable_collateral_credit: float,
+                              undrawn_facility: float) -> dict:
+    values = np.asarray([call_amount, available_cash, releasable_collateral_credit, undrawn_facility], dtype=float)
+    if not np.isfinite(values).all() or (values < 0).any():
+        raise ValueError("Margin call and funding resources must be finite and non-negative.")
+    remaining = float(call_amount)
+    cash_used = min(remaining, float(available_cash)); remaining -= cash_used
+    collateral_used = min(remaining, float(releasable_collateral_credit)); remaining -= collateral_used
+    facility_used = min(remaining, float(undrawn_facility)); remaining -= facility_used
+    return {"call_amount":float(call_amount), "cash_used":cash_used,
+            "collateral_credit_used":collateral_used, "facility_draw_used":facility_used,
+            "unfunded_gap":max(0.0, remaining),
+            "funded_pct":100.0 if call_amount == 0 else 100*(call_amount-remaining)/call_amount}
+
+
+def optimize_liquidity_buffer(scenarios: pd.DataFrame, confidence: float = 0.95) -> dict:
+    required = {"Scenario", "Net Outflow"}
+    if not isinstance(scenarios, pd.DataFrame) or not required.issubset(scenarios.columns) or scenarios.empty:
+        raise ValueError("Liquidity scenarios require non-empty Scenario and Net Outflow columns.")
+    confidence = float(confidence)
+    if not np.isfinite(confidence) or not 0.5 < confidence < 1:
+        raise ValueError("Confidence must be between 50% and 100%.")
+    df = scenarios[["Scenario", "Net Outflow"]].copy()
+    df["Net Outflow"] = pd.to_numeric(df["Net Outflow"], errors="coerce")
+    if not np.isfinite(df["Net Outflow"].to_numpy(dtype=float)).all() or df["Scenario"].astype(str).str.strip().eq("").any():
+        raise ValueError("Scenario labels and net outflows must be valid.")
+    df["Required Buffer"] = df["Net Outflow"].clip(lower=0)
+    buffer = float(df["Required Buffer"].quantile(confidence, interpolation="higher"))
+    tail = df.loc[df["Required Buffer"] >= buffer, "Required Buffer"]
+    df["Shortfall at Buffer"] = (df["Required Buffer"]-buffer).clip(lower=0)
+    return {"scenarios":df, "confidence":confidence, "recommended_buffer":buffer,
+            "expected_shortfall_tail":float(tail.mean()) if not tail.empty else buffer,
+            "max_buffer":float(df["Required Buffer"].max()),
+            "scenario_shortfall_probability":float((df["Required Buffer"]>buffer).mean())}
+
+
+
 def collateral_margin_page() -> None:
     st.title("Collateral & Margin Management")
     st.caption("Scenario-based margin and collateral calculator. Haircuts and margin rates must come from your broker, CCP or internal risk policy; this module does not connect to a clearing house.")
@@ -226,4 +341,81 @@ def collateral_margin_page() -> None:
             st.download_button("Export borrowing base", funding["borrowing_base"].to_csv(index=False).encode(), "ulil_borrowing_base.csv", "text/csv")
             st.session_state["ulil_funding_analysis"] = funding
         except (ValueError, TypeError, KeyError) as exc:
+            st.error(str(exc))
+
+
+    st.divider()
+    st.header("Intraday Liquidity & Margin Call Operations")
+    st.caption("Operational planning using supplied cash events, collateral and facility assumptions; not connected to banks, custodians, brokers or CCPs.")
+    intraday_template = pd.DataFrame([
+        {"Timestamp":"2026-12-12 09:00","Direction":"OUTFLOW","Amount":250000,"Reference":"SETTLEMENT-001"},
+        {"Timestamp":"2026-12-12 10:30","Direction":"INFLOW","Amount":400000,"Reference":"RECEIPT-001"},
+        {"Timestamp":"2026-12-12 13:00","Direction":"OUTFLOW","Amount":500000,"Reference":"MARGIN-001"},
+    ])
+    st.subheader("Intraday cash ladder")
+    intraday_in = st.data_editor(intraday_template, num_rows="dynamic", use_container_width=True, key="ulil_intraday_cash_events")
+    opening_cash = st.number_input("Intraday opening cash", min_value=0.0, value=300000.0, step=25000.0, key="ulil_intraday_open_cash")
+    if st.button("RUN INTRADAY LIQUIDITY", key="run_ulil_intraday"):
+        try:
+            intraday = build_intraday_liquidity_ladder(intraday_in, opening_cash)
+            st.metric("Peak intraday funding gap", f"{intraday['peak_intraday_funding_gap']:,.2f}")
+            st.metric("Minimum intraday cash", f"{intraday['intraday_minimum']:,.2f}")
+            st.metric("Ending cash", f"{intraday['ending_cash']:,.2f}")
+            st.caption(f"First negative-cash timestamp: {intraday['first_breach'] if intraday['first_breach'] is not None else 'No breach'}")
+            st.dataframe(intraday["events"], use_container_width=True, hide_index=True)
+            st.download_button("Export intraday ladder", intraday["events"].to_csv(index=False).encode(), "ulil_intraday_liquidity.csv", "text/csv")
+        except (ValueError, TypeError) as exc:
+            st.error(str(exc))
+
+    st.subheader("Collateral substitution optimizer")
+    substitution_template = pd.DataFrame([
+        {"Asset":"GOV-BOND-A","Market Value":1000000,"Eligible":"yes","Haircut %":5,"Transfer Cost bps":4},
+        {"Asset":"CORP-BOND-B","Market Value":800000,"Eligible":"yes","Haircut %":15,"Transfer Cost bps":8},
+        {"Asset":"EQUITY-C","Market Value":500000,"Eligible":"no","Haircut %":30,"Transfer Cost bps":2},
+    ])
+    substitution_in = st.data_editor(substitution_template, num_rows="dynamic", use_container_width=True, key="ulil_substitution_assets")
+    collateral_need = st.number_input("Required collateral credit", min_value=0.0, value=750000.0, step=25000.0, key="ulil_collateral_need")
+    if st.button("OPTIMIZE COLLATERAL SUBSTITUTION", key="run_ulil_substitution"):
+        try:
+            sub = select_collateral_substitution(substitution_in, collateral_need)
+            st.metric("Allocated collateral credit", f"{sub['allocated_credit']:,.2f}")
+            st.metric("Remaining collateral gap", f"{sub['remaining_gap']:,.2f}")
+            st.metric("Estimated transfer cost", f"{sub['estimated_transfer_cost']:,.2f}")
+            st.dataframe(sub["selected"], use_container_width=True, hide_index=True)
+            st.download_button("Export substitution schedule", sub["selected"].to_csv(index=False).encode(), "ulil_collateral_substitution.csv", "text/csv")
+        except (ValueError, TypeError) as exc:
+            st.error(str(exc))
+
+    st.subheader("Margin-call funding waterfall")
+    w1,w2,w3,w4 = st.columns(4)
+    with w1: call_amt = st.number_input("Margin call", min_value=0.0, value=500000.0, step=25000.0, key="ulil_waterfall_call")
+    with w2: cash_amt = st.number_input("Available cash", min_value=0.0, value=150000.0, step=25000.0, key="ulil_waterfall_cash")
+    with w3: collateral_amt = st.number_input("Releasable collateral credit", min_value=0.0, value=200000.0, step=25000.0, key="ulil_waterfall_collateral")
+    with w4: facility_amt = st.number_input("Undrawn facility", min_value=0.0, value=100000.0, step=25000.0, key="ulil_waterfall_facility")
+    if st.button("RUN MARGIN-CALL WATERFALL", key="run_ulil_waterfall"):
+        try:
+            waterfall = run_margin_call_waterfall(call_amt, cash_amt, collateral_amt, facility_amt)
+            st.dataframe(pd.DataFrame([waterfall]), use_container_width=True, hide_index=True)
+        except ValueError as exc:
+            st.error(str(exc))
+
+    st.subheader("Liquidity buffer optimization")
+    buffer_template = pd.DataFrame([
+        {"Scenario":"Base","Net Outflow":100000},
+        {"Scenario":"Elevated settlement","Net Outflow":250000},
+        {"Scenario":"Market stress","Net Outflow":500000},
+        {"Scenario":"Severe stress","Net Outflow":800000},
+    ])
+    buffer_in = st.data_editor(buffer_template, num_rows="dynamic", use_container_width=True, key="ulil_buffer_scenarios")
+    confidence = st.slider("Liquidity buffer confidence", 50, 99, 95, key="ulil_buffer_confidence")/100
+    if st.button("OPTIMIZE LIQUIDITY BUFFER", key="run_ulil_buffer"):
+        try:
+            buf = optimize_liquidity_buffer(buffer_in, confidence)
+            b1,b2,b3 = st.columns(3)
+            b1.metric("Recommended buffer", f"{buf['recommended_buffer']:,.2f}")
+            b2.metric("Tail expected outflow", f"{buf['expected_shortfall_tail']:,.2f}")
+            b3.metric("Maximum scenario outflow", f"{buf['max_buffer']:,.2f}")
+            st.dataframe(buf["scenarios"], use_container_width=True, hide_index=True)
+            st.download_button("Export liquidity buffer scenarios", buf["scenarios"].to_csv(index=False).encode(), "ulil_liquidity_buffer_scenarios.csv", "text/csv")
+        except (ValueError, TypeError) as exc:
             st.error(str(exc))
