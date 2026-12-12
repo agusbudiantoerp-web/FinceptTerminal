@@ -139,3 +139,42 @@ def multi_asset_stress_page():
         st.plotly_chart(fig, use_container_width=True)
         st.download_button("EXPORT STRESS RESULTS CSV", positions.to_csv(index=False).encode(), "ulil_portfolio_stress_results.csv", "text/csv")
     st.warning("Model limits: linear percentage shocks only. No option convexity/Greeks, FX translation, cross-asset contagion, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. Illustrative default holdings are examples only; replace them with actual portfolio values.")
+
+
+def compare_portfolio_scenarios(holdings: pd.DataFrame, scenarios: pd.DataFrame) -> dict:
+    """Run a set of named asset-class shock scenarios against the same holdings."""
+    required = {"Scenario", "Asset Class", "Shock %"}
+    if not isinstance(scenarios, pd.DataFrame) or not required.issubset(scenarios.columns):
+        raise ValueError("scenarios must contain Scenario, Asset Class and Shock %")
+    frame = scenarios[list(required)].copy()
+    frame["Scenario"] = frame["Scenario"].astype(str).str.strip()
+    if frame.empty or frame["Scenario"].eq("").any():
+        raise ValueError("At least one named scenario is required.")
+    if frame.duplicated(["Scenario", "Asset Class"]).any():
+        raise ValueError("Each scenario may define only one shock per asset class.")
+    base = normalize_holdings(holdings)
+    required_classes = set(base["Asset Class"])
+    detail = {}
+    rows = []
+    for name, group in frame.groupby("Scenario", sort=False):
+        shock_frame = group[["Asset Class", "Shock %"]].copy()
+        missing = required_classes - set(shock_frame["Asset Class"].astype(str))
+        if missing:
+            raise ValueError(f"Scenario '{name}' is missing shocks for: " + ", ".join(sorted(missing)))
+        result = calculate_portfolio_stress(base, shock_frame)
+        detail[name] = result
+        rows.append({
+            "Scenario": name,
+            "Portfolio P&L": result["pnl"],
+            "Portfolio Return %": result["return_pct"],
+            "Stressed Value": result["stressed_value"],
+            "Downside Loss %": result["loss_pct"],
+            "Worst Asset Class": result["by_asset_class"].iloc[0]["Asset Class"],
+        })
+    summary = pd.DataFrame(rows).sort_values("Portfolio Return %").reset_index(drop=True)
+    return {
+        "summary": summary,
+        "details": detail,
+        "worst_scenario": str(summary.iloc[0]["Scenario"]),
+        "scenario_count": len(summary),
+    }
