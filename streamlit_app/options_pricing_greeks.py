@@ -49,7 +49,7 @@ def black_scholes_greeks(S, K, T, r, q, sigma, option_type="CALL"):
         rho = K*T*discount_r*_cdf(d2)
     else:
         delta = discount_q*(_cdf(d1)-1.0)
-        theta = -(S*discount_q*_pdf(d1)*sigma)/(2*root_t) + r*K*discount_r*_cdf(-d2) - q*S*discount_q*_cdf(-d1)
+        theta = -(S*discount_q*_pdf(d1)*sigma)/(2*root_t) + q*S*discount_q*_cdf(-d1) - r*K*discount_r*_cdf(-d2)
         rho = -K*T*discount_r*_cdf(-d2)
     return {"price": float(price), "delta": float(delta), "gamma": float(gamma),
             "vega": float(vega), "theta_per_year": float(theta), "rho": float(rho)}
