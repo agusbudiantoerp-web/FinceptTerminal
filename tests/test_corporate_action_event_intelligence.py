@@ -53,3 +53,19 @@ def test_negative_or_nonfinite_inputs_rejected():
         normalize_event_register(pd.DataFrame([row(cash_per_share=-1)]))
     with pytest.raises(ValueError, match="finite"):
         estimate_event_impact(row(), float("inf"))
+
+def test_rejects_non_iso_and_non_chronological_dates():
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        normalize_event_register(pd.DataFrame([row(ex_date="02/01/2026")]))
+    with pytest.raises(ValueError, match="kronologis"):
+        normalize_event_register(pd.DataFrame([row(record_date="2026-01-15")]))
+
+def test_rejects_invalid_numeric_text_and_missing_event_terms():
+    with pytest.raises(ValueError, match="numerik tidak valid"):
+        normalize_event_register(pd.DataFrame([row(cash_per_share="one hundred")]))
+    with pytest.raises(ValueError, match="Terms numerik"):
+        normalize_event_register(pd.DataFrame([row(cash_per_share=0)]))
+
+def test_rejects_invalid_source_url():
+    with pytest.raises(ValueError, match="HTTP"):
+        normalize_event_register(pd.DataFrame([row(source_url="javascript:alert(1)")]))
