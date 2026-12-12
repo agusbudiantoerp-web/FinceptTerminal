@@ -17,6 +17,8 @@ on:
       - "streamlit_app/multi_asset_risk_intelligence.py"
       - "streamlit_app/performance_attribution.py"
       - "streamlit_app/portfolio_concentration.py"
+      - "streamlit_app/liquidity_redemption.py"
+      - "streamlit_app/liquidity_redemption.py"
       - "streamlit_app/app.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
