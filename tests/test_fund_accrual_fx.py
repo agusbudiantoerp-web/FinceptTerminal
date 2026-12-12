@@ -60,3 +60,10 @@ def test_partial_settlement_remeasures_only_open_amount():
     columns=["Accrual ID","Remeasurement Date","Closing FX to Base","FX Gain Account","FX Loss Account"])
     j,errors=build_open_fx_remeasurement(a,s,r,"USD")
     assert not errors and j["Debit"].sum()==6
+
+def test_settlement_rejects_unknown_cash_account():
+    a=accruals()
+    s=pd.DataFrame([["S2","A1","2026-02-10",10,1.1,"9999"]],
+    columns=["Settlement ID","Accrual ID","Settlement Date","Foreign Amount Settled","Settlement FX to Base","Cash Account"])
+    _,errors=validate_settlements(s,a,CODES)
+    assert any("Unknown cash accounts" in e for e in errors)
