@@ -859,6 +859,12 @@
       "category": "Fund Administration",
       "scope": "Transfer agency investor register roll-forward; subscription/redemption dealing with cutoff status and indicative forward-priced units; unit registry and ownership percentages; investor-level indicative fee equalization; investor statement export with NAV valuation. Operational estimates from uploaded/manual data; no registrar connectivity, AML/KYC verification, legal dealing rules, tax calculation or official NAV certification.",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Fund Distribution, Share Class & Compliance",
+      "category": "Fund Administration",
+      "scope": "Investor distribution allocation and withholding estimate; multi-share-class NAV allocation and optional class expenses; threshold-based swing pricing; investor-level high-water-mark and hurdle performance fee estimates; configurable issuer/asset class/country/rating concentration checks; investor onboarding checklist workflow. No official fund administrator/transfer agent, KYC vendor, sanctions data, legal interpretation or regulatory filing integration.",
+      "status": "implemented"
     }
   ]
 }
