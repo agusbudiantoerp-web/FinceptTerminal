@@ -85,3 +85,50 @@ def test_reject_duplicate_facility_and_missing_maturity():
     f.loc[0, "Maturity Date"] = "invalid"
     with pytest.raises(ValueError):
         analyze_funding_facilities(f, c, "2026-12-12")
+
+
+from collateral_margin import (build_intraday_liquidity_ladder, select_collateral_substitution,
+                                run_margin_call_waterfall, optimize_liquidity_buffer)
+
+
+def test_intraday_ladder_detects_peak_funding_gap():
+    events = pd.DataFrame([
+        {"Timestamp":"2026-12-12 09:00","Direction":"OUTFLOW","Amount":250,"Reference":"A"},
+        {"Timestamp":"2026-12-12 10:00","Direction":"INFLOW","Amount":100,"Reference":"B"},
+        {"Timestamp":"2026-12-12 11:00","Direction":"OUTFLOW","Amount":300,"Reference":"C"},
+    ])
+    out = build_intraday_liquidity_ladder(events, 200)
+    assert out["intraday_minimum"] == pytest.approx(-250)
+    assert out["peak_intraday_funding_gap"] == pytest.approx(250)
+    assert out["ending_cash"] == pytest.approx(-250)
+
+
+def test_collateral_substitution_uses_low_cost_eligible_assets():
+    assets = pd.DataFrame([
+        {"Asset":"A","Market Value":500,"Eligible":"yes","Haircut %":0,"Transfer Cost bps":2},
+        {"Asset":"B","Market Value":500,"Eligible":"yes","Haircut %":20,"Transfer Cost bps":10},
+        {"Asset":"C","Market Value":1000,"Eligible":"no","Haircut %":0,"Transfer Cost bps":0},
+    ])
+    out = select_collateral_substitution(assets, 600)
+    assert out["allocated_credit"] == pytest.approx(600)
+    assert out["remaining_gap"] == pytest.approx(0)
+    selected = out["selected"].set_index("Asset")
+    assert selected.loc["A","Selected Credit"] == pytest.approx(500)
+    assert selected.loc["B","Selected Credit"] == pytest.approx(100)
+
+
+def test_margin_call_waterfall_funds_in_priority_order():
+    out = run_margin_call_waterfall(500, 100, 250, 75)
+    assert out["cash_used"] == pytest.approx(100)
+    assert out["collateral_credit_used"] == pytest.approx(250)
+    assert out["facility_draw_used"] == pytest.approx(75)
+    assert out["unfunded_gap"] == pytest.approx(75)
+
+
+def test_liquidity_buffer_quantile_and_validation():
+    scenarios = pd.DataFrame({"Scenario":["A","B","C","D"],"Net Outflow":[100,200,300,1000]})
+    out = optimize_liquidity_buffer(scenarios, .75)
+    assert out["recommended_buffer"] == pytest.approx(1000)
+    assert out["max_buffer"] == pytest.approx(1000)
+    with pytest.raises(ValueError):
+        optimize_liquidity_buffer(scenarios, 1.0)
