@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from options_pricing_greeks import (black_scholes_greeks, implied_volatility,
-                                    option_scenario_grid, aggregate_option_portfolio)
+                                    option_scenario_grid, aggregate_option_portfolio,\n                                    build_implied_volatility_surface, diagnose_option_surface,\n                                    aggregate_option_portfolio_stress, black_scholes_price)
 
 SAMPLE_POSITIONS = pd.DataFrame([
     {"option_type":"CALL","side":"LONG","quantity":10,"multiplier":100,"spot":100,
@@ -17,7 +17,7 @@ SAMPLE_POSITIONS = pd.DataFrame([
 def options_pricing_greeks_page():
     st.title("INSTITUTIONAL OPTIONS PRICING & GREEKS INTELLIGENCE")
     st.caption("European Black–Scholes–Merton pricing, implied volatility, full first-order/second-order Greeks, scenario grid and multi-position exposure aggregation.")
-    tabs = st.tabs(["OPTION PRICER","IMPLIED VOLATILITY","SCENARIO ANALYSIS","PORTFOLIO GREEKS"])
+    tabs = st.tabs(["OPTION PRICER","IMPLIED VOLATILITY","SCENARIO ANALYSIS","PORTFOLIO GREEKS","VOLATILITY SURFACE","PORTFOLIO STRESS"])
     with tabs[0]:
         c1,c2,c3 = st.columns(3)
         with c1:
@@ -96,4 +96,77 @@ def options_pricing_greeks_page():
             st.download_button("EXPORT POSITION GREEKS",pd.concat([positions.reset_index(drop=True),detail],axis=1).to_csv(index=False).encode(),"ulil_option_portfolio_greeks.csv","text/csv")
         except Exception as exc:
             st.error(f"Portfolio validation: {exc}")
-    st.caption("Model scope: European options only, continuous dividend yield, flat continuously compounded risk-free rate and constant volatility. No American early exercise, discrete dividends, stochastic/local volatility, volatility-surface arbitrage checks, market-data calibration, exercise/assignment, clearing, margin, broker connectivity or trade execution. Greeks are analytic model sensitivities; vega and rho are per 1.00 decimal change, not per percentage point. Research and scenario analysis only.")
+    with tabs[4]:
+        st.subheader("Market-Calibrated Implied Volatility Surface")
+        st.caption("Upload option quotes with one row per option. IV is solved from supplied market prices; no market feed is fabricated.")
+        surface_template = pd.DataFrame([
+            {"option_type":kind,"strike":strike,"maturity_years":tenor,"market_price":black_scholes_price(100,strike,tenor,0.04,0.01,vol,kind),"spot":100,"risk_free_rate":0.04,"dividend_yield":0.01}
+            for tenor,vol in [(0.25,0.22),(0.5,0.24),(1.0,0.26)]
+            for strike in [90.0,100.0,110.0]
+            for kind in ["CALL","PUT"]
+        ])
+        st.download_button("DOWNLOAD OPTION CHAIN TEMPLATE",surface_template.to_csv(index=False).encode(),"ulil_option_surface_template.csv","text/csv")
+        surface_upload=st.file_uploader("Upload option chain CSV for IV surface",type=["csv"],key="op_surface_csv")
+        surface_data=pd.read_csv(surface_upload) if surface_upload is not None else surface_template.copy()
+        with st.expander("Review option-chain input",expanded=surface_upload is not None):
+            st.dataframe(surface_data,use_container_width=True,hide_index=True)
+        if st.button("CALIBRATE IV SURFACE & RUN ARBITRAGE DIAGNOSTICS",type="primary",key="op_surface_run"):
+            try:
+                calibrated=build_implied_volatility_surface(surface_data)
+                diagnostics=diagnose_option_surface(calibrated)
+                st.session_state["ulil_option_surface"] = calibrated
+                st.session_state["ulil_option_surface_diagnostics"] = diagnostics
+            except Exception as exc:
+                st.error(f"Surface calibration failed: {exc}")
+        if "ulil_option_surface" in st.session_state:
+            calibrated=st.session_state["ulil_option_surface"]
+            diagnostics=st.session_state["ulil_option_surface_diagnostics"]
+            st.dataframe(calibrated,use_container_width=True,hide_index=True)
+            st.metric("Calibrated option contracts",len(calibrated))
+            d1,d2=st.columns(2)
+            d1.metric("Calendar total-variance check","PASS" if diagnostics["calendar_pass"] else "REVIEW",f"{len(diagnostics['calendar_violations'])} violations")
+            d2.metric("Call butterfly convexity check","PASS" if diagnostics["butterfly_pass"] else "REVIEW",f"{len(diagnostics['butterfly_violations'])} violations")
+            if not diagnostics["calendar_violations"].empty:
+                st.warning("Calendar total-variance diagnostics")
+                st.dataframe(diagnostics["calendar_violations"],use_container_width=True,hide_index=True)
+            if not diagnostics["butterfly_violations"].empty:
+                st.warning("Call butterfly convexity diagnostics")
+                st.dataframe(diagnostics["butterfly_violations"],use_container_width=True,hide_index=True)
+            st.caption(diagnostics["warning"])
+            st.download_button("EXPORT CALIBRATED IV SURFACE",calibrated.to_csv(index=False).encode(),"ulil_calibrated_option_iv_surface.csv","text/csv")
+    with tabs[5]:
+        st.subheader("Full-Repricing Portfolio Stress")
+        st.caption("Reprices each uploaded position under joint spot, volatility, interest-rate and elapsed-time shocks. Position signs and contract multipliers are applied.")
+        stress_upload=st.file_uploader("Upload option positions CSV",type=["csv"],key="op_stress_csv")
+        stress_positions=pd.read_csv(stress_upload) if stress_upload is not None else SAMPLE_POSITIONS.copy()
+        with st.expander("Review stress positions",expanded=stress_upload is not None):
+            st.dataframe(stress_positions,use_container_width=True,hide_index=True)
+        sc1,sc2,sc3,sc4=st.columns(4)
+        with sc1:
+            stress_spot=st.text_input("Spot shocks (%)","-20,-10,0,10,20",key="op_stress_spot")
+        with sc2:
+            stress_vol=st.text_input("Volatility shocks (points)","-10,0,10",key="op_stress_vol")
+        with sc3:
+            stress_rate=st.text_input("Rate shocks (bps)","-100,0,100",key="op_stress_rate")
+        with sc4:
+            stress_days=st.text_input("Elapsed days","0,7,30",key="op_stress_days")
+        if st.button("RUN PORTFOLIO FULL-REPRICING STRESS",type="primary",key="op_stress_run"):
+            try:
+                parse=lambda value:[float(x.strip()) for x in value.split(",") if x.strip()]
+                detail,summary=aggregate_option_portfolio_stress(
+                    stress_positions, [x/100 for x in parse(stress_spot)],
+                    [x/100 for x in parse(stress_vol)], parse(stress_rate),
+                    [int(x) for x in parse(stress_days)]
+                )
+                st.session_state["ulil_option_portfolio_stress_detail"]=detail
+                st.session_state["ulil_option_portfolio_stress_summary"]=summary
+            except Exception as exc:
+                st.error(f"Portfolio stress failed: {exc}")
+        if "ulil_option_portfolio_stress_summary" in st.session_state:
+            summary=st.session_state["ulil_option_portfolio_stress_summary"]
+            detail=st.session_state["ulil_option_portfolio_stress_detail"]
+            st.dataframe(summary,use_container_width=True,hide_index=True)
+            st.metric("Stress scenarios",len(summary))
+            st.download_button("EXPORT PORTFOLIO STRESS SUMMARY",summary.to_csv(index=False).encode(),"ulil_option_portfolio_stress_summary.csv","text/csv")
+            st.download_button("EXPORT POSITION-LEVEL STRESS",detail.to_csv(index=False).encode(),"ulil_option_portfolio_stress_detail.csv","text/csv")
+\n    st.caption("Model scope: European options only, continuous dividend yield, flat continuously compounded risk-free rate and constant volatility. No American early exercise, discrete dividends, stochastic/local volatility, volatility-surface arbitrage checks, market-data calibration, exercise/assignment, clearing, margin, broker connectivity or trade execution. Greeks are analytic model sensitivities; vega and rho are per 1.00 decimal change, not per percentage point. Research and scenario analysis only.")
