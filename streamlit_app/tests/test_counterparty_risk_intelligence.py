@@ -21,10 +21,10 @@ class CounterpartyRiskTests(unittest.TestCase):
         ])
         self.profile = pd.DataFrame([
             {"counterparty":"CP1","netting_set":"N1","year":1,"ee":1000,"ene":200,
-             "discount_factor":0.95,"marginal_pd":0.02,"counterparty_lgd":0.6,
+             "discount_factor":0.95,"marginal_pd":0.02,"own_marginal_pd":0.01,"counterparty_lgd":0.6,
              "own_lgd":0.45,"funding_spread_bps":100},
             {"counterparty":"CP1","netting_set":"N1","year":2,"ee":800,"ene":300,
-             "discount_factor":0.9,"marginal_pd":0.03,"counterparty_lgd":0.6,
+             "discount_factor":0.9,"marginal_pd":0.03,"own_marginal_pd":0.015,"counterparty_lgd":0.6,
              "own_lgd":0.45,"funding_spread_bps":110},
         ])
 
