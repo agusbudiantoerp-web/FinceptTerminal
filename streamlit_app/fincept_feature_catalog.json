@@ -823,6 +823,12 @@
       "category": "Fixed Income & Structured Credit",
       "scope": "Monthly mortgage pool servicing roll-forward; performing and 30/60/90+ delinquency balances with cure and roll-rate assumptions; CPR-to-SMM prepayment; defaults and recoveries; servicing-strip accrual; escrow disbursement and balances; separately tracked servicing advances and receivables; investor principal/interest remittance; loan tape validation and monthly CSV exports. Explicit deterministic assumptions; not an agency, servicer, trustee or investor-certified remittance model.",
       "status": "implemented"
+    },
+    {
+      "name": "Agency MBS Prepayment, Pool Factor & Investor Remittance Intelligence",
+      "category": "Fixed Income & Structured Credit",
+      "scope": "PSA benchmark ramp and CPR-to-SMM conversion; monthly scheduled amortization, prepayment projection and pool factor; loan-vintage delinquency/foreclosure metrics; expected-versus-actual investor remittance reconciliation by period and cash component; tolerance-based breaks and CSV reporting. Assumption-driven analytics only, not an agency or trustee-certified disclosure/remittance system.",
+      "status": "implemented"
     }
   ]
 }
