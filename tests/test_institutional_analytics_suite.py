@@ -29,6 +29,9 @@ def test_portfolio_risk_normalizes_weights_and_returns_components():
     assert result["contributions"]["Component Risk %"].sum() == pytest.approx(100.0)
     assert result["contributions"]["Component CVaR"].sum() == pytest.approx(result["historical_cvar"])
     assert result["contributions"]["Component CVaR %"].sum() == pytest.approx(100.0)
+    assert result["parametric_cvar"] >= result["parametric_var"]
+    assert result["contributions"]["Component Parametric CVaR"].sum() == pytest.approx(result["parametric_cvar"])
+    assert result["contributions"]["Component Parametric CVaR %"].sum() == pytest.approx(100.0)
 
 
 def test_portfolio_risk_rejects_negative_weights():
