@@ -673,6 +673,12 @@
       "category": "Portfolio & Risk Operations",
       "scope": "Position-level eligible collateral after haircuts, initial and maintenance margin, concentration add-ons, stress loss, margin headroom and shortfall estimates; CSV inputs and exports; broker/CCP policy rates supplied by user; no clearing-house connectivity or live margin calls",
       "status": "implemented"
+    },
+    {
+      "name": "Fund Treasury & Cash Forecasting",
+      "category": "Fund Treasury & Operations",
+      "scope": "Multi-currency daily cash ladder from user-provided opening balances and dated inflows/outflows; stressed outflow uplift, inflow realization haircut, projected closing cash, deficit days and peak funding gap by currency; CSV templates and exports; no FX netting, bank connectivity or payment execution",
+      "status": "implemented"
     }
   ]
 }
