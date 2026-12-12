@@ -23,9 +23,21 @@ def _normalize(frame: pd.DataFrame, required: list[str], label: str) -> pd.DataF
             data[col] = pd.to_numeric(data[col], errors="coerce")
     if data.isna().any().any():
         raise ValueError(f"{label}: terdapat nilai kosong atau format tanggal/angka tidak valid.")
+    identity = [c for c in ["Trade Ref", "Account", "Symbol", "Side", "Currency", "Custodian", "Settlement Status"] if c in data]
+    if any(data[col].eq("").any() for col in identity):
+        raise ValueError(f"{label}: kolom identitas tidak boleh kosong.")
     for col in ["Quantity", "Price", "Net Amount", "Market Value"]:
         if col in data and not np.isfinite(data[col].to_numpy(dtype=float)).all():
             raise ValueError(f"{label}: {col} harus finite.")
+    if "Quantity" in data and (data["Quantity"] <= 0).any():
+        raise ValueError(f"{label}: Quantity harus positif.")
+    if "Price" in data and (data["Price"] <= 0).any():
+        raise ValueError(f"{label}: Price harus positif.")
+    for col in ["Net Amount", "Market Value"]:
+        if col in data and (data[col] < 0).any():
+            raise ValueError(f"{label}: {col} tidak boleh negatif.")
+    if "Side" in data and not data["Side"].isin(["BUY", "SELL"]).all():
+        raise ValueError(f"{label}: Side hanya boleh BUY atau SELL.")
     return data
 
 
@@ -36,8 +48,14 @@ def reconcile_settlements(internal: pd.DataFrame, custodian: pd.DataFrame,
     right = _normalize(custodian, CUSTODY_FIELDS, "Custodian settlement file")
     if left["Trade Ref"].duplicated().any() or right["Trade Ref"].duplicated().any():
         raise ValueError("Trade Ref harus unik pada masing-masing file.")
-    if quantity_tolerance < 0 or amount_tolerance < 0:
-        raise ValueError("Toleransi tidak boleh negatif.")
+    try:
+        quantity_tolerance = float(quantity_tolerance)
+        amount_tolerance = float(amount_tolerance)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Toleransi harus numerik dan finite.") from exc
+    if (not np.isfinite(quantity_tolerance) or not np.isfinite(amount_tolerance)
+            or quantity_tolerance < 0 or amount_tolerance < 0):
+        raise ValueError("Toleransi harus finite dan tidak boleh negatif.")
     merged = left.merge(right, on="Trade Ref", how="outer", suffixes=("_Internal", "_Custodian"), indicator=True)
     rows = []
     for _, r in merged.iterrows():
@@ -79,11 +97,25 @@ def reconcile_custody_positions(internal: pd.DataFrame, statement: pd.DataFrame,
     left = _normalize(internal, POSITION_FIELDS, "Internal custody ledger")
     right = _normalize(statement, POSITION_FIELDS, "Custody statement")
     keys = ["Account", "Custodian", "Symbol", "Currency"]
+    try:
+        quantity_tolerance = float(quantity_tolerance)
+        value_tolerance = float(value_tolerance)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Tolerances must be numeric and finite.") from exc
+    if (not np.isfinite(quantity_tolerance) or not np.isfinite(value_tolerance)
+            or quantity_tolerance < 0 or value_tolerance < 0):
+        raise ValueError("Tolerances must be finite and non-negative.")
     left = left.groupby(keys, as_index=False)[["Quantity", "Market Value"]].sum()
     right = right.groupby(keys, as_index=False)[["Quantity", "Market Value"]].sum()
+    aggregate_cols = ["Quantity", "Market Value"]
+    if (not np.isfinite(left[aggregate_cols].to_numpy(dtype=float)).all()
+            or not np.isfinite(right[aggregate_cols].to_numpy(dtype=float)).all()):
+        raise ValueError("Aggregated custody quantities and values overflowed.")
     merged = left.merge(right, on=keys, how="outer", suffixes=("_Internal", "_Custodian"), indicator=True).fillna({"Quantity_Internal":0,"Quantity_Custodian":0,"Market Value_Internal":0,"Market Value_Custodian":0})
     merged["Quantity Difference"] = merged["Quantity_Internal"] - merged["Quantity_Custodian"]
     merged["Market Value Difference"] = merged["Market Value_Internal"] - merged["Market Value_Custodian"]
+    if not np.isfinite(merged[["Quantity Difference", "Market Value Difference"]].to_numpy(dtype=float)).all():
+        raise ValueError("Custody reconciliation differences overflowed.")
     merged["Reconciliation Status"] = np.select(
         [merged["_merge"].eq("left_only"), merged["_merge"].eq("right_only"),
          merged["Quantity Difference"].abs().gt(quantity_tolerance),
