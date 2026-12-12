@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from statistics import NormalDist
+import math
+
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -104,11 +107,14 @@ def calculate_var_cvar(returns: pd.Series, confidence: float = 0.95) -> dict[str
     cvar_hist = max(var_hist, float(tail.mean())) if len(tail) else var_hist
     mu = float(values.mean())
     sigma = float(values.std(ddof=1))
-    z = {0.90: 1.2815515655, 0.95: 1.6448536270, 0.99: 2.3263478740}[confidence]
+    z = NormalDist().inv_cdf(float(confidence))
+    density = math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
+    parametric_var = -mu + z * sigma
+    parametric_cvar = -mu + sigma * density / (1.0 - float(confidence))
     return {
         "Observations": int(len(values)), "Confidence": confidence,
         "Historical VaR": var_hist, "Historical CVaR": cvar_hist,
-        "Parametric VaR": float(-mu + z * sigma),
+        "Parametric VaR": float(parametric_var), "Parametric CVaR": float(parametric_cvar),
         "Daily Mean Return": mu, "Daily Volatility": sigma,
     }
 
