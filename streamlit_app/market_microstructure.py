@@ -20,16 +20,28 @@ def parse_ohlcv(upload) -> pd.DataFrame:
     if missing:
         raise ValueError("Missing OHLCV columns: " + ", ".join(sorted(missing)))
     frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+    if frame["Symbol"].isna().any():
+        raise ValueError("OHLCV Symbol values must be populated.")
     frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
     for col in ("Open", "High", "Low", "Close", "Volume"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    frame = frame.dropna(subset=list(OHLCV_REQUIRED))
-    frame = frame[(frame["Symbol"] != "") & (frame["Open"] > 0) & (frame["Close"] > 0) &
-                  (frame["Volume"] > 0) & (frame["High"] >= frame["Low"]) &
-                  (frame["High"] >= frame[["Open", "Close"]].max(axis=1)) &
-                  (frame["Low"] <= frame[["Open", "Close"]].min(axis=1))]
-    if frame.empty:
-        raise ValueError("No valid OHLCV rows after validation.")
+    numeric = ["Open", "High", "Low", "Close", "Volume"]
+    if frame["Date"].isna().any() or frame[numeric].isna().any().any():
+        raise ValueError("OHLCV dates and numeric fields must be valid.")
+    if not np.isfinite(frame[numeric].to_numpy(dtype=float)).all():
+        raise ValueError("OHLCV numeric fields must be finite.")
+    if frame["Symbol"].eq("").any():
+        raise ValueError("OHLCV Symbol values must be populated.")
+    invalid = (
+        (frame[["Open", "High", "Low", "Close"]] <= 0).any(axis=1)
+        | (frame["Volume"] <= 0)
+        | (frame["High"] < frame[["Open", "Close", "Low"]].max(axis=1))
+        | (frame["Low"] > frame[["Open", "Close", "High"]].min(axis=1))
+    )
+    if invalid.any():
+        raise ValueError("OHLCV contains non-positive prices/volume or inconsistent high/low values.")
+    if frame.duplicated(["Symbol", "Date"]).any():
+        raise ValueError("Duplicate Symbol/Date OHLCV bars are not allowed.")
     return frame.sort_values(["Symbol", "Date"]).reset_index(drop=True)
 
 
@@ -41,14 +53,25 @@ def parse_orderbook(upload) -> pd.DataFrame:
     missing = BOOK_REQUIRED.difference(frame.columns)
     if missing:
         raise ValueError("Missing order-book columns: " + ", ".join(sorted(missing)))
+    if frame["Symbol"].isna().any():
+        raise ValueError("Order-book Symbol values must be populated.")
     frame["Timestamp"] = pd.to_datetime(frame["Timestamp"], errors="coerce")
     frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
     for col in ("BidPrice", "BidSize", "AskPrice", "AskSize"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    frame = frame.dropna(subset=list(BOOK_REQUIRED))
-    frame = frame[(frame["BidPrice"] > 0) & (frame["AskPrice"] > 0) &
-                  (frame["BidSize"] >= 0) & (frame["AskSize"] >= 0) &
-                  (frame["AskPrice"] >= frame["BidPrice"])]
+    numeric = ["BidPrice", "BidSize", "AskPrice", "AskSize"]
+    if frame["Timestamp"].isna().any() or frame[numeric].isna().any().any():
+        raise ValueError("Order-book timestamps and numeric fields must be valid.")
+    if not np.isfinite(frame[numeric].to_numpy(dtype=float)).all():
+        raise ValueError("Order-book numeric fields must be finite.")
+    if frame["Symbol"].eq("").any():
+        raise ValueError("Order-book Symbol values must be populated.")
+    if (frame[["BidPrice", "AskPrice"]] <= 0).any().any() or (frame[["BidSize", "AskSize"]] < 0).any().any():
+        raise ValueError("Bid/ask prices must be positive and sizes non-negative.")
+    if (frame["AskPrice"] < frame["BidPrice"]).any():
+        raise ValueError("Crossed order-book snapshots are not allowed.")
+    if frame.duplicated(["Symbol", "Timestamp"]).any():
+        raise ValueError("Duplicate Symbol/Timestamp order-book snapshots are not allowed.")
     if frame.empty:
         raise ValueError("No valid non-crossed order-book snapshots.")
     frame["MidPrice"] = (frame["BidPrice"] + frame["AskPrice"]) / 2
