@@ -589,6 +589,12 @@
       "category": "Portfolio Operations",
       "scope": "Persistent account-level rights-issue entitlement and election records; floor/exact fractional policies, accept-all/partial/decline/oversubscribe rules, subscription funding estimates, official deadline/source capture, idempotent SQLite storage and paper-cash sufficiency warnings; no broker order submission, entitlement proof or cash debit",
       "status": "partial"
+    },
+    {
+      "name": "Historical Entitlement & Position Replay",
+      "category": "Portfolio Operations",
+      "scope": "Reconstruct historical paper-ledger quantities by UTC posting date with event-by-event audit; supports trades, rights subscriptions, merger legs, spin-off child receipts, stock splits, bonus issues and cash-in-lieu; flags unsupported event types rather than guessing; CSV export; not an official broker record-date entitlement determination",
+      "status": "partial"
     }
   ]
 }
