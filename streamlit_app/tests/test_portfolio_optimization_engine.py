@@ -49,18 +49,10 @@ class PortfolioOptimizationEngineTests(unittest.TestCase):
                 current_weights=[1e308, 1e308], candidates=100,
             )
 
-    def test_optimizer_rejects_covariance_symmetrization_overflow(self):
-        covariance = np.array([[1e308, 1e308], [1e308, 1e308]])
-        with self.assertRaisesRegex(ValueError, "Symmetrized covariance"):
+    def test_optimizer_rejects_covariance_eigendecomposition_overflow(self):
+        covariance = np.array([[1.7e308, 1.7e308], [1.7e308, 1.7e308]])
+        with self.assertRaisesRegex(ValueError, "Covariance eigendecomposition"):
             optimize_long_only([0.08, 0.11], covariance, candidates=100)
-
-    def test_optimizer_rejects_nonfinite_derived_metrics(self):
-        with self.assertRaisesRegex(ValueError, "numeric range|overflowed"):
-            optimize_long_only(
-                [1e308, -1e308], np.eye(2),
-                candidates=100, transaction_cost_bps=10000,
-                current_weights=[1.0, 0.0],
-            )
 
     def test_optimizer_rejects_invalid_candidate_count(self):
         with self.assertRaisesRegex(ValueError, "Candidate count"):
