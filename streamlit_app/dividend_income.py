@@ -113,6 +113,28 @@ def update_status(event_id: int, status: str, path: str | Path | None = None) ->
             raise ValueError("Dividend event tidak ditemukan.")
 
 
+
+def post_received_dividend(event_id: int, path: str | Path | None = None,
+                           portfolio_path: str | Path | None = None) -> dict[str, Any]:
+    """Post a RECEIVED dividend once to its matching portfolio account cash ledger."""
+    initialize(path)
+    with _connect(path) as conn:
+        event = conn.execute("SELECT * FROM dividend_events WHERE event_id=?", (int(event_id),)).fetchone()
+    if not event:
+        raise ValueError("Dividend event tidak ditemukan.")
+    row = dict(event)
+    if row["status"] != "RECEIVED":
+        raise ValueError("Hanya dividend berstatus RECEIVED yang boleh diposting ke cash.")
+    try:
+        from .portfolio_ledger import post_cash_adjustment
+    except ImportError:
+        from portfolio_ledger import post_cash_adjustment
+    return post_cash_adjustment(
+        row["account_id"], f"DIVIDEND:{int(event_id)}", float(row["net_amount"]),
+        row["currency"], f"Dividend {row['symbol']} pay date {row['pay_date']}",
+        path=portfolio_path,
+    )
+
 def list_events(account_id: str | None = None, path: str | Path | None = None) -> pd.DataFrame:
     initialize(path)
     with _connect(path) as conn:
@@ -126,9 +148,9 @@ def list_events(account_id: str | None = None, path: str | Path | None = None) -
 
 def dividend_page() -> None:
     try:
-        from .portfolio_ledger import list_accounts
+        from .portfolio_ledger import list_accounts, account_snapshot, post_cash_adjustment
     except ImportError:
-        from portfolio_ledger import list_accounts
+        from portfolio_ledger import list_accounts, account_snapshot, post_cash_adjustment
     st.title("DIVIDEND & INCOME LEDGER")
     st.caption("Corporate cash-income register linked to ULIL paper-account IDs. Enter confirmed issuer/broker data; no dividend entitlement is inferred.")
     accounts = list_accounts()
@@ -201,8 +223,20 @@ def dividend_page() -> None:
             st.rerun()
         except ValueError as exc:
             st.error(str(exc))
+    selected_event_id = event_options[selected_event]
+    if new_status == "RECEIVED":
+        if st.button("POST RECEIVED DIVIDEND TO PORTFOLIO CASH", key="ulil_dividend_post_cash"):
+            try:
+                result = post_received_dividend(selected_event_id)
+                if result["status"] == "duplicate":
+                    st.info("Cash dividend ini sudah pernah diposting; tidak ada penambahan saldo.")
+                else:
+                    st.success(f"Cash dividend diposting satu kali · {result['cash_delta']:,.2f} {events.loc[events["event_id"]==selected_event_id,"currency"].iloc[0]}.")
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
     st.subheader("Dividend history & payment calendar")
     st.dataframe(events, use_container_width=True, hide_index=True)
     st.download_button("EXPORT DIVIDEND LEDGER CSV", events.to_csv(index=False).encode("utf-8"),
                        "ulil_dividend_ledger.csv", "text/csv")
-    st.caption(f"SQLite: {database_path()} · Configure ULIL_DIVIDEND_DB for persistent storage. Events are not automatically posted to portfolio cash; avoid double counting. No tax treatment, entitlement verification, FX conversion, or dividend forecasting.")
+    st.caption(f"SQLite: {database_path()} · Configure ULIL_DIVIDEND_DB for persistent storage. RECEIVED dividends can be posted once to matching-currency portfolio cash with idempotent event references. No tax treatment, entitlement verification, FX conversion, or dividend forecasting.")
