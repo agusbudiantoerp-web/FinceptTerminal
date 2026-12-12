@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from credit_portfolio_intelligence import analyze_credit_portfolio, analyze_rating_migrations
+from credit_portfolio_intelligence import analyze_credit_portfolio, analyze_rating_migrations, migration_implied_credit_loss
 
 
 EXPOSURE_SAMPLE = pd.DataFrame([
@@ -11,7 +11,7 @@ EXPOSURE_SAMPLE = pd.DataFrame([
     {"obligor_id":"OBLIGOR-002", "sector":"Mining", "rating":"BB", "ead":7500000, "pd":0.045, "lgd":0.55, "spread_bps":325, "spread_duration":3.8},
     {"obligor_id":"OBLIGOR-003", "sector":"Infrastructure", "rating":"A", "ead":5000000, "pd":0.006, "lgd":0.35, "spread_bps":95, "spread_duration":5.1},
 ])
-MIGRATION_SAMPLE = pd.DataFrame([
+PD_SAMPLE = pd.DataFrame([\n    {"rating":"AAA", "annual_pd":0.0005}, {"rating":"AA", "annual_pd":0.001},\n    {"rating":"A", "annual_pd":0.002}, {"rating":"BBB", "annual_pd":0.01},\n    {"rating":"BB", "annual_pd":0.04}, {"rating":"B", "annual_pd":0.10},\n    {"rating":"CCC", "annual_pd":0.25}, {"rating":"D", "annual_pd":1.0},\n])\nMIGRATION_SAMPLE = pd.DataFrame([
     {"from_rating":"AAA", "to_rating":"AAA", "count":90},
     {"from_rating":"AAA", "to_rating":"AA", "count":10},
     {"from_rating":"AA", "to_rating":"AA", "count":85},
@@ -32,10 +32,10 @@ def credit_portfolio_intelligence_page():
     with b:
         st.download_button("DOWNLOAD RATING MIGRATION TEMPLATE", MIGRATION_SAMPLE.to_csv(index=False).encode(), "ulil_rating_migration_template.csv", "text/csv")
     exposure_file = st.file_uploader("Credit exposures CSV", type=["csv"], key="ulil_credit_exposures")
-    migration_file = st.file_uploader("Optional rating migration counts CSV", type=["csv"], key="ulil_credit_migrations")
+    migration_file = st.file_uploader("Optional rating migration counts CSV", type=["csv"], key="ulil_credit_migrations")\n    pd_file = st.file_uploader("Optional annual PD assumptions by rating CSV (rating, annual_pd)", type=["csv"], key="ulil_credit_pd_assumptions")
     try:
         exposures = pd.read_csv(exposure_file) if exposure_file is not None else EXPOSURE_SAMPLE.copy()
-        migrations = pd.read_csv(migration_file) if migration_file is not None else MIGRATION_SAMPLE.copy()
+        migrations = pd.read_csv(migration_file) if migration_file is not None else MIGRATION_SAMPLE.copy()\n        pd_assumptions = pd.read_csv(pd_file) if pd_file is not None else PD_SAMPLE.copy()
     except Exception as exc:
         st.error(f"CSV read error: {exc}")
         return
@@ -63,7 +63,7 @@ def credit_portfolio_intelligence_page():
         except Exception as exc:
             st.error(f"Analysis failed: {type(exc).__name__}: {exc}")
     if "ulil_credit_results" in st.session_state:
-        obligors, sector, rating, summary, migration_counts, migration_probs = st.session_state["ulil_credit_results"]
+        obligors, sector, rating, summary, migration_counts, migration_probs, migration_projection, normalized_transition = st.session_state["ulil_credit_results"]
         st.subheader("Portfolio credit risk dashboard")
         cols = st.columns(4)
         cols[0].metric("Total EAD", f"{summary['total_ead']:,.0f}")
@@ -85,4 +85,4 @@ def credit_portfolio_intelligence_page():
         st.download_button("EXPORT SECTOR CONCENTRATION CSV", sector.to_csv(index=False).encode(), "ulil_credit_sector_concentration.csv", "text/csv")
         st.download_button("EXPORT RATING CONCENTRATION CSV", rating.to_csv(index=False).encode(), "ulil_credit_rating_concentration.csv", "text/csv")
         st.download_button("EXPORT MIGRATION PROBABILITIES CSV", migration_probs.to_csv().encode(), "ulil_rating_migration_probabilities.csv", "text/csv")
-    st.caption("Model limitations: one-factor Gaussian copula with a single user-assumed asset correlation; Monte Carlo loss quantiles depend on sample size and seed; no recovery timing, collateral/netting, guarantees, wrong-way risk, transition calibration, default curve, sovereign transfer risk, counterparty exposure profile, regulatory capital or agency PD calibration. Spread mark-to-market is a first-order spread-duration approximation and excludes convexity.")
+    st.caption("Migration PD assumptions are annual rating-level inputs and are not calibrated by ULIL Terminal. The multi-year projection treats default as an absorbing state and applies a stationary transition matrix. Model limitations: one-factor Gaussian copula with a single user-assumed asset correlation; Monte Carlo loss quantiles depend on sample size and seed; no recovery timing, collateral/netting, guarantees, wrong-way risk, transition calibration, default curve, sovereign transfer risk, counterparty exposure profile, regulatory capital or agency PD calibration. Spread mark-to-market is a first-order spread-duration approximation and excludes convexity.")
