@@ -5,7 +5,7 @@
     {
       "name": "Dashboard",
       "category": "Core",
-      "scope": "Configurable multi-panel grid with market indices, watchlists, charts, technical snapshot, company snapshot, portfolio-relative performance, correlation and commodities; session-saved named layouts with JSON import/export; no native drag docking or cross-device sync",
+      "scope": "Configurable multi-panel grid with market indices, watchlists, charts, technical snapshot, company snapshot, portfolio-relative performance, correlation and commodities; session-saved named layouts with JSON import/export; no native drag docking or cross-device sync; Unified Market Data Hub supports Yahoo Finance multi-symbol history and user-uploaded multi-asset OHLCV CSV with timestamp normalization, positive-price and OHLC consistency checks, duplicate-key removal, row-rejection diagnostics, cross-asset returns/correlation/risk analytics and normalized bar exports",
       "status": "partial"
     },
     {
