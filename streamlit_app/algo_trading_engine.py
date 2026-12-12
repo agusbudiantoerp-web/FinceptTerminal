@@ -61,6 +61,27 @@ def strategy_signal(frame: pd.DataFrame, strategy: str, fast: int = 20,
     if strategy == "Momentum":
         momentum = close.pct_change(momentum_window)
         return (momentum > 0).astype(float).where(momentum.notna(), 0.0)
+    if strategy == "MACD Crossover":
+        fast_ema = close.ewm(span=fast, adjust=False, min_periods=fast).mean()
+        slow_ema = close.ewm(span=slow, adjust=False, min_periods=slow).mean()
+        macd = fast_ema - slow_ema
+        signal_line = macd.ewm(span=max(2, int(momentum_window)), adjust=False,
+                               min_periods=max(2, int(momentum_window))).mean()
+        signal = (macd > signal_line).astype(float)
+        signal[macd.isna() | signal_line.isna()] = 0.0
+        return signal
+    if strategy == "Bollinger Breakout":
+        mid = close.rolling(slow, min_periods=slow).mean()
+        deviation = close.rolling(slow, min_periods=slow).std(ddof=0)
+        upper = mid + 2.0 * deviation
+        signal = (close > upper).astype(float)
+        signal[mid.isna() | deviation.isna()] = 0.0
+        return signal
+    if strategy == "Donchian Breakout":
+        prior_high = frame["High"].astype(float).shift(1).rolling(slow, min_periods=slow).max()
+        signal = (close > prior_high).astype(float)
+        signal[prior_high.isna()] = 0.0
+        return signal
     raise ValueError("Strategi tidak dikenal.")
 
 
@@ -181,7 +202,7 @@ def algo_trading_engine_page():
         st.write(f"**{len(frame):,} bars** · {frame['Date'].min().date()} — {frame['Date'].max().date()}")
         c1, c2, c3 = st.columns(3)
         with c1:
-            strategy = st.selectbox("Strategy", ["Moving Average Crossover", "RSI Mean Reversion", "Momentum"])
+            strategy = st.selectbox("Strategy", ["Moving Average Crossover", "RSI Mean Reversion", "Momentum", "MACD Crossover", "Bollinger Breakout", "Donchian Breakout"])
             fast = st.number_input("Fast MA", min_value=2, max_value=100, value=20)
             slow = st.number_input("Slow MA", min_value=3, max_value=300, value=50)
         with c2:
