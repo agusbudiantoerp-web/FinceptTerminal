@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import math
 import numpy as np
 import pandas as pd
+
+
+def _finite_outputs(values, label):
+    if not np.isfinite(np.asarray(list(values), dtype=float)).all():
+        raise ValueError(f"{label} produced non-finite or overflowed results.")
 
 
 def fair_futures_price(spot, risk_free_rate, maturity_years, storage_cost=0.0,
@@ -12,7 +18,13 @@ def fair_futures_price(spot, risk_free_rate, maturity_years, storage_cost=0.0,
     if spot<=0 or maturity_years<0 or storage_cost<0:
         raise ValueError("Spot must be positive; maturity and storage cost must be non-negative.")
     carry=float(risk_free_rate)+float(storage_cost)-float(convenience_yield)-float(income_yield)
-    return float(spot*np.exp(carry*float(maturity_years)))
+    exponent=carry*float(maturity_years)
+    if not np.isfinite(exponent) or exponent > 700 or exponent < -700:
+        raise ValueError("Cost-of-carry exponent is outside the supported finite pricing range.")
+    result=float(spot*np.exp(exponent))
+    if not np.isfinite(result) or result <= 0:
+        raise ValueError("Fair futures price must remain finite and positive.")
+    return result
 
 
 def futures_basis_metrics(spot, futures_price, fair_price):
@@ -36,11 +48,15 @@ def futures_position_pnl(entry_price, mark_price, quantity, multiplier=1.0, side
     if direction not in ("LONG","SHORT"):
         raise ValueError("side must be LONG or SHORT.")
     sign=1.0 if direction=="LONG" else -1.0
-    pnl=sign*(float(mark_price)-float(entry_price))*float(quantity)*float(multiplier)
-    notional=float(entry_price)*float(quantity)*float(multiplier)
-    return {"unrealized_pnl":float(pnl),"entry_notional":notional,
-            "mark_notional":float(mark_price)*float(quantity)*float(multiplier),
-            "return_on_entry_notional_pct":float(pnl/notional*100)}
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        pnl=sign*(float(mark_price)-float(entry_price))*float(quantity)*float(multiplier)
+        notional=float(entry_price)*float(quantity)*float(multiplier)
+        mark_notional=float(mark_price)*float(quantity)*float(multiplier)
+        return_pct=float(pnl/notional*100)
+    _finite_outputs([pnl,notional,mark_notional,return_pct], "Futures position P&L")
+    return {"unrealized_pnl":float(pnl),"entry_notional":float(notional),
+            "mark_notional":float(mark_notional),
+            "return_on_entry_notional_pct":float(return_pct)}
 
 
 def margin_status(entry_price, mark_price, quantity, multiplier, side,
@@ -53,6 +69,7 @@ def margin_status(entry_price, mark_price, quantity, multiplier, side,
     equity=float(collateral_balance)+pnl
     initial=float(initial_margin_per_contract)*float(quantity)
     maintenance=float(maintenance_margin_per_contract)*float(quantity)
+    _finite_outputs([equity,initial,maintenance,equity-initial,maintenance-equity], "Futures margin calculation")
     return {"variation_pnl":pnl,"margin_equity":equity,"initial_margin_requirement":initial,
             "maintenance_margin_requirement":maintenance,"initial_margin_headroom":equity-initial,
             "maintenance_margin_shortfall":max(maintenance-equity,0.0),
@@ -76,6 +93,8 @@ def futures_portfolio_risk(positions):
     required={"contract","side","quantity","multiplier","entry_price","mark_price"}
     if not required.issubset(frame.columns):
         raise ValueError(f"Positions require columns: {', '.join(sorted(required))}.")
+    if frame.empty:
+        raise ValueError("Futures portfolio cannot be empty.")
     rows=[]
     for row in frame.to_dict("records"):
         result=futures_position_pnl(row["entry_price"],row["mark_price"],row["quantity"],
@@ -84,10 +103,13 @@ def futures_portfolio_risk(positions):
                      "quantity":float(row["quantity"]),"pnl":result["unrealized_pnl"],
                      "entry_notional":result["entry_notional"],"mark_notional":result["mark_notional"]})
     detail=pd.DataFrame(rows)
-    summary={"total_unrealized_pnl":float(detail.pnl.sum()),
-             "gross_entry_notional":float(detail.entry_notional.abs().sum()),
-             "gross_mark_notional":float(detail.mark_notional.abs().sum()),
-             "position_count":int(len(detail))}
+    with np.errstate(over="ignore", invalid="ignore"):
+        summary={"total_unrealized_pnl":float(detail.pnl.sum()),
+                 "gross_entry_notional":float(detail.entry_notional.abs().sum()),
+                 "gross_mark_notional":float(detail.mark_notional.abs().sum()),
+                 "position_count":int(len(detail))}
+    _finite_outputs([summary["total_unrealized_pnl"],summary["gross_entry_notional"],
+                     summary["gross_mark_notional"]], "Futures portfolio aggregation")
     return detail,summary
 
 
@@ -98,7 +120,12 @@ def futures_scenario_grid(spot, futures_price, quantity, multiplier=1.0, side="L
         raise ValueError("Scenario inputs must be finite and positive.")
     rows=[]
     for shock in price_shocks:
-        shocked=float(futures_price)*(1+float(shock))
+        shock=float(shock)
+        if not np.isfinite(shock) or shock <= -1:
+            raise ValueError("Futures price shock must be finite and greater than -100%.")
+        shocked=float(futures_price)*(1+shock)
+        if not np.isfinite(shocked) or shocked <= 0:
+            raise ValueError("Scenario futures price must remain finite and positive.")
         pnl=futures_position_pnl(futures_price,shocked,quantity,multiplier,side)["unrealized_pnl"]
         rows.append({"futures_price_shock_pct":float(shock)*100,"scenario_futures_price":shocked,
                      "incremental_pnl":pnl})
