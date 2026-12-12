@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+
+def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
+    required = {"Date", "Symbol", "Market Value"}
+    if frame is None or not required.issubset(frame.columns):
+        raise ValueError("Holdings CSV wajib memuat Date, Symbol, Market Value.")
+    data = frame.copy()
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
+    data["Symbol"] = data["Symbol"].astype(str).str.strip().str.upper()
+    data["Market Value"] = pd.to_numeric(data["Market Value"], errors="coerce")
+    if data["Date"].isna().any() or data["Symbol"].eq("").any():
+        raise ValueError("Tanggal dan Symbol harus valid serta tidak boleh kosong.")
+    values = data["Market Value"].to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= 0).any():
+        raise ValueError("Market Value harus finite dan lebih besar dari nol.")
+    for optional in ("Sector", "Industry", "Issuer", "Currency"):
+        if optional not in data:
+            data[optional] = "UNCLASSIFIED"
+        data[optional] = data[optional].fillna("UNCLASSIFIED").astype(str).str.strip()
+        data.loc[data[optional].eq(""), optional] = "UNCLASSIFIED"
+    if data.duplicated(["Date", "Symbol"]).any():
+        raise ValueError("Duplikasi Symbol pada tanggal yang sama. Konsolidasikan posisi terlebih dahulu.")
+    data = data.sort_values(["Date", "Symbol"]).reset_index(drop=True)
+    return data
+
+
+def calculate_concentration(frame: pd.DataFrame) -> dict:
+    data = normalize_holdings(frame)
+    snapshot_date = data["Date"].max()
+    snapshot = data.loc[data["Date"].eq(snapshot_date)].copy()
+    total = float(snapshot["Market Value"].sum())
+    if not np.isfinite(total) or total <= 0:
+        raise ValueError("Total portfolio market value harus positif.")
+    snapshot["Weight"] = snapshot["Market Value"] / total
+    snapshot["Weight %"] = snapshot["Weight"] * 100
+    snapshot = snapshot.sort_values("Weight", ascending=False).reset_index(drop=True)
+    hhi = float(np.square(snapshot["Weight"]).sum() * 10000)
+    effective = float(1.0 / np.square(snapshot["Weight"]).sum())
+    snapshot["Cumulative Weight %"] = snapshot["Weight"].cumsum() * 100
+
+    def aggregate(column: str) -> pd.DataFrame:
+        grouped = snapshot.groupby(column, dropna=False, as_index=False).agg(
+            Market_Value=("Market Value", "sum"),
+            Weight=("Weight", "sum"),
+            Holdings=("Symbol", "count"),
+        )
+        grouped["Weight %"] = grouped["Weight"] * 100
+        return grouped.sort_values("Weight", ascending=False).reset_index(drop=True)
+
+    sector = aggregate("Sector")
+    industry = aggregate("Industry")
+    issuer = aggregate("Issuer")
+    top5 = float(snapshot.head(5)["Weight"].sum())
+    top10 = float(snapshot.head(10)["Weight"].sum())
+    return {
+        "snapshot_date": snapshot_date,
+        "total_market_value": total,
+        "holdings_count": int(len(snapshot)),
+        "hhi": hhi,
+        "effective_holdings": effective,
+        "top5_weight": top5,
+        "top10_weight": top10,
+        "holdings": snapshot,
+        "sector": sector,
+        "industry": industry,
+        "issuer": issuer,
+    }
+
+
+def portfolio_concentration_page() -> None:
+    st.title("PORTFOLIO CONCENTRATION INTELLIGENCE")
+    st.caption("Position, issuer, sector and industry concentration using actual user-supplied market values. Latest snapshot date is analyzed.")
+    template = pd.DataFrame(columns=["Date", "Symbol", "Market Value", "Sector", "Industry", "Issuer", "Currency"])
+    st.download_button("DOWNLOAD HOLDINGS TEMPLATE", template.to_csv(index=False).encode(), "ulil_portfolio_holdings_template.csv", "text/csv")
+    upload = st.file_uploader("Upload holdings snapshots CSV", type=["csv"], key="ulil_concentration_holdings")
+    if upload is None:
+        st.info("Required: Date, Symbol, Market Value. Sector, Industry, Issuer and Currency are optional classification fields.")
+        return
+    try:
+        result = calculate_concentration(pd.read_csv(upload))
+    except (ValueError, KeyError, TypeError, pd.errors.ParserError) as exc:
+        st.error(str(exc))
+        return
+    a, b, c, d = st.columns(4)
+    a.metric("HOLDINGS", f'{result["holdings_count"]:,}')
+    b.metric("HHI", f'{result["hhi"]:.0f}', "0–10,000 scale")
+    c.metric("EFFECTIVE HOLDINGS", f'{result["effective_holdings"]:.1f}')
+    d.metric("TOP 10 WEIGHT", f'{result["top10_weight"]:.2%}')
+    st.caption(f'Snapshot: {result["snapshot_date"].date()} · Total market value: {result["total_market_value"]:,.2f}')
+    st.subheader("Largest positions")
+    st.dataframe(result["holdings"].head(20), use_container_width=True, hide_index=True)
+    tabs = st.tabs(["Sector", "Industry", "Issuer"])
+    for tab, key in zip(tabs, ["sector", "industry", "issuer"]):
+        with tab:
+            st.dataframe(result[key], use_container_width=True, hide_index=True)
+            st.bar_chart(result[key].set_index(key.capitalize() if key != "issuer" else "Issuer")["Weight %"])
+    st.subheader("Concentration summary")
+    st.write({
+        "Top 5 holdings weight": result["top5_weight"],
+        "Top 10 holdings weight": result["top10_weight"],
+        "Sector HHI": float(np.square(result["sector"]["Weight"]).sum() * 10000),
+        "Issuer HHI": float(np.square(result["issuer"]["Weight"]).sum() * 10000),
+    })
+    st.download_button("EXPORT CONCENTRATION ANALYSIS CSV", result["holdings"].to_csv(index=False).encode(), "ulil_portfolio_concentration.csv", "text/csv")
+    st.caption("HHI is calculated from normalized market-value weights. Effective holdings equals 1 / sum(weight²). Results depend on issuer and sector classifications supplied by the user; derivatives look-through, fund-of-funds transparency and FX conversion are not inferred.")
