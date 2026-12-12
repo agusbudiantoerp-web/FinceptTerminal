@@ -49,12 +49,12 @@ def build_cash_forecast(balances: pd.DataFrame, events: pd.DataFrame, as_of: str
                                   -e["Amount"] * (1.0 + stress))
     daily = e.groupby(["Date", "Currency"], as_index=False)["Signed Amount"].sum()
     frames = []
-    for row in b.itertuples(index=False):
-        currency = row.Currency
+    for _, row in b.iterrows():
+        currency = row["Currency"]
         dates = pd.date_range(start.normalize(), (start + pd.Timedelta(days=horizon)).normalize(), freq="D")
         series = daily[daily["Currency"].eq(currency)].groupby("Date")["Signed Amount"].sum()
         flows = series.reindex(dates, fill_value=0.0)
-        opening = float(row._1)
+        opening = float(row["Opening Balance"])
         closing = opening + flows.cumsum()
         frames.append(pd.DataFrame({"Date": dates, "Currency": currency, "Opening Balance": opening,
                                     "Net Cash Flow": flows.to_numpy(), "Projected Closing Balance": closing.to_numpy()}))
