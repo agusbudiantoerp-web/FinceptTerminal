@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from bond_ladder_ldi import analyze_bond_ladder
+from bond_ladder_ldi import analyze_bond_ladder, build_dated_cashflow_matching, analyze_ldi_rate_scenarios
 
 
 BOND_SAMPLE = pd.DataFrame([
@@ -47,7 +47,12 @@ def bond_ladder_ldi_page():
             cashflows, liability_flows, ladder, summary = analyze_bond_ladder(
                 assets, liabilities, as_of, discount_rate, shock
             )
+            dated_matching, matching_metrics = build_dated_cashflow_matching(cashflows, liability_flows)
+            rate_scenarios = analyze_ldi_rate_scenarios(assets, liabilities, as_of, discount_rate)
             st.session_state["ulil_ldi_results"] = (cashflows, liability_flows, ladder, summary)
+            st.session_state["ulil_ldi_dated_matching"] = dated_matching
+            st.session_state["ulil_ldi_matching_metrics"] = matching_metrics
+            st.session_state["ulil_ldi_rate_scenarios"] = rate_scenarios
             st.success("Bond ladder and liability matching analysis completed.")
         except Exception as exc:
             st.error(f"Analysis failed: {type(exc).__name__}: {exc}")
@@ -59,6 +64,20 @@ def bond_ladder_ldi_page():
         cols[2].metric("Economic surplus", f"{summary['economic_surplus']:,.2f}")
         cols[3].metric("Duration gap", f"{summary['duration_gap_years']:.3f} years")
         st.write({k:v for k,v in summary.items() if k not in {"asset_pv","liability_pv","economic_surplus","duration_gap_years"}})
+
+        st.subheader("Dated Cashflow Matching & Funding Coverage")
+        match_metrics = st.session_state.get("ulil_ldi_matching_metrics", {})
+        mc = st.columns(4)
+        mc[0].metric("Minimum cumulative surplus", f"{match_metrics.get('minimum_cumulative_surplus', 0):,.2f}")
+        coverage = match_metrics.get("minimum_cumulative_coverage")
+        mc[1].metric("Minimum cumulative coverage", f"{coverage:.2%}" if pd.notna(coverage) else "N/A")
+        mc[2].metric("Cashflow matched", "YES" if match_metrics.get("fully_cashflow_matched") else "NO")
+        mc[3].metric("First funding shortfall", match_metrics.get("first_funding_shortfall_date") or "None")
+        st.dataframe(st.session_state.get("ulil_ldi_dated_matching", pd.DataFrame()), use_container_width=True, hide_index=True)
+        st.download_button("EXPORT DATED MATCHING CSV", st.session_state.get("ulil_ldi_dated_matching", pd.DataFrame()).to_csv(index=False).encode(), "ulil_dated_cashflow_matching.csv", "text/csv")
+        st.subheader("Parallel Rate / Economic Surplus Sensitivity")
+        st.dataframe(st.session_state.get("ulil_ldi_rate_scenarios", pd.DataFrame()), use_container_width=True, hide_index=True)
+        st.download_button("EXPORT ALM RATE SCENARIOS CSV", st.session_state.get("ulil_ldi_rate_scenarios", pd.DataFrame()).to_csv(index=False).encode(), "ulil_alm_rate_scenarios.csv", "text/csv")
         st.subheader("Annual cashflow ladder")
         st.dataframe(ladder, use_container_width=True, hide_index=True)
         st.subheader("Projected bond cashflows")
