@@ -62,14 +62,21 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
         vol=np.sqrt(max(float(w@cov@w),1e-16))
         rc=w*(cov@w)/vol
         return float(np.sum((rc-vol/n)**2))
-    start=np.repeat(1/n,n)
+    start=np.full(n,float(min_weight),dtype=float)
+    remaining=1.0-float(start.sum())
+    while remaining>1e-12:
+        active=np.where(start<max_weight-1e-12)[0]
+        if not len(active): raise ValueError("Weight bounds do not admit a feasible starting allocation.")
+        addition=min(remaining/len(active),max_weight-float(start[active].max()))
+        start[active]+=addition
+        remaining=1.0-float(start.sum())
     rp=minimize(risk_parity_objective,start,method="SLSQP",bounds=bounds,
         constraints=[{"type":"eq","fun":lambda w:float(w.sum()-1)}],
         options={"maxiter":2000,"ftol":1e-12})
     if not rp.success: raise RuntimeError("Risk parity optimizer failed: "+rp.message)
     # Find feasible minimum/maximum expected returns under weight bounds.
     lp_min=linprog(mu,A_eq=np.ones((1,n)),b_eq=[1],bounds=bounds,method="highs")
-    lp_max=linprog(-mu,A_eq=np.ones((1,n)),b_eq=[-1],bounds=bounds,method="highs")
+    lp_max=linprog(-mu,A_eq=np.ones((1,n)),b_eq=[1],bounds=bounds,method="highs")
     if not lp_min.success or not lp_max.success: raise ValueError("Tidak dapat menentukan rentang return yang feasible.")
     low=float(lp_min.fun); high=float(-lp_max.fun)
     targets=np.linspace(low,high,int(frontier_points))
