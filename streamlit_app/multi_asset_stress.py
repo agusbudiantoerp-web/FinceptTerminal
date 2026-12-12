@@ -134,6 +134,74 @@ def calculate_historical_crisis_replay(holdings: pd.DataFrame, asset_returns: pd
         "best_day_pct": float(portfolio_returns.max() * 100.0),
     }
 
+
+def calculate_cross_asset_risk(holdings: pd.DataFrame, asset_returns: pd.DataFrame,
+                               annualization: int = 252) -> dict:
+    """Historical correlation, covariance and Euler volatility attribution for a weighted portfolio."""
+    base = normalize_holdings(holdings)
+    if not isinstance(asset_returns, pd.DataFrame) or asset_returns.empty:
+        raise ValueError("Cross-asset returns must be a non-empty DataFrame.")
+    if not isinstance(annualization, int) or annualization < 1:
+        raise ValueError("Annualization must be a positive integer.")
+    frame = asset_returns.copy()
+    if "Date" in frame.columns:
+        frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+        if frame["Date"].isna().any() or frame["Date"].duplicated().any():
+            raise ValueError("Return dates must be valid and unique.")
+        frame = frame.set_index("Date")
+    if not isinstance(frame.index, pd.DatetimeIndex) or frame.index.has_duplicates:
+        raise ValueError("Cross-asset returns require a unique Date column or DatetimeIndex.")
+    frame.columns = [str(c).strip().upper() for c in frame.columns]
+    if frame.columns.has_duplicates:
+        raise ValueError("Return ticker columns must be unique.")
+    tickers = base["Ticker"].tolist()
+    missing = set(tickers) - set(frame.columns)
+    if missing:
+        raise ValueError("Missing cross-asset returns for: " + ", ".join(sorted(missing)))
+    aligned = frame[tickers].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    if len(aligned) < 30:
+        raise ValueError("At least 30 complete aligned daily observations are required.")
+    if (aligned <= -1).any().any():
+        raise ValueError("Returns must be greater than -100%.")
+    weights = base.set_index("Ticker").loc[tickers, "Market Value"]
+    weights = weights / weights.sum()
+    covariance = aligned.cov().to_numpy(dtype=float) * annualization
+    correlation = aligned.corr()
+    w = weights.to_numpy(dtype=float)
+    portfolio_variance = float(w @ covariance @ w)
+    if not np.isfinite(portfolio_variance) or portfolio_variance <= 0:
+        raise ValueError("Portfolio variance must be positive; check constant or invalid return series.")
+    portfolio_vol = float(np.sqrt(portfolio_variance))
+    covariance_weights = covariance @ w
+    component_vol = w * covariance_weights / portfolio_vol
+    component_pct = component_vol / portfolio_vol * 100.0
+    asset_vol = aligned.std(ddof=1) * np.sqrt(annualization)
+    risk = pd.DataFrame({
+        "Ticker": tickers,
+        "Portfolio Weight %": w * 100.0,
+        "Annualized Asset Volatility %": asset_vol.to_numpy() * 100.0,
+        "Component Volatility Contribution %": component_vol * 100.0,
+        "Risk Contribution %": component_pct,
+        "Marginal Risk (per 1.0 weight)": covariance_weights / portfolio_vol,
+    }).sort_values("Risk Contribution %", ascending=False).reset_index(drop=True)
+    upper = correlation.where(np.triu(np.ones(correlation.shape), k=1).astype(bool)).stack()
+    highest_pair = None
+    if not upper.empty:
+        pair = upper.abs().idxmax()
+        highest_pair = {"Ticker A": str(pair[0]), "Ticker B": str(pair[1]),
+                        "Correlation": float(correlation.loc[pair[0], pair[1]])}
+    diversification_ratio = float(np.dot(w, asset_vol.to_numpy()) / portfolio_vol)
+    return {
+        "correlation": correlation,
+        "covariance_annualized": pd.DataFrame(covariance, index=tickers, columns=tickers),
+        "risk_contributions": risk,
+        "portfolio_volatility_pct": portfolio_vol * 100.0,
+        "diversification_ratio": diversification_ratio,
+        "highest_correlation_pair": highest_pair,
+        "observations": int(len(aligned)),
+    }
+
+
 def multi_asset_stress_page():
     st.title("MULTI-ASSET STRESS TESTING")
     st.caption("Transparent linear shock analysis by asset class. Enter your own holdings and scenario assumptions; no market shock is fabricated.")
@@ -232,12 +300,16 @@ def multi_asset_stress_page():
     replay_file = st.file_uploader("Historical returns CSV", type=["csv"], key="ulil_crisis_replay_csv")
     if replay_file is not None and st.button("RUN HISTORICAL CRISIS REPLAY", type="primary", key="ulil_run_crisis_replay"):
         try:
-            replay = calculate_historical_crisis_replay(holdings_edit, pd.read_csv(replay_file))
+            return_frame = pd.read_csv(replay_file)
+            replay = calculate_historical_crisis_replay(holdings_edit, return_frame)
+            cross_asset = calculate_cross_asset_risk(holdings_edit, return_frame)
             st.session_state["ulil_crisis_replay_result"] = replay
+            st.session_state["ulil_cross_asset_risk_result"] = cross_asset
             st.session_state.pop("ulil_crisis_replay_error", None)
         except (ValueError, TypeError) as exc:
             st.session_state["ulil_crisis_replay_error"] = str(exc)
             st.session_state.pop("ulil_crisis_replay_result", None)
+            st.session_state.pop("ulil_cross_asset_risk_result", None)
     if st.session_state.get("ulil_crisis_replay_error"):
         st.error(st.session_state["ulil_crisis_replay_error"])
     replay = st.session_state.get("ulil_crisis_replay_result")
@@ -251,8 +323,24 @@ def multi_asset_stress_page():
         st.area_chart(replay["daily"][["Drawdown %"]])
         st.dataframe(replay["daily"], use_container_width=True)
         st.download_button("EXPORT CRISIS REPLAY", replay["daily"].to_csv(index=True).encode(), "ulil_historical_crisis_replay.csv", "text/csv")
+        cross = st.session_state.get("ulil_cross_asset_risk_result")
+        if cross:
+            st.divider()
+            st.subheader("CROSS-ASSET CORRELATION & RISK CONTAGION")
+            z1, z2, z3 = st.columns(3)
+            z1.metric("PORTFOLIO VOLATILITY", f'{cross["portfolio_volatility_pct"]:.2f}%')
+            z2.metric("DIVERSIFICATION RATIO", f'{cross["diversification_ratio"]:.2f}x')
+            z3.metric("ALIGNED OBSERVATIONS", cross["observations"])
+            if cross["highest_correlation_pair"]:
+                pair = cross["highest_correlation_pair"]
+                st.caption(f'Highest absolute pair correlation: {pair["Ticker A"]} / {pair["Ticker B"]} = {pair["Correlation"]:+.3f}')
+            st.subheader("Historical correlation matrix")
+            st.dataframe(cross["correlation"].style.format("{:.3f}"), use_container_width=True)
+            st.subheader("Euler volatility contribution")
+            st.dataframe(cross["risk_contributions"], use_container_width=True, hide_index=True)
+            st.download_button("EXPORT CROSS-ASSET RISK", cross["risk_contributions"].to_csv(index=False).encode(), "ulil_cross_asset_risk_contributions.csv", "text/csv")
 
-    st.warning("Model limits: linear percentage shocks only. No option convexity/Greeks, FX translation, cross-asset contagion, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. Illustrative default holdings are examples only; replace them with actual portfolio values.")
+    st.warning("Model limits: linear percentage shocks only; correlation is historical and not a causal contagion estimate. No option convexity/Greeks, FX translation, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. linear percentage shocks only. No option convexity/Greeks, FX translation, cross-asset contagion, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. Illustrative default holdings are examples only; replace them with actual portfolio values.")
 
 
 def compare_portfolio_scenarios(holdings: pd.DataFrame, scenarios: pd.DataFrame) -> dict:
