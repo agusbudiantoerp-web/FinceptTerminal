@@ -43,7 +43,7 @@ from settlement_custody import (calculate_securities_lending, analyze_repo_finan
 
 def test_securities_lending_inventory_and_collateral_metrics():
     p=pd.DataFrame([{"Account":"A","Symbol":"ABC","Currency":"USD","Custody Quantity":1000,"Lendable %":50}])
-    l=pd.DataFrame([{"Loan Ref":"L1","Account":"A","Symbol":"ABC","Currency":"USD","Quantity":400,"Direction":"LEND","Fee Rate %":2,"Start Date":"2026-12-01","Due Date":"2026-12-10","Collateral Value":450,"Collateral Haircut %":10}])
+    l=pd.DataFrame([{"Loan Ref":"L1","Account":"A","Symbol":"ABC","Currency":"USD","Quantity":400,"Loan Market Value":400,"Direction":"LEND","Fee Rate %":2,"Start Date":"2026-12-01","Due Date":"2026-12-10","Collateral Value":450,"Collateral Haircut %":10}])
     out=calculate_securities_lending(p,l)
     assert out["positions"].iloc[0]["Available to Lend"]==pytest.approx(100)
     assert out["annualized_lending_fee"]==pytest.approx(8)
@@ -52,7 +52,7 @@ def test_securities_lending_inventory_and_collateral_metrics():
 
 def test_securities_lending_rejects_overloan_and_bad_direction():
     p=pd.DataFrame([{"Account":"A","Symbol":"ABC","Currency":"USD","Custody Quantity":100,"Lendable %":50}])
-    l=pd.DataFrame([{"Loan Ref":"L1","Account":"A","Symbol":"ABC","Currency":"USD","Quantity":80,"Direction":"LEND","Fee Rate %":2,"Start Date":"2026-12-01","Due Date":"2026-12-10","Collateral Value":90,"Collateral Haircut %":5}])
+    l=pd.DataFrame([{"Loan Ref":"L1","Account":"A","Symbol":"ABC","Currency":"USD","Quantity":80,"Loan Market Value":80,"Direction":"LEND","Fee Rate %":2,"Start Date":"2026-12-01","Due Date":"2026-12-10","Collateral Value":90,"Collateral Haircut %":5}])
     out=calculate_securities_lending(p,l)
     assert out["over_lent_quantity"]==pytest.approx(30)
     l.loc[0,"Direction"]="UNKNOWN"
@@ -81,3 +81,23 @@ def test_settlement_cash_exposure_by_date_and_currency():
     assert out["total_buy_funding"]==pytest.approx(900000)
     assert out["total_sell_receipts"]==pytest.approx(0)
     assert out["exposure"].iloc[0]["Net Settlement Cash"]==pytest.approx(-900000)
+
+
+from settlement_custody import analyze_prime_brokerage
+
+
+def test_prime_brokerage_exposure_and_financing_cost():
+    d=pd.DataFrame([{"Account":"PB1","Currency":"USD","Gross Long Market Value":1000000,"Gross Short Market Value":200000,"Debit Balance":100000,"Credit Balance":50000,"Financing Rate %":8,"Short Rebate %":2,"Initial Margin %":50,"Maintenance Margin %":30}])
+    out=analyze_prime_brokerage(d)
+    assert out["gross_exposure"]==pytest.approx(1200000)
+    assert out["net_exposure"]==pytest.approx(800000)
+    assert out["annual_net_financing_cost"]==pytest.approx(8000-4000)
+    assert out["maintenance_margin"]==pytest.approx(360000)
+
+
+def test_prime_brokerage_rejects_invalid_margin_and_duplicate_account():
+    d=pd.DataFrame([{"Account":"PB1","Currency":"USD","Gross Long Market Value":1000,"Gross Short Market Value":0,"Debit Balance":0,"Credit Balance":0,"Financing Rate %":8,"Short Rebate %":2,"Initial Margin %":20,"Maintenance Margin %":30}])
+    with pytest.raises(ValueError): analyze_prime_brokerage(d)
+    d.loc[0,"Maintenance Margin %"]=10
+    d=pd.concat([d,d],ignore_index=True)
+    with pytest.raises(ValueError): analyze_prime_brokerage(d)
