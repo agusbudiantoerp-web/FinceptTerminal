@@ -47,9 +47,21 @@ def normalize_provider_quotes(frame: pd.DataFrame) -> pd.DataFrame:
     for name in OPTIONAL_COLUMNS:
         key = name.lower()
         out[name] = pd.to_numeric(frame[selected[key]], errors="coerce") if key in selected else float("nan")
-    out = out[(out["Symbol"] != "") & (out["Provider"] != "") & out["Last"].gt(0) & out["Timestamp"].notna()].copy()
+    out["Symbol"] = out["Symbol"].replace({"NAN": "", "NONE": ""})
+    out["Provider"] = out["Provider"].replace({"nan": "", "None": ""})
+    for name in OPTIONAL_COLUMNS:
+        out[name] = out[name].where(np.isfinite(out[name]), float("nan"))
+    valid = (
+        out["Symbol"].ne("") & out["Provider"].ne("") &
+        out["Last"].gt(0) & np.isfinite(out["Last"]) & out["Timestamp"].notna()
+    )
+    valid &= out["Volume"].isna() | (np.isfinite(out["Volume"]) & out["Volume"].ge(0))
+    valid &= out["Bid"].isna() | (np.isfinite(out["Bid"]) & out["Bid"].gt(0))
+    valid &= out["Ask"].isna() | (np.isfinite(out["Ask"]) & out["Ask"].gt(0))
+    valid &= ~(out["Bid"].notna() & out["Ask"].notna() & out["Ask"].lt(out["Bid"]))
+    out = out[valid].copy()
     if out.empty:
-        raise ValueError("No valid quote rows. Check positive prices and timestamps.")
+        raise ValueError("No valid quote rows. Check identifiers, finite positive prices, timestamps and market depth.")
     return out.sort_values(["Symbol", "Timestamp", "Provider"]).reset_index(drop=True)
 
 
@@ -61,8 +73,9 @@ def reconcile_quotes(
     as_of: datetime | None = None,
 ) -> pd.DataFrame:
     """Compare each provider with per-symbol median; flags are quality diagnostics, not trade signals."""
-    if price_tolerance_bps < 0 or max_timestamp_skew_seconds < 0 or stale_after_seconds < 0:
-        raise ValueError("Tolerances must be non-negative.")
+    tolerances = [price_tolerance_bps, max_timestamp_skew_seconds, stale_after_seconds]
+    if not all(pd.notna(value) and float(value) >= 0 and float(value) < float("inf") for value in tolerances):
+        raise ValueError("Tolerances must be finite and non-negative.")
     quotes = normalize_provider_quotes(frame)
     now = pd.Timestamp(as_of or datetime.now().astimezone())
     now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
