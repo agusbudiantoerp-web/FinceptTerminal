@@ -4,7 +4,9 @@ import pandas as pd
 import streamlit as st
 
 from options_pricing_greeks import (black_scholes_greeks, implied_volatility,
-                                    option_scenario_grid, aggregate_option_portfolio,\n                                    build_implied_volatility_surface, diagnose_option_surface,\n                                    aggregate_option_portfolio_stress, black_scholes_price)
+                                    option_scenario_grid, aggregate_option_portfolio,
+                                    build_implied_volatility_surface, diagnose_option_surface,
+                                    aggregate_option_portfolio_stress, black_scholes_price)
 
 SAMPLE_POSITIONS = pd.DataFrame([
     {"option_type":"CALL","side":"LONG","quantity":10,"multiplier":100,"spot":100,
@@ -169,4 +171,5 @@ def options_pricing_greeks_page():
             st.metric("Stress scenarios",len(summary))
             st.download_button("EXPORT PORTFOLIO STRESS SUMMARY",summary.to_csv(index=False).encode(),"ulil_option_portfolio_stress_summary.csv","text/csv")
             st.download_button("EXPORT POSITION-LEVEL STRESS",detail.to_csv(index=False).encode(),"ulil_option_portfolio_stress_detail.csv","text/csv")
-\n    st.caption("Model scope: European options only, continuous dividend yield, flat continuously compounded risk-free rate and constant volatility. No American early exercise, discrete dividends, stochastic/local volatility, volatility-surface arbitrage checks, market-data calibration, exercise/assignment, clearing, margin, broker connectivity or trade execution. Greeks are analytic model sensitivities; vega and rho are per 1.00 decimal change, not per percentage point. Research and scenario analysis only.")
+
+    st.caption("Model scope: European options only, continuous dividend yield, flat continuously compounded risk-free rate and constant volatility. No American early exercise, discrete dividends, stochastic/local volatility, volatility-surface arbitrage checks, market-data calibration, exercise/assignment, clearing, margin, broker connectivity or trade execution. Greeks are analytic model sensitivities; vega and rho are per 1.00 decimal change, not per percentage point. Research and scenario analysis only.")
