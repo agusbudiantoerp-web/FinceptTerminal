@@ -635,7 +635,7 @@
     {
       "name": "Unified Multi-Currency Portfolio Accounting",
       "category": "Portfolio & Accounting",
-      "scope": "Read-only control tower linking OMS account snapshots with the separate multi-currency cash sub-ledger; validates matching base currency, reconciles OMS cash against FX base-currency cash, translates every FX cash balance using dated user-supplied FX marks, flags stale rates and exports valuation/audit CSV; deliberately does not sum cash sources or compute combined NAV until duplicate-cash treatment is explicitly resolved; no automatic OMS posting or repairs.",
+      "scope": "Read-only control tower linking OMS positions/cash with the separate multi-currency cash sub-ledger; validates matching base currency, reconciles OMS cash against FX base-currency cash, translates all FX cash balances and OMS security positions using dated user-supplied FX marks, flags stale rates and cash mismatches, and exports valuation/audit CSV; deliberately does not sum cash sources or compute combined NAV until duplicate-cash treatment is explicitly resolved; no automatic OMS posting or repairs.",
       "status": "partial"
     }
   ]
