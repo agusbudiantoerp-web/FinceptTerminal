@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import io
+from html import escape
 
 import numpy as np
 import pandas as pd
@@ -99,6 +100,72 @@ def fetch_idx_quotes(symbols: tuple[str, ...]) -> tuple[pd.DataFrame, str]:
             rows.append({"Ticker": symbol.removesuffix(".JK"), "Yahoo Symbol": symbol, "Last (IDR)": last, "Change %": change, "Day High": float(high.max()) if len(high) else np.nan, "Day Low": float(low.min()) if len(low) else np.nan, "Volume": int(volume.sum()) if len(volume) else np.nan, "Quote Type": quote_type, "Quote Time": str(close.index[-1]) if len(close) else (str(daily_close.index[-1]) if len(daily_close) else "")})
     return pd.DataFrame(rows), datetime.now(timezone.utc).isoformat()
 
+
+def _render_scrolling_ticker(quotes: pd.DataFrame) -> None:
+    """Render a continuously scrolling, right-to-left market ticker."""
+    if quotes is None or quotes.empty:
+        return
+    valid = quotes[quotes["Last (IDR)"].notna()].copy()
+    if valid.empty:
+        return
+
+    items = []
+    for row in valid.sort_values("Ticker").itertuples(index=False):
+        ticker = escape(str(getattr(row, "Ticker", "")))
+        price = getattr(row, "_2", np.nan)  # Last (IDR), pandas-safe positional fallback below
+        change = getattr(row, "_3", np.nan)
+        try:
+            price = float(price)
+        except (TypeError, ValueError):
+            price = np.nan
+        try:
+            change = float(change)
+        except (TypeError, ValueError):
+            change = np.nan
+        if not np.isfinite(price):
+            continue
+        if np.isfinite(change):
+            color = "#39d98a" if change > 0 else "#ff6577" if change < 0 else "#c4cfda"
+            change_text = f"{change:+.2f}%"
+        else:
+            color = "#c4cfda"
+            change_text = "N/A"
+        items.append(
+            f'<span class="idx-ticker-item"><b>{ticker}</b>'
+            f'<span class="idx-ticker-price">Rp {price:,.0f}</span>'
+            f'<span class="idx-ticker-change" style="color:{color}">{change_text}</span></span>'
+        )
+    if not items:
+        return
+    sequence = " <span class='idx-ticker-separator'>◆</span> ".join(items)
+    st.markdown(
+        f"""
+        <style>
+        .idx-ticker-window{{width:100%;overflow:hidden;white-space:nowrap;margin:8px 0 12px;
+            border:1px solid #26394d;border-radius:8px;background:#07111c;padding:10px 0;}}
+        .idx-ticker-track{{display:flex;width:max-content;align-items:center;
+            animation:idx-ticker-scroll 75s linear infinite;will-change:transform;}}
+        .idx-ticker-window:hover .idx-ticker-track{{animation-play-state:paused;}}
+        .idx-ticker-group{{display:flex;align-items:center;flex-shrink:0;}}
+        .idx-ticker-item{{display:inline-flex;align-items:center;gap:9px;padding:0 17px;
+            color:#dce6f0;font:12px/1.2 Arial,sans-serif;}}
+        .idx-ticker-price{{font-weight:700;color:#f4f7fb;font-variant-numeric:tabular-nums;}}
+        .idx-ticker-change{{font-weight:700;font-variant-numeric:tabular-nums;}}
+        .idx-ticker-separator{{color:#52677d;font-size:9px;}}
+        @keyframes idx-ticker-scroll{{from{{transform:translateX(0)}}to{{transform:translateX(-50%)}}}}
+        @media(prefers-reduced-motion:reduce){{.idx-ticker-track{{animation:none;}}}}
+        </style>
+        <div class="idx-ticker-window" aria-label="IDX stock prices scrolling right to left">
+          <div class="idx-ticker-track">
+            <div class="idx-ticker-group">{sequence}</div>
+            <div class="idx-ticker-group" aria-hidden="true">{sequence}</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def _render_index_table(title: str, members: pd.DataFrame, quotes: pd.DataFrame, key: str) -> None:
     st.subheader(title)
     merged = members.merge(quotes, on="Ticker", how="left", suffixes=("", "_quote"))
@@ -168,6 +235,7 @@ def idx_market_ticker_strip() -> None:
             quotes, refreshed = fetch_idx_quotes(symbols)
         st.caption(f"Last retrieval: {refreshed} · Cache: 45 detik · Auto refresh: setiap 60 detik")
         st.caption("Harga diperbarui otomatis setiap 60 detik selama halaman terminal terbuka. Harga intraday Yahoo tersedia jika feed simbol tersebut aktif.")
+        _render_scrolling_ticker(quotes)
         if quotes.empty or quotes["Last (IDR)"].notna().sum() == 0:
             st.warning("Yahoo Finance belum mengembalikan harga untuk simbol IDX pada sesi ini. Coba refresh saat jam perdagangan.")
             return
