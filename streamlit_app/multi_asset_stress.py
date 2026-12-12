@@ -84,6 +84,56 @@ def calculate_portfolio_stress(holdings: pd.DataFrame, shocks: pd.DataFrame) -> 
     }
 
 
+
+def calculate_historical_crisis_replay(holdings: pd.DataFrame, asset_returns: pd.DataFrame) -> dict:
+    """Replay supplied historical daily asset returns against current static portfolio weights."""
+    base = normalize_holdings(holdings)
+    if not isinstance(asset_returns, pd.DataFrame) or asset_returns.empty:
+        raise ValueError("Historical asset returns must be a non-empty DataFrame.")
+    frame = asset_returns.copy()
+    if "Date" in frame.columns:
+        frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+        if frame["Date"].isna().any() or frame["Date"].duplicated().any():
+            raise ValueError("Historical replay dates must be valid and unique.")
+        frame = frame.set_index("Date")
+    if not isinstance(frame.index, pd.DatetimeIndex):
+        raise ValueError("Historical replay requires a Date column or DatetimeIndex.")
+    if frame.index.has_duplicates:
+        raise ValueError("Historical replay dates must be unique.")
+    frame.columns = [str(c).strip().upper() for c in frame.columns]
+    if frame.columns.has_duplicates:
+        raise ValueError("Historical return ticker columns must be unique.")
+    tickers = base["Ticker"].tolist()
+    missing = set(tickers) - set(frame.columns)
+    if missing:
+        raise ValueError("Missing historical returns for: " + ", ".join(sorted(missing)))
+    aligned = frame[tickers].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    if len(aligned) < 2:
+        raise ValueError("At least two complete historical return observations are required.")
+    if (aligned <= -1).any().any():
+        raise ValueError("Historical returns must be greater than -100%.")
+    weights = base.set_index("Ticker").loc[tickers, "Market Value"]
+    weights = weights / weights.sum()
+    portfolio_returns = aligned.dot(weights)
+    wealth = (1.0 + portfolio_returns).cumprod()
+    drawdown = wealth / wealth.cummax() - 1.0
+    worst_date = portfolio_returns.idxmin()
+    result = pd.DataFrame({
+        "Portfolio Return %": portfolio_returns * 100.0,
+        "Growth of 1": wealth,
+        "Drawdown %": drawdown * 100.0,
+    })
+    return {
+        "daily": result,
+        "observations": int(len(result)),
+        "total_return_pct": float((wealth.iloc[-1] - 1.0) * 100.0),
+        "annualized_volatility_pct": float(portfolio_returns.std(ddof=1) * np.sqrt(252.0) * 100.0),
+        "max_drawdown_pct": float(drawdown.min() * 100.0),
+        "worst_day_pct": float(portfolio_returns.loc[worst_date] * 100.0),
+        "worst_day_date": worst_date,
+        "best_day_pct": float(portfolio_returns.max() * 100.0),
+    }
+
 def multi_asset_stress_page():
     st.title("MULTI-ASSET STRESS TESTING")
     st.caption("Transparent linear shock analysis by asset class. Enter your own holdings and scenario assumptions; no market shock is fabricated.")
@@ -174,6 +224,33 @@ def multi_asset_stress_page():
         st.download_button("EXPORT SCENARIO COMPARISON", comparison["summary"].to_csv(index=False).encode(), "ulil_stress_scenario_comparison.csv", "text/csv")
         chosen = st.selectbox("Scenario detail", list(comparison["details"]), key="stress_scenario_detail")
         st.dataframe(comparison["details"][chosen]["by_asset_class"], use_container_width=True, hide_index=True)
+
+
+    st.divider()
+    st.subheader("HISTORICAL CRISIS REPLAY")
+    st.caption("Replay actual historical daily asset returns against current portfolio weights. Upload decimal returns (0.01 = +1%) with Date and one column per holding ticker.")
+    replay_file = st.file_uploader("Historical returns CSV", type=["csv"], key="ulil_crisis_replay_csv")
+    if replay_file is not None and st.button("RUN HISTORICAL CRISIS REPLAY", type="primary", key="ulil_run_crisis_replay"):
+        try:
+            replay = calculate_historical_crisis_replay(holdings_edit, pd.read_csv(replay_file))
+            st.session_state["ulil_crisis_replay_result"] = replay
+            st.session_state.pop("ulil_crisis_replay_error", None)
+        except (ValueError, TypeError) as exc:
+            st.session_state["ulil_crisis_replay_error"] = str(exc)
+            st.session_state.pop("ulil_crisis_replay_result", None)
+    if st.session_state.get("ulil_crisis_replay_error"):
+        st.error(st.session_state["ulil_crisis_replay_error"])
+    replay = st.session_state.get("ulil_crisis_replay_result")
+    if replay:
+        q1, q2, q3, q4 = st.columns(4)
+        q1.metric("REPLAY TOTAL RETURN", f'{replay["total_return_pct"]:+.2f}%')
+        q2.metric("MAX DRAWDOWN", f'{replay["max_drawdown_pct"]:.2f}%')
+        q3.metric("WORST DAY", f'{replay["worst_day_pct"]:.2f}%', str(replay["worst_day_date"].date()))
+        q4.metric("ANNUALIZED VOL.", f'{replay["annualized_volatility_pct"]:.2f}%')
+        st.line_chart(replay["daily"][["Growth of 1"]])
+        st.area_chart(replay["daily"][["Drawdown %"]])
+        st.dataframe(replay["daily"], use_container_width=True)
+        st.download_button("EXPORT CRISIS REPLAY", replay["daily"].to_csv(index=True).encode(), "ulil_historical_crisis_replay.csv", "text/csv")
 
     st.warning("Model limits: linear percentage shocks only. No option convexity/Greeks, FX translation, cross-asset contagion, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. Illustrative default holdings are examples only; replace them with actual portfolio values.")
 
