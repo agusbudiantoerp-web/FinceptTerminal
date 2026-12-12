@@ -841,6 +841,12 @@
       "category": "Fixed Income & Structured Credit",
       "scope": "Dollar-roll price differential and implied financing/carry analysis; specified-pool pay-up comparison and average loan size; TBA trade blotter settlement cash exposure and period aggregation; CSV input and exports. Scenario analytics only, without live dealer quotes, agency good-delivery validation or execution connectivity.",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Analytics Suite",
+      "category": "Markets, Portfolio Risk & Trading",
+      "status": "implemented",
+      "scope": "Cross-asset regime and correlation monitoring; historical portfolio VaR/CVaR and component risk attribution; execution slippage, fees and implementation shortfall calculator. Uses provider history and user-entered execution records; no live broker execution."
     }
   ]
 }
