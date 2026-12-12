@@ -751,6 +751,12 @@
       "category": "Fixed Income & Portfolio Risk",
       "scope": "Bond cash-flow price/yield inversion; Macaulay and modified duration, convexity and DV01; user-supplied continuously compounded zero-curve repricing and node key-rate duration/DV01; market-value-weighted portfolio risk; parallel rate and credit-spread repricing stress; CSV templates and exports; simplified coupon schedule and explicit settlement/day-count limitations, no live quotes or execution",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Bond Ladder & Liability-Driven Investment",
+      "category": "Fixed Income & ALM",
+      "scope": "Dated bond coupon and principal cashflow projection; user-supplied liability schedule; annual asset/liability cashflow ladder, coverage and cumulative funding gap; flat-curve discounted asset/liability PV, Macaulay duration gap, surplus DV01 and convexity stress; CSV templates and exports; regular coupon schedule and explicit day-count/settlement/optionality limitations, no actuarial certification",
+      "status": "implemented"
     }
   ]
 }
