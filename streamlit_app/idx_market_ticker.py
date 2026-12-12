@@ -166,7 +166,7 @@ def idx_market_ticker_strip() -> None:
         with st.spinner(f"Mengambil harga {len(symbols)} saham IDX dari Yahoo Finance…"):
             quotes, refreshed = fetch_idx_quotes(symbols)
         st.caption(f"Last retrieval: {refreshed} · Cache: 45 detik · Auto refresh: setiap 60 detik")
-            st.caption("Harga diperbarui otomatis setiap 60 detik selama halaman terminal terbuka. Harga intraday Yahoo tersedia jika feed simbol tersebut aktif.")
+        st.caption("Harga diperbarui otomatis setiap 60 detik selama halaman terminal terbuka. Harga intraday Yahoo tersedia jika feed simbol tersebut aktif.")
         if quotes.empty or quotes["Last (IDR)"].notna().sum() == 0:
             st.warning("Yahoo Finance belum mengembalikan harga untuk simbol IDX pada sesi ini. Coba refresh saat jam perdagangan.")
             return
