@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +52,8 @@ def reconcile_dividend_settlements(
                 status = "CANCELLED"
             elif event["status"] != "RECEIVED":
                 status = "EXPECTED_NOT_DUE"
+            elif str(account["currency"]).upper() != str(event["currency"]).upper():
+                status = "ACCOUNT_CURRENCY_MISMATCH"
             elif not tx:
                 status = "RECEIVED_NOT_POSTED"
             else:
