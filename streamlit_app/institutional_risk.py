@@ -72,7 +72,9 @@ def calculate_portfolio_risk(
         "historical_var": hist_var,
         "historical_cvar": hist_cvar,
         "parametric_var": param_var,
-        "parametric_cvar": param_var + vol * NormalDist().pdf(z) / alpha,
+        # Normal-loss expected shortfall: -mean + sigma * phi(z) / alpha.
+        # Do not add VaR again; that would double-count z * sigma.
+        "parametric_cvar": max(0.0, -mean + vol * NormalDist().pdf(z) / alpha),
         "annualization": annualization,
         "portfolio_returns": portfolio,
         "contributions": contribution,
