@@ -473,7 +473,7 @@
     {
       "name": "Market Data Feed Control Tower",
       "category": "Markets & Data Infrastructure",
-      "scope": "Normalized quote schema, provider routing, REST polling adapters for Yahoo Finance and Binance public ticker, quote freshness validation, ordered failover audit, CSV snapshot replay and exports; no websocket exchange stream or execution",
+      "scope": "Normalized quote schema, Yahoo Finance and Binance public REST adapters, asset-class routing, ordered first-valid failover, all-provider collection mode, per-symbol median comparison, divergence in basis points, provider timestamp skew, stale-feed flags, auditable provider attempts, CSV snapshot replay and exports; no websocket exchange stream, consolidated tape or order execution. Provider coverage differs by asset class and source.",
       "status": "partial"
     },
     {
