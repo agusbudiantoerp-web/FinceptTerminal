@@ -835,6 +835,12 @@
       "category": "Fixed Income & Structured Credit",
       "scope": "Scenario-based mortgage cashflow projection with refinance-incentive-sensitive CPR; benchmark curve and mortgage-rate shocks; effective duration and convexity; implied option-adjusted spread bisection solver; cashflow and risk CSV exports. Simplified deterministic prepayment model, not a stochastic-rate lattice or calibrated dealer OAS model.",
       "status": "implemented"
+    },
+    {
+      "name": "Agency MBS TBA, Dollar-Roll & Specified-Pool Analytics",
+      "category": "Fixed Income & Structured Credit",
+      "scope": "Dollar-roll price differential and implied financing/carry analysis; specified-pool pay-up comparison and average loan size; TBA trade blotter settlement cash exposure and period aggregation; CSV input and exports. Scenario analytics only, without live dealer quotes, agency good-delivery validation or execution connectivity.",
+      "status": "implemented"
     }
   ]
 }
