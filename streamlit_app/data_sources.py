@@ -83,3 +83,72 @@ def data_sources_page() -> None:
     st.subheader("Recommended secure configuration")
     st.code('GROQ_API_KEY = "your-key"\nFRED_API_KEY = "your-key"\nFMP_API_KEY = "your-key"\nALPHA_VANTAGE_API_KEY = "your-key"',language="toml")
     st.info("Enter credentials only in Streamlit Cloud → App → Settings → Secrets. The app reads them at runtime; this file contains no credentials.")
+
+
+def profile_market_data(frame):
+    """Return deterministic market-data quality metrics and row-level flags."""
+    import pandas as pd
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("Market-data file is empty.")
+    data=frame.copy()
+    aliases={str(c).strip().lower():c for c in data.columns}
+    date_col=next((aliases[k] for k in ("date","datetime","timestamp","time") if k in aliases),None)
+    close_col=next((aliases[k] for k in ("close","adj close","adj_close","price","last") if k in aliases),None)
+    if date_col is None or close_col is None:
+        raise ValueError("Required columns: date/datetime/timestamp and close/price.")
+    data["_timestamp"]=pd.to_datetime(data[date_col],errors="coerce",utc=True)
+    data["_close"]=pd.to_numeric(data[close_col],errors="coerce")
+    flags=[]
+    invalid_time=data["_timestamp"].isna()
+    invalid_price=data["_close"].isna() | (data["_close"]<=0)
+    duplicate=data["_timestamp"].notna() & data["_timestamp"].duplicated(keep=False)
+    ordered=data.sort_values("_timestamp",kind="stable")
+    deltas=ordered["_timestamp"].diff().dropna()
+    median_gap=deltas.median() if not deltas.empty else pd.NaT
+    gap_rows=set()
+    if pd.notna(median_gap) and median_gap>pd.Timedelta(0):
+        gap_rows=set(ordered.index[(ordered["_timestamp"].diff()>median_gap*1.8)].tolist())
+    ohlc_issue=pd.Series(False,index=data.index)
+    low_col=aliases.get("low"); high_col=aliases.get("high")
+    if low_col and high_col:
+        low=pd.to_numeric(data[low_col],errors="coerce")
+        high=pd.to_numeric(data[high_col],errors="coerce")
+        ohlc_issue=(low>high) | (data["_close"]<low) | (data["_close"]>high)
+        ohlc_issue=ohlc_issue.fillna(False)
+    returns=ordered["_close"].pct_change()
+    outlier_idx=set(ordered.index[returns.abs()>0.25].tolist())
+    for idx,row in data.iterrows():
+        row_flags=[]
+        if invalid_time.loc[idx]: row_flags.append("invalid_timestamp")
+        if invalid_price.loc[idx]: row_flags.append("invalid_or_nonpositive_close")
+        if duplicate.loc[idx]: row_flags.append("duplicate_timestamp")
+        if idx in gap_rows: row_flags.append("large_time_gap")
+        if bool(ohlc_issue.loc[idx]): row_flags.append("ohlc_inconsistency")
+        if idx in outlier_idx: row_flags.append("absolute_return_over_25pct")
+        flags.append("|".join(row_flags))
+    data["quality_flags"]=flags
+    valid=data.loc[~invalid_time & ~invalid_price].sort_values("_timestamp")
+    latest=valid["_timestamp"].max() if not valid.empty else pd.NaT
+    metrics={
+        "rows":int(len(data)),
+        "valid_rows":int((~invalid_time & ~invalid_price).sum()),
+        "invalid_timestamps":int(invalid_time.sum()),
+        "invalid_prices":int(invalid_price.sum()),
+        "duplicate_timestamp_rows":int(duplicate.sum()),
+        "large_gap_count":int(len(gap_rows)),
+        "ohlc_inconsistencies":int(ohlc_issue.sum()),
+        "return_outliers_over_25pct":int(len(outlier_idx)),
+        "flagged_rows":int(sum(bool(x) for x in flags)),
+        "coverage_pct":round(100*(~invalid_time & ~invalid_price).sum()/len(data),2),
+        "latest_timestamp_utc":latest.isoformat() if pd.notna(latest) else "Unavailable",
+        "median_observation_gap":str(median_gap) if pd.notna(median_gap) else "Unavailable",
+    }
+    return metrics,data.drop(columns=["_timestamp","_close"])
+
+
+def connector_health_grade(metrics):
+    """Grade connector observations without implying exchange-grade uptime."""
+    total=int(metrics.get("checks",0)); passed=int(metrics.get("passed",0))
+    if total<=0: return "NOT TESTED"
+    ratio=passed/total
+    return "HEALTHY" if ratio==1 else ("DEGRADED" if ratio>=0.5 else "UNAVAILABLE")
