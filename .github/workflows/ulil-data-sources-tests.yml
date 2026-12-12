@@ -1,0 +1,21 @@
+name: Ulil Data Sources and Market Data QA Tests
+on:
+  push:
+    paths:
+      - "streamlit_app/data_sources.py"
+      - "tests/test_data_sources.py"
+      - ".github/workflows/ulil-data-sources-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/data_sources.py"
+      - "tests/test_data_sources.py"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install pandas pytest requests streamlit yfinance
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_data_sources.py
