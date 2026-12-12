@@ -671,7 +671,7 @@
     {
       "name": "Collateral & Margin Management",
       "category": "Portfolio & Risk Operations",
-      "scope": "Position-level eligible collateral after haircuts, initial and maintenance margin, concentration add-ons, stress loss, margin headroom and shortfall estimates; CSV inputs and exports; broker/CCP policy rates supplied by user; no clearing-house connectivity or live margin calls",
+      "scope": "Position-level eligible collateral after haircuts, initial and maintenance margin, concentration add-ons, stress loss, margin headroom and shortfall estimates; CSV inputs and exports; broker/CCP policy rates supplied by user; no clearing-house connectivity or live margin calls; revolving-credit facility commitment/drawn/undrawn analytics, weighted borrowing cost and unused commitment fees, covenant headroom and breach flags, shared collateral-pool borrowing-base calculations with eligibility/haircut/advance-rate controls, and debt maturity ladder by tenor; agreement-driven user inputs, no lender or agent connectivity",
       "status": "implemented"
     },
     {
