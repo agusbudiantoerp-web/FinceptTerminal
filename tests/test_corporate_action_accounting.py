@@ -17,7 +17,7 @@ def test_fractional_split_generates_cash_and_realized_pnl():
     r=process_corporate_actions(holdings(qty=3,cost=30),pd.DataFrame([event("S2","STOCK_SPLIT",ratio=1.5,cil=12)]),"2026-01-03")
     assert r["positions"].iloc[0]["Quantity"]==4
     assert r["cash_flow_base"]==6
-    assert r["realized_pnl_base"]==0
+    assert abs(r["realized_pnl_base"]-2.6666666667)<1e-8
     assert r["journals"]["Debit Base"].sum()==r["journals"]["Credit Base"].sum()
 
 def test_rights_issue_caps_subscription_and_adds_cost():
