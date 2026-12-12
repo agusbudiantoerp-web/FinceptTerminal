@@ -1,0 +1,67 @@
+from types import SimpleNamespace
+
+import pytest
+
+import mcp_servers
+
+
+def test_endpoint_requires_https():
+    with pytest.raises(ValueError):
+        mcp_servers._validate_endpoint("http://example.com/mcp")
+
+
+@pytest.mark.parametrize("url", [
+    "https://localhost/mcp",
+    "https://127.0.0.1/mcp",
+    "https://10.0.0.5/mcp",
+    "https://[::1]/mcp",
+    "https://service.internal/mcp",
+])
+def test_endpoint_blocks_local_and_private_targets(url):
+    with pytest.raises(ValueError):
+        mcp_servers._validate_endpoint(url)
+
+
+def test_endpoint_rejects_embedded_credentials_and_fragment():
+    with pytest.raises(ValueError):
+        mcp_servers._validate_endpoint("https://user:pass@example.com/mcp")
+    with pytest.raises(ValueError):
+        mcp_servers._validate_endpoint("https://example.com/mcp#fragment")
+
+
+def test_endpoint_accepts_public_https_hostname():
+    assert mcp_servers._validate_endpoint("https://mcp.example.com/rpc") == "https://mcp.example.com/rpc"
+
+
+def test_decode_json_rpc_result():
+    response = SimpleNamespace(
+        status_code=200,
+        content=b'{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}',
+        headers={"Content-Type": "application/json"},
+        json=lambda: {"jsonrpc": "2.0", "id": 1, "result": {"tools": []}},
+        text="",
+    )
+    assert mcp_servers._decode_response(response)["result"]["tools"] == []
+
+
+def test_decode_sse_json_rpc_result():
+    response = SimpleNamespace(
+        status_code=200,
+        content=b'data: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping"}]}}\n\n',
+        headers={"Content-Type": "text/event-stream"},
+        text='event: message\ndata: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping"}]}}\n\n',
+    )
+    result = mcp_servers._decode_response(response)
+    assert result["result"]["tools"][0]["name"] == "ping"
+
+
+def test_decode_json_rpc_error_is_reported():
+    response = SimpleNamespace(
+        status_code=200,
+        content=b'{"error":{"code":-32601,"message":"Method not found"}}',
+        headers={"Content-Type": "application/json"},
+        json=lambda: {"error": {"code": -32601, "message": "Method not found"}},
+        text="",
+    )
+    with pytest.raises(RuntimeError, match="Method not found"):
+        mcp_servers._decode_response(response)
