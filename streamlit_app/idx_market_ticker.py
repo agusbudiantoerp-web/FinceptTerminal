@@ -144,7 +144,7 @@ def _render_scrolling_ticker(quotes: pd.DataFrame) -> None:
         .idx-ticker-window{{width:100%;overflow:hidden;white-space:nowrap;margin:8px 0 12px;
             border:1px solid #26394d;border-radius:8px;background:#07111c;padding:10px 0;}}
         .idx-ticker-track{{display:flex;width:max-content;align-items:center;
-            animation:idx-ticker-scroll 75s linear infinite;will-change:transform;}}
+            animation:idx-ticker-scroll 180s linear infinite;will-change:transform;}}
         .idx-ticker-window:hover .idx-ticker-track{{animation-play-state:paused;}}
         .idx-ticker-group{{display:flex;align-items:center;flex-shrink:0;}}
         .idx-ticker-item{{display:inline-flex;align-items:center;gap:9px;padding:0 17px;
