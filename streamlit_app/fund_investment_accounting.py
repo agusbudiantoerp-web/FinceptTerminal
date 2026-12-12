@@ -27,7 +27,7 @@ def validate_trades(frame):
     if x.empty: raise ValueError("At least one trade is required.")
     if x["Trade ID"].eq("").any() or x["Trade ID"].duplicated().any(): raise ValueError("Trade IDs must be unique and non-empty.")
     if x["Symbol"].eq("").any() or x["Currency"].eq("").any(): raise ValueError("Symbol and currency are required.")
-    if x["Side"].isin(["BUY","SELL"]).all() is False: raise ValueError("Side must be BUY or SELL.")
+    if not x["Side"].isin(["BUY","SELL"]).all(): raise ValueError("Side must be BUY or SELL.")
     if x["Trade Date"].isna().any(): raise ValueError("Trade dates must be valid.")
     if (x[["Quantity","Price","FX to Base"]]<=0).any().any() or (x["Fees"]<0).any(): raise ValueError("Quantity, price and FX must be positive; fees cannot be negative.")
     return x.sort_values(["Trade Date","Trade ID"],kind="stable").reset_index(drop=True)
