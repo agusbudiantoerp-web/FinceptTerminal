@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 
 from mbs_analytics import (sample_mortgage_pool, validate_mortgage_pool, cpr_to_smm,
-                           psa_cpr, project_mortgage_pool, build_mbs_tranches)
+                           psa_cpr, project_mortgage_pool, build_mbs_tranches, prepayment_sensitivity)
 
 
 def test_sample_tape_validates():
@@ -50,3 +50,10 @@ def test_invalid_loan_inputs_rejected():
     d.loc[0, "recovery_rate"] = 1.2
     with pytest.raises(ValueError):
         validate_mortgage_pool(d)
+
+
+def test_extension_contraction_sensitivity():
+    result = prepayment_sensitivity(sample_mortgage_pool(), months=36, base_cpr=.06)
+    assert len(result) == 3
+    assert result.iloc[0].ending_pool_balance >= result.iloc[2].ending_pool_balance
+    assert (result.pool_WAL_years.dropna() >= 0).all()
