@@ -62,7 +62,7 @@ def fixed_income_portfolio_intelligence_page():
         krd_bump = st.number_input("Key-rate bump (bps)", min_value=0.1, max_value=100.0, value=1.0, step=0.5)
     if st.button("RUN INSTITUTIONAL BOND PORTFOLIO ANALYSIS", type="primary", use_container_width=True):
         try:
-            detail, portfolio, key_rates = analyze_bond_universe(bonds, curve)
+            detail, portfolio, key_rates = analyze_bond_universe(bonds, curve, key_rate_bump_bps=krd_bump)
             stress = stress_curve_portfolio(bonds, curve, rate_shock, spread_shock)
             st.session_state["ulil_fi_detail"] = detail
             st.session_state["ulil_fi_portfolio"] = portfolio
