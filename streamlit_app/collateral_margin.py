@@ -266,6 +266,116 @@ def optimize_liquidity_buffer(scenarios: pd.DataFrame, confidence: float = 0.95)
 
 
 
+
+def calculate_simm_style_initial_margin(
+    sensitivities: pd.DataFrame,
+    intra_bucket_correlation: float = 0.25,
+    inter_bucket_correlation: float = 0.0,
+    concentration_multiplier: float = 1.0,
+) -> dict:
+    """Transparent sensitivity-based IM proxy; not the licensed ISDA SIMM methodology."""
+    required = {"Risk Class", "Risk Measure", "Bucket", "Risk Factor", "Sensitivity", "Risk Weight"}
+    if not isinstance(sensitivities, pd.DataFrame) or not required.issubset(sensitivities.columns):
+        raise ValueError("Sensitivity data requires: " + ", ".join(sorted(required)))
+    if sensitivities.empty:
+        raise ValueError("Sensitivity data cannot be empty.")
+    df = sensitivities[list(required)].copy()
+    for col in ("Risk Class", "Risk Measure", "Bucket", "Risk Factor"):
+        df[col] = df[col].astype(str).str.strip()
+        if df[col].eq("").any():
+            raise ValueError(f"{col} cannot be blank.")
+    for col in ("Sensitivity", "Risk Weight"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    values = df[["Sensitivity", "Risk Weight"]].to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (df["Risk Weight"] < 0).any():
+        raise ValueError("Sensitivity must be finite and risk weights finite/non-negative.")
+    if df.duplicated(["Risk Class", "Risk Measure", "Bucket", "Risk Factor"]).any():
+        raise ValueError("Risk factor rows must be unique within class, measure and bucket.")
+    rho, gamma, concentration = map(float, (
+        intra_bucket_correlation, inter_bucket_correlation, concentration_multiplier
+    ))
+    if not np.isfinite([rho, gamma, concentration]).all():
+        raise ValueError("Correlation and concentration assumptions must be finite.")
+    if not 0 <= rho <= 1 or not 0 <= gamma <= 1 or concentration < 1 or concentration > 10:
+        raise ValueError("Correlations must be in [0,1] and concentration multiplier in [1,10].")
+    df["Weighted Sensitivity"] = df["Sensitivity"] * df["Risk Weight"]
+    bucket_rows = []
+    for (risk_class, measure, bucket), group in df.groupby(
+        ["Risk Class", "Risk Measure", "Bucket"], sort=True
+    ):
+        ws = group["Weighted Sensitivity"].to_numpy(dtype=float)
+        variance = float(np.dot(ws, ws) + rho * (ws.sum() ** 2 - np.dot(ws, ws)))
+        bucket_rows.append({
+            "Risk Class": risk_class, "Risk Measure": measure, "Bucket": bucket,
+            "Weighted Sensitivity Sum": float(ws.sum()),
+            "Bucket Margin": float(np.sqrt(max(variance, 0.0))),
+            "Risk Factor Count": int(len(group)),
+        })
+    buckets = pd.DataFrame(bucket_rows)
+    class_rows = []
+    for (risk_class, measure), group in buckets.groupby(["Risk Class", "Risk Measure"], sort=True):
+        ks = group["Bucket Margin"].to_numpy(dtype=float)
+        variance = float(np.dot(ks, ks) + gamma * (ks.sum() ** 2 - np.dot(ks, ks)))
+        class_rows.append({
+            "Risk Class": risk_class, "Risk Measure": measure,
+            "Class Margin": float(np.sqrt(max(variance, 0.0))),
+            "Bucket Count": int(len(group)),
+        })
+    classes = pd.DataFrame(class_rows)
+    measure_totals = classes.groupby("Risk Measure", as_index=False)["Class Margin"].sum()
+    measure_totals = measure_totals.rename(columns={"Class Margin": "Measure Margin"})
+    base_margin = float(measure_totals["Measure Margin"].sum())
+    final_margin = base_margin * concentration
+    return {
+        "weighted_sensitivities": df,
+        "bucket_margin": buckets,
+        "risk_class_margin": classes,
+        "measure_margin": measure_totals,
+        "base_margin": base_margin,
+        "concentration_multiplier": concentration,
+        "initial_margin": final_margin,
+    }
+
+
+def calculate_csa_margin_call(
+    net_exposure: float,
+    collateral_received: float = 0.0,
+    collateral_posted: float = 0.0,
+    threshold: float = 0.0,
+    independent_amount: float = 0.0,
+    minimum_transfer_amount: float = 0.0,
+    rounding_unit: float = 1.0,
+) -> dict:
+    """Calculate a simplified bilateral CSA transfer amount and MTA/rounding outcome."""
+    vals = np.asarray([
+        net_exposure, collateral_received, collateral_posted, threshold,
+        independent_amount, minimum_transfer_amount, rounding_unit
+    ], dtype=float)
+    if not np.isfinite(vals).all():
+        raise ValueError("CSA inputs must be finite.")
+    if (vals[1:] < 0).any() or rounding_unit <= 0:
+        raise ValueError("Collateral terms and MTA must be non-negative; rounding unit must be positive.")
+    current_collateral = float(collateral_received - collateral_posted)
+    target_collateral = max(0.0, float(net_exposure) - threshold - independent_amount)
+    raw_transfer = target_collateral - current_collateral
+    if abs(raw_transfer) < minimum_transfer_amount:
+        transfer = 0.0
+        status = "BELOW MTA - NO TRANSFER"
+    else:
+        transfer = float(np.sign(raw_transfer) * np.ceil(abs(raw_transfer) / rounding_unit) * rounding_unit)
+        status = "CALL TO RECEIVE" if transfer > 0 else ("RETURN / POST COLLATERAL" if transfer < 0 else "NO TRANSFER")
+    return {
+        "net_exposure": float(net_exposure),
+        "current_net_collateral": current_collateral,
+        "target_net_collateral": target_collateral,
+        "raw_transfer": raw_transfer,
+        "transfer_amount": transfer,
+        "transfer_direction": status,
+        "minimum_transfer_amount": float(minimum_transfer_amount),
+        "rounding_unit": float(rounding_unit),
+    }
+
+
 def collateral_margin_page() -> None:
     st.title("Collateral & Margin Management")
     st.caption("Scenario-based margin and collateral calculator. Haircuts and margin rates must come from your broker, CCP or internal risk policy; this module does not connect to a clearing house.")
