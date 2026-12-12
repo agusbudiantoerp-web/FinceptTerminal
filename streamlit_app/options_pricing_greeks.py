@@ -181,7 +181,7 @@ def build_implied_volatility_surface(option_chain: pd.DataFrame) -> pd.DataFrame
 
 def diagnose_option_surface(surface: pd.DataFrame, calendar_tolerance: float = 1e-8) -> dict:
     """Run transparent discrete calendar-total-variance and call convexity diagnostics."""
-    required = {"option_type", "strike", "maturity_years", "spot", "implied_volatility", "total_variance"}
+    required = {"option_type", "strike", "maturity_years", "spot", "risk_free_rate", "dividend_yield", "implied_volatility", "total_variance"}
     if not isinstance(surface, pd.DataFrame) or not required.issubset(surface.columns):
         raise ValueError("Surface is missing required calibrated columns.")
     if surface.empty:
