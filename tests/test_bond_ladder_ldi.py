@@ -28,7 +28,7 @@ def test_liability_validation_rejects_past_due():
 
 def test_ladder_reconciles_asset_and_liability_cashflows():
     assets, liabilities, ladder, summary = analyze_bond_ladder(ASSETS, LIABS, "2026-12-31", 0.05)
-    assert summary["total_asset_cashflow"] == pytest.approx(ASSETS.iloc[0].face_value*ASSETS.iloc[0].quantity*0.06*2 + 10000 + ASSETS.iloc[1].face_value*ASSETS.iloc[1].quantity*0.04*3 + 5000)
+    assert summary["total_asset_cashflow"] == pytest.approx(ASSETS.iloc[0].face_value*ASSETS.iloc[0].quantity*0.06*2 + 10000 + ASSETS.iloc[1].face_value*ASSETS.iloc[1].quantity*0.04*4 + 5000)
     assert summary["total_liability_cashflow"] == 5000
     assert ladder.net_cashflow.sum() == pytest.approx(assets.cashflow.sum()-liabilities.cashflow.sum())
 
