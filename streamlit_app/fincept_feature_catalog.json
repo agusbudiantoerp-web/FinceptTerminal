@@ -846,7 +846,7 @@
       "name": "Institutional Analytics Suite",
       "category": "Markets, Portfolio Risk & Trading",
       "status": "implemented",
-      "scope": "Cross-asset regime and correlation monitoring; historical portfolio VaR/CVaR with per-asset component volatility risk and component CVaR tail-loss attribution; execution slippage, fees and implementation shortfall; participation-constrained liquidity horizon and square-root impact cost; stressed liquidity scenario with configurable ADV haircut and spread widening, incremental liquidation cost and stressed liquidation days. Uses provider history and user-supplied holdings/execution records; no live broker execution."
+      "scope": "Cross-asset regime and correlation monitoring; historical and Gaussian parametric portfolio VaR/Expected Shortfall (CVaR), with per-asset component volatility, historical CVaR and parametric CVaR tail-loss attribution; execution slippage, fees and implementation shortfall; participation-constrained liquidity horizon and square-root impact cost; stressed liquidity scenario with configurable ADV haircut and spread widening, incremental liquidation cost and stressed liquidation days. Uses provider history and user-supplied holdings/execution records; Gaussian estimates assume normally distributed daily returns; no live broker execution."
     }
   ]
 }
