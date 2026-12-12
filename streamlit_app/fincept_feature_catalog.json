@@ -613,6 +613,12 @@
       "category": "Portfolio & Accounting",
       "scope": "Links saved NAV snapshots with dated external contributions and withdrawals; sub-period Modified Dietz linked return, annualized linked return, investor-perspective XIRR, cash-flow boundary controls and CSV audit; flow-weighted TWR approximation, not exact TWR without valuations around each external flow",
       "status": "implemented"
+    },
+    {
+      "name": "Multi-Currency Institutional Valuation",
+      "category": "Portfolio & Accounting",
+      "scope": "Converts user-supplied security price marks into account base currency using explicit dated FX rates; validates base rate, missing currencies, future/stale marks, reports local and base-currency market value, current-FX-translated cost basis, NAV and CSV audit; cash remains base-currency ledger balance, no historical FX P&L decomposition or multi-currency transaction posting",
+      "status": "partial"
     }
   ]
 }
