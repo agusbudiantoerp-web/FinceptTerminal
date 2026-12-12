@@ -1,0 +1,22 @@
+name: Ulil Institutional FX Attribution Tests
+on:
+  push:
+    paths:
+      - "streamlit_app/institutional_fx_attribution.py"
+      - "tests/test_institutional_fx_attribution.py"
+      - ".github/workflows/ulil-institutional-fx-attribution-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/institutional_fx_attribution.py"
+      - "tests/test_institutional_fx_attribution.py"
+      - ".github/workflows/ulil-institutional-fx-attribution-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy pytest streamlit
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_institutional_fx_attribution.py
