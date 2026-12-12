@@ -341,7 +341,7 @@
     {
       "name": "Portfolio Rebalancing Engine",
       "category": "Portfolio Management",
-      "scope": "Target-weight trade sizing, current versus target allocation, turnover, minimum trade/drift filters and estimated transaction costs; no broker routing",
+      "scope": "Target-weight trade sizing, current versus target allocation, one-way turnover, minimum trade/drift filters, estimated transaction costs and configurable cash reserve carved out before target allocation; regression-tested long-only planning; no broker routing",
       "status": "partial"
     },
     {
