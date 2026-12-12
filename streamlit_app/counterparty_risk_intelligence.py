@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+
+TRADE_REQUIRED = {
+    "trade_id", "counterparty", "netting_set", "mtm",
+    "collateral_received", "collateral_posted", "threshold",
+    "independent_amount", "minimum_transfer_amount", "pfe_addon",
+}
+PROFILE_REQUIRED = {
+    "counterparty", "netting_set", "year", "ee", "ene",
+    "discount_factor", "marginal_pd", "counterparty_lgd",
+    "own_lgd", "funding_spread_bps",
+}
+
+
+def _numeric(frame, columns, label):
+    frame = frame.copy()
+    frame[columns] = frame[columns].apply(pd.to_numeric, errors="coerce")
+    values = frame[columns].to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError(f"{label} numeric inputs must be finite.")
+    return frame
+
+
+def calculate_netting_exposure(trades, pfe_multiplier=2.33):
+    """Aggregate trades by enforceable netting set and apply collateral terms once."""
+    frame = pd.DataFrame(trades).copy()
+    missing = TRADE_REQUIRED - set(frame.columns)
+    if missing:
+        raise ValueError("Trade file missing: " + ", ".join(sorted(missing)))
+    if frame.empty:
+        raise ValueError("At least one trade is required.")
+    for col in ("trade_id", "counterparty", "netting_set"):
+        frame[col] = frame[col].astype(str).str.strip()
+        if frame[col].eq("").any():
+            raise ValueError(f"{col} cannot be empty.")
+    if frame.trade_id.duplicated().any():
+        raise ValueError("trade_id must be unique.")
+    numeric = ["mtm", "collateral_received", "collateral_posted", "threshold",
+               "independent_amount", "minimum_transfer_amount", "pfe_addon"]
+    frame = _numeric(frame, numeric, "Trade")
+    if (frame[["collateral_received", "collateral_posted", "threshold",
+               "independent_amount", "minimum_transfer_amount", "pfe_addon"]] < 0).any().any():
+        raise ValueError("Collateral, thresholds, independent amounts, MTA and PFE add-ons cannot be negative.")
+    multiplier = float(pfe_multiplier)
+    if not np.isfinite(multiplier) or multiplier < 0 or multiplier > 10:
+        raise ValueError("PFE multiplier must be between 0 and 10.")
+    rows = []
+    for (counterparty, netting_set), group in frame.groupby(["counterparty", "netting_set"], sort=True):
+        terms = ["collateral_received", "collateral_posted", "threshold",
+                 "independent_amount", "minimum_transfer_amount"]
+        if any(group[col].nunique(dropna=False) != 1 for col in terms):
+            raise ValueError(f"Collateral terms must be consistent within netting set {netting_set}.")
+        mtm = float(group.mtm.sum())
+        received = float(group.collateral_received.iloc[0])
+        posted = float(group.collateral_posted.iloc[0])
+        threshold = float(group.threshold.iloc[0])
+        independent = float(group.independent_amount.iloc[0])
+        mta = float(group.minimum_transfer_amount.iloc[0])
+        unsecured = mtm - received + posted - threshold - independent
+        exposure = max(0.0, unsecured)
+        if 0 < exposure < mta:
+            exposure = 0.0
+        addon = float(group.pfe_addon.sum())
+        rows.append({
+            "counterparty": counterparty, "netting_set": netting_set,
+            "trade_count": int(len(group)), "net_mtm": mtm,
+            "collateral_received": received, "collateral_posted": posted,
+            "threshold": threshold, "independent_amount": independent,
+            "current_exposure": exposure, "pfe_addon": addon,
+            "pfe_proxy": exposure + multiplier * addon,
+        })
+    result = pd.DataFrame(rows)
+    if not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Netting exposure output is not finite.")
+    return result
+
+
+def calculate_xva(exposure_profile, valuation_date=None):
+    """Compute simplified unilateral CVA, DVA and funding cost from supplied EE profiles."""
+    frame = pd.DataFrame(exposure_profile).copy()
+    missing = PROFILE_REQUIRED - set(frame.columns)
+    if missing:
+        raise ValueError("Exposure profile missing: " + ", ".join(sorted(missing)))
+    if frame.empty:
+        raise ValueError("Exposure profile cannot be empty.")
+    for col in ("counterparty", "netting_set"):
+        frame[col] = frame[col].astype(str).str.strip()
+        if frame[col].eq("").any():
+            raise ValueError(f"{col} cannot be empty.")
+    numeric = ["year", "ee", "ene", "discount_factor", "marginal_pd",
+               "counterparty_lgd", "own_lgd", "funding_spread_bps"]
+    frame = _numeric(frame, numeric, "Exposure profile")
+    if (frame.year <= 0).any() or (frame.ee < 0).any() or (frame.ene < 0).any():
+        raise ValueError("Year must be positive and EE/ENE non-negative.")
+    if ((frame.discount_factor <= 0) | (frame.discount_factor > 1)).any():
+        raise ValueError("Discount factors must be in (0, 1].")
+    for col in ("marginal_pd", "counterparty_lgd", "own_lgd"):
+        if ((frame[col] < 0) | (frame[col] > 1)).any():
+            raise ValueError(f"{col} must be between 0 and 1.")
+    if (frame.funding_spread_bps < 0).any():
+        raise ValueError("Funding spread cannot be negative.")
+    if frame.duplicated(["counterparty", "netting_set", "year"]).any():
+        raise ValueError("Exposure profile must have unique counterparty/netting_set/year rows.")
+    frame = frame.sort_values(["counterparty", "netting_set", "year"]).reset_index(drop=True)
+    frame["cva_contribution"] = (frame.ee * frame.discount_factor *
+                                  frame.marginal_pd * frame.counterparty_lgd)
+    frame["dva_contribution"] = (frame.ene * frame.discount_factor *
+                                  frame.marginal_pd * frame.own_lgd)
+    frame["fva_contribution"] = (frame.ee * frame.discount_factor *
+                                  frame.funding_spread_bps / 10000.0)
+    summary = {
+        "CVA": float(frame.cva_contribution.sum()),
+        "DVA": float(frame.dva_contribution.sum()),
+        "FVA": float(frame.fva_contribution.sum()),
+        "EPE": float(frame.ee.mean()),
+        "ENE": float(frame.ene.mean()),
+        "Peak EE": float(frame.ee.max()),
+        "Peak ENE": float(frame.ene.max()),
+        "Profile Periods": int(frame.year.nunique()),
+        "Net XVA (CVA-DVA+FVA)": float(frame.cva_contribution.sum() -
+                                      frame.dva_contribution.sum() +
+                                      frame.fva_contribution.sum()),
+    }
+    return frame, summary
+
+
+def wrong_way_risk_stress(exposure_profile, ee_multiplier=1.5,
+                          pd_multiplier=1.5, lgd_uplift=0.05):
+    """Deterministic wrong-way stress: jointly increase EE, marginal PD and LGD."""
+    frame = pd.DataFrame(exposure_profile).copy()
+    missing = PROFILE_REQUIRED - set(frame.columns)
+    if missing:
+        raise ValueError("Exposure profile missing: " + ", ".join(sorted(missing)))
+    ee_mult, pd_mult, uplift = map(float, (ee_multiplier, pd_multiplier, lgd_uplift))
+    if not np.isfinite([ee_mult, pd_mult, uplift]).all():
+        raise ValueError("Wrong-way stress assumptions must be finite.")
+    if ee_mult < 1 or pd_mult < 1 or uplift < 0 or uplift > 1:
+        raise ValueError("EE/PD multipliers must be >=1 and LGD uplift in [0,1].")
+    frame = _numeric(frame, ["ee", "discount_factor", "marginal_pd",
+                             "counterparty_lgd"], "Wrong-way stress")
+    if (frame.ee < 0).any() or ((frame.marginal_pd < 0) | (frame.marginal_pd > 1)).any():
+        raise ValueError("EE must be non-negative and marginal PD in [0,1].")
+    if ((frame.counterparty_lgd < 0) | (frame.counterparty_lgd > 1)).any():
+        raise ValueError("Counterparty LGD must be in [0,1].")
+    frame["stressed_ee"] = frame.ee * ee_mult
+    frame["stressed_marginal_pd"] = np.clip(frame.marginal_pd * pd_mult, 0, 1)
+    frame["stressed_lgd"] = np.clip(frame.counterparty_lgd + uplift, 0, 1)
+    frame["base_cva"] = frame.ee * frame.discount_factor * frame.marginal_pd * frame.counterparty_lgd
+    frame["stressed_cva"] = (frame.stressed_ee * frame.discount_factor *
+                              frame.stressed_marginal_pd * frame.stressed_lgd)
+    if not np.isfinite(frame[["base_cva", "stressed_cva"]].to_numpy(dtype=float)).all():
+        raise ValueError("Wrong-way stress output is not finite.")
+    return frame
