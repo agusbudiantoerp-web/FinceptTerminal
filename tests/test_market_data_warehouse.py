@@ -3,7 +3,7 @@ import tempfile
 import unittest
 import pandas as pd
 from streamlit_app.market_data_warehouse import (
-    normalize_ohlcv, ingest_bars, read_bars, ingest_quotes, store_inventory
+    normalize_ohlcv, ingest_bars, read_bars, ingest_quotes, store_inventory, build_warehouse_quality_report, warehouse_integrity_check
 )
 
 
@@ -54,6 +54,32 @@ class MarketDataWarehouseTests(unittest.TestCase):
     def test_missing_ohlc_columns_rejected(self):
         with self.assertRaises(ValueError):
             normalize_ohlcv(pd.DataFrame([{"Date":"2026-01-01","Close":10}]), "AAPL", "1d")
+
+
+    def test_quality_report_flags_gap_and_large_return(self):
+        frame = pd.DataFrame([
+            {"Date":"2026-01-01","Open":10,"High":11,"Low":9,"Close":10,"Volume":100},
+            {"Date":"2026-01-04","Open":20,"High":22,"Low":19,"Close":21,"Volume":120},
+        ])
+        clean = normalize_ohlcv(frame, "AAPL", "1d")
+        report = build_warehouse_quality_report(clean).iloc[0]
+        self.assertGreater(report["Estimated Gaps"], 0)
+        self.assertEqual(report["Return Outliers"], 1)
+        self.assertIn("TIME_GAPS", report["Quality Status"])
+        self.assertIn("LARGE_RETURN", report["Quality Status"])
+
+    def test_quality_report_handles_empty_input(self):
+        report = build_warehouse_quality_report(pd.DataFrame())
+        self.assertTrue(report.empty)
+        self.assertIn("Quality Status", report.columns)
+
+    def test_sqlite_integrity_check_reports_counts(self):
+        clean = normalize_ohlcv(self.sample(), "AAPL", "1d")
+        ingest_bars(clean, self.db)
+        result = warehouse_integrity_check(self.db)
+        self.assertEqual(result["SQLite quick_check"], "ok")
+        self.assertEqual(result["OHLCV rows"], "2")
+        self.assertEqual(result["Foreign-key check"], "PASS")
 
 
 if __name__ == "__main__":
