@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from mbs_analytics import sample_mortgage_pool, project_mortgage_pool, build_mbs_tranches
+from mbs_analytics import sample_mortgage_pool, project_mortgage_pool, build_mbs_tranches, prepayment_sensitivity
 
 
 def institutional_mbs_page():
@@ -40,12 +40,15 @@ def institutional_mbs_page():
             st.session_state["mbs_pool_projection"] = pool
             st.session_state["mbs_tranche_detail"] = detail
             st.session_state["mbs_tranche_summary"] = summary
+            st.session_state["mbs_prepayment_sensitivity"] = prepayment_sensitivity(
+                loans, int(months), cpr, psa, default_mult, recovery_haircut)
         except Exception as exc:
             st.error(str(exc))
     if "mbs_pool_projection" in st.session_state:
         pool = st.session_state["mbs_pool_projection"]
         detail = st.session_state["mbs_tranche_detail"]
         summary = st.session_state["mbs_tranche_summary"]
+        sensitivity = st.session_state["mbs_prepayment_sensitivity"]
         a,b,c,d = st.columns(4)
         a.metric("Initial pool", f"{pool.opening_balance.iloc[0]:,.0f}")
         c.metric("Ending pool", f"{pool.closing_balance.iloc[-1]:,.0f}")
@@ -53,8 +56,11 @@ def institutional_mbs_page():
         d.metric("Cumulative defaults", f"{pool.defaults.sum():,.0f}")
         st.markdown("### MONTHLY POOL / PASS-THROUGH CASHFLOWS")
         st.dataframe(pool, use_container_width=True, hide_index=True)
+        st.markdown("### PREPAYMENT SPEED / EXTENSION-CONTRACTION SENSITIVITY")
+        st.dataframe(sensitivity, use_container_width=True, hide_index=True)
         st.markdown("### TRANCHE PRINCIPAL / INTEREST / LOSS / WAL")
         st.dataframe(summary, use_container_width=True, hide_index=True)
         st.dataframe(detail, use_container_width=True, hide_index=True)
         st.download_button("EXPORT MBS POOL CASHFLOWS", pool.to_csv(index=False).encode(), "mbs_pool_cashflows.csv", "text/csv")
         st.download_button("EXPORT MBS TRANCHE SUMMARY", summary.to_csv(index=False).encode(), "mbs_tranche_summary.csv", "text/csv")
+        st.download_button("EXPORT PREPAYMENT SENSITIVITY", sensitivity.to_csv(index=False).encode(), "mbs_prepayment_sensitivity.csv", "text/csv")
