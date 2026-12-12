@@ -479,7 +479,7 @@
     {
       "name": "Historical Market Data Warehouse",
       "category": "Markets & Data Infrastructure",
-      "scope": "SQLite OHLCV historical warehouse, quote snapshot archive, Yahoo Finance history ingestion, CSV normalization and quality checks, idempotent symbol/interval/timestamp upserts, inventory, synchronized cross-asset returns and correlation; runtime-local storage unless persistent volume is configured",
+      "scope": "SQLite OHLCV warehouse and quote snapshot archive; Yahoo Finance and CSV ingestion; idempotent symbol/interval/timestamp upserts; inventory and provider provenance; synchronized multi-asset returns and correlation; OHLCV integrity diagnostics for invalid ranges, missing volume, duplicate keys, large return outliers and estimated time gaps; SQLite quick_check and row counts; CSV quality exports. Local runtime storage is ephemeral unless ULIL_MARKET_DB is configured to a persistent mounted volume; gap estimates are nominal and do not model exchange calendars.",
       "status": "partial"
     },
     {
