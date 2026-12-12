@@ -96,8 +96,12 @@ def run_abs_waterfall(assets: pd.DataFrame, tranches: pd.DataFrame, years: int =
         oc_pass = oc_ratio_pre >= oc_trigger
         interest_due = tranche_bal * t.coupon.to_numpy()
         interest_cash = max(0.0, interest_collections - annual_servicing_fees)
-        interest_paid = np.minimum(interest_due, interest_cash)
-        interest_cash -= float(interest_paid.sum())
+        interest_paid = np.zeros(len(tranche_bal))
+        # Sequential interest priority follows the same seniority ordering as the capital stack.
+        for i in range(len(tranche_bal)):
+            paid = min(float(interest_due[i]), interest_cash)
+            interest_paid[i] = paid
+            interest_cash -= paid
         reserve_used = min(reserve, max(0.0, float(interest_due.sum() - interest_paid.sum())))
         reserve -= reserve_used
         remaining_interest_shortfall = max(0.0, float(interest_due.sum() - interest_paid.sum()) - reserve_used)
