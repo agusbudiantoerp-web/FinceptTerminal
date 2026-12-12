@@ -30,7 +30,7 @@ def _cashflows(upb,wac_pct,wam,age,market_mortgage_pct,psa_speed,rate_incentive_
 def price_pool(upb,wac_pct,wam_months,age_months,market_mortgage_pct,discount_rate_pct,
                psa_speed=100.0,rate_incentive_beta=.35,rate_shock_bp=0.0,spread_bp=0.0):
     cf=_cashflows(upb,wac_pct,wam_months,age_months,market_mortgage_pct,psa_speed,rate_incentive_beta,rate_shock_bp,spread_bp)
-    monthly=(discount_rate_pct+spread_bp/100)/1200
+    monthly=(discount_rate_pct+rate_shock_bp/100+spread_bp/100)/1200
     if monthly<=-1: raise ValueError("Discount rate plus spread is below the monthly compounding floor.")
     t=np.arange(1,len(cf)+1)
     pv=float(np.sum(cf.total_cashflow.to_numpy()/((1+monthly)**t)))
