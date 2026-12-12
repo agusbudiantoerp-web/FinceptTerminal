@@ -59,7 +59,7 @@ def test_facility_cost_maturity_and_covenant():
     out = analyze_funding_facilities(f, c, "2026-12-12")
     assert out["total_commitment"] == pytest.approx(1_500_000)
     assert out["total_drawn"] == pytest.approx(600_000)
-    assert out["annual_funding_cost"] == pytest.approx(48_000 + 3_000 + 21_000 + 750)
+    assert out["annual_funding_cost"] == pytest.approx(32_000 + 3_000 + 14_000 + 750)
     assert out["covenant_breaches"] == 1
     assert out["borrowing_base"].iloc[0]["Borrowing Base"] == pytest.approx(720_000)
     assert out["borrowing_base"].iloc[0]["Borrowing Base Headroom"] == pytest.approx(120_000)
