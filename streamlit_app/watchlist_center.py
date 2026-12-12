@@ -205,86 +205,114 @@ def set_price_alert_enabled(alert_id: int, enabled: bool, db_path: str | Path | 
 
 def watchlist_page() -> None:
     st.title("WATCHLIST & PRICE ALERT CENTER")
-    st.caption("Persistent symbol lists, grouped watchlists, reference quotes and threshold-crossing alerts.")
+    st.caption("Persistent symbol lists, grouped instruments, reference quotes, bulk import and threshold-crossing alert controls.")
     st.info("Quotes are fetched on manual refresh from Yahoo Finance and may be delayed or unavailable. Alerts are evaluated only when you refresh quotes; this is not a streaming or push-alert service.")
-    with st.expander("Add symbol to watchlist", expanded=False):
+    with st.expander("Bulk import watchlist CSV",expanded=False):
+        st.caption("Required column: Symbol. Optional columns: Group, Notes.")
+        bulk=st.file_uploader("Watchlist CSV",type=["csv"],key="ulil_watchlist_bulk_csv")
+        if bulk is not None and st.button("IMPORT SYMBOLS",key="ulil_watchlist_bulk_import",type="primary"):
+            try:
+                result=import_watchlist_csv(pd.read_csv(bulk))
+                st.success(f"Imported {result['added']} symbols; skipped {result['skipped']} existing/blank symbols.")
+                st.rerun()
+            except (ValueError,pd.errors.ParserError) as exc:
+                st.error(str(exc))
+    with st.expander("Add single symbol",expanded=False):
         with st.form("ulil_watchlist_add_form"):
-            a, b, c = st.columns([1, 1, 2])
-            symbol = a.text_input("Symbol", placeholder="BBCA.JK")
-            group = b.text_input("Group", value="Default")
-            notes = c.text_input("Notes")
-            submitted = st.form_submit_button("ADD SYMBOL", type="primary")
+            a,b,c=st.columns([1,1,2])
+            symbol=a.text_input("Symbol",placeholder="BBCA.JK")
+            group=b.text_input("Group",value="Default")
+            notes=c.text_input("Notes")
+            submitted=st.form_submit_button("ADD SYMBOL",type="primary")
         if submitted:
             try:
-                added = add_symbol(symbol, group, notes)
+                added=add_symbol(symbol,group,notes)
                 st.success("Symbol added." if added else "Symbol already exists.")
+                st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-    items = get_watchlist()
+    items=get_watchlist()
     if items.empty:
-        st.warning("Watchlist is empty. Add a symbol to begin.")
+        st.warning("Watchlist is empty. Add or import symbols to begin.")
         return
-    st.subheader("Tracked instruments")
-    st.dataframe(items, use_container_width=True, hide_index=True)
+    export_col,filter_col=st.columns([1,2])
+    with export_col:
+        st.download_button("EXPORT WATCHLIST CSV",items.to_csv(index=False).encode(),
+                           "ulil_watchlist.csv","text/csv",use_container_width=True)
+    groups=["All groups"]+sorted(items["Group"].dropna().astype(str).unique().tolist())
+    chosen_group=filter_col.selectbox("Filter group",groups,key="ulil_watchlist_group_filter")
+    shown=items if chosen_group=="All groups" else items[items["Group"]==chosen_group]
+    st.subheader(f"Tracked instruments · {len(shown)} shown / {len(items)} total")
+    st.dataframe(shown,use_container_width=True,hide_index=True)
     with st.form("ulil_watchlist_remove_form"):
-        a, b = st.columns([2, 1])
-        selected_remove = a.selectbox("Remove symbol", items["Symbol"].tolist())
-        remove = b.form_submit_button("REMOVE")
+        a,b=st.columns([2,1])
+        selected_remove=a.selectbox("Remove symbol",items["Symbol"].tolist())
+        remove=b.form_submit_button("REMOVE")
     if remove:
         remove_symbol(selected_remove)
         st.rerun()
-    symbols = items["Symbol"].tolist()
+    symbols=shown["Symbol"].tolist() or items["Symbol"].tolist()
     with st.form("ulil_price_alert_add_form"):
-        a, b, c = st.columns([1, 1, 1])
-        alert_symbol = a.selectbox("Alert symbol", symbols)
-        direction = b.selectbox("Trigger when price is", ["ABOVE", "BELOW"])
-        threshold = c.number_input("Threshold price", min_value=0.000001, value=100.0, step=1.0, format="%.6f")
-        create = st.form_submit_button("CREATE PRICE ALERT", type="primary")
+        a,b,c=st.columns([1,1,1])
+        alert_symbol=a.selectbox("Alert symbol",items["Symbol"].tolist())
+        direction=b.selectbox("Trigger when price is",["ABOVE","BELOW"])
+        threshold=c.number_input("Threshold price",min_value=0.000001,value=100.0,step=1.0,format="%.6f")
+        create=st.form_submit_button("CREATE PRICE ALERT",type="primary")
     if create:
         try:
-            add_price_alert(alert_symbol, direction, threshold)
+            add_price_alert(alert_symbol,direction,threshold)
             st.success("Price alert created.")
+            st.rerun()
         except ValueError as exc:
             st.error(str(exc))
     st.subheader("Reference quotes")
-    if st.button("REFRESH QUOTES & EVALUATE ALERTS", type="primary", use_container_width=True):
-        quotes = pd.DataFrame([_download_quote(s) for s in symbols])
-        prices = dict(zip(quotes["Symbol"], quotes["Last"]))
-        events = evaluate_price_alerts(prices)
-        st.session_state["ulil_watchlist_quotes"] = quotes
-        st.session_state["ulil_watchlist_events"] = events
-        st.cache_data.clear()
-    quotes = st.session_state.get("ulil_watchlist_quotes")
-    if isinstance(quotes, pd.DataFrame) and not quotes.empty:
-        st.dataframe(quotes, use_container_width=True, hide_index=True)
-        valid = quotes.dropna(subset=["Last"])
+    if st.button("REFRESH QUOTES & EVALUATE ALERTS",type="primary",use_container_width=True):
+        quotes=pd.DataFrame([_download_quote(sym) for sym in symbols])
+        prices=dict(zip(quotes["Symbol"],quotes["Last"]))
+        events=evaluate_price_alerts(prices)
+        st.session_state["ulil_watchlist_quotes"]=quotes
+        st.session_state["ulil_watchlist_events"]=events
+    quotes=st.session_state.get("ulil_watchlist_quotes")
+    if isinstance(quotes,pd.DataFrame) and not quotes.empty:
+        st.dataframe(quotes,use_container_width=True,hide_index=True)
+        valid=quotes.dropna(subset=["Last"])
         if not valid.empty:
-            st.plotly_chart(px.bar(valid, x="Symbol", y="Change %", title="Latest available daily change (%)"),
+            st.plotly_chart(px.bar(valid,x="Symbol",y="Change %",title="Latest available daily change (%)"),
                             use_container_width=True)
-        events = st.session_state.get("ulil_watchlist_events")
-        if isinstance(events, pd.DataFrame) and not events.empty:
+        events=st.session_state.get("ulil_watchlist_events")
+        if isinstance(events,pd.DataFrame) and not events.empty:
             st.success(f"{len(events)} price alert(s) crossed on this refresh.")
-            st.dataframe(events, use_container_width=True, hide_index=True)
+            st.dataframe(events,use_container_width=True,hide_index=True)
         else:
             st.caption("No new threshold crossings on this refresh.")
-    alerts = get_price_alerts()
-    st.subheader("Active price alerts")
+    alerts=get_price_alerts()
+    st.subheader("Price alert management")
     if alerts.empty:
         st.caption("No price alerts configured.")
     else:
-        st.dataframe(alerts, use_container_width=True, hide_index=True)
+        st.dataframe(alerts,use_container_width=True,hide_index=True)
+        with st.form("ulil_price_alert_toggle_form"):
+            alert_ids=alerts["Alert ID"].tolist()
+            selected_alert=st.selectbox("Alert ID",alert_ids)
+            selected_row=alerts.loc[alerts["Alert ID"]==selected_alert].iloc[0]
+            enabled=st.checkbox("Alert enabled",value=bool(selected_row["Enabled"]))
+            save=st.form_submit_button("SAVE ALERT STATE")
+        if save:
+            set_price_alert_enabled(int(selected_alert),enabled)
+            st.success("Alert state updated.")
+            st.rerun()
         with st.form("ulil_price_alert_remove_form"):
-            alert_id = st.selectbox("Delete alert ID", alerts["Alert ID"].tolist())
-            delete = st.form_submit_button("DELETE ALERT")
+            alert_id=st.selectbox("Delete alert ID",alerts["Alert ID"].tolist())
+            delete=st.form_submit_button("DELETE ALERT")
         if delete:
             remove_price_alert(int(alert_id))
             st.rerun()
-    history = get_alert_history()
+    history=get_alert_history()
     st.subheader("Alert event history")
     if history.empty:
         st.caption("No alert events recorded yet.")
     else:
-        st.dataframe(history, use_container_width=True, hide_index=True)
-        st.download_button("EXPORT ALERT HISTORY CSV", history.to_csv(index=False).encode(),
-                           "ulil_watchlist_alert_history.csv", "text/csv")
+        st.dataframe(history,use_container_width=True,hide_index=True)
+        st.download_button("EXPORT ALERT HISTORY CSV",history.to_csv(index=False).encode(),
+                           "ulil_watchlist_alert_history.csv","text/csv")
     st.caption("SQLite persistence uses ULIL_WATCHLIST_DB or the local .ulil_watchlist folder. Streamlit Cloud filesystems may be ephemeral unless a persistent disk is configured. No broker routing, exchange-native alerts, websocket stream, or order execution.")
