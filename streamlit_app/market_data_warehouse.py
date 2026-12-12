@@ -48,6 +48,13 @@ def connect_store(path: str | None = None) -> sqlite3.Connection:
 def normalize_ohlcv(frame: pd.DataFrame, symbol: str, interval: str, provider: str = "CSV IMPORT") -> pd.DataFrame:
     if frame is None or frame.empty:
         raise ValueError("OHLCV dataset is empty.")
+    symbol_value, interval_value, provider_value = (str(v).strip() for v in (symbol, interval, provider))
+    if not symbol_value or symbol_value.lower() in {"nan", "none"}:
+        raise ValueError("Instrument symbol is required.")
+    if not interval_value or interval_value.lower() in {"nan", "none"}:
+        raise ValueError("Bar interval is required.")
+    if not provider_value or provider_value.lower() in {"nan", "none"}:
+        raise ValueError("Data provider is required.")
     source = frame.copy()
     source.columns = [str(c).strip().lower().replace(" ", "_") for c in source.columns]
     if "timestamp" not in source.columns:
@@ -67,14 +74,16 @@ def normalize_ohlcv(frame: pd.DataFrame, symbol: str, interval: str, provider: s
     for col in required + ["volume"]:
         source[col] = pd.to_numeric(source[col], errors="coerce")
     source = source.dropna(subset=["timestamp"] + required)
-    source = source[(source[required] > 0).all(axis=1)]
+    numeric_cols = required + ["volume"]
+    finite_mask = np.isfinite(source[numeric_cols].fillna(0).to_numpy(dtype=float)).all(axis=1)
+    source = source[finite_mask & (source[required] > 0).all(axis=1)]
     valid_range = (source["high"] >= source[["open", "close", "low"]].max(axis=1)) & (source["low"] <= source[["open", "close", "high"]].min(axis=1))
     source = source[valid_range & (source["volume"].isna() | (source["volume"] >= 0))]
     if source.empty:
-        raise ValueError("No valid OHLCV rows remain after quality checks.")
-    source["symbol"] = str(symbol).strip().upper()
-    source["interval"] = str(interval).strip()
-    source["provider"] = str(provider).strip()
+        raise ValueError("No valid finite OHLCV rows remain after quality checks.")
+    source["symbol"] = symbol_value.upper()
+    source["interval"] = interval_value
+    source["provider"] = provider_value
     source["timestamp"] = source["timestamp"].dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     source = source[BAR_COLUMNS].drop_duplicates(["symbol", "interval", "timestamp"], keep="last")
     return source.sort_values("timestamp").reset_index(drop=True)
@@ -83,7 +92,29 @@ def normalize_ohlcv(frame: pd.DataFrame, symbol: str, interval: str, provider: s
 def ingest_bars(frame: pd.DataFrame, path: str | None = None) -> int:
     if frame is None or frame.empty:
         return 0
-    rows = frame[BAR_COLUMNS].itertuples(index=False, name=None)
+    missing = [column for column in BAR_COLUMNS if column not in frame.columns]
+    if missing:
+        raise ValueError("Normalized bars are missing columns: " + ", ".join(missing))
+    clean = frame[BAR_COLUMNS].copy()
+    for column in ("symbol", "interval", "provider", "timestamp"):
+        clean[column] = clean[column].astype("string").str.strip()
+        if clean[column].isna().any() or clean[column].eq("").any():
+            raise ValueError(f"Warehouse {column} values cannot be blank.")
+    for column in ("open", "high", "low", "close"):
+        clean[column] = pd.to_numeric(clean[column], errors="coerce")
+    clean["volume"] = pd.to_numeric(clean["volume"], errors="coerce")
+    prices = clean[["open", "high", "low", "close"]].to_numpy(dtype=float)
+    if not np.isfinite(prices).all() or (prices <= 0).any():
+        raise ValueError("Warehouse OHLC prices must be finite and positive.")
+    if not ((clean["high"] >= clean[["open", "low", "close"]].max(axis=1)) &
+            (clean["low"] <= clean[["open", "high", "close"]].min(axis=1))).all():
+        raise ValueError("Warehouse OHLC high/low range is inconsistent.")
+    volume = clean["volume"].dropna().to_numpy(dtype=float)
+    if not np.isfinite(volume).all() or (volume < 0).any():
+        raise ValueError("Warehouse volume must be finite and nonnegative.")
+    if clean.duplicated(["symbol", "interval", "timestamp"]).any():
+        raise ValueError("Duplicate symbol/interval/timestamp keys found in ingestion batch.")
+    rows = clean[BAR_COLUMNS].itertuples(index=False, name=None)
     with connect_store(path) as conn:
         before = conn.total_changes
         conn.executemany("""
@@ -102,11 +133,19 @@ def ingest_quotes(frame: pd.DataFrame, path: str | None = None) -> int:
         raise ValueError("Quote frame must include Symbol, Timestamp UTC, Last and Provider.")
     rows = []
     for _, row in frame.iterrows():
-        price = float(row["Last"])
-        if not np.isfinite(price) or price <= 0:
+        symbol = str(row["Symbol"]).strip().upper()
+        timestamp = str(row["Timestamp UTC"]).strip()
+        provider = str(row["Provider"]).strip()
+        price = _num(row["Last"])
+        if not symbol or symbol.lower() in {"nan", "none"} or not timestamp or timestamp.lower() in {"nan", "none"}:
             continue
-        rows.append((str(row["Symbol"]).upper(), str(row["Timestamp UTC"]), price,
-                     _num(row.get("Change")), _num(row.get("Change %")), _num(row.get("Volume")), str(row["Provider"])))
+        if not provider or provider.lower() in {"nan", "none"} or price is None or price <= 0:
+            continue
+        volume = _num(row.get("Volume"))
+        if volume is not None and volume < 0:
+            continue
+        rows.append((symbol, timestamp, price,
+                     _num(row.get("Change")), _num(row.get("Change %")), volume, provider))
     if not rows:
         return 0
     with connect_store(path) as conn:
