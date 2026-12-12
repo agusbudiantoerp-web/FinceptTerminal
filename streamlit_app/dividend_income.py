@@ -84,7 +84,7 @@ def add_event(event: dict[str, Any], path: str | Path | None = None) -> int:
         return int(cur.lastrowid)
 
 
-def import_events(frame: pd.DataFrame, path: str | Path | None = None) -> tuple[int, list[str]]:
+def import_events(frame: pd.DataFrame, path: str | Path | None = None,\n                  expected_account_id: str | None = None) -> tuple[int, list[str]]:
     missing = [c for c in COLUMNS if c not in frame.columns]
     if missing:
         raise ValueError("Kolom CSV hilang: " + ", ".join(missing))
@@ -167,7 +167,7 @@ def dividend_page() -> None:
         upload = st.file_uploader("Upload dividend events", type=["csv"], key="ulil_dividend_csv")
         if upload is not None and st.button("IMPORT EVENTS", key="ulil_dividend_import"):
             try:
-                added, errors = import_events(pd.read_csv(upload))
+                added, errors = import_events(pd.read_csv(upload), expected_account_id=selected)
                 st.success(f"{added} event berhasil diimpor.")
                 for error in errors[:20]:
                     st.warning(error)
