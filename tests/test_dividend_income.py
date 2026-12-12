@@ -49,3 +49,13 @@ def test_currency_and_status_validation():
         validate_event(event(currency="XYZ"))
     with pytest.raises(ValueError, match="Status"):
         validate_event(event(status="PENDING"))
+
+
+def test_update_event_status(tmp_path):
+    path = tmp_path / "d.sqlite"
+    event_id = add_event(event(), path)
+    from dividend_income import update_status
+    update_status(event_id, "RECEIVED", path)
+    assert list_events("PAPER-01", path).iloc[0]["status"] == "RECEIVED"
+    with pytest.raises(ValueError, match="Status"):
+        update_status(event_id, "PAID", path)
