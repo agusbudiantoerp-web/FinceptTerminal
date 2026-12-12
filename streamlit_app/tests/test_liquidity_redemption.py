@@ -5,6 +5,7 @@ import pandas as pd
 from streamlit_app.liquidity_redemption import (
     analyze_liquidity,
     build_redemption_liquidation_plan,
+    calculate_liquidity_adjusted_var,
 )
 
 
@@ -46,6 +47,37 @@ class LiquidityRedemptionTests(unittest.TestCase):
     def test_rejects_non_integer_horizon(self):
         with self.assertRaisesRegex(ValueError, "bilangan bulat"):
             analyze_liquidity(self.holdings, horizon_days=2.5)
+
+
+    def test_liquidity_adjusted_var_adds_cost_to_historical_var(self):
+        dates = pd.date_range("2024-01-01", periods=90, freq="B")
+        returns = pd.DataFrame({
+            "Date": dates,
+            "ILLIQ": [(-0.025 if i in (20, 45, 70) else 0.001) for i in range(90)],
+            "LIQ": [(-0.012 if i in (20, 45, 70) else 0.0005) for i in range(90)],
+            "MID": [(-0.018 if i in (20, 45, 70) else 0.0008) for i in range(90)],
+        })
+        result = calculate_liquidity_adjusted_var(returns, self.holdings, confidence=0.95)
+        self.assertGreaterEqual(result["liquidity_adjusted_var_amount"], result["historical_var_amount"])
+        self.assertGreaterEqual(result["liquidity_adjusted_es_amount"], result["historical_es_amount"])
+        self.assertGreaterEqual(result["liquidation_cost_on_var"], 0)
+        self.assertEqual(result["observations"], 90)
+
+    def test_lvar_rejects_missing_asset_return_columns(self):
+        returns = pd.DataFrame({
+            "Date": pd.date_range("2024-01-01", periods=40, freq="B"),
+            "LIQ": [0.001] * 40,
+        })
+        with self.assertRaisesRegex(ValueError, "tidak memiliki kolom"):
+            calculate_liquidity_adjusted_var(returns, self.holdings)
+
+    def test_lvar_rejects_insufficient_history(self):
+        returns = pd.DataFrame({
+            "Date": pd.date_range("2024-01-01", periods=20, freq="B"),
+            "ILLIQ": [0.001] * 20, "LIQ": [0.001] * 20, "MID": [0.001] * 20,
+        })
+        with self.assertRaisesRegex(ValueError, "Minimal 30"):
+            calculate_liquidity_adjusted_var(returns, self.holdings)
 
     def test_rejects_duplicate_symbols_in_plan(self):
         result = analyze_liquidity(self.holdings, horizon_days=2)
