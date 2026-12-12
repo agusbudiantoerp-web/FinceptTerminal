@@ -88,8 +88,10 @@ def test_amend_order_rejects_terminal_orders():
 
 def test_amend_stop_limit_requires_valid_trigger_and_limit():
     ticket=order(order_type="STOP_LIMIT",limit_price=102)
+    invalid=dict(ticket)
+    invalid["Stop Price"]=None
     with pytest.raises(ValueError,match="stop trigger"):
-        amend_order(ticket,new_stop_price=None)
+        amend_order(invalid,new_stop_price=None)
     amended,_=amend_order(ticket,new_quantity=15,new_limit_price=103,new_stop_price=97)
     assert amended["Limit Price"]==103
     assert amended["Stop Price"]==97
