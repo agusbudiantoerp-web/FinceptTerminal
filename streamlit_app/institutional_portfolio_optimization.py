@@ -1,0 +1,164 @@
+from __future__ import annotations
+import numpy as np
+import pandas as pd
+import streamlit as st
+from scipy.optimize import minimize, linprog
+from portfolio_optimization_engine import optimize_long_only
+
+def clean_returns(frame: pd.DataFrame, min_obs: int = 60) -> pd.DataFrame:
+    if not isinstance(frame,pd.DataFrame) or "Date" not in frame.columns or len(frame.columns)<3:
+        raise ValueError("CSV wajib berisi Date dan minimal dua kolom return aset.")
+    data=frame.copy()
+    assets=[str(c).strip().upper() for c in data.columns if c!="Date"]
+    if any(not x for x in assets) or len(set(assets))!=len(assets):
+        raise ValueError("Nama aset wajib unik dan tidak boleh kosong.")
+    data.columns=["Date"]+assets
+    data["Date"]=pd.to_datetime(data["Date"],errors="coerce",utc=True)
+    if data["Date"].isna().any() or data["Date"].duplicated().any():
+        raise ValueError("Tanggal harus valid dan unik.")
+    data[assets]=data[assets].apply(pd.to_numeric,errors="coerce")
+    values=data[assets].to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values<=-1).any():
+        raise ValueError("Return harus finite dan lebih besar dari -100%; lengkapi data yang hilang.")
+    data=data.sort_values("Date").reset_index(drop=True)
+    if len(data)<min_obs: raise ValueError(f"Minimal {min_obs} observasi diperlukan.")
+    if (data[assets].std(ddof=1)<=0).any(): raise ValueError("Setiap aset harus memiliki volatilitas non-zero.")
+    return data
+
+def _bounds(n,min_weight,max_weight):
+    if not np.isfinite([min_weight,max_weight]).all() or min_weight<0 or max_weight>1 or min_weight>max_weight:
+        raise ValueError("Batas bobot harus memenuhi 0 <= minimum <= maximum <= 1.")
+    if min_weight*n>1+1e-9 or max_weight*n<1-1e-9:
+        raise ValueError("Batas bobot tidak memungkinkan portofolio fully invested.")
+    return [(float(min_weight),float(max_weight))]*n
+
+def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: int=252,
+        risk_free_rate: float=0.03, min_weight: float=0.0, max_weight: float=0.35,
+        shrinkage: float=0.10, frontier_points: int=15, candidates: int=4000,
+        current_weights: dict|None=None, transaction_cost_bps: float=10.0) -> dict:
+    data=clean_returns(returns)
+    assets=[c for c in data.columns if c!="Date"]
+    n=len(assets); bounds=_bounds(n,min_weight,max_weight)
+    if periods_per_year not in (12,52,252,365): raise ValueError("Frekuensi harus 12, 52, 252, atau 365.")
+    if not np.isfinite([risk_free_rate,shrinkage,transaction_cost_bps]).all() or not 0<=shrinkage<=1 or transaction_cost_bps<0 or transaction_cost_bps>5000:
+        raise ValueError("Parameter risk-free, shrinkage, atau transaction cost tidak valid.")
+    if not 5<=int(frontier_points)<=40 or int(candidates)<100: raise ValueError("Frontier 5–40 titik dan minimal 100 kandidat diperlukan.")
+    r=data[assets]
+    mu=r.mean().to_numpy()*periods_per_year
+    sample_cov=r.cov().to_numpy()*periods_per_year
+    diagonal=np.diag(np.diag(sample_cov))
+    cov=(1-shrinkage)*sample_cov+shrinkage*diagonal
+    cov=(cov+cov.T)/2
+    eig=np.linalg.eigvalsh(cov)
+    if eig.min()<=0: cov+=np.eye(n)*(abs(float(eig.min()))+1e-10)
+    opt=optimize_long_only(mu,cov,risk_free_rate,min_weight,max_weight,candidates,2026)
+    min_w=opt["weights"][opt["minimum_volatility_index"]]
+    maxs_w=opt["weights"][opt["maximum_sharpe_index"]]
+    def port_metrics(w):
+        ret=float(w@mu); vol=float(np.sqrt(max(w@cov@w,0)))
+        return ret,vol,(ret-risk_free_rate)/vol if vol>0 else np.nan
+    # Long-only global minimum-variance risk-parity allocation via equal Euler contributions.
+    def risk_parity_objective(w):
+        vol=np.sqrt(max(float(w@cov@w),1e-16))
+        rc=w*(cov@w)/vol
+        return float(np.sum((rc-vol/n)**2))
+    start=np.repeat(1/n,n)
+    rp=minimize(risk_parity_objective,start,method="SLSQP",bounds=bounds,
+        constraints=[{"type":"eq","fun":lambda w:float(w.sum()-1)}],
+        options={"maxiter":2000,"ftol":1e-12})
+    if not rp.success: raise RuntimeError("Risk parity optimizer failed: "+rp.message)
+    # Find feasible minimum/maximum expected returns under weight bounds.
+    lp_min=linprog(mu,A_eq=np.ones((1,n)),b_eq=[1],bounds=bounds,method="highs")
+    lp_max=linprog(-mu,A_eq=np.ones((1,n)),b_eq=[-1],bounds=bounds,method="highs")
+    if not lp_min.success or not lp_max.success: raise ValueError("Tidak dapat menentukan rentang return yang feasible.")
+    low=float(lp_min.fun); high=float(-lp_max.fun)
+    targets=np.linspace(low,high,int(frontier_points))
+    frontier=[]
+    for target in targets:
+        res=minimize(lambda w:float(w@cov@w),start,method="SLSQP",bounds=bounds,
+          constraints=[{"type":"eq","fun":lambda w:float(w.sum()-1)},
+                       {"type":"eq","fun":lambda w,t=target:float(w@mu-t)}],
+          options={"maxiter":1500,"ftol":1e-11})
+        if res.success:
+            ret,vol,sh=port_metrics(res.x)
+            frontier.append({"Target Return":ret,"Volatility":vol,"Sharpe":sh,**{f"Weight {a}":float(x) for a,x in zip(assets,res.x)}})
+    strategies={"Minimum Volatility":min_w,"Maximum Sharpe":maxs_w,"Risk Parity":rp.x}
+    rows=[]
+    for name,w in strategies.items():
+        ret,vol,sh=port_metrics(w)
+        rows.append({"Strategy":name,"Expected Return":ret,"Volatility":vol,"Sharpe":sh,
+                     **{a:float(x) for a,x in zip(assets,w)}})
+    allocations=pd.DataFrame(rows)
+    current=None
+    if current_weights is not None:
+        cw=np.array([float(current_weights.get(a,0)) for a in assets],dtype=float)
+        if not np.isfinite(cw).all() or (cw<0).any() or cw.sum()<=0: raise ValueError("Current weights harus finite, non-negative, dan total positif.")
+        cw=cw/cw.sum()
+        target=maxs_w
+        trades=target-cw
+        turnover=float(np.abs(trades).sum()/2)
+        current={"current_weights":cw,"target_weights":target,"trades":trades,
+                 "one_way_turnover":turnover,"estimated_cost_pct":turnover*transaction_cost_bps/10000,
+                 "post_trade_weights":target}
+    frontier_frame=pd.DataFrame(frontier)
+    return {"assets":assets,"observations":len(data),"annualized_expected_returns":pd.DataFrame({"Asset":assets,"Expected Return":mu}),
+       "covariance":pd.DataFrame(cov,index=assets,columns=assets),"allocations":allocations,
+       "frontier":frontier_frame,"min_vol_weights":min_w,"max_sharpe_weights":maxs_w,"risk_parity_weights":rp.x,
+       "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage}
+
+def institutional_portfolio_optimization_page():
+    st.title("INSTITUTIONAL PORTFOLIO OPTIMIZATION & ALLOCATION INTELLIGENCE")
+    st.caption("Mean-variance allocation, constrained efficient frontier, maximum Sharpe, minimum volatility, risk parity and optional rebalance cost estimate. Research and planning only.")
+    template=pd.DataFrame({"Date":pd.date_range("2025-01-01",periods=80,freq="B"),
+        "BBCA.JK":np.sin(np.arange(80)/5)*.008,"TLKM.JK":np.cos(np.arange(80)/7)*.007,
+        "SPY":np.sin(np.arange(80)/9)*.006,"GLD":np.cos(np.arange(80)/11)*.004})
+    st.download_button("DOWNLOAD RETURNS TEMPLATE",template.to_csv(index=False).encode(),"ulil_institutional_optimizer_template.csv","text/csv")
+    upload=st.file_uploader("Upload aligned asset returns CSV (Date + asset columns)",type=["csv"],key="ulil_institutional_optimizer_returns")
+    if upload is None:
+        st.info("Masukkan return decimal, misalnya 0.01 = 1%. Minimum 60 observasi dan dua aset."); return
+    try:
+        data=clean_returns(pd.read_csv(upload)); assets=[x for x in data.columns if x!="Date"]
+        a,b,c,d=st.columns(4)
+        freq=a.selectbox("Frequency",[("Daily",252),("Weekly",52),("Monthly",12),("Calendar daily",365)],format_func=lambda x:x[0],key="ulil_optimizer_freq")
+        rf=b.number_input("Risk-free rate %",value=3.0,step=.25,key="ulil_optimizer_rf")/100
+        minw=c.number_input("Minimum weight %",min_value=0.0,max_value=50.0,value=0.0,step=1.0,key="ulil_optimizer_min")/100
+        maxw=d.number_input("Maximum weight %",min_value=1.0,max_value=100.0,value=min(35.0,100.0/len(assets)*2),step=1.0,key="ulil_optimizer_max")/100
+        e,f,g=st.columns(3)
+        shrink=e.slider("Covariance shrinkage",0.0,1.0,.10,.05,key="ulil_optimizer_shrink")
+        nfront=f.slider("Efficient frontier points",5,40,15,key="ulil_optimizer_frontier")
+        costs=g.number_input("Estimated transaction cost (bps)",min_value=0.0,max_value=5000.0,value=10.0,step=1.0,key="ulil_optimizer_cost")
+        with st.expander("Optional current portfolio weights for rebalance analysis"):
+            current={}
+            for i,asset in enumerate(assets):
+                current[asset]=st.number_input(f"{asset} current weight %",min_value=0.0,max_value=100.0,value=100.0/len(assets),step=1.0,key=f"ulil_optimizer_current_{asset}")/100
+            use_current=st.checkbox("Include current-to-optimized rebalance analysis",key="ulil_optimizer_use_current")
+        if st.button("OPTIMIZE PORTFOLIO & BUILD EFFICIENT FRONTIER",type="primary",use_container_width=True):
+            result=optimize_institutional_portfolio(data,freq[1],rf,minw,maxw,shrink,nfront,4000,current if use_current else None,costs)
+            st.session_state["ulil_institutional_optimizer_result"]=result
+            st.session_state["ulil_institutional_optimizer_assets"]=assets
+        result=st.session_state.get("ulil_institutional_optimizer_result")
+        if result and st.session_state.get("ulil_institutional_optimizer_assets")==assets:
+            st.subheader("Strategy comparison")
+            st.dataframe(result["allocations"],use_container_width=True,hide_index=True)
+            st.subheader("Efficient frontier")
+            if not result["frontier"].empty:
+                st.line_chart(result["frontier"].set_index("Volatility")["Target Return"])
+                st.dataframe(result["frontier"],use_container_width=True,hide_index=True)
+            st.subheader("Annualized expected return assumptions")
+            st.dataframe(result["annualized_expected_returns"],use_container_width=True,hide_index=True)
+            st.subheader("Covariance matrix")
+            st.dataframe(result["covariance"],use_container_width=True)
+            if result["current_rebalance"] is not None:
+                x=result["current_rebalance"]
+                table=pd.DataFrame({"Asset":assets,"Current Weight":x["current_weights"],"Target Weight":x["target_weights"],"Trade Weight":x["trades"]})
+                st.subheader("Rebalance to maximum-Sharpe portfolio")
+                st.dataframe(table,use_container_width=True,hide_index=True)
+                st.metric("One-way turnover",f'{x["one_way_turnover"]:.2%}')
+                st.metric("Estimated transaction cost",f'{x["estimated_cost_pct"]:.3%} of portfolio')
+                st.download_button("EXPORT REBALANCING PLAN",table.to_csv(index=False).encode(),"ulil_institutional_rebalance_plan.csv","text/csv")
+            st.download_button("EXPORT STRATEGY ALLOCATIONS",result["allocations"].to_csv(index=False).encode(),"ulil_institutional_allocations.csv","text/csv")
+            st.download_button("EXPORT EFFICIENT FRONTIER",result["frontier"].to_csv(index=False).encode(),"ulil_efficient_frontier.csv","text/csv")
+    except (ValueError,KeyError,TypeError,RuntimeError,pd.errors.ParserError) as exc:
+        st.error(str(exc))
+    st.caption("Expected returns use annualized historical arithmetic means; covariance uses sample covariance with diagonal shrinkage. Optimizer is long-only and fully invested. Frontier is numerical SLSQP optimization. Risk parity targets equal Euler volatility contribution. Rebalance estimate assumes frictionless target sizing plus flat user-entered cost; excludes tax, liquidity, FX, market impact, lots, cash and broker routing.")
+
