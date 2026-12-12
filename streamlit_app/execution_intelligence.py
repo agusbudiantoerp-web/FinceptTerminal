@@ -221,9 +221,13 @@ def parse_fills(upload) -> pd.DataFrame:
         if group["FilledQuantity"].sum() > group["Quantity"].iloc[0] + 1e-9:
             raise ValueError(f"Aggregate fills exceed parent order quantity: {key}.")
     sign = np.where(frame["Side"].eq("BUY"), 1.0, -1.0)
-    frame["Slippage (bps)"] = (frame["FillPrice"] / frame["ArrivalPrice"] - 1) * sign * 10000
-    frame["Shortfall"] = (frame["FillPrice"] - frame["ArrivalPrice"]) * sign * frame["FilledQuantity"]
-    frame["Fill Rate (%)"] = frame["FilledQuantity"] / frame["Quantity"] * 100
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        frame["Slippage (bps)"] = (frame["FillPrice"] / frame["ArrivalPrice"] - 1) * sign * 10000
+        frame["Shortfall"] = (frame["FillPrice"] - frame["ArrivalPrice"]) * sign * frame["FilledQuantity"]
+        frame["Fill Rate (%)"] = frame["FilledQuantity"] / frame["Quantity"] * 100
+    derived = frame[["Slippage (bps)", "Shortfall", "Fill Rate (%)"]].to_numpy(dtype=float)
+    if not np.isfinite(derived).all():
+        raise ValueError("Derived fill slippage, shortfall and fill-rate values must be finite.")
     return frame
 
 
@@ -238,20 +242,31 @@ def summarize_fills(fills: pd.DataFrame) -> pd.DataFrame:
         order_qty = float(group["Quantity"].iloc[0])
         filled_qty = float(group["FilledQuantity"].sum())
         arrival = float(group["ArrivalPrice"].iloc[0])
-        avg_fill = float((group["FillPrice"] * group["FilledQuantity"]).sum() / filled_qty)
-        shortfall = float(group["Shortfall"].sum())
-        fees = float(group["Fees"].sum())
+        if not np.isfinite([order_qty, filled_qty, arrival]).all() or order_qty <= 0 or filled_qty <= 0 or arrival <= 0:
+            raise ValueError(f"Order quantities and arrival price must be finite and positive: {order_id}.")
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            weighted_notional = float((group["FillPrice"] * group["FilledQuantity"]).sum())
+            avg_fill = weighted_notional / filled_qty
+            shortfall = float(group["Shortfall"].sum())
+            fees = float(group["Fees"].sum())
+            fill_rate = filled_qty / order_qty * 100
+            slippage_bps = shortfall / (arrival * filled_qty) * 10000
+            all_in = shortfall + fees
+            all_in_bps = all_in / (arrival * filled_qty) * 10000
+        derived = [weighted_notional, avg_fill, shortfall, fees, fill_rate, slippage_bps, all_in, all_in_bps]
+        if not np.isfinite(derived).all():
+            raise ValueError(f"Aggregated TCA metrics overflowed or are non-finite: {order_id}.")
         rows.append({
             "OrderID": order_id, "Symbol": symbol, "Side": side,
             "Order Qty": order_qty, "Filled Qty": filled_qty,
             "Unfilled Qty": max(order_qty - filled_qty, 0.0),
-            "Fill Rate (%)": filled_qty / order_qty * 100,
+            "Fill Rate (%)": fill_rate,
             "Arrival Price": arrival, "Average Fill Price": avg_fill,
             "Implementation Shortfall": shortfall,
-            "Slippage (bps)": shortfall / (arrival * filled_qty) * 10000,
+            "Slippage (bps)": slippage_bps,
             "Fees": fees,
-            "All-in Shortfall": shortfall + fees,
-            "All-in Shortfall (bps)": (shortfall + fees) / (arrival * filled_qty) * 10000,
+            "All-in Shortfall": all_in,
+            "All-in Shortfall (bps)": all_in_bps,
             "Fill Count": len(group),
         })
     return pd.DataFrame(rows)
