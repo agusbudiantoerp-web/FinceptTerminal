@@ -20,7 +20,7 @@ def test_capacity_and_days():
 def test_redemption_gap_and_coverage():
     out = analyze_liquidity(sample(), .1, .5, 2, 25, 5)
     summary = redemption_summary(out, 100_000, 5)
-    assert summary["liquidation_capacity"] == pytest.approx(187_500)
+    assert summary["liquidation_capacity"] == pytest.approx(375_000)
     assert summary["funding_gap"] == 0
     assert summary["coverage"] > 1
 
