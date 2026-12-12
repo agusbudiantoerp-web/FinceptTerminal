@@ -81,6 +81,15 @@ class InstitutionalRiskTests(unittest.TestCase):
         self.assertTrue(np.isfinite(result["parametric_var"]))
         self.assertEqual(len(result["contributions"]), 2)
         self.assertGreater(result["observations"], 30)
+        portfolio = self.returns.mul(pd.Series(self.weights), axis=1).sum(axis=1)
+        sigma = portfolio.std(ddof=1)
+        mean = portfolio.mean()
+        from statistics import NormalDist
+        z = NormalDist().inv_cdf(0.95)
+        expected_shortfall = max(0.0, -mean + sigma * NormalDist().pdf(z) / 0.05)
+        self.assertAlmostEqual(result["parametric_cvar"], expected_shortfall, places=12)
+        component_total = result["contributions"]["Component Parametric VaR (daily %)"].sum()
+        self.assertAlmostEqual(component_total, result["parametric_var"] * 100, places=8)
 
     def test_var_backtest_is_one_step_ahead(self):
         result = backtest_historical_var(self.returns, self.weights, 0.95, 100)
