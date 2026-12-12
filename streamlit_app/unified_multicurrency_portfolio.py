@@ -114,7 +114,8 @@ def unified_multicurrency_portfolio_page():
         st.info("Upload FX rates untuk valuasi seluruh saldo mata uang. Rate tidak diambil atau direka secara otomatis.")
         return
     try:
-        result = build_unified_multicurrency_view(oms, fx, pd.read_csv(fx_file), as_of, int(max_age), float(tolerance))
+        fx_rates_frame = pd.read_csv(fx_file)
+        result = build_unified_multicurrency_view(oms, fx, fx_rates_frame, as_of, int(max_age), float(tolerance))
     except (ValueError, KeyError, TypeError) as exc:
         st.error(str(exc))
         return
@@ -148,7 +149,7 @@ def unified_multicurrency_portfolio_page():
                 account_context["cash"] = 0.0
                 security_result = build_multicurrency_valuation(
                     account_context, oms["positions"], pd.read_csv(price_file),
-                    pd.read_csv(fx_file), as_of, int(max_age))
+                    fx_rates_frame, as_of, int(max_age))
                 k = st.columns(3)
                 k[0].metric("SECURITIES MARKET VALUE", f'{security_result["market_value_base"]:,.2f} {result["base_currency"]}')
                 k[1].metric("SECURITIES COST AT CURRENT FX", f'{security_result["positions"]["Cost Basis at Current FX (Base)"].sum():,.2f} {result["base_currency"]}')
