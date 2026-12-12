@@ -1,0 +1,24 @@
+name: Fund Administration Tests
+
+on:
+  push:
+    paths:
+      - "streamlit_app/fund_administration.py"
+      - "tests/test_fund_administration.py"
+      - ".github/workflows/ulil-fund-administration-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/fund_administration.py"
+      - "tests/test_fund_administration.py"
+      - ".github/workflows/ulil-fund-administration-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip pandas numpy pytest
+      - run: PYTHONPATH=streamlit_app pytest -q tests/test_fund_administration.py
