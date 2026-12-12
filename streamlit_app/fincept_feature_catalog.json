@@ -529,6 +529,12 @@
       "category": "Portfolio & Tax",
       "scope": "Paper-ledger FIFO/LIFO/HIFO disposal matching, fee-inclusive cost basis, realized gain/loss by disposal and symbol, open-lot inventory and CSV exports; no jurisdiction-specific tax calculation, wash-sale rules, tax filing or FX translation",
       "status": "partial"
+    },
+    {
+      "name": "Dividend & Income Ledger",
+      "category": "Portfolio",
+      "scope": "Account-linked dividend event register with ex/pay dates, gross/withholding/net amounts, EXPECTED/RECEIVED/CANCELLED status, CSV import/export, per-currency income summaries and duplicate controls; no automatic cash posting, entitlement verification, tax computation, FX conversion or forecast",
+      "status": "partial"
     }
   ]
 }
