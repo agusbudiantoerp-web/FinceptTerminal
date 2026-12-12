@@ -70,6 +70,19 @@ class FixedIncomeCurveStressTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite"):
             analyze_bond_universe(invalid)
 
+
+    def test_rejects_nonstandard_coupon_frequency(self):
+        invalid = self.bonds.copy()
+        invalid.loc[0, "frequency"] = 2.5
+        with self.assertRaisesRegex(ValueError, "frequency"):
+            analyze_bond_universe(invalid)
+
+    def test_rejects_nonfinite_credit_spread(self):
+        invalid = self.bonds.copy()
+        invalid.loc[0, "credit_spread_bps"] = np.inf
+        with self.assertRaisesRegex(ValueError, "Credit spreads"):
+            analyze_bond_universe(invalid)
+
     def test_rejects_duplicate_curve_tenors(self):
         invalid = pd.concat([self.curve, self.curve.iloc[[0]]], ignore_index=True)
         with self.assertRaisesRegex(ValueError, "unique"):
