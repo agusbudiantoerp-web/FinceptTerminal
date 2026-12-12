@@ -293,7 +293,7 @@
     {
       "name": "Portfolio Risk & Attribution",
       "category": "Research",
-      "scope": "Native mean-variance analytics, efficient frontier, CAPM, VaR/ES, stress testing and component risk attribution",
+      "scope": "Native mean-variance analytics, efficient frontier, CAPM, VaR/ES, stress testing and component risk attribution; multi-asset stress testing with position-level and asset-class P&L contributions, stressed portfolio value, downside loss and downloadable class attribution",
       "status": "partial"
     },
     {
@@ -329,7 +329,7 @@
     {
       "name": "Factor Risk Model",
       "category": "Portfolio Risk & Attribution",
-      "scope": "User-supplied multi-factor OLS model with factor betas, R-squared, systematic and idiosyncratic volatility decomposition and factor variance contributions",
+      "scope": "User-supplied multi-factor OLS model with factor betas, beta standard errors and t-statistics, R-squared, systematic and idiosyncratic volatility decomposition, covariance-based factor variance contributions and CSV exports; rank-deficient designs rejected",
       "status": "partial"
     },
     {
