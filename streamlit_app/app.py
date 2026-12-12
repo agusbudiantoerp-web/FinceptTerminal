@@ -114,7 +114,13 @@ from corporate_action_elections import corporate_action_elections_page
 from historical_entitlement_replay import historical_entitlement_replay_page
 from dividend_settlement_reconciliation import dividend_settlement_reconciliation_page
 from institutional_nav import institutional_nav_page
-from institutional_performance import institutional_performance_page
+try:
+    from institutional_performance import institutional_performance_page
+except Exception as _institutional_performance_import_error:
+    def institutional_performance_page():
+        st.error("Institutional Performance module failed to load.")
+        st.exception(_institutional_performance_import_error)
+
 from institutional_fx_valuation import institutional_fx_valuation_page
 from fx_cash_ledger import fx_cash_ledger_page
 from fx_cash_reconciliation import fx_cash_reconciliation_page
