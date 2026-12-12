@@ -202,6 +202,83 @@ def calculate_cross_asset_risk(holdings: pd.DataFrame, asset_returns: pd.DataFra
     }
 
 
+
+def calculate_fx_translation_stress(positions: pd.DataFrame) -> dict:
+    """Translate local asset shocks and FX moves into base-currency portfolio P&L."""
+    required = {"Ticker", "Currency", "Market Value", "Local Price Shock %", "FX Shock %"}
+    if not isinstance(positions, pd.DataFrame) or not required.issubset(positions.columns):
+        raise ValueError("FX stress requires Ticker, Currency, Market Value, Local Price Shock % and FX Shock %.")
+    x = positions[list(required)].copy()
+    x["Ticker"] = x["Ticker"].astype(str).str.strip().str.upper()
+    x["Currency"] = x["Currency"].astype(str).str.strip().str.upper()
+    for col in ["Market Value", "Local Price Shock %", "FX Shock %"]:
+        x[col] = pd.to_numeric(x[col], errors="coerce")
+    values = x[["Market Value", "Local Price Shock %", "FX Shock %"]].to_numpy(dtype=float)
+    if x.empty or x["Ticker"].eq("").any() or x["Currency"].eq("").any() or not np.isfinite(values).all():
+        raise ValueError("FX stress inputs must be finite and identifiers non-empty.")
+    if x["Ticker"].duplicated().any() or (x["Market Value"] < 0).any() or x["Market Value"].sum() <= 0:
+        raise ValueError("FX stress requires unique tickers, non-negative values and positive total value.")
+    if (x[["Local Price Shock %", "FX Shock %"]] < -100).any().any():
+        raise ValueError("Local and FX shocks cannot be below -100%.")
+    if (x[["Local Price Shock %", "FX Shock %"]] > 500).any().any():
+        raise ValueError("Local and FX shocks cannot exceed +500%.")
+    x["Local Price P&L"] = x["Market Value"] * x["Local Price Shock %"] / 100
+    x["FX Translation P&L"] = x["Market Value"] * (1 + x["Local Price Shock %"] / 100) * x["FX Shock %"] / 100
+    x["Combined Stressed Value"] = x["Market Value"] * (1 + x["Local Price Shock %"] / 100) * (1 + x["FX Shock %"] / 100)
+    x["Total P&L"] = x["Combined Stressed Value"] - x["Market Value"]
+    total = float(x["Market Value"].sum())
+    pnl = float(x["Total P&L"].sum())
+    return {"positions": x, "base_value": total, "stressed_value": float(x["Combined Stressed Value"].sum()),
+            "pnl": pnl, "return_pct": pnl / total * 100,
+            "local_price_pnl": float(x["Local Price P&L"].sum()),
+            "fx_translation_pnl": float(x["FX Translation P&L"].sum())}
+
+
+def calculate_liquidity_adjusted_stress(holdings: pd.DataFrame, stress_positions: pd.DataFrame,
+                                         liquidity: pd.DataFrame, participation: float = 0.10,
+                                         adv_haircut: float = 0.30, spread_multiplier: float = 2.0,
+                                         impact_coefficient_bps: float = 25.0) -> dict:
+    """Deduct estimated spread and square-root impact costs from stressed market values."""
+    h = normalize_holdings(holdings)
+    required = {"Ticker", "ADV Market Value", "Spread bps"}
+    if not isinstance(liquidity, pd.DataFrame) or not required.issubset(liquidity.columns):
+        raise ValueError("Liquidity data requires Ticker, ADV Market Value and Spread bps.")
+    if not 0 < participation <= 0.50 or not 0 <= adv_haircut < 1 or spread_multiplier < 1 or impact_coefficient_bps < 0:
+        raise ValueError("Invalid participation, ADV haircut, spread multiplier or impact coefficient.")
+    if not np.isfinite([participation, adv_haircut, spread_multiplier, impact_coefficient_bps]).all():
+        raise ValueError("Liquidity assumptions must be finite.")
+    l = liquidity[list(required)].copy()
+    l["Ticker"] = l["Ticker"].astype(str).str.strip().str.upper()
+    l["ADV Market Value"] = pd.to_numeric(l["ADV Market Value"], errors="coerce")
+    l["Spread bps"] = pd.to_numeric(l["Spread bps"], errors="coerce")
+    if l.empty or l["Ticker"].eq("").any() or l["Ticker"].duplicated().any():
+        raise ValueError("Liquidity tickers must be non-empty and unique.")
+    vals = l[["ADV Market Value", "Spread bps"]].to_numpy(dtype=float)
+    if not np.isfinite(vals).all() or (l["ADV Market Value"] <= 0).any() or (l["Spread bps"] < 0).any():
+        raise ValueError("ADV must be positive and spread must be finite and non-negative.")
+    if set(h["Ticker"]) - set(l["Ticker"]):
+        raise ValueError("Missing liquidity inputs for: " + ", ".join(sorted(set(h["Ticker"]) - set(l["Ticker"]))))
+    x = stress_positions.copy()
+    if "Ticker" not in x or "Stressed Value" not in x:
+        raise ValueError("Stress positions must contain Ticker and Stressed Value.")
+    x["Ticker"] = x["Ticker"].astype(str).str.strip().str.upper()
+    x = x.merge(l, on="Ticker", how="left", validate="one_to_one")
+    if x[["Stressed Value", "ADV Market Value", "Spread bps"]].isna().any().any():
+        raise ValueError("Stress positions and liquidity inputs could not be aligned.")
+    x["Stressed ADV"] = x["ADV Market Value"] * (1 - adv_haircut)
+    x["Days to Liquidate"] = x["Stressed Value"].clip(lower=0) / (x["Stressed ADV"] * participation)
+    x["Spread Cost bps"] = x["Spread bps"] * spread_multiplier / 2
+    x["Impact Cost bps"] = impact_coefficient_bps * np.sqrt(x["Stressed Value"].clip(lower=0) / x["Stressed ADV"])
+    x["Estimated Cost bps"] = x["Spread Cost bps"] + x["Impact Cost bps"]
+    x["Estimated Liquidation Cost"] = x["Stressed Value"].clip(lower=0) * x["Estimated Cost bps"] / 10000
+    x["Liquidity-Adjusted Value"] = x["Stressed Value"] - x["Estimated Liquidation Cost"]
+    return {"positions": x, "gross_stressed_value": float(x["Stressed Value"].sum()),
+            "estimated_liquidation_cost": float(x["Estimated Liquidation Cost"].sum()),
+            "liquidity_adjusted_value": float(x["Liquidity-Adjusted Value"].sum()),
+            "max_days_to_liquidate": float(x["Days to Liquidate"].max()),
+            "weighted_cost_bps": float(x["Estimated Liquidation Cost"].sum() / x["Stressed Value"].clip(lower=0).sum() * 10000) if x["Stressed Value"].clip(lower=0).sum() > 0 else 0.0}
+
+
 def multi_asset_stress_page():
     st.title("MULTI-ASSET STRESS TESTING")
     st.caption("Transparent linear shock analysis by asset class. Enter your own holdings and scenario assumptions; no market shock is fabricated.")
@@ -339,6 +416,71 @@ def multi_asset_stress_page():
             st.subheader("Euler volatility contribution")
             st.dataframe(cross["risk_contributions"], use_container_width=True, hide_index=True)
             st.download_button("EXPORT CROSS-ASSET RISK", cross["risk_contributions"].to_csv(index=False).encode(), "ulil_cross_asset_risk_contributions.csv", "text/csv")
+
+
+    st.divider()
+    st.subheader("FX TRANSLATION & LOCAL-MARKET STRESS")
+    st.caption("FX Shock % is the change in base-currency value of one unit of foreign currency. A positive shock strengthens that foreign currency against the portfolio base currency.")
+    fx_template = pd.DataFrame([
+        {"Ticker":"BBCA.JK","Currency":"IDR","Market Value":40000000.0,"Local Price Shock %":-15.0,"FX Shock %":0.0},
+        {"Ticker":"SPY","Currency":"USD","Market Value":30000000.0,"Local Price Shock %":-20.0,"FX Shock %":8.0},
+    ])
+    fx_upload = st.file_uploader("Upload FX stress positions CSV", type=["csv"], key="ulil_fx_stress_upload")
+    fx_frame = pd.read_csv(fx_upload) if fx_upload is not None else fx_template
+    fx_edit = st.data_editor(fx_frame, num_rows="dynamic", use_container_width=True, key="ulil_fx_stress_editor")
+    if st.button("RUN FX TRANSLATION STRESS", key="ulil_run_fx_stress"):
+        try:
+            fx_result = calculate_fx_translation_stress(fx_edit)
+            st.session_state["ulil_fx_stress_result"] = fx_result
+            st.session_state.pop("ulil_fx_stress_error", None)
+        except (ValueError, TypeError) as exc:
+            st.session_state["ulil_fx_stress_error"] = str(exc)
+            st.session_state.pop("ulil_fx_stress_result", None)
+    if st.session_state.get("ulil_fx_stress_error"):
+        st.error(st.session_state["ulil_fx_stress_error"])
+    fx_result = st.session_state.get("ulil_fx_stress_result")
+    if fx_result:
+        fx1, fx2, fx3 = st.columns(3)
+        fx1.metric("FX STRESSED VALUE", f'{fx_result["stressed_value"]:,.0f}')
+        fx2.metric("TOTAL FX-ADJUSTED P&L", f'{fx_result["pnl"]:+,.0f}', f'{fx_result["return_pct"]:+.2f}%')
+        fx3.metric("FX TRANSLATION P&L", f'{fx_result["fx_translation_pnl"]:+,.0f}')
+        st.dataframe(fx_result["positions"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT FX STRESS", fx_result["positions"].to_csv(index=False).encode(), "ulil_fx_translation_stress.csv", "text/csv")
+
+    st.divider()
+    st.subheader("LIQUIDITY-ADJUSTED STRESS & LIQUIDATION CAPACITY")
+    st.caption("Apply stressed ADV, wider spreads and square-root market impact to a prior asset-class stress result. Upload ADV market value and quoted spread in matching currency units.")
+    liquidity_template = holdings_edit[["Ticker","Market Value"]].copy().rename(columns={"Market Value":"ADV Market Value"})
+    liquidity_template["ADV Market Value"] = liquidity_template["ADV Market Value"] * 0.10
+    liquidity_template["Spread bps"] = 20.0
+    l1, l2, l3, l4 = st.columns(4)
+    participation = l1.number_input("Daily ADV participation", min_value=0.01, max_value=0.50, value=0.10, step=0.01, key="ulil_liq_participation")
+    adv_haircut = l2.number_input("Stressed ADV haircut %", min_value=0.0, max_value=95.0, value=30.0, step=5.0, key="ulil_liq_adv_haircut") / 100
+    spread_multiplier = l3.number_input("Spread widening", min_value=1.0, max_value=10.0, value=2.0, step=0.5, key="ulil_liq_spread_multiplier")
+    impact_coefficient = l4.number_input("Impact coefficient (bps)", min_value=0.0, max_value=200.0, value=25.0, step=5.0, key="ulil_liq_impact")
+    liq_upload = st.file_uploader("Upload liquidity inputs CSV", type=["csv"], key="ulil_liquidity_upload")
+    liq_frame = pd.read_csv(liq_upload) if liq_upload is not None else liquidity_template
+    liq_edit = st.data_editor(liq_frame, num_rows="dynamic", use_container_width=True, key="ulil_liquidity_editor")
+    stress_for_liquidity = st.session_state.get("ulil_stress_result")
+    if stress_for_liquidity and st.button("RUN LIQUIDITY-ADJUSTED STRESS", key="ulil_run_liquidity_stress"):
+        try:
+            liq_result = calculate_liquidity_adjusted_stress(holdings_edit, stress_for_liquidity["positions"], liq_edit, participation, adv_haircut, spread_multiplier, impact_coefficient)
+            st.session_state["ulil_liquidity_stress_result"] = liq_result
+            st.session_state.pop("ulil_liquidity_stress_error", None)
+        except (ValueError, TypeError) as exc:
+            st.session_state["ulil_liquidity_stress_error"] = str(exc)
+            st.session_state.pop("ulil_liquidity_stress_result", None)
+    if st.session_state.get("ulil_liquidity_stress_error"):
+        st.error(st.session_state["ulil_liquidity_stress_error"])
+    liq_result = st.session_state.get("ulil_liquidity_stress_result")
+    if liq_result:
+        lq1, lq2, lq3 = st.columns(3)
+        lq1.metric("LIQUIDITY-ADJUSTED VALUE", f'{liq_result["liquidity_adjusted_value"]:,.0f}')
+        lq2.metric("EST. LIQUIDATION COST", f'{liq_result["estimated_liquidation_cost"]:,.0f}')
+        lq3.metric("MAX LIQUIDATION DAYS", f'{liq_result["max_days_to_liquidate"]:.1f}')
+        st.caption(f'Weighted estimated liquidation cost: {liq_result["weighted_cost_bps"]:.1f} bps')
+        st.dataframe(liq_result["positions"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT LIQUIDITY STRESS", liq_result["positions"].to_csv(index=False).encode(), "ulil_liquidity_adjusted_stress.csv", "text/csv")
 
     st.warning("Model limits: linear percentage shocks only; correlation is historical and not a causal contagion estimate. No option convexity/Greeks, FX translation, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. linear percentage shocks only. No option convexity/Greeks, FX translation, cross-asset contagion, liquidity haircuts, funding, taxes, leverage, short positions, or dynamic rebalancing. Illustrative default holdings are examples only; replace them with actual portfolio values.")
 
