@@ -173,6 +173,50 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
             "cash_delta": cash_delta}
 
 
+
+def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
+                         currency: str, description: str,
+                         path: str | Path | None = None) -> dict[str, Any]:
+    """Post an idempotent non-trade cash movement to the portfolio transaction audit."""
+    account_id = str(account_id or "").strip().upper()
+    reference_key = str(reference_key or "").strip()
+    currency = str(currency or "").strip().upper()
+    description = str(description or "").strip()
+    amount = float(amount)
+    if not account_id or not reference_key or not description:
+        raise ValueError("Account, reference, dan deskripsi wajib diisi.")
+    if len(reference_key) > 160 or len(description) > 240:
+        raise ValueError("Reference atau deskripsi terlalu panjang.")
+    if not amount > 0 or not pd.notna(amount):
+        raise ValueError("Nominal cash adjustment harus positif dan finite.")
+    if currency not in {"IDR", "USD", "SGD", "AUD", "EUR", "GBP"}:
+        raise ValueError("Currency tidak didukung.")
+    fill_key = f"CASH:{reference_key}"
+    initialize_ledger(path)
+    with _db(path) as conn:
+        account = conn.execute("SELECT * FROM portfolio_accounts WHERE account_id=?", (account_id,)).fetchone()
+        if not account:
+            raise ValueError(f"Akun {account_id} tidak ditemukan.")
+        if str(account["currency"]).upper() != currency:
+            raise ValueError(f"Currency event {currency} berbeda dari base currency akun {account['currency']}; konversi FX tidak tersedia.")
+        existing = conn.execute("SELECT * FROM portfolio_transactions WHERE fill_key=?", (fill_key,)).fetchone()
+        if existing:
+            if str(existing["account_id"]) != account_id or abs(float(existing["cash_delta"])-amount) > 0.01:
+                raise ValueError("Reference sudah digunakan oleh cash adjustment berbeda.")
+            return {"status": "duplicate", "fill_key": fill_key}
+        payload = {"type": "CASH_ADJUSTMENT", "reference_key": reference_key,
+                   "account_id": account_id, "currency": currency, "amount": amount,
+                   "description": description}
+        conn.execute(
+            """INSERT INTO portfolio_transactions
+               (fill_key,account_id,order_id,timestamp_utc,symbol,side,quantity,price,
+                fees,cash_delta,realized_pnl,payload_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (fill_key, account_id, reference_key, _now(), "CASH", "DIVIDEND",
+             0.0, 0.0, 0.0, amount, 0.0, json.dumps(payload, allow_nan=False)),
+        )
+    return {"status": "posted", "fill_key": fill_key, "cash_delta": amount}
+
 def account_snapshot(account_id: str, path: str | Path | None = None) -> dict[str, Any]:
     initialize_ledger(path)
     with _db(path) as conn:
