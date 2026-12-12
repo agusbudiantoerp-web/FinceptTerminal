@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import io
+import sys
+import unittest
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from market_microstructure import parse_ohlcv, parse_orderbook
+
+
+class MarketMicrostructureInputTests(unittest.TestCase):
+    def test_ohlcv_parser_normalizes_symbol_and_validates_bar(self):
+        csv = io.StringIO(
+            "Date,Symbol,Open,High,Low,Close,Volume\n"
+            "2026-01-01,bbca.jk,100,105,98,103,1000\n"
+        )
+        result = parse_ohlcv(csv)
+        self.assertEqual(result.iloc[0]["Symbol"], "BBCA.JK")
+        self.assertEqual(result.iloc[0]["Volume"], 1000)
+
+    def test_ohlcv_parser_rejects_infinite_and_inconsistent_bars(self):
+        infinite = io.StringIO(
+            "Date,Symbol,Open,High,Low,Close,Volume\n"
+            "2026-01-01,AAA,100,105,98,103,inf\n"
+        )
+        with self.assertRaisesRegex(ValueError, "finite"):
+            parse_ohlcv(infinite)
+        inconsistent = io.StringIO(
+            "Date,Symbol,Open,High,Low,Close,Volume\n"
+            "2026-01-01,AAA,100,99,98,103,1000\n"
+        )
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            parse_ohlcv(inconsistent)
+
+    def test_ohlcv_parser_rejects_duplicate_symbol_timestamp(self):
+        csv = io.StringIO(
+            "Date,Symbol,Open,High,Low,Close,Volume\n"
+            "2026-01-01,AAA,100,105,98,103,1000\n"
+            "2026-01-01,aaa,100,105,98,103,1000\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            parse_ohlcv(csv)
+
+    def test_orderbook_parser_calculates_spread_depth_and_imbalance(self):
+        csv = io.StringIO(
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
+            "2026-01-01T09:00:00,bbca.jk,99,100,101,50\n"
+        )
+        result = parse_orderbook(csv)
+        row = result.iloc[0]
+        self.assertEqual(row["Symbol"], "BBCA.JK")
+        self.assertEqual(row["Spread"], 2)
+        self.assertEqual(row["Top Depth"], 150)
+        self.assertAlmostEqual(row["Top Imbalance"], 1 / 3)
+
+    def test_orderbook_parser_rejects_crossed_and_nonfinite_snapshots(self):
+        crossed = io.StringIO(
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
+            "2026-01-01T09:00:00,AAA,101,100,100,50\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Crossed"):
+            parse_orderbook(crossed)
+        infinite = io.StringIO(
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
+            "2026-01-01T09:00:00,AAA,99,inf,101,50\n"
+        )
+        with self.assertRaisesRegex(ValueError, "finite"):
+            parse_orderbook(infinite)
+
+    def test_orderbook_parser_rejects_duplicate_snapshots(self):
+        csv = io.StringIO(
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
+            "2026-01-01T09:00:00,AAA,99,100,101,50\n"
+            "2026-01-01T09:00:00,AAA,99,110,101,50\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            parse_orderbook(csv)
+
+
+if __name__ == "__main__":
+    unittest.main()
