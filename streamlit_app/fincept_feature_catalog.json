@@ -781,6 +781,12 @@
       "category": "Derivatives & Commodity Markets",
       "scope": "Cost-of-carry fair futures valuation with risk-free rate, storage cost, convenience yield and income yield; market basis, fair-value premium/discount, contango/backwardation classification; futures long/short P&L and notional exposure; initial/maintenance margin and margin-call diagnostics; calendar spread and tenor analysis; portfolio P&L aggregation; futures price shock scenarios; CSV templates and exports; simplified deterministic carry and margin assumptions, no live exchange feeds, delivery/quality/location basis, SPAN offsets, clearing or execution",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional CDS & Credit Derivatives Intelligence",
+      "category": "Credit Derivatives & Risk",
+      "scope": "Single-name CDS protection and premium leg valuation; flat-hazard survival and cumulative default probability; par spread, risky annuity and buyer/seller upfront cashflow convention; spread DV01; credit hazard shock sensitivity; CDS portfolio directional exposure and reference expected-loss aggregation; CSV templates and exports; simplified flat hazard/discount curves and midpoint default/accrual approximations, no calibrated issuer curves, restructuring/legal settlement, counterparty CVA, index tranche waterfall or live dealer data",
+      "status": "implemented"
     }
   ]
 }
