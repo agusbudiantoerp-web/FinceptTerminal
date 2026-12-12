@@ -14,11 +14,33 @@ def _pdf(x: float) -> float:
 
 
 def _validate(S, K, T, r, q, sigma):
-    vals = np.asarray([S, K, T, r, q, sigma], dtype=float)
-    if not np.isfinite(vals).all():
-        raise ValueError("All pricing inputs must be finite.")
+    try:
+        vals = np.asarray([S, K, T, r, q, sigma], dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Pricing inputs must be numeric scalars.") from exc
+    if vals.shape != (6,) or not np.isfinite(vals).all():
+        raise ValueError("All pricing inputs must be finite scalars.")
+    S, K, T, r, q, sigma = vals.tolist()
     if S <= 0 or K <= 0 or T <= 0 or sigma <= 0:
         raise ValueError("Spot, strike, maturity and volatility must be positive.")
+    if T > 100 or sigma > 10 or abs(r) > 5 or abs(q) > 5:
+        raise ValueError("Maturity must be <=100 years, volatility <=1000%, and absolute rates <=500%.")
+
+
+def _d_values(S, K, T, r, q, sigma):
+    root_t = math.sqrt(T)
+    d1 = (math.log(S) - math.log(K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * root_t)
+    d2 = d1 - sigma * root_t
+    if not np.isfinite([d1, d2]).all():
+        raise ValueError("Option pricing produced non-finite d1/d2 values.")
+    return d1, d2
+
+
+def _finite_price(value):
+    result = float(value)
+    if not math.isfinite(result) or result < 0:
+        raise ValueError("Option pricing produced a non-finite or negative value.")
+    return result
 
 
 def black_scholes_price(S, K, T, r, q, sigma, option_type="CALL"):
@@ -26,21 +48,27 @@ def black_scholes_price(S, K, T, r, q, sigma, option_type="CALL"):
     kind = str(option_type).upper()
     if kind not in ("CALL", "PUT"):
         raise ValueError("option_type must be CALL or PUT.")
-    root_t = math.sqrt(T)
-    d1 = (math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * root_t)
-    d2 = d1 - sigma * root_t
-    if kind == "CALL":
-        return S * math.exp(-q*T) * _cdf(d1) - K * math.exp(-r*T) * _cdf(d2)
-    return K * math.exp(-r*T) * _cdf(-d2) - S * math.exp(-q*T) * _cdf(-d1)
+    d1, d2 = _d_values(S, K, T, r, q, sigma)
+    try:
+        discount_q, discount_r = math.exp(-q * T), math.exp(-r * T)
+        if kind == "CALL":
+            value = S * discount_q * _cdf(d1) - K * discount_r * _cdf(d2)
+        else:
+            value = K * discount_r * _cdf(-d2) - S * discount_q * _cdf(-d1)
+    except OverflowError as exc:
+        raise ValueError("Discount factor overflowed; review rates and maturity.") from exc
+    return _finite_price(value)
 
 
 def black_scholes_greeks(S, K, T, r, q, sigma, option_type="CALL"):
     price = black_scholes_price(S, K, T, r, q, sigma, option_type)
     kind = str(option_type).upper()
     root_t = math.sqrt(T)
-    d1 = (math.log(S/K) + (r-q+0.5*sigma*sigma)*T)/(sigma*root_t)
-    d2 = d1-sigma*root_t
-    discount_q, discount_r = math.exp(-q*T), math.exp(-r*T)
+    d1, d2 = _d_values(S, K, T, r, q, sigma)
+    try:
+        discount_q, discount_r = math.exp(-q*T), math.exp(-r*T)
+    except OverflowError as exc:
+        raise ValueError("Greek discount factor overflowed; review rates and maturity.") from exc
     gamma = discount_q*_pdf(d1)/(S*sigma*root_t)
     vega = S*discount_q*_pdf(d1)*root_t
     if kind == "CALL":
@@ -51,8 +79,11 @@ def black_scholes_greeks(S, K, T, r, q, sigma, option_type="CALL"):
         delta = discount_q*(_cdf(d1)-1.0)
         theta = -(S*discount_q*_pdf(d1)*sigma)/(2*root_t) + q*S*discount_q*_cdf(-d1) - r*K*discount_r*_cdf(-d2)
         rho = -K*T*discount_r*_cdf(-d2)
-    return {"price": float(price), "delta": float(delta), "gamma": float(gamma),
-            "vega": float(vega), "theta_per_year": float(theta), "rho": float(rho)}
+    result = {"price": float(price), "delta": float(delta), "gamma": float(gamma),
+              "vega": float(vega), "theta_per_year": float(theta), "rho": float(rho)}
+    if not np.isfinite(list(result.values())).all():
+        raise ValueError("Option Greeks contain non-finite values.")
+    return result
 
 
 def implied_volatility(market_price, S, K, T, r, q, option_type="CALL", tolerance=1e-8, max_iter=200):
@@ -205,7 +236,8 @@ def diagnose_option_surface(surface: pd.DataFrame, calendar_tolerance: float = 1
     numeric = ["strike", "maturity_years", "spot", "implied_volatility", "total_variance"]
     for col in numeric:
         df[col] = pd.to_numeric(df[col], errors="coerce")
-    if not np.isfinite(df[numeric].to_numpy(dtype=float)).all():
+    diagnostic_numeric = numeric + ["risk_free_rate", "dividend_yield"]
+    if not np.isfinite(df[diagnostic_numeric].to_numpy(dtype=float)).all():
         raise ValueError("Surface numeric values must be finite.")
     if (df[["strike", "maturity_years", "spot", "implied_volatility"]] <= 0).any().any():
         raise ValueError("Strike, maturity, spot and implied volatility must be positive.")
@@ -228,6 +260,7 @@ def diagnose_option_surface(surface: pd.DataFrame, calendar_tolerance: float = 1
                     "longer_total_variance": float(vals[i]),
                 })
     butterfly_violations = []
+    butterfly_check_count = 0
     calls = df[df["option_type"].astype(str).str.upper() == "CALL"]
     for maturity, group in calls.groupby("maturity_years"):
         # Use only a single spot/rate/dividend slice to avoid mixing underlyings or curves.
@@ -240,6 +273,7 @@ def diagnose_option_surface(surface: pd.DataFrame, calendar_tolerance: float = 1
             strikes = ordered["strike"].to_numpy(dtype=float)
             prices = ordered["market_price"].to_numpy(dtype=float) if "market_price" in ordered else ordered["model_price"].to_numpy(dtype=float)
             slopes = np.diff(prices) / np.diff(strikes)
+            butterfly_check_count += max(len(slopes) - 1, 0)
             for i in range(1, len(slopes)):
                 if slopes[i] < slopes[i - 1] - tol:
                     butterfly_violations.append({
@@ -254,7 +288,7 @@ def diagnose_option_surface(surface: pd.DataFrame, calendar_tolerance: float = 1
         "calendar_violations": pd.DataFrame(calendar_violations),
         "butterfly_violations": pd.DataFrame(butterfly_violations),
         "calendar_check_count": int(sum(max(len(g.groupby("maturity_years")) - 1, 0) for _, g in df.groupby("moneyness_bucket"))),
-        "butterfly_check_count": int(len(butterfly_violations)),
+        "butterfly_check_count": int(butterfly_check_count),
         "calendar_pass": len(calendar_violations) == 0,
         "butterfly_pass": len(butterfly_violations) == 0,
         "warning": "Discrete diagnostics on supplied strikes/expiries only; not a proof of continuous surface arbitrage-freedom.",
@@ -292,8 +326,8 @@ def aggregate_option_portfolio_stress(
                 for dr in rate_shocks_bps:
                     for days in day_steps:
                         shocks = np.asarray([ds, dv, dr, days], dtype=float)
-                        if not np.isfinite(shocks).all() or days < 0:
-                            raise ValueError("Scenario shocks must be finite and elapsed days non-negative.")
+                        if not np.isfinite(shocks).all() or days < 0 or float(ds) <= -1:
+                            raise ValueError("Scenario shocks must be finite, spot shock must exceed -100%, and elapsed days non-negative.")
                         shocked_t = float(row["maturity_years"]) - float(days) / 365.0
                         shocked_spot = float(row["spot"]) * (1.0 + float(ds))
                         shocked_vol = float(row["implied_volatility"]) + float(dv)
