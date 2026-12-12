@@ -78,13 +78,25 @@ def optimize_long_only(
         prior = np.full(n, 1.0 / n)
     else:
         prior = np.asarray(current_weights, dtype=float).reshape(-1)
-        if prior.shape != (n,) or not np.isfinite(prior).all() or (prior < 0).any() or prior.sum() <= 0:
+        if prior.shape != (n,) or not np.isfinite(prior).all() or (prior < 0).any():
             raise ValueError("Current weights must be finite, non-negative, and match the asset count.")
-        prior = prior / prior.sum()
+        prior_total = float(prior.sum())
+        if not np.isfinite(prior_total) or prior_total <= 0:
+            raise ValueError("Current weights must have a finite positive total.")
+        prior = prior / prior_total
 
-    cov = (cov + cov.T) / 2.0
-    eigenvalues, eigenvectors = np.linalg.eigh(cov)
+    cov = cov / 2.0 + cov.T / 2.0
+    if not np.isfinite(cov).all():
+        raise ValueError("Symmetrized covariance exceeds the supported numeric range.")
+    try:
+        eigenvalues, eigenvectors = np.linalg.eigh(cov)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("Covariance eigendecomposition did not converge.") from exc
+    if not np.isfinite(eigenvalues).all() or not np.isfinite(eigenvectors).all():
+        raise ValueError("Covariance eigendecomposition returned non-finite values.")
     cov = (eigenvectors * np.maximum(eigenvalues, 1e-10)) @ eigenvectors.T
+    if not np.isfinite(cov).all():
+        raise ValueError("Regularized covariance exceeds the supported numeric range.")
     bounds = [(min_weight, max_weight)] * n
     constraint = {"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)}
     initial = np.full(n, min_weight, dtype=float)
@@ -156,6 +168,11 @@ def optimize_long_only(
     volatility = np.sqrt(np.maximum(0.0, np.einsum("ij,jk,ik->i", weights, cov, weights)))
     sharpe = np.divide(returns - risk_free_rate, volatility,
                        out=np.full_like(returns, -np.inf), where=volatility > 0)
+    finite_outputs = (returns, gross_returns, turnovers, costs, volatility)
+    if not all(np.isfinite(values).all() for values in finite_outputs):
+        raise ValueError("Optimized portfolio metrics overflowed; check input scales.")
+    if np.isnan(sharpe).any() or np.isposinf(sharpe).any():
+        raise ValueError("Optimized Sharpe ratios are not numerically valid.")
     return {
         "weights": weights,
         "returns": returns,
