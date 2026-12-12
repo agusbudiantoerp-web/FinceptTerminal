@@ -679,6 +679,12 @@
       "category": "Fund Treasury & Operations",
       "scope": "Multi-currency daily cash ladder from user-provided opening balances and dated inflows/outflows; stressed outflow uplift, inflow realization haircut, projected closing cash, deficit days and peak funding gap by currency; CSV templates and exports; no FX netting, bank connectivity or payment execution",
       "status": "implemented"
+    },
+    {
+      "name": "Settlement & Custody Operations",
+      "category": "Portfolio Operations",
+      "scope": "Read-only internal trade versus custodian settlement matching; detects missing/unmatched trades, data/quantity/price/net-amount breaks and pending/failed settlement statuses; independent internal-versus-custodian holdings reconciliation with quantity and market-value exceptions; CSV templates and exports; no CSD/CCP connectivity or cash/securities movement",
+      "status": "implemented"
     }
   ]
 }
