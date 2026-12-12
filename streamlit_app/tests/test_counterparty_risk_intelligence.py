@@ -1,0 +1,84 @@
+import unittest
+
+import pandas as pd
+
+from streamlit_app.counterparty_risk_intelligence import (
+    calculate_netting_exposure,
+    calculate_xva,
+    wrong_way_risk_stress,
+)
+
+
+class CounterpartyRiskTests(unittest.TestCase):
+    def setUp(self):
+        self.trades = pd.DataFrame([
+            {"trade_id":"T1","counterparty":"CP1","netting_set":"N1","mtm":1000,
+             "collateral_received":200,"collateral_posted":0,"threshold":100,
+             "independent_amount":50,"minimum_transfer_amount":10,"pfe_addon":100},
+            {"trade_id":"T2","counterparty":"CP1","netting_set":"N1","mtm":-300,
+             "collateral_received":200,"collateral_posted":0,"threshold":100,
+             "independent_amount":50,"minimum_transfer_amount":10,"pfe_addon":50},
+        ])
+        self.profile = pd.DataFrame([
+            {"counterparty":"CP1","netting_set":"N1","year":1,"ee":1000,"ene":200,
+             "discount_factor":0.95,"marginal_pd":0.02,"counterparty_lgd":0.6,
+             "own_lgd":0.45,"funding_spread_bps":100},
+            {"counterparty":"CP1","netting_set":"N1","year":2,"ee":800,"ene":300,
+             "discount_factor":0.9,"marginal_pd":0.03,"counterparty_lgd":0.6,
+             "own_lgd":0.45,"funding_spread_bps":110},
+        ])
+
+    def test_netting_applies_collateral_once_per_set(self):
+        result = calculate_netting_exposure(self.trades, 2.0)
+        self.assertEqual(len(result), 1)
+        self.assertAlmostEqual(result.current_exposure.iloc[0], 350.0)
+        self.assertAlmostEqual(result.pfe_proxy.iloc[0], 650.0)
+
+    def test_mta_zeroes_small_transfer_exposure(self):
+        trades = self.trades.copy()
+        trades["mtm"] = 355
+        trades.loc[1, "mtm"] = 0
+        trades["collateral_received"] = 0
+        trades["threshold"] = 0
+        trades["independent_amount"] = 0
+        trades["minimum_transfer_amount"] = 100
+        result = calculate_netting_exposure(trades)
+        self.assertEqual(result.current_exposure.iloc[0], 0.0)
+
+    def test_rejects_inconsistent_collateral_terms_in_netting_set(self):
+        trades = self.trades.copy()
+        trades.loc[1, "threshold"] = 200
+        with self.assertRaisesRegex(ValueError, "consistent within netting set"):
+            calculate_netting_exposure(trades)
+
+    def test_rejects_duplicate_trade_ids(self):
+        trades = self.trades.copy()
+        trades.loc[1, "trade_id"] = "T1"
+        with self.assertRaisesRegex(ValueError, "trade_id must be unique"):
+            calculate_netting_exposure(trades)
+
+    def test_xva_components_are_positive_for_positive_profiles(self):
+        profile, summary = calculate_xva(self.profile)
+        self.assertGreater(summary["CVA"], 0)
+        self.assertGreater(summary["DVA"], 0)
+        self.assertGreater(summary["FVA"], 0)
+        self.assertEqual(len(profile), 2)
+
+    def test_rejects_invalid_xva_probability(self):
+        profile = self.profile.copy()
+        profile.loc[0, "marginal_pd"] = 1.2
+        with self.assertRaisesRegex(ValueError, "marginal_pd"):
+            calculate_xva(profile)
+
+    def test_wrong_way_stress_increases_cva(self):
+        result = wrong_way_risk_stress(self.profile, 1.5, 1.5, 0.05)
+        self.assertTrue((result.stressed_cva >= result.base_cva).all())
+        self.assertGreater(result.stressed_cva.sum(), result.base_cva.sum())
+
+    def test_rejects_weakening_wrong_way_multiplier(self):
+        with self.assertRaisesRegex(ValueError, "multipliers must be"):
+            wrong_way_risk_stress(self.profile, 0.9, 1.0, 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
