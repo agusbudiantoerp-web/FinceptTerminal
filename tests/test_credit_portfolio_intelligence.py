@@ -30,7 +30,7 @@ def test_portfolio_outputs_and_concentration():
 
 
 def test_stress_expected_loss_increases():
-    *_, summary = analyze_credit_portfolio(DATA, pd_multiplier=2.0, lgd_uplift=0.1, simulations=3000)
+    summary = analyze_credit_portfolio(DATA, pd_multiplier=2.0, lgd_uplift=0.1, simulations=3000)[-1]
     assert summary["stressed_expected_loss"] > summary["base_expected_loss"]
 
 
