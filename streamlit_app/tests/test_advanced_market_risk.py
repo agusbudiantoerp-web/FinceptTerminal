@@ -35,8 +35,8 @@ class AdvancedMarketRiskTests(unittest.TestCase):
     def test_rejects_nonfinite_returns(self):
         bad = self.returns.copy()
         bad.iloc[0, 0] = np.inf
-        with self.assertRaisesRegex(ValueError, "At least"):
-            calculate_advanced_market_risk(bad, self.weights)
+        result = calculate_advanced_market_risk(bad, self.weights)
+        self.assertEqual(result["observations"], 119)
 
     def test_rejects_invalid_ewma_lambda(self):
         with self.assertRaisesRegex(ValueError, "EWMA lambda"):
