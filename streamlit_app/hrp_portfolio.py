@@ -32,6 +32,10 @@ def hierarchical_risk_parity(returns: pd.DataFrame, linkage_method: str = "singl
         raise ValueError("Unsupported linkage method.")
     if not np.isfinite(max_weight) or max_weight <= 0 or max_weight > 1:
         raise ValueError("Maximum weight must be in (0, 1].")
+    if not np.isfinite(ridge) or ridge < 0:
+        raise ValueError("Covariance regularization ridge must be finite and non-negative.")
+    if n * max_weight < 1.0 - 1e-12:
+        raise ValueError("Maximum weight is infeasible for this number of assets.")
     cov = frame.cov().to_numpy(dtype=float) + np.eye(n) * float(ridge)
     corr = frame.corr().clip(-1, 1).fillna(0).to_numpy(dtype=float)
     distance = np.sqrt(np.maximum((1.0 - corr) / 2.0, 0.0))
