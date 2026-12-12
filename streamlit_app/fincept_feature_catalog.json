@@ -817,6 +817,12 @@
       "category": "Fixed Income & Structured Credit",
       "scope": "Commercial property mortgage tape validation; property type and NOI underwriting; DSCR and LTV diagnostics; maturity ladder and balloon exposure; NOI/property-value stress; default and recovery scenarios; CPR/prepayment and defeasance assumption; monthly pool cashflows; sequential-pay tranche principal, interest and reverse-seniority credit-loss waterfall; tranche WAL and CSV exports. Simplified deterministic model; no loan-level legal docs, servicing advances, rating-agency model, actual defeasance valuation or live trustee data.",
       "status": "implemented"
+    },
+    {
+      "name": "Institutional Agency MBS & Mortgage Servicing Analytics",
+      "category": "Fixed Income & Structured Credit",
+      "scope": "Monthly mortgage pool servicing roll-forward; performing and 30/60/90+ delinquency balances with cure and roll-rate assumptions; CPR-to-SMM prepayment; defaults and recoveries; servicing-strip accrual; escrow disbursement and balances; separately tracked servicing advances and receivables; investor principal/interest remittance; loan tape validation and monthly CSV exports. Explicit deterministic assumptions; not an agency, servicer, trustee or investor-certified remittance model.",
+      "status": "implemented"
     }
   ]
 }
