@@ -535,6 +535,12 @@
       "category": "Portfolio",
       "scope": "Account-linked dividend event register with ex/pay dates, gross/withholding/net amounts, EXPECTED/RECEIVED/CANCELLED status, CSV import/export, per-currency income summaries and duplicate controls; no automatic cash posting, entitlement verification, tax computation, FX conversion or forecast",
       "status": "partial"
+    },
+    {
+      "name": "Portfolio Holdings Reconciliation",
+      "category": "Portfolio Operations",
+      "scope": "Compare selected paper portfolio holdings with broker/custodian CSV statements; match symbols, quantities and optional average cost; identify ledger-only, external-only, quantity and cost exceptions; CSV export; no automatic adjustment, broker sync, FX or corporate-action normalization",
+      "status": "partial"
     }
   ]
 }
