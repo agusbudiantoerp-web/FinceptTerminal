@@ -96,7 +96,7 @@ def reconcile_custody_positions(internal: pd.DataFrame, statement: pd.DataFrame,
 
 def calculate_securities_lending(positions: pd.DataFrame, loans: pd.DataFrame) -> dict:
     pcols = ["Account", "Symbol", "Currency", "Custody Quantity", "Lendable %"]
-    lcols = ["Loan Ref", "Account", "Symbol", "Currency", "Quantity", "Direction",
+    lcols = ["Loan Ref", "Account", "Symbol", "Currency", "Quantity", "Loan Market Value", "Direction",
              "Fee Rate %", "Start Date", "Due Date", "Collateral Value", "Collateral Haircut %"]
     if not isinstance(positions, pd.DataFrame) or not set(pcols).issubset(positions.columns):
         raise ValueError("Securities positions require: " + ", ".join(pcols))
@@ -106,7 +106,7 @@ def calculate_securities_lending(positions: pd.DataFrame, loans: pd.DataFrame) -
         raise ValueError("Positions and loan records cannot be empty.")
     p, l = positions[pcols].copy(), loans[lcols].copy()
     for frame, cols in [(p, ["Custody Quantity", "Lendable %"]),
-                        (l, ["Quantity", "Fee Rate %", "Collateral Value", "Collateral Haircut %"])]:
+                        (l, ["Quantity", "Loan Market Value", "Fee Rate %", "Collateral Value", "Collateral Haircut %"])]:
         for col in cols:
             frame[col] = pd.to_numeric(frame[col], errors="coerce")
         if not np.isfinite(frame[cols].to_numpy(dtype=float)).all():
@@ -120,7 +120,7 @@ def calculate_securities_lending(positions: pd.DataFrame, loans: pd.DataFrame) -
         raise ValueError("Position keys and Loan Ref must be unique.")
     if (p["Custody Quantity"] < 0).any() or ((p["Lendable %"] < 0) | (p["Lendable %"] > 100)).any():
         raise ValueError("Custody quantity must be non-negative and lendable percentage 0–100%.")
-    if (l["Quantity"] <= 0).any() or (l["Fee Rate %"] < 0).any() or (l["Collateral Value"] < 0).any() or ((l["Collateral Haircut %"] < 0) | (l["Collateral Haircut %"] > 100)).any():
+    if (l["Quantity"] <= 0).any() or (l["Loan Market Value"] <= 0).any() or (l["Fee Rate %"] < 0).any() or (l["Collateral Value"] < 0).any() or ((l["Collateral Haircut %"] < 0) | (l["Collateral Haircut %"] > 100)).any():
         raise ValueError("Loan quantities, fees and collateral values are invalid.")
     if not l["Direction"].isin({"LEND","BORROW"}).all():
         raise ValueError("Loan direction must be LEND or BORROW.")
@@ -129,8 +129,9 @@ def calculate_securities_lending(positions: pd.DataFrame, loans: pd.DataFrame) -
     if l[["Start Date","Due Date"]].isna().any().any() or (l["Due Date"] < l["Start Date"]).any():
         raise ValueError("Loan start and due dates must be valid and ordered.")
     l["Net Collateral Value"] = l["Collateral Value"] * (1-l["Collateral Haircut %"]/100)
-    l["Collateral Coverage %"] = np.where(l["Quantity"]>0, l["Net Collateral Value"]/l["Quantity"]*100, np.nan)
-    l["Annualized Fee Accrual"] = l["Quantity"] * l["Fee Rate %"] / 100
+    l["Collateral Coverage %"] = l["Net Collateral Value"]/l["Loan Market Value"]*100
+    l["Collateral Surplus / (Shortfall)"] = l["Net Collateral Value"]-l["Loan Market Value"]
+    l["Annualized Fee Accrual"] = l["Loan Market Value"] * l["Fee Rate %"] / 100
     lent = l[l["Direction"].eq("LEND")].groupby(["Account","Symbol","Currency"],as_index=False)["Quantity"].sum().rename(columns={"Quantity":"On Loan"})
     out = p.merge(lent,on=["Account","Symbol","Currency"],how="left").fillna({"On Loan":0.0})
     out["Lendable Quantity"] = out["Custody Quantity"]*out["Lendable %"]/100
@@ -141,7 +142,7 @@ def calculate_securities_lending(positions: pd.DataFrame, loans: pd.DataFrame) -
             "total_borrowed":float(l.loc[l["Direction"].eq("BORROW"),"Quantity"].sum()),
             "annualized_lending_fee":float(l.loc[l["Direction"].eq("LEND"),"Annualized Fee Accrual"].sum()),
             "annualized_borrow_cost":float(l.loc[l["Direction"].eq("BORROW"),"Annualized Fee Accrual"].sum()),
-            "collateral_shortfall":float((l["Quantity"]-l["Net Collateral Value"]).clip(lower=0).sum()),
+            "collateral_shortfall":float((-l["Collateral Surplus / (Shortfall)"]).clip(lower=0).sum()),
             "over_lent_quantity":float(out["Over-Lent Quantity"].sum())}
 
 
@@ -189,6 +190,43 @@ def build_settlement_liquidity_exposure(internal: pd.DataFrame, custodian: pd.Da
     return {"exposure":exposure,"exceptions":statuses,"total_buy_funding":float(left.loc[left["Side"].eq("BUY"),"Net Amount"].sum()),
             "total_sell_receipts":float(left.loc[left["Side"].eq("SELL"),"Net Amount"].sum()),
             "failed_or_unmatched":int((~result["Reconciliation Status"].eq("MATCHED_SETTLED")).sum())}
+
+
+def analyze_prime_brokerage(accounts: pd.DataFrame) -> dict:
+    cols=["Account","Currency","Gross Long Market Value","Gross Short Market Value",
+          "Debit Balance","Credit Balance","Financing Rate %","Short Rebate %","Initial Margin %","Maintenance Margin %"]
+    if not isinstance(accounts,pd.DataFrame) or not set(cols).issubset(accounts.columns):
+        raise ValueError("Prime brokerage accounts require: "+", ".join(cols))
+    if accounts.empty: raise ValueError("Prime brokerage account schedule cannot be empty.")
+    d=accounts[cols].copy()
+    for col in ["Account","Currency"]:
+        d[col]=d[col].astype(str).str.strip().str.upper()
+        if d[col].eq("").any(): raise ValueError(f"{col} cannot be blank.")
+    if d["Account"].duplicated().any(): raise ValueError("Account must be unique per currency; split multi-currency accounts.")
+    numeric=cols[2:]
+    for col in numeric: d[col]=pd.to_numeric(d[col],errors="coerce")
+    if not np.isfinite(d[numeric].to_numpy(dtype=float)).all(): raise ValueError("Prime brokerage numeric inputs must be finite.")
+    if (d[["Gross Long Market Value","Gross Short Market Value","Debit Balance","Credit Balance"]] < 0).any().any():
+        raise ValueError("Exposure and balances cannot be negative.")
+    if ((d[["Financing Rate %","Short Rebate %","Initial Margin %","Maintenance Margin %"]] < 0) |
+        (d[["Financing Rate %","Short Rebate %","Initial Margin %","Maintenance Margin %"]] > 100)).any().any():
+        raise ValueError("Rates and margin percentages must be 0–100%.")
+    if (d["Maintenance Margin %"]>d["Initial Margin %"]).any(): raise ValueError("Maintenance margin cannot exceed initial margin.")
+    d["Net Market Exposure"]=d["Gross Long Market Value"]-d["Gross Short Market Value"]
+    d["Gross Exposure"]=d["Gross Long Market Value"]+d["Gross Short Market Value"]
+    d["Net Debit Funding"]=d["Debit Balance"]-d["Credit Balance"]
+    d["Annual Debit Financing Cost"]=d["Debit Balance"]*d["Financing Rate %"]/100
+    d["Annual Short Rebate"]=d["Gross Short Market Value"]*d["Short Rebate %"]/100
+    d["Annual Net Financing Cost"]=d["Annual Debit Financing Cost"]-d["Annual Short Rebate"]
+    d["Initial Margin Requirement"]=d["Gross Exposure"]*d["Initial Margin %"]/100
+    d["Maintenance Margin Requirement"]=d["Gross Exposure"]*d["Maintenance Margin %"]/100
+    d["Margin Headroom Proxy"]=d["Credit Balance"]-d["Maintenance Margin Requirement"]
+    return {"accounts":d,"gross_exposure":float(d["Gross Exposure"].sum()),
+            "net_exposure":float(d["Net Market Exposure"].sum()),
+            "annual_net_financing_cost":float(d["Annual Net Financing Cost"].sum()),
+            "initial_margin":float(d["Initial Margin Requirement"].sum()),
+            "maintenance_margin":float(d["Maintenance Margin Requirement"].sum()),
+            "negative_headroom_accounts":int(d["Margin Headroom Proxy"].lt(0).sum())}
 
 def settlement_custody_page() -> None:
     st.title("Settlement & Custody Operations")
@@ -257,8 +295,8 @@ def settlement_custody_page() -> None:
         {"Account":"FUND-A","Symbol":"TLKM","Currency":"IDR","Custody Quantity":80000,"Lendable %":60},
     ])
     loan_book=pd.DataFrame([
-        {"Loan Ref":"SL-001","Account":"FUND-A","Symbol":"BBCA","Currency":"IDR","Quantity":40000,"Direction":"LEND","Fee Rate %":2.5,"Start Date":"2026-12-01","Due Date":"2026-12-15","Collateral Value":42000,"Collateral Haircut %":5},
-        {"Loan Ref":"SB-001","Account":"FUND-A","Symbol":"TLKM","Currency":"IDR","Quantity":10000,"Direction":"BORROW","Fee Rate %":3.0,"Start Date":"2026-12-05","Due Date":"2026-12-20","Collateral Value":11000,"Collateral Haircut %":5},
+        {"Loan Ref":"SL-001","Account":"FUND-A","Symbol":"BBCA","Currency":"IDR","Quantity":40000,"Loan Market Value":400000000,"Direction":"LEND","Fee Rate %":2.5,"Start Date":"2026-12-01","Due Date":"2026-12-15","Collateral Value":420000000,"Collateral Haircut %":5},
+        {"Loan Ref":"SB-001","Account":"FUND-A","Symbol":"TLKM","Currency":"IDR","Quantity":10000,"Loan Market Value":100000000,"Direction":"BORROW","Fee Rate %":3.0,"Start Date":"2026-12-05","Due Date":"2026-12-20","Collateral Value":110000000,"Collateral Haircut %":5},
     ])
     lend_in=st.data_editor(lend_positions,num_rows="dynamic",use_container_width=True,key="ulil_lend_positions")
     loans_in=st.data_editor(loan_book,num_rows="dynamic",use_container_width=True,key="ulil_lending_book")
@@ -292,4 +330,25 @@ def settlement_custody_page() -> None:
             st.dataframe(repo["summary"],use_container_width=True,hide_index=True)
             st.dataframe(repo["trades"],use_container_width=True,hide_index=True)
             st.download_button("Export repo financing",repo["trades"].to_csv(index=False).encode(),"ulil_repo_financing.csv","text/csv")
+        except (ValueError,TypeError) as exc: st.error(str(exc))
+
+
+    st.divider()
+    st.header("6 · Prime brokerage financing & margin")
+    st.caption("Account-level gross/net exposure, debit financing, short rebate and indicative margin headroom. This is a planning proxy, not a broker statement or contractual margin calculation.")
+    prime_template=pd.DataFrame([
+        {"Account":"PB-FUND-A","Currency":"USD","Gross Long Market Value":5000000,"Gross Short Market Value":1500000,"Debit Balance":1000000,"Credit Balance":250000,"Financing Rate %":7.0,"Short Rebate %":1.0,"Initial Margin %":50,"Maintenance Margin %":30},
+        {"Account":"PB-FUND-B","Currency":"IDR","Gross Long Market Value":20000000000,"Gross Short Market Value":3000000000,"Debit Balance":4000000000,"Credit Balance":500000000,"Financing Rate %":9.0,"Short Rebate %":2.0,"Initial Margin %":45,"Maintenance Margin %":30},
+    ])
+    prime_in=st.data_editor(prime_template,num_rows="dynamic",use_container_width=True,key="ulil_prime_brokerage")
+    if st.button("ANALYZE PRIME BROKERAGE",key="run_ulil_prime"):
+        try:
+            pb=analyze_prime_brokerage(prime_in)
+            a,b,c,d=st.columns(4)
+            a.metric("Gross exposure",f"{pb['gross_exposure']:,.2f}")
+            b.metric("Net exposure",f"{pb['net_exposure']:,.2f}")
+            c.metric("Annual net financing cost",f"{pb['annual_net_financing_cost']:,.2f}")
+            d.metric("Negative margin headroom",pb["negative_headroom_accounts"])
+            st.dataframe(pb["accounts"],use_container_width=True,hide_index=True)
+            st.download_button("Export prime brokerage analysis",pb["accounts"].to_csv(index=False).encode(),"ulil_prime_brokerage.csv","text/csv")
         except (ValueError,TypeError) as exc: st.error(str(exc))
