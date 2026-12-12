@@ -7,6 +7,7 @@ on:
     paths:
       - "streamlit_app/market_data_hub.py"
       - "streamlit_app/market_feed_engine.py"
+      - "streamlit_app/execution_intelligence.py"
       - "streamlit_app/tests/**"
       - ".github/workflows/market-data-tests.yml"
   pull_request:
