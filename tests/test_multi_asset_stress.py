@@ -48,3 +48,33 @@ def test_stress_rejects_duplicate_tickers_and_nonfinite_market_values():
     bad.loc[0,"Market Value"] = np.inf
     with pytest.raises(ValueError, match="finite numbers"):
         calculate_portfolio_stress(bad, shocks())
+
+
+
+def test_named_scenario_comparison_ranks_worst_case_and_reconciles():
+    scenarios = pd.DataFrame([
+        {"Scenario":"Risk-off","Asset Class":"Equity","Shock %":-30.0},
+        {"Scenario":"Risk-off","Asset Class":"Bonds","Shock %":-4.0},
+        {"Scenario":"Inflation","Asset Class":"Equity","Shock %":-10.0},
+        {"Scenario":"Inflation","Asset Class":"Bonds","Shock %":-12.0},
+    ])
+    from multi_asset_stress import compare_portfolio_scenarios
+    result = compare_portfolio_scenarios(holdings(), scenarios)
+    assert result["scenario_count"] == 2
+    assert result["worst_scenario"] == "Risk-off"
+    assert result["summary"].iloc[0]["Portfolio Return %"] < result["summary"].iloc[1]["Portfolio Return %"]
+    assert result["details"]["Risk-off"]["pnl"] == pytest.approx(-19600.0)
+
+
+def test_named_scenario_comparison_rejects_incomplete_or_duplicate_scenarios():
+    from multi_asset_stress import compare_portfolio_scenarios
+    incomplete = pd.DataFrame([{"Scenario":"Stress","Asset Class":"Equity","Shock %":-20.0}])
+    with pytest.raises(ValueError, match="missing shocks"):
+        compare_portfolio_scenarios(holdings(), incomplete)
+    duplicate = pd.DataFrame([
+        {"Scenario":"Stress","Asset Class":"Equity","Shock %":-20.0},
+        {"Scenario":"Stress","Asset Class":"Equity","Shock %":-10.0},
+        {"Scenario":"Stress","Asset Class":"Bonds","Shock %":-5.0},
+    ])
+    with pytest.raises(ValueError, match="only one shock"):
+        compare_portfolio_scenarios(holdings(), duplicate)
