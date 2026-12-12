@@ -589,3 +589,124 @@ def collateral_margin_page() -> None:
                                "ulil_csa_margin_call.csv", "text/csv")
         except (ValueError, TypeError) as exc:
             st.error(str(exc))
+
+
+PORTFOLIO_MARGIN_REQUIRED = [
+    "Symbol", "Product Group", "Netting Group", "Side", "Quantity", "Multiplier",
+    "Price", "Initial Margin %", "Maintenance Margin %", "Worst Scenario Loss",
+]
+
+
+def calculate_portfolio_margin(
+    positions: pd.DataFrame,
+    offset_credit_rate: float = 0.50,
+    concentration_threshold: float = 0.25,
+    concentration_addon_rate: float = 0.05,
+) -> dict:
+    """Illustrative cross-margin engine with capped long/short offsets and scenario-loss floor."""
+    if not isinstance(positions, pd.DataFrame):
+        raise ValueError("Positions must be supplied as a DataFrame.")
+    missing = [c for c in PORTFOLIO_MARGIN_REQUIRED if c not in positions.columns]
+    if missing:
+        raise ValueError("Portfolio margin schedule requires: " + ", ".join(missing))
+    if positions.empty:
+        raise ValueError("Portfolio margin schedule cannot be empty.")
+    df = positions[PORTFOLIO_MARGIN_REQUIRED].copy()
+    for col in ["Quantity", "Multiplier", "Price", "Initial Margin %", "Maintenance Margin %", "Worst Scenario Loss"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    numeric = df[["Quantity", "Multiplier", "Price", "Initial Margin %", "Maintenance Margin %", "Worst Scenario Loss"]].to_numpy(dtype=float)
+    if not np.isfinite(numeric).all():
+        raise ValueError("Portfolio margin numeric inputs must be finite.")
+    if (df[["Quantity", "Multiplier", "Price"]] <= 0).any().any():
+        raise ValueError("Quantity, multiplier and price must be positive.")
+    if (df["Worst Scenario Loss"] < 0).any():
+        raise ValueError("Worst Scenario Loss must be non-negative.")
+    for col in ["Initial Margin %", "Maintenance Margin %"]:
+        if ((df[col] < 0) | (df[col] > 100)).any():
+            raise ValueError(f"{col} must be between 0 and 100.")
+    if (df["Maintenance Margin %"] > df["Initial Margin %"]).any():
+        raise ValueError("Maintenance margin cannot exceed initial margin.")
+    for col in ["Symbol", "Product Group", "Netting Group", "Side"]:
+        df[col] = df[col].astype(str).str.strip()
+        if df[col].eq("").any():
+            raise ValueError(f"{col} cannot be blank.")
+    df["Side"] = df["Side"].str.upper()
+    if not df["Side"].isin(["LONG", "SHORT"]).all():
+        raise ValueError("Side must be LONG or SHORT.")
+    params = np.asarray([offset_credit_rate, concentration_threshold, concentration_addon_rate], dtype=float)
+    if not np.isfinite(params).all():
+        raise ValueError("Portfolio margin parameters must be finite.")
+    if not 0 <= offset_credit_rate <= 1 or not 0 < concentration_threshold <= 1 or not 0 <= concentration_addon_rate <= 1:
+        raise ValueError("Offset rate and concentration add-on must be 0–100%; threshold must be in (0,1].")
+    df["Notional"] = df["Quantity"] * df["Multiplier"] * df["Price"]
+    df["Gross Initial Margin"] = df["Notional"] * df["Initial Margin %"] / 100
+    df["Gross Maintenance Margin"] = df["Notional"] * df["Maintenance Margin %"] / 100
+    df["Side Sign"] = np.where(df["Side"].eq("LONG"), 1.0, -1.0)
+    df["Signed Notional"] = df["Notional"] * df["Side Sign"]
+    df["Initial Margin Offset Credit"] = 0.0
+    df["Maintenance Margin Offset Credit"] = 0.0
+    df["Scenario Loss Offset Credit"] = 0.0
+    group_rows = []
+    for group, idx in df.groupby("Netting Group", sort=True).groups.items():
+        part = df.loc[idx]
+        long_im = float(part.loc[part["Side"].eq("LONG"), "Gross Initial Margin"].sum())
+        short_im = float(part.loc[part["Side"].eq("SHORT"), "Gross Initial Margin"].sum())
+        long_mm = float(part.loc[part["Side"].eq("LONG"), "Gross Maintenance Margin"].sum())
+        short_mm = float(part.loc[part["Side"].eq("SHORT"), "Gross Maintenance Margin"].sum())
+        long_loss = float(part.loc[part["Side"].eq("LONG"), "Worst Scenario Loss"].sum())
+        short_loss = float(part.loc[part["Side"].eq("SHORT"), "Worst Scenario Loss"].sum())
+        im_credit = min(long_im, short_im) * offset_credit_rate
+        mm_credit = min(long_mm, short_mm) * offset_credit_rate
+        loss_credit = min(long_loss, short_loss) * offset_credit_rate
+        df.loc[idx, "Initial Margin Offset Credit"] = im_credit * 0.5
+        df.loc[idx, "Maintenance Margin Offset Credit"] = mm_credit * 0.5
+        df.loc[idx, "Scenario Loss Offset Credit"] = loss_credit * 0.5
+        group_rows.append({
+            "Netting Group": group,
+            "Gross Initial Margin": long_im + short_im,
+            "Initial Margin Offset Credit": im_credit,
+            "Net Initial Margin": long_im + short_im - im_credit,
+            "Gross Maintenance Margin": long_mm + short_mm,
+            "Maintenance Margin Offset Credit": mm_credit,
+            "Net Maintenance Margin": long_mm + short_mm - mm_credit,
+            "Gross Scenario Loss": long_loss + short_loss,
+            "Scenario Loss Offset Credit": loss_credit,
+            "Net Scenario Loss": long_loss + short_loss - loss_credit,
+            "Net Signed Notional": float(part["Signed Notional"].sum()),
+        })
+    groups = pd.DataFrame(group_rows)
+    df["Concentration Weight"] = df.groupby("Product Group")["Notional"].transform("sum") / float(df["Notional"].sum())
+    df["Concentration Add-on"] = np.where(
+        df["Concentration Weight"] > concentration_threshold,
+        df["Notional"] * concentration_addon_rate, 0.0
+    )
+    gross_im = float(groups["Gross Initial Margin"].sum())
+    im_credit = float(groups["Initial Margin Offset Credit"].sum())
+    net_im = gross_im - im_credit
+    gross_mm = float(groups["Gross Maintenance Margin"].sum())
+    mm_credit = float(groups["Maintenance Margin Offset Credit"].sum())
+    net_mm = gross_mm - mm_credit
+    gross_scenario = float(groups["Gross Scenario Loss"].sum())
+    scenario_credit = float(groups["Scenario Loss Offset Credit"].sum())
+    net_scenario = gross_scenario - scenario_credit
+    concentration_addon = float(df["Concentration Add-on"].sum())
+    initial = max(net_im, net_scenario) + concentration_addon
+    maintenance = max(net_mm, net_scenario * 0.75) + concentration_addon
+    summary = {
+        "gross_notional": float(df["Notional"].sum()),
+        "gross_initial_margin": gross_im,
+        "initial_margin_offset_credit": im_credit,
+        "net_initial_margin_before_scenario_floor": net_im,
+        "gross_maintenance_margin": gross_mm,
+        "maintenance_margin_offset_credit": mm_credit,
+        "net_maintenance_margin_before_scenario_floor": net_mm,
+        "gross_scenario_loss": gross_scenario,
+        "scenario_loss_offset_credit": scenario_credit,
+        "net_scenario_loss": net_scenario,
+        "concentration_addon": concentration_addon,
+        "initial_margin_requirement": initial,
+        "maintenance_margin_requirement": maintenance,
+        "offset_credit_rate": float(offset_credit_rate),
+        "methodology": "Illustrative user-assumption cross-margin proxy; not an exchange, CCP, broker or regulatory margin model.",
+    }
+    return {"positions": df, "netting_groups": groups, "summary": summary}
