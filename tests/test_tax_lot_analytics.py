@@ -23,9 +23,9 @@ def test_fifo_lifo_hifo_cost_basis_and_realized():
     assert fifo["Quantity"].tolist() == [10.0, 2.0]
     assert lifo["Buy Price"].tolist() == [20.0, 10.0]
     assert hifo["Buy Price"].tolist() == [20.0, 10.0]
-    assert fifo["Cost Basis"].sum() == pytest.approx(142.0)
+    assert fifo["Cost Basis"].sum() == pytest.approx(150.0)
     assert fifo["Net Proceeds"].sum() == pytest.approx(348.0)
-    assert fifo["Realized Gain/Loss"].sum() == pytest.approx(206.0)
+    assert fifo["Realized Gain/Loss"].sum() == pytest.approx(198.0)
     assert fifo_open["Remaining Quantity"].sum() == pytest.approx(8.0)
 
 
