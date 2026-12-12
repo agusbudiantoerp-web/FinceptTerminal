@@ -75,17 +75,28 @@ def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
                              algorithm: str, participation: float = 0.10,
                              half_spread_bps: float = 2.0,
                              impact_bps: float = 5.0) -> pd.DataFrame:
-    side = side.upper()
-    algorithm = algorithm.upper()
+    side = str(side).strip().upper()
+    algorithm = str(algorithm).strip().upper()
     if side not in {"BUY", "SELL"}:
         raise ValueError("Side must be BUY or SELL.")
     if algorithm not in {"TWAP", "VWAP", "POV"}:
         raise ValueError("Algorithm must be TWAP, VWAP or POV.")
-    if quantity <= 0 or market.empty:
-        raise ValueError("Quantity and market data must be positive/non-empty.")
-    if not 0 < participation <= 1:
-        raise ValueError("Participation must be between 0 and 1.")
-    bars = market.copy().sort_values("Date").reset_index(drop=True)
+    if not np.isfinite(quantity) or quantity <= 0 or not isinstance(market, pd.DataFrame) or market.empty:
+        raise ValueError("Quantity and market data must be finite, positive and non-empty.")
+    if not np.isfinite(participation) or not 0 < participation <= 1:
+        raise ValueError("Participation must be finite and between 0 and 1.")
+    if not np.isfinite(half_spread_bps) or half_spread_bps < 0 or not np.isfinite(impact_bps) or impact_bps < 0:
+        raise ValueError("Spread and impact assumptions must be finite and non-negative.")
+    missing = {"Date", "Close", "Volume"}.difference(market.columns)
+    if missing:
+        raise ValueError("Market bars missing columns: " + ", ".join(sorted(missing)))
+    bars = market.copy()
+    bars["Close"] = pd.to_numeric(bars["Close"], errors="coerce")
+    bars["Volume"] = pd.to_numeric(bars["Volume"], errors="coerce")
+    numeric_bars = bars[["Close", "Volume"]].to_numpy(dtype=float)
+    if not np.isfinite(numeric_bars).all() or (bars[["Close", "Volume"]] <= 0).any().any():
+        raise ValueError("Market Close and Volume must be finite and positive.")
+    bars = bars.sort_values("Date").reset_index(drop=True)
     volumes = bars["Volume"].astype(float).to_numpy()
     if algorithm == "TWAP":
         targets = np.full(len(bars), quantity / len(bars))
@@ -160,6 +171,8 @@ def parse_fills(upload) -> pd.DataFrame:
     missing = required.difference(frame.columns)
     if missing:
         raise ValueError("Missing fill columns: " + ", ".join(sorted(missing)))
+    if frame[["OrderID", "Symbol", "Side"]].isna().any().any():
+        raise ValueError("OrderID, Symbol and Side must be populated.")
     frame["OrderID"] = frame["OrderID"].astype(str).str.strip()
     frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
     frame["Side"] = frame["Side"].astype(str).str.strip().str.upper()
