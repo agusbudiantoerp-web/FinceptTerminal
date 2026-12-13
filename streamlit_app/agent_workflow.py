@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any
 
 
@@ -15,8 +16,19 @@ def run_fingerprint(symbol: str, task: str, roles: list[str], context: dict,
         "context": context if isinstance(context, dict) else {},
         "model": str(model or "").strip(),
     }
-    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False,
-                         separators=(",", ":"), default=str, allow_nan=False)
+    def safe_value(value):
+        if isinstance(value, float):
+            return value if math.isfinite(value) else None
+        if isinstance(value, dict):
+            return {str(key): safe_value(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [safe_value(item) for item in value]
+        if value is None or isinstance(value, (str, int, bool)):
+            return value
+        return str(value)
+
+    encoded = json.dumps(safe_value(payload), sort_keys=True, ensure_ascii=False,
+                         separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
