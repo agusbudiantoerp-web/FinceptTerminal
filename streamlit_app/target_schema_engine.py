@@ -30,7 +30,7 @@ SCHEMAS: dict[str, TargetSchema] = {
     "OHLCV": TargetSchema("OHLCV", "Price bars per instrument and period", (
         _f("symbol","string",True,"ticker","code","instrument"),
         _f("timestamp","date",True,"date","datetime","time","period"),
-        _f("open","number",True,"opening_price","o"),
+        _f("open","number",True,"opening_price","open_price","o"),
         _f("high","number",True,"day_high","high_price","h"),
         _f("low","number",True,"day_low","low_price","l"),
         _f("close","number",True,"price","last","adj_close","close_price","c"),
