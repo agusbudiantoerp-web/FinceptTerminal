@@ -63,13 +63,13 @@ def _execution_weights(slices: int, algorithm: str, volume_profile: list[float] 
         raise ValueError('Algorithm must be TWAP, VWAP or POV.')
     if algorithm == 'TWAP':
         weights = np.ones(slices, dtype=float)
-    elif volume_profile is not None:
-        weights = np.asarray(volume_profile, dtype=float)
-        if len(weights) != slices or not np.isfinite(weights).all() or (weights < 0).any() or weights.sum() <= 0:
-            raise ValueError('Volume profile must contain one non-negative weight per slice and a positive total.')
     else:
-        x = np.linspace(-1.0, 1.0, slices)
-        weights = 0.65 + 0.70 * np.abs(x) ** 1.5
+        if volume_profile is None:
+            raise ValueError(f'{algorithm} requires an explicit per-slice volume profile; use TWAP when no volume profile is available.')
+        weights = np.asarray(volume_profile, dtype=float)
+        if (weights.ndim != 1 or len(weights) != slices or not np.isfinite(weights).all()
+                or (weights < 0).any() or not np.isfinite(weights.sum()) or weights.sum() <= 0):
+            raise ValueError('Volume profile must contain one finite non-negative weight per slice and a finite positive total.')
     return weights / weights.sum()
 
 def build_execution_schedule(orders: pd.DataFrame, slices: int = 6, participation: float = 0.10,
@@ -140,7 +140,7 @@ def portfolio_execution_page():
     with b: participation = st.slider("Max ADV participation (%)", 1, 50, 10) / 100
     with c: fee_bps = st.number_input("Fee assumption (bps)", min_value=0.0, max_value=500.0, value=5.0)
     with d: impact_bps = st.number_input("Impact scale (bps at 2% vol)", min_value=0.0, max_value=500.0, value=10.0)
-    algorithm = st.selectbox('Scheduling algorithm', ['TWAP', 'VWAP', 'POV'], help='VWAP/POV use supplied slice weights or a generic U-shaped curve proxy; planning only.')
+    algorithm = st.selectbox('Scheduling algorithm', ['TWAP', 'VWAP', 'POV'], help='VWAP/POV require explicit per-slice volume weights; no generic curve is fabricated. Planning only.')
     profile_text = st.text_input('Optional volume weights (comma-separated)', placeholder='1, 1.2, 1.8, 2.0, 1.4, 1')
     profile = None
     if profile_text.strip():
