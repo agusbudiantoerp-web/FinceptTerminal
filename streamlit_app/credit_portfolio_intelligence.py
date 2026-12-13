@@ -136,6 +136,8 @@ def analyze_credit_portfolio(exposures, pd_multiplier=1.0, lgd_uplift=0.0, sprea
 def analyze_rating_migrations(migrations):
     frame = pd.DataFrame(migrations).copy()
     required = {"from_rating", "to_rating", "count"}
+    if frame.empty or frame.columns.has_duplicates:
+        raise ValueError("Migration data must be non-empty with unique columns.")
     if not required.issubset(frame.columns):
         raise ValueError("Migration data requires from_rating, to_rating and count.")
     if frame[["count"]].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
@@ -145,8 +147,14 @@ def analyze_rating_migrations(migrations):
         raise ValueError("Migration counts must be finite and non-negative.")
     if frame[["from_rating", "to_rating"]].astype(str).apply(lambda s: s.str.strip().eq("")).any().any():
         raise ValueError("Rating labels cannot be empty.")
+    frame["from_rating"] = frame["from_rating"].astype(str).str.strip()
+    frame["to_rating"] = frame["to_rating"].astype(str).str.strip()
+    if frame[["from_rating", "to_rating"]].eq("").any().any():
+        raise ValueError("Rating labels cannot be empty.")
     matrix = frame.pivot_table(index="from_rating", columns="to_rating", values="count",
                                aggfunc="sum", fill_value=0.0)
+    if not np.isfinite(matrix.to_numpy(dtype=float)).all():
+        raise ValueError("Rating migration count aggregation overflowed.")
     row_totals = matrix.sum(axis=1)
     if not np.isfinite(row_totals.to_numpy(dtype=float)).all():
         raise ValueError("Rating migration count aggregation overflowed.")
@@ -183,12 +191,29 @@ def migration_implied_credit_loss(exposures, transition_probabilities, rating_pd
     horizon = int(horizon_years)
     if horizon < 1 or horizon > 30:
         raise ValueError("Projection horizon must be a whole number from 1 to 30 years.")
+    if not isinstance(rating_pd_by_rating, dict) or not rating_pd_by_rating:
+        raise ValueError("Rating PD assumptions must be a non-empty mapping.")
     pd_map = {str(k).strip(): _probability(v, f"PD for rating {k}") for k, v in rating_pd_by_rating.items()}
+    if any(not key for key in pd_map):
+        raise ValueError("Rating PD assumption labels cannot be empty.")
     missing_pd = set(non_default) - set(pd_map)
     if missing_pd:
         raise ValueError("Missing rating PD assumptions: " + ", ".join(sorted(missing_pd)))
     if not set(frame.rating).issubset(set(states)):
         raise ValueError("Every obligor rating must exist in the transition matrix.")
+    # Calibrate each non-default row to its supplied annual PD while preserving
+    # the relative mix of non-default rating migrations observed in the matrix.
+    for state in non_default:
+        target_pd = pd_map[state]
+        destinations = [destination for destination in states if destination != str(default_rating)]
+        row = matrix.loc[state, destinations].to_numpy(dtype=float)
+        non_default_total = float(row.sum())
+        if target_pd < 1.0 and non_default_total <= 0:
+            raise ValueError(f"Rating {state} needs non-default migration weights to calibrate its PD.")
+        matrix.loc[state, destinations] = (
+            row / non_default_total * (1.0 - target_pd) if non_default_total > 0 else 0.0
+        )
+        matrix.loc[state, str(default_rating)] = target_pd
     transition = matrix.to_numpy(dtype=float)
     state_index = {state: i for i, state in enumerate(states)}
     default_idx = state_index[str(default_rating)]
