@@ -70,3 +70,45 @@ def test_stale_price_and_fx_flags():
     result = build_multicurrency_valuation(account, positions, marks, fx, date(2026,12,12), 3)
     assert result["stale_price_count"] == 1
     assert result["stale_fx_count"] == 1
+
+
+@pytest.mark.parametrize("bad", [True, False])
+def test_fx_and_price_boolean_inputs_rejected(bad):
+    fx = pd.DataFrame([
+        {"Currency":"IDR","Rate to Base":1,"Valuation Date":"2026-12-12"},
+        {"Currency":"USD","Rate to Base":bad,"Valuation Date":"2026-12-12"},
+    ])
+    with pytest.raises(ValueError, match="boolean"):
+        normalize_fx_rates(fx, "IDR", date(2026,12,12))
+    marks = pd.DataFrame([{"Symbol":"AAPL","Price":bad,"Currency":"USD","Valuation Date":"2026-12-12"}])
+    valid_fx = pd.DataFrame([
+        {"Currency":"IDR","Rate to Base":1,"Valuation Date":"2026-12-12"},
+        {"Currency":"USD","Rate to Base":15000,"Valuation Date":"2026-12-12"},
+    ])
+    with pytest.raises(ValueError, match="boolean"):
+        build_multicurrency_valuation({"currency":"IDR","cash":100}, [{"symbol":"AAPL","quantity":1,"average_cost":10}], marks, valid_fx, date(2026,12,12))
+
+
+def test_position_boolean_and_overflow_rejected():
+    marks = pd.DataFrame([{"Symbol":"AAPL","Price":120,"Currency":"USD","Valuation Date":"2026-12-12"}])
+    fx = pd.DataFrame([
+        {"Currency":"IDR","Rate to Base":1,"Valuation Date":"2026-12-12"},
+        {"Currency":"USD","Rate to Base":15000,"Valuation Date":"2026-12-12"},
+    ])
+    with pytest.raises(ValueError, match="boolean"):
+        build_multicurrency_valuation({"currency":"IDR","cash":100}, [{"symbol":"AAPL","quantity":True,"average_cost":10}], marks, fx, date(2026,12,12))
+    huge_marks = marks.copy()
+    huge_marks["Price"] = 1e308
+    with pytest.raises(ValueError, match="overflow|finite"):
+        build_multicurrency_valuation({"currency":"IDR","cash":100}, [{"symbol":"AAPL","quantity":1e308,"average_cost":10}], huge_marks, fx, date(2026,12,12))
+
+
+def test_invalid_age_and_nonfinite_fx_rejected():
+    with pytest.raises(ValueError, match="integer"):
+        normalize_fx_rates(pd.DataFrame([{"Currency":"IDR","Rate to Base":1,"Valuation Date":"2026-12-12"}]), "IDR", date(2026,12,12), True)
+    frame = pd.DataFrame([
+        {"Currency":"IDR","Rate to Base":1,"Valuation Date":"2026-12-12"},
+        {"Currency":"USD","Rate to Base":float("inf"),"Valuation Date":"2026-12-12"},
+    ])
+    with pytest.raises(ValueError, match="finite"):
+        normalize_fx_rates(frame, "IDR", date(2026,12,12))
