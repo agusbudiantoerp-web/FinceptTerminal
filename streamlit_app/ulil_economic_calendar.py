@@ -128,6 +128,7 @@ def normalize_release_dates(payload: dict) -> pd.DataFrame:
         rows.append({
             "Date": parsed.normalize(),
             "Event": str(name).strip(),
+            "Release": str(name).strip(),
             "Country": "",
             "Currency": "",
             "Impact": "UNKNOWN",
@@ -139,7 +140,7 @@ def normalize_release_dates(payload: dict) -> pd.DataFrame:
         })
     frame = pd.DataFrame(rows)
     if frame.empty:
-        return pd.DataFrame(columns=CALENDAR_COLUMNS + ["Release ID"])
+        return pd.DataFrame(columns=CALENDAR_COLUMNS + ["Release", "Release ID"])
     return frame.drop_duplicates(subset=["Date", "Event", "Release ID"]).sort_values(
         ["Date", "Event"], kind="stable"
     ).reset_index(drop=True)
