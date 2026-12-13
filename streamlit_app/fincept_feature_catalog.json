@@ -347,7 +347,7 @@
     {
       "name": "Black-Litterman Allocation",
       "category": "Portfolio Management",
-      "scope": "Market-implied equilibrium prior, investor-defined absolute and relative views, confidence-scaled Omega, posterior expected returns/covariance and long-only allocation; minimum 60 complete aligned observations enforced after data cleaning; regression-tested inputs, posterior weights and view validation",
+      "scope": "Market-implied equilibrium prior, investor-defined absolute and relative views, confidence-scaled Omega, posterior expected returns/covariance and long-only allocation; minimum 60 complete aligned observations enforced after data cleaning; regression-tested inputs, posterior weights and view validation; direct shared Historical Market Data Warehouse OHLCV input for 2–40 instruments with daily/weekly/monthly bars, date filters, synchronized complete-case decimal returns, positive-price validation and a 60-observation minimum; CSV returns upload remains available",
       "status": "partial"
     },
     {
