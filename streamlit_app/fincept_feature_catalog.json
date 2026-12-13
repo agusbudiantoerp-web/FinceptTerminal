@@ -323,7 +323,7 @@
     {
       "name": "Portfolio Risk Budgeting",
       "category": "Portfolio Management",
-      "scope": "Long-only fully invested optimization toward target Euler risk budgets; covariance-based component volatility contributions; configurable minimum and maximum per-position weight constraints with feasibility validation; achieved-versus-target risk budget diagnostics and CSV reporting; sample and exponentially weighted covariance estimators with configurable EWMA half-life; positive-semidefinite covariance validation; configurable annualization periods; maximum target-versus-achieved risk-budget deviation and RMSE diagnostics",
+      "scope": "Long-only fully invested optimization toward target Euler risk budgets; covariance-based component volatility contributions; configurable minimum and maximum per-position weight constraints with feasibility validation; achieved-versus-target risk budget diagnostics and CSV reporting; sample and exponentially weighted covariance estimators with configurable EWMA half-life; positive-semidefinite covariance validation; configurable annualization periods; maximum target-versus-achieved risk-budget deviation and RMSE diagnostics; selectable historical CVaR/expected-shortfall risk budgeting with configurable 90%, 95%, 97.5% or 99% confidence; component CVaR attribution reconciled to portfolio expected shortfall; optimizer targets asset-level CVaR risk shares under long-only fully-invested position bounds; fold-independent historical tail diagnostics and CSV exports",
       "status": "partial"
     },
     {
