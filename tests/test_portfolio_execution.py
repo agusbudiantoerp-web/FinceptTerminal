@@ -99,7 +99,7 @@ class PortfolioExecutionTests(unittest.TestCase):
         duplicate = pd.concat([self.orders, self.orders[["ADV"]]], axis=1)
         with self.assertRaises(ValueError):
             validate_orders(duplicate)
-        orders = self.orders.copy()
+        orders = self.orders.astype({"Quantity": "float64", "Reference Price": "float64"}).copy()
         orders.loc[0, "Quantity"] = 1e308
         orders.loc[0, "Reference Price"] = 1e308
         with self.assertRaises(ValueError):
