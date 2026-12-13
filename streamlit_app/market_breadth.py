@@ -48,9 +48,15 @@ def calculate_breadth_row(close: pd.Series, symbol: str) -> dict | None:
         "Observations": int(len(values)),
     }
     trailing = values.tail(252)
-    high52, low52 = float(trailing.max()), float(trailing.min())
-    result["Distance to 52W High %"] = (last / high52 - 1) * 100 if high52 > 0 else np.nan
-    result["Distance to 52W Low %"] = (last / low52 - 1) * 100 if low52 > 0 else np.nan
+    # A 52-week statistic requires a full trading-year observation window.
+    # Short provider periods must not be relabelled as 52-week highs/lows.
+    if len(trailing) >= 252:
+        high52, low52 = float(trailing.max()), float(trailing.min())
+        result["Distance to 52W High %"] = (last / high52 - 1) * 100 if high52 > 0 else np.nan
+        result["Distance to 52W Low %"] = (last / low52 - 1) * 100 if low52 > 0 else np.nan
+    else:
+        result["Distance to 52W High %"] = np.nan
+        result["Distance to 52W Low %"] = np.nan
     return result
 
 
