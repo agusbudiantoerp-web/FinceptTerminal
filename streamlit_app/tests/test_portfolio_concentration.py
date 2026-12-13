@@ -111,3 +111,19 @@ if __name__ == "__main__":
         self.assertLessEqual(result["top10_weight"], 1.0)
         self.assertGreaterEqual(result["hhi"], 10000 / result["holdings_count"])
         self.assertLessEqual(result["hhi"], 10000)
+
+
+    def test_reports_top_contributors_and_classification_hhi(self):
+        result = calculate_concentration(self.holdings)
+        self.assertAlmostEqual(result["top1_weight"], 0.50)
+        self.assertAlmostEqual(result["top3_weight"], 0.90)
+        self.assertAlmostEqual(result["top5_weight"], 1.0)
+        self.assertTrue(0 <= result["sector_hhi"] <= 10000)
+        self.assertTrue(0 <= result["industry_hhi"] <= 10000)
+        self.assertTrue(0 <= result["issuer_hhi"] <= 10000)
+
+    def test_currency_codes_are_normalized_before_snapshot_check(self):
+        frame = self.holdings.copy()
+        frame["Currency"] = ["idr", "IDR", "Idr", "idr"] * 2
+        result = calculate_concentration(frame)
+        self.assertEqual(result["currency"], "IDR")
