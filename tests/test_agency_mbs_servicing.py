@@ -27,3 +27,18 @@ def test_invalid_assumptions_rejected():
 def test_delinquency_bucket_overallocation_rejected():
     d=sample_tape(); d.loc[0,["dq30_pct","dq60_pct","dq90_pct"]]=[60,30,20]
     with pytest.raises(ValueError): validate_tape(d)
+
+
+def test_reject_boolean_and_nonfinite_loan_fields():
+    d=sample_tape(); d.loc[0,"upb"]=True
+    with pytest.raises(ValueError): validate_tape(d)
+    d=sample_tape(); d.loc[0,"rate"]=float("inf")
+    with pytest.raises(ValueError): validate_tape(d)
+
+def test_reject_fractional_month_fields_and_projection_horizon():
+    d=sample_tape(); d.loc[0,"remaining_months"]=12.5
+    with pytest.raises(ValueError): validate_tape(d)
+    with pytest.raises(ValueError): run_servicing(sample_tape(),months=1.5)
+
+def test_reject_boolean_assumptions():
+    with pytest.raises(ValueError): run_servicing(sample_tape(),cpr=True)
