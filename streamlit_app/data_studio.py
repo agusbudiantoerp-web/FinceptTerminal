@@ -51,7 +51,7 @@ def data_mapping_page():
         saved = pending_spec.get("spec", {})
         valid_targets = {
             target for target, source_col in saved.get("mapping", {}).items()
-            if source_col == "" or source_col in source.columns
+            if target in schema and (source_col == "" or source_col in source.columns)
         }
         for target in schema:
             st.session_state[f"map_{target}"] = "— Not mapped —"
