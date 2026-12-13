@@ -54,7 +54,8 @@ def validate_backtest_request(payload: dict) -> None:
         raise ValueError("Backtest dates must use YYYY-MM-DD format.") from None
     if start >= end or (end - start).days > 365 * 50:
         raise ValueError("Backtest date range must be positive and no longer than 50 years.")
-    if payload.get("interval") not in {"1d", "1h", "30m", "15m", "5m", "1m"}:
+    interval = payload.get("interval")
+    if not isinstance(interval, str) or interval not in {"1d", "1h", "30m", "15m", "5m", "1m"}:
         raise ValueError("Unsupported backtest data interval.")
     try:
         capital = float(payload.get("initialCapital"))
@@ -75,7 +76,8 @@ def validate_backtest_request(payload: dict) -> None:
         raise ValueError("Risk-free rate must be between -100% and 100%.")
     if not 0 < position_size <= 100:
         raise ValueError("Position size must be greater than 0% and no more than 100%.")
-    if payload.get("fillTiming") not in {"next_open", "next_close", "same_close"}:
+    fill_timing = payload.get("fillTiming")
+    if not isinstance(fill_timing, str) or fill_timing not in {"next_open", "next_close", "same_close"}:
         raise ValueError("Unsupported market order fill timing.")
     benchmark = payload.get("benchmarkSymbol")
     if not isinstance(benchmark, str) or not benchmark.strip() or len(benchmark.strip()) > 40 or any(ch.isspace() for ch in benchmark.strip()):
