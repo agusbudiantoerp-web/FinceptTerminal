@@ -114,6 +114,46 @@ def test_tax_lot_fx_rejects_missing_stale_future_and_non_unit_base_marks():
         translate_tax_lot_analytics_to_base(*args, rates, pd.Timestamp("2026-12-12").date())
 
 
+
+def test_open_tax_lots_mark_to_market_with_dated_prices():
+    from tax_lot_analytics import mark_open_tax_lots
+    _, opened = calculate_tax_lots(sample(), "FIFO")
+    marks = pd.DataFrame([{"Symbol":"ABC","Price":25.0,"Valuation Date":"2026-12-12"}])
+    result = mark_open_tax_lots(opened, marks, pd.Timestamp("2026-12-12").date())
+    assert result["market_value"] == pytest.approx(200.0)
+    assert result["unrealized_gain_loss"] == pytest.approx(38.0)
+    assert result["lots"].iloc[0]["Holding Days"] == 345
+    assert result["quote_status"] == "CURRENT"
+
+
+def test_open_tax_lots_reject_missing_stale_future_and_invalid_marks():
+    from tax_lot_analytics import mark_open_tax_lots
+    _, opened = calculate_tax_lots(sample(), "FIFO")
+    as_of = pd.Timestamp("2026-12-12").date()
+    with pytest.raises(ValueError, match="Missing market-price"):
+        mark_open_tax_lots(opened, pd.DataFrame(columns=["Symbol","Price","Valuation Date"]), as_of)
+    marks = pd.DataFrame([{"Symbol":"ABC","Price":25.0,"Valuation Date":"2026-12-01"}])
+    with pytest.raises(ValueError, match="Stale"):
+        mark_open_tax_lots(opened, marks, as_of, 3)
+    marks.loc[0, "Valuation Date"] = "2026-12-13"
+    with pytest.raises(ValueError, match="after valuation"):
+        mark_open_tax_lots(opened, marks, as_of)
+    marks.loc[0, "Valuation Date"] = "2026-12-12"
+    marks.loc[0, "Price"] = float("inf")
+    with pytest.raises(ValueError, match="finite and positive"):
+        mark_open_tax_lots(opened, marks, as_of)
+
+
+def test_open_tax_lots_reject_duplicate_price_symbols():
+    from tax_lot_analytics import mark_open_tax_lots
+    _, opened = calculate_tax_lots(sample(), "FIFO")
+    marks = pd.DataFrame([
+        {"Symbol":"ABC","Price":25.0,"Valuation Date":"2026-12-12"},
+        {"Symbol":"ABC","Price":26.0,"Valuation Date":"2026-12-12"},
+    ])
+    with pytest.raises(ValueError, match="unique"):
+        mark_open_tax_lots(opened, marks, pd.Timestamp("2026-12-12").date())
+
 def test_tax_lot_fx_rejects_nonfinite_and_boolean_age():
     realized, opened = calculate_tax_lots(sample(), "FIFO")
     rates = pd.DataFrame([
