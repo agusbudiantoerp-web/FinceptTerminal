@@ -291,5 +291,3 @@ def monte_carlo_portfolio_page():
             st.download_button("EXPORT TERMINAL SCENARIOS CSV",hist.to_csv(index=False).encode(),"ulil_monte_carlo_terminal_scenarios.csv","text/csv")
             st.download_button("EXPORT WEALTH FAN CHART CSV",fan.to_csv(index=False).encode(),"ulil_monte_carlo_fan_chart.csv","text/csv")
             st.caption(f"{result['paths']:,} paths · {result['horizon_days']} trading days · {result['observations']} historical observations · {result['method']} · seed {result['seed']}. Model is scenario analysis, not a forecast. Historical bootstrap preserves observed cross-asset daily co-movement but assumes sampled days are representative; multivariate normal assumes a Gaussian return distribution. Results exclude fees, taxes, liquidity, market impact, regime shifts and rebalancing unless implicit in the fixed-weight daily portfolio calculation.")
-    except (ValueError, TypeError, pd.errors.ParserError) as exc:
-        st.error(str(exc))
