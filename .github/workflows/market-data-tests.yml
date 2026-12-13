@@ -5,7 +5,8 @@ on:
     branches:
       - streamlit-web-terminal
     paths:
-      - "streamlit_app/financial_statement_intelligence.py"
+      - "streamlit_app/news_intelligence_workspace.py"
+      - "streamlit_app/tests/test_news_intelligence_workspace.py"
       - "streamlit_app/financial_statement_intelligence.py"
       - "streamlit_app/market_data_hub.py"
       - "streamlit_app/market_feed_engine.py"
@@ -45,6 +46,8 @@ on:
       - ".github/workflows/market-data-tests.yml"
   pull_request:
     paths:
+      - "streamlit_app/news_intelligence_workspace.py"
+      - "streamlit_app/tests/test_news_intelligence_workspace.py"
       - "streamlit_app/financial_statement_intelligence.py"
       - "streamlit_app/market_data_hub.py"
       - "streamlit_app/liquidity_redemption.py"
