@@ -46,7 +46,8 @@ def _bounds(n,min_weight,max_weight):
 def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: int=252,
         risk_free_rate: float=0.03, min_weight: float=0.0, max_weight: float=0.35,
         shrinkage: float=0.10, frontier_points: int=15, candidates: int=4000,
-        current_weights: dict|None=None, transaction_cost_bps: float=10.0,\n        cvar_confidence: float=0.95, cvar_target_annual_return: float|None=None) -> dict:
+        current_weights: dict|None=None, transaction_cost_bps: float=10.0,
+        cvar_confidence: float=0.95, cvar_target_annual_return: float|None=None) -> dict:
     data=clean_returns(returns)
     assets=[c for c in data.columns if c!="Date"]
     n=len(assets); bounds=_bounds(n,min_weight,max_weight)
@@ -189,7 +190,8 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
     return {"assets":assets,"observations":len(data),"annualized_expected_returns":pd.DataFrame({"Asset":assets,"Expected Return":mu}),
        "covariance":pd.DataFrame(cov,index=assets,columns=assets),"allocations":allocations,
        "frontier":frontier_frame,"min_vol_weights":min_w,"max_sharpe_weights":maxs_w,"risk_parity_weights":rp.x,
-       "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage,\n       "cvar":cvar_result}
+       "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage,
+       "cvar":cvar_result}
 
 def institutional_portfolio_optimization_page():
     st.title("INSTITUTIONAL PORTFOLIO OPTIMIZATION & ALLOCATION INTELLIGENCE")
@@ -230,7 +232,9 @@ def institutional_portfolio_optimization_page():
             st.session_state["ulil_institutional_optimizer_assets"]=assets
         result=st.session_state.get("ulil_institutional_optimizer_result")
         if result and st.session_state.get("ulil_institutional_optimizer_assets")==assets:
-            st.subheader("Strategy comparison — including minimum historical CVaR")\n            st.metric("Minimum CVaR strategy", f'{result["cvar"]["cvar"]:.3%} per observation', help="Empirical expected shortfall of the optimized portfolio at the selected confidence level; period units match the input returns.")\n            st.caption(f'CVaR confidence: {result["cvar"]["confidence"]:.1%} · target annual return: {result["cvar"]["target_annual_return"] if result["cvar"]["target_annual_return"] is not None else "not constrained"}')
+            st.subheader("Strategy comparison — including minimum historical CVaR")
+            st.metric("Minimum CVaR", str(round(result["cvar"]["cvar"] * 100, 3)) + "% per observation")
+            st.caption("CVaR confidence: " + str(result["cvar"]["confidence"]))
             st.dataframe(result["allocations"],use_container_width=True,hide_index=True)
             st.subheader("Efficient frontier")
             if not result["frontier"].empty:
