@@ -125,8 +125,12 @@ def normalize_broker_acknowledgements(
             raise ValueError(f"FILLED acknowledgement must equal OMS quantity for {item['Client Order ID']}.")
         if status == "PARTIALLY_FILLED" and not (0 < filled < quantity):
             raise ValueError(f"PARTIALLY_FILLED acknowledgement requires a partial cumulative fill for {item['Client Order ID']}.")
-        if status in {"PENDING", "ACKNOWLEDGED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "EXPIRED"} and filled > quantity_tolerance:
-            raise ValueError(f"{status} acknowledgement cannot report a cumulative fill; use PARTIALLY_FILLED or FILLED.")
+        if status in {"PENDING", "ACKNOWLEDGED"} and filled > quantity_tolerance:
+            raise ValueError(f"{status} acknowledgement cannot report a cumulative fill.")
+        if filled > quantity_tolerance and pd.isna(item["Average Fill Price"]):
+            raise ValueError(f"A positive cumulative fill requires Average Fill Price for {item['Client Order ID']}.")
+        if status == "CANCEL_PENDING" and filled >= quantity - quantity_tolerance:
+            raise ValueError(f"CANCEL_PENDING cannot already be fully filled for {item['Client Order ID']}.")
         rows.append({
             "Client Order ID": item["Client Order ID"],
             "Broker Order ID": item["Broker Order ID"],
