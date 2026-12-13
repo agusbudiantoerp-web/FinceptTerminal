@@ -6,7 +6,10 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from intelligence import _gdelt_headlines, _google_news_rss, enrich_news_frame
+try:
+    from .intelligence import _gdelt_headlines, _google_news_rss, enrich_news_frame
+except ImportError:
+    from intelligence import _gdelt_headlines, _google_news_rss, enrich_news_frame
 
 
 def normalize_watch_tickers(raw: str, max_items: int = 12) -> list[str]:
