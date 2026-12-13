@@ -8,7 +8,6 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 import streamlit as st
-import yfinance as yf
 
 
 BAR_COLUMNS = ["symbol", "interval", "timestamp", "open", "high", "low", "close", "volume", "provider"]
@@ -383,6 +382,8 @@ def warehouse_integrity_check(path: str | None = None) -> dict[str, str]:
             "OHLCV rows": str(bars), "Quote snapshots": str(quotes)}
 
 def fetch_history(symbol: str, period: str = "1y", interval: str = "1d") -> pd.DataFrame:
+    import yfinance as yf
+
     raw = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=False)
     if raw is None or raw.empty:
         raise RuntimeError(f"No historical data returned for {symbol}.")
