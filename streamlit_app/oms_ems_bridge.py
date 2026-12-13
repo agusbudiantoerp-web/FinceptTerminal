@@ -319,7 +319,10 @@ def summarize_parent_fill(reconciliation: pd.DataFrame, parent_order: dict) -> d
     notional = float((actual_qty[valid] * prices[valid]).sum())
     if not math.isfinite(notional) or notional <= 0:
         raise ValueError("Aggregated execution notional must be finite and positive.")
-    identity_rows = reconciliation[["Child Order ID", "Actual Filled Qty", "Actual Average Fill Price", "Status"]].copy()
+    identity_rows = reconciliation[[
+        "Parent Order ID", "Child Order ID", "Symbol", "Side", "Planned Qty",
+        "Planned Price", "Actual Filled Qty", "Actual Average Fill Price", "Status",
+    ]].copy()
     identity_rows = identity_rows.sort_values("Child Order ID", kind="stable")
     identity_payload = identity_rows.to_dict("records")
     reconciliation_key = hashlib.sha256(
