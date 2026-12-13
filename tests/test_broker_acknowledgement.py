@@ -74,3 +74,22 @@ def test_rejects_inconsistent_leaves_and_boolean_numeric_values():
     }])
     with pytest.raises(ValueError, match="boolean"):
         normalize_broker_acknowledgements(boolean, oms())
+
+
+def test_allows_cancelled_order_with_prior_partial_fills():
+    ack = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2", "Status": "Cancelled",
+        "Cumulative Filled Qty": 20, "Leaves Qty": 30, "Average Fill Price": 5000,
+    }])
+    result, _ = normalize_broker_acknowledgements(ack, oms())
+    assert result.loc[0, "Normalized Status"] == "CANCELLED"
+    assert result.loc[0, "Cumulative Filled Qty"] == 20
+
+
+def test_positive_fill_requires_average_fill_price():
+    ack = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2", "Status": "PartiallyFilled",
+        "Cumulative Filled Qty": 20, "Leaves Qty": 30,
+    }])
+    with pytest.raises(ValueError, match="Average Fill Price"):
+        normalize_broker_acknowledgements(ack, oms())
