@@ -53,8 +53,8 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
         raise ValueError("Concentration metrics are not finite.")
     effective = float(1.0 / squared_weight_sum)
     snapshot["Cumulative Weight %"] = snapshot["Weight"].cumsum() * 100
-    if not np.isfinite([effective, top5 if "top5" in locals() else 0.0]).all():
-        raise ValueError("Concentration metric calculation overflowed.")
+    if not np.isfinite(effective) or effective <= 0:
+        raise ValueError("Effective holdings calculation overflowed.")
 
     def aggregate(column: str) -> pd.DataFrame:
         grouped = snapshot.groupby(column, dropna=False, as_index=False).agg(
