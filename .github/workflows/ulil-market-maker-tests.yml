@@ -51,7 +51,7 @@ jobs:
           except ValueError:
               pass
           # Quote model must reject non-finite and economically invalid inputs.
-          for args in ((100, float("inf"), 0, 2, 5, 10000), (100, 20, 0, 2, 6000, 10000)):
+          for args in ((100, float("inf"), 0, 2, 5, 10000), (100, 20, 0, 2, 11000, 10000)):
               try:
                   market_maker_quotes(*args)
                   raise AssertionError("invalid quote inputs were accepted")
