@@ -61,15 +61,29 @@ def normalize_observations(payload, country_name: str, indicator_name: str) -> p
 
 @st.cache_data(ttl=21600, show_spinner=False)
 def fetch_world_bank_indicator(country_code: str, indicator_code: str, start_year: int, end_year: int) -> pd.DataFrame:
+    if not isinstance(country_code, str) or country_code not in COUNTRIES.values():
+        raise ValueError("Unknown World Bank country code.")
+    allowed_indicators = {spec[0] for spec in INDICATORS.values()}
+    if not isinstance(indicator_code, str) or indicator_code not in allowed_indicators:
+        raise ValueError("Unknown World Bank indicator code.")
+    if (isinstance(start_year, bool) or isinstance(end_year, bool)
+            or not isinstance(start_year, int) or not isinstance(end_year, int)
+            or not 1800 <= start_year <= end_year <= 2200):
+        raise ValueError("Macro observation years must be integers between 1800 and 2200, with start_year <= end_year.")
     url = f"https://api.worldbank.org/v2/country/{country_code}/indicator/{indicator_code}"
     response = requests.get(url, params={
         "format": "json", "per_page": 2000, "date": f"{start_year}:{end_year}"
     }, timeout=25)
     response.raise_for_status()
-    payload = response.json()
+    try:
+        payload = response.json()
+    except (ValueError, TypeError) as exc:
+        raise ValueError("World Bank returned an invalid JSON payload.") from exc
     country_name = country_code
     if isinstance(payload, list) and payload and isinstance(payload[0], dict):
-        country_name = payload[0].get("country", {}).get("value", country_code)
+        country_meta = payload[0].get("country")
+        if isinstance(country_meta, dict) and isinstance(country_meta.get("value"), str):
+            country_name = country_meta["value"]
     indicator_name = next((name for name, spec in INDICATORS.items() if spec[0] == indicator_code), indicator_code)
     return normalize_observations(payload, country_name, indicator_name)
 
@@ -79,6 +93,16 @@ def load_macro_panel(country_codes, indicator_names, start_year: int, end_year: 
             or not isinstance(start_year, int) or not isinstance(end_year, int)
             or not 1800 <= start_year <= end_year <= 2200):
         raise ValueError("Macro observation years must be integers between 1800 and 2200, with start_year <= end_year.")
+    if isinstance(country_codes, (str, bytes)) or not isinstance(country_codes, (list, tuple, set)):
+        raise ValueError("Country codes must be a list, tuple, or set.")
+    if isinstance(indicator_names, (str, bytes)) or not isinstance(indicator_names, (list, tuple, set)):
+        raise ValueError("Indicator names must be a list, tuple, or set.")
+    country_codes = list(dict.fromkeys(country_codes))
+    indicator_names = list(dict.fromkeys(indicator_names))
+    if not country_codes or not indicator_names:
+        raise ValueError("Select at least one country and one macro indicator.")
+    if len(country_codes) > len(COUNTRIES) or len(indicator_names) > len(INDICATORS):
+        raise ValueError("Macro panel selection exceeds supported country or indicator limits.")
     unknown_countries = set(country_codes).difference(COUNTRIES.values())
     unknown_indicators = set(indicator_names).difference(INDICATORS)
     if unknown_countries or unknown_indicators:
