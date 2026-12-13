@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from portfolio_ledger import create_account, post_fill
+from portfolio_ledger import account_snapshot, create_account, post_cash_adjustment, post_fill
 
 
 class PortfolioLedgerNumericSafetyTests(unittest.TestCase):
@@ -36,6 +36,30 @@ class PortfolioLedgerNumericSafetyTests(unittest.TestCase):
     def test_rejects_fill_notional_overflow(self):
         with self.assertRaisesRegex(ValueError, "notional"):
             self._post(qty=1e308, price=1e308)
+
+
+    def test_cash_adjustment_supports_deposit_and_withdrawal(self):
+        deposit = post_cash_adjustment("TEST", "DEP-1", 250_000, "IDR", "Deposit", path=self.db)
+        withdrawal = post_cash_adjustment("TEST", "WDR-1", -100_000, "IDR", "Withdrawal", path=self.db)
+        self.assertEqual(deposit["status"], "posted")
+        self.assertEqual(withdrawal["status"], "posted")
+        self.assertAlmostEqual(account_snapshot("test", path=self.db)["cash"], 1_150_000)
+
+    def test_cash_adjustment_rejects_withdrawal_over_available_cash(self):
+        with self.assertRaisesRegex(ValueError, "Cash debit ditolak"):
+            post_cash_adjustment("TEST", "WDR-OVER", -1_000_001, "IDR", "Overdraw", path=self.db)
+        self.assertAlmostEqual(account_snapshot("TEST", path=self.db)["cash"], 1_000_000)
+
+    def test_cash_adjustment_duplicate_is_idempotent(self):
+        first = post_cash_adjustment("TEST", "DIV-1", 10_000, "IDR", "Dividend", path=self.db)
+        second = post_cash_adjustment("TEST", "DIV-1", 10_000, "IDR", "Dividend", path=self.db)
+        self.assertEqual(first["status"], "posted")
+        self.assertEqual(second["status"], "duplicate")
+
+    def test_cash_adjustment_rejects_zero_and_nonfinite_amounts(self):
+        for amount in (0, float("nan"), float("inf")):
+            with self.subTest(amount=amount), self.assertRaises(ValueError):
+                post_cash_adjustment("TEST", "BAD-AMOUNT", amount, "IDR", "Invalid", path=self.db)
 
     def test_valid_buy_fill_is_posted(self):
         result = self._post()
