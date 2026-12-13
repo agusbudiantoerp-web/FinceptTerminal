@@ -131,9 +131,9 @@ class MarketMicrostructureInputTests(unittest.TestCase):
 
     def test_orderbook_parser_adds_notional_depth_and_quote_diagnostics(self):
         csv = io.StringIO(
-            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\\n"
-            "2026-01-01T09:00:00,AAA,99,100,101,50\\n"
-            "2026-01-01T09:00:01,AAA,100,200,102,50\\n"
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
+            "2026-01-01T09:00:00,AAA,99,100,101,50\n"
+            "2026-01-01T09:00:01,AAA,100,200,102,50\n"
         )
         result = parse_orderbook(csv)
         first = result.iloc[0]
