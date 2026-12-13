@@ -2,8 +2,8 @@ name: Ulil Institutional Portfolio Risk Cockpit Tests
 on:
   push:
     paths:
-      - "streamlit_app/institutional_portfolio_risk_cockpit.py"
-      - "tests/test_institutional_portfolio_risk_cockpit.py"
+      - "streamlit_app/institutional_portfolio_risk_cockpit.py"\n      - "streamlit_app/market_data_warehouse.py"
+      - "tests/test_institutional_portfolio_risk_cockpit.py"\n      - "streamlit_app/market_data_warehouse.py"
       - ".github/workflows/ulil-institutional-portfolio-risk-cockpit-tests.yml"
   pull_request:
     paths:
