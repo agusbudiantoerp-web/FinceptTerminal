@@ -92,3 +92,51 @@ def test_monte_carlo_rejects_mixed_boolean_weights():
         simulate_portfolio_paths(
             sample_returns(), [True, 0.5], horizon_days=5, paths=1000
         )
+
+
+def test_monte_carlo_warehouse_bridge_uses_strict_synchronized_returns(tmp_path):
+    from market_data_warehouse import BAR_COLUMNS, ingest_bars
+    from monte_carlo_portfolio import build_monte_carlo_returns_from_warehouse
+
+    dates = pd.date_range("2024-01-01", periods=75, freq="B", tz="UTC")
+    rows = []
+    for symbol, drift in (("AAA", 0.001), ("BBB", 0.0005)):
+        for i, stamp in enumerate(dates):
+            price = 100.0 * (1.0 + drift) ** i
+            rows.append({
+                "symbol": symbol, "interval": "1d",
+                "timestamp": stamp.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                "open": price, "high": price * 1.01, "low": price * 0.99,
+                "close": price, "volume": 1000.0, "provider": "TEST",
+            })
+    assert ingest_bars(pd.DataFrame(rows, columns=BAR_COLUMNS), path=str(tmp_path / "warehouse.sqlite3")) == len(rows)
+    returns = build_monte_carlo_returns_from_warehouse(
+        ["AAA", "BBB"], interval="1d", path=str(tmp_path / "warehouse.sqlite3")
+    )
+    assert list(returns.columns) == ["AAA", "BBB"]
+    assert len(returns) == 74
+    assert np.isfinite(returns.to_numpy()).all()
+    assert returns.index.is_monotonic_increasing
+
+
+def test_monte_carlo_warehouse_bridge_rejects_missing_or_short_data(tmp_path):
+    from market_data_warehouse import BAR_COLUMNS, ingest_bars
+    from monte_carlo_portfolio import build_monte_carlo_returns_from_warehouse
+
+    dates = pd.date_range("2025-01-01", periods=10, freq="B", tz="UTC")
+    rows = []
+    for symbol in ("AAA", "BBB"):
+        for i, stamp in enumerate(dates):
+            price = 50.0 + i
+            rows.append({
+                "symbol": symbol, "interval": "1d",
+                "timestamp": stamp.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                "open": price, "high": price + 1, "low": price - 1,
+                "close": price, "volume": 100.0, "provider": "TEST",
+            })
+    db = str(tmp_path / "warehouse.sqlite3")
+    ingest_bars(pd.DataFrame(rows, columns=BAR_COLUMNS), path=db)
+    with pytest.raises(ValueError, match="at least 60"):
+        build_monte_carlo_returns_from_warehouse(["AAA", "BBB"], path=db)
+    with pytest.raises(ValueError, match="missing selected"):
+        build_monte_carlo_returns_from_warehouse(["AAA", "CCC"], path=db)
