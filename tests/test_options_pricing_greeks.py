@@ -5,7 +5,9 @@ import pytest
 from options_pricing_greeks import (black_scholes_price, black_scholes_greeks,
                                     implied_volatility, option_scenario_grid,
                                     aggregate_option_portfolio,
-                                    build_implied_volatility_surface)
+                                    build_implied_volatility_surface,
+                                    diagnose_option_surface,
+                                    aggregate_option_portfolio_stress)
 
 
 def test_put_call_parity_with_dividend_yield():
@@ -131,3 +133,26 @@ def test_volatility_surface_rejects_extreme_maturity_and_rates():
     chain.loc[0, "risk_free_rate"] = 5.1
     with pytest.raises(ValueError, match="500%"):
         build_implied_volatility_surface(chain)
+
+
+
+def test_surface_diagnostics_reject_boolean_values_and_tolerance():
+    surface = build_implied_volatility_surface(_sample_option_chain())
+    surface.loc[0, "total_variance"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        diagnose_option_surface(surface)
+    surface = build_implied_volatility_surface(_sample_option_chain())
+    with pytest.raises(ValueError, match="boolean"):
+        diagnose_option_surface(surface, calendar_tolerance=True)
+
+
+def test_option_portfolio_stress_rejects_boolean_fields_and_fractional_days():
+    positions = pd.DataFrame([{"option_type":"CALL","side":"LONG","quantity":1,"multiplier":100,
+        "spot":100,"strike":100,"maturity_years":1,"risk_free_rate":0.03,"dividend_yield":0,
+        "implied_volatility":0.2}])
+    invalid = positions.copy()
+    invalid.loc[0, "quantity"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        aggregate_option_portfolio_stress(invalid)
+    with pytest.raises(ValueError, match="whole number"):
+        aggregate_option_portfolio_stress(positions, day_steps=(0, 1.5))
