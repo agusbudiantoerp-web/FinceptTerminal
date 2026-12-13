@@ -5,6 +5,8 @@ on:
     branches:
       - streamlit-web-terminal
     paths:
+      - "streamlit_app/fx_cash_reconciliation.py"
+      - "tests/test_fx_cash_reconciliation.py"
       - "streamlit_app/factor_risk_model.py"
       - "streamlit_app/tests/test_factor_risk_model.py"
       - "streamlit_app/market_data_reconciliation.py"
@@ -60,6 +62,8 @@ on:
       - ".github/workflows/market-data-tests.yml"
   pull_request:
     paths:
+      - "streamlit_app/fx_cash_reconciliation.py"
+      - "tests/test_fx_cash_reconciliation.py"
       - "streamlit_app/factor_risk_model.py"
       - "streamlit_app/tests/test_factor_risk_model.py"
       - "streamlit_app/market_data_reconciliation.py"
