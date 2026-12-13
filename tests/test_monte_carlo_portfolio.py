@@ -37,3 +37,51 @@ def test_monte_carlo_rejects_bad_weights_and_short_history():
         simulate_portfolio_paths(sample_returns(),[1,-1],horizon_days=5,paths=1000)
     with pytest.raises(ValueError,match="60 complete"):
         simulate_portfolio_paths(sample_returns(59),[1,1],horizon_days=5,paths=1000)
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"horizon_days": True}, "Horizon"),
+        ({"paths": True}, "Number of paths"),
+        ({"seed": True}, "Seed"),
+        ({"initial_value": True}, "Initial investment"),
+    ],
+)
+def test_monte_carlo_rejects_boolean_numeric_parameters(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        simulate_portfolio_paths(sample_returns(), [0.5, 0.5], **kwargs)
+
+
+def test_monte_carlo_rejects_missing_boolean_and_duplicate_observations():
+    data = sample_returns()
+    data.iloc[0, 0] = np.nan
+    with pytest.raises(ValueError, match="complete"):
+        simulate_portfolio_paths(data, [0.5, 0.5], horizon_days=5, paths=1000)
+
+    data = sample_returns().astype(object)
+    data.iloc[0, 0] = True
+    with pytest.raises(ValueError, match="Boolean"):
+        simulate_portfolio_paths(data, [0.5, 0.5], horizon_days=5, paths=1000)
+
+    data = sample_returns()
+    data.index = list(data.index[:-1]) + [data.index[-2]]
+    with pytest.raises(ValueError, match="unique"):
+        simulate_portfolio_paths(data, [0.5, 0.5], horizon_days=5, paths=1000)
+
+
+def test_monte_carlo_stably_normalizes_large_finite_weights():
+    result = simulate_portfolio_paths(
+        sample_returns(), [1e308, 5e307], horizon_days=5, paths=1000
+    )
+    assert np.allclose(result["weights"], [2 / 3, 1 / 3])
+
+
+def test_monte_carlo_rejects_wealth_overflow():
+    data = sample_returns()
+    data.iloc[:, :] = 0.5
+    with pytest.raises(ValueError, match="overflowed"):
+        simulate_portfolio_paths(
+            data, [0.5, 0.5], initial_value=1e308,
+            horizon_days=365, paths=1000
+        )
