@@ -244,6 +244,20 @@ def native_backtesting_page():
             disabled=not use_holdout, key="native_bt_train_fraction"
         ) / 100.0
         st.caption("When enabled, the selected strategy and parameters are frozen: the engine runs the earlier training window, then a separate later holdout window. This is a chronological split, not parameter fitting or walk-forward optimization.")
+        use_walk_forward = st.checkbox(
+            "Run rolling walk-forward validation (multiple chronological test windows)",
+            value=False, key="native_bt_walk_forward"
+        )
+        wf_train_days, wf_test_days, wf_step_days = 252, 63, 63
+        if use_walk_forward:
+            wf1, wf2, wf3 = st.columns(3)
+            with wf1:
+                wf_train_days = int(st.number_input("Rolling training days", min_value=30, max_value=1825, value=252, step=21))
+            with wf2:
+                wf_test_days = int(st.number_input("Each test window (days)", min_value=5, max_value=365, value=63, step=7))
+            with wf3:
+                wf_step_days = int(st.number_input("Advance each window (days)", min_value=1, max_value=365, value=63, step=7))
+            st.caption("Each test window is evaluated by the native engine using the same frozen strategy configuration. Training windows roll forward; this is not automatic parameter optimization.")
         st.subheader("Strategy parameters")
         params = {}
         required_params = []
@@ -309,11 +323,53 @@ def native_backtesting_page():
                 "params": params,
             },
         }
+        if use_holdout and use_walk_forward:
+            st.error("Choose either a single holdout or rolling walk-forward validation, not both.")
+            return
         try:
             with st.spinner("Running original Fincept backtesting engine. This may take several minutes…"):
                 holdout_data = None
+                walk_forward_data = None
                 diagnostics = ""
-                if use_holdout:
+                if use_walk_forward:
+                    windows = build_walk_forward_windows(
+                        start, end, wf_train_days, wf_test_days, wf_step_days
+                    )
+                    walk_rows = []
+                    walk_results = []
+                    diagnostic_parts = []
+                    for index, (train_start, train_end, test_start, test_end) in enumerate(windows, start=1):
+                        wf_payload = dict(payload)
+                        wf_payload["startDate"] = test_start.isoformat()
+                        wf_payload["endDate"] = test_end.isoformat()
+                        wf_result, wf_diagnostics = _native_backtest_call(
+                            "run_backtest", wf_payload, timeout=600
+                        )
+                        wf_data = wf_result.get("data") or {}
+                        wf_stats = wf_data.get("statistics") or {}
+                        walk_results.append({
+                            "window": index,
+                            "training_start": train_start.isoformat(),
+                            "training_end_exclusive": train_end.isoformat(),
+                            "test_start": test_start.isoformat(),
+                            "test_end_exclusive": test_end.isoformat(),
+                            "statistics": wf_stats,
+                        })
+                        walk_rows.append({
+                            "Window": index,
+                            "Training": f"{train_start} → {train_end}",
+                            "Test": f"{test_start} → {test_end}",
+                            "Total return": wf_stats.get("totalReturn"),
+                            "CAGR": wf_stats.get("cagr"),
+                            "Sharpe": wf_stats.get("sharpeRatio"),
+                            "Max drawdown": wf_stats.get("maxDrawdown"),
+                            "Volatility": wf_stats.get("volatility"),
+                        })
+                        diagnostic_parts.append(wf_diagnostics or "")
+                        result = wf_result
+                    walk_forward_data = {"windows": walk_results}
+                    diagnostics = "\\n--- WALK-FORWARD WINDOW ---\\n".join(diagnostic_parts)
+                elif use_holdout:
                     (train_start, train_end), (test_start, test_end) = split_backtest_window(
                         start, end, train_fraction
                     )
@@ -352,6 +408,18 @@ def native_backtesting_page():
         stats = data.get("statistics") or {}
         costs = data.get("costs") or {}
         st.session_state["native_bt_last_result"] = data
+        if walk_forward_data:
+            st.subheader("Rolling walk-forward results")
+            walk_frame = pd.DataFrame(walk_rows)
+            st.dataframe(walk_frame, use_container_width=True, hide_index=True)
+            st.session_state["native_bt_walk_forward_result"] = walk_forward_data
+            st.download_button(
+                "EXPORT WALK-FORWARD RESULTS JSON",
+                json.dumps(walk_forward_data, indent=2, ensure_ascii=False, default=str).encode("utf-8"),
+                "native_fincept_walk_forward.json",
+                "application/json",
+            )
+            st.caption(f"Completed {len(walk_forward_data['windows'])} chronological test windows. Each test window is a separate native-engine run; no future observations are included in the test period.")
         if holdout_data:
             train_stats = holdout_data["training"].get("statistics") or {}
             test_stats = holdout_data["holdout"].get("statistics") or {}
