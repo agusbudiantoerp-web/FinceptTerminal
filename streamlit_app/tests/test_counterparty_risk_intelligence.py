@@ -6,6 +6,8 @@ from streamlit_app.counterparty_risk_intelligence import (
     calculate_netting_exposure,
     calculate_xva,
     wrong_way_risk_stress,
+    summarize_counterparty_exposure,
+    build_xva_stress_scenarios,
 )
 
 
@@ -115,6 +117,45 @@ class CounterpartyRiskTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "whole number"):
             calculate_xva(profile)
 
+
+
+    def test_counterparty_summary_aggregates_netting_sets_and_shares(self):
+        netting = calculate_netting_exposure(self.trades, 2.0)
+        second = self.trades.iloc[[0]].copy()
+        second["trade_id"] = "T3"
+        second["counterparty"] = "CP2"
+        second["netting_set"] = "N2"
+        second["mtm"] = 500
+        second["collateral_received"] = 0
+        second["threshold"] = 0
+        second["independent_amount"] = 0
+        second["minimum_transfer_amount"] = 0
+        netting2 = calculate_netting_exposure(second, 2.0)
+        combined = pd.concat([netting, netting2], ignore_index=True)
+        summary = summarize_counterparty_exposure(combined)
+        self.assertEqual(summary.iloc[0]["counterparty"], "CP2")
+        self.assertAlmostEqual(summary.current_exposure_share_pct.sum(), 100.0)
+        self.assertAlmostEqual(summary.pfe_share_pct.sum(), 100.0)
+
+    def test_counterparty_summary_rejects_duplicate_netting_set(self):
+        netting = calculate_netting_exposure(self.trades, 2.0)
+        duplicated = pd.concat([netting, netting], ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "must be unique"):
+            summarize_counterparty_exposure(duplicated)
+
+    def test_xva_stress_ladder_is_ordered_and_monotonic(self):
+        scenarios = build_xva_stress_scenarios(self.profile)
+        self.assertEqual(scenarios.scenario.tolist(), [
+            "Base", "Moderate wrong-way", "Severe wrong-way"
+        ])
+        self.assertTrue(scenarios.CVA.is_monotonic_increasing)
+        self.assertAlmostEqual(float(scenarios.iloc[0]["change_vs_base"]), 0.0)
+
+    def test_counterparty_summary_rejects_nonfinite_values(self):
+        netting = calculate_netting_exposure(self.trades, 2.0)
+        netting.loc[0, "pfe_proxy"] = float("inf")
+        with self.assertRaisesRegex(ValueError, "finite"):
+            summarize_counterparty_exposure(netting)
 
     def test_rejects_xva_and_netting_aggregation_overflow(self):
         profile = self.profile.copy()
