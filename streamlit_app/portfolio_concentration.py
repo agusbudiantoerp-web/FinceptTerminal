@@ -26,7 +26,7 @@ def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
     values = data["Market Value"].to_numpy(dtype=float)
     if not np.isfinite(values).all() or (values <= 0).any():
         raise ValueError("Market Value harus finite dan lebih besar dari nol.")
-    for optional in ("Sector", "Industry", "Issuer", "Currency"):
+    for optional in ("Sector", "Industry", "Issuer", "Account", "Currency"):
         if optional not in data:
             data[optional] = "UNCLASSIFIED"
         data[optional] = data[optional].fillna("UNCLASSIFIED").astype(str).str.strip()
@@ -83,9 +83,10 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
     sector = aggregate("Sector")
     industry = aggregate("Industry")
     issuer = aggregate("Issuer")
+    account = aggregate("Account")
     top5 = float(snapshot.head(5)["Weight"].sum())
     top10 = float(snapshot.head(10)["Weight"].sum())
-    group_weight_totals = [float(group["Weight"].sum()) for group in (sector, industry, issuer)]
+    group_weight_totals = [float(group["Weight"].sum()) for group in (sector, industry, issuer, account)]
     if not np.isfinite([top5, top10, *group_weight_totals]).all():
         raise ValueError("Top holdings or classification concentration aggregation overflowed.")
     if not np.isclose(float(snapshot["Weight"].sum()), 1.0, atol=1e-10):
@@ -100,7 +101,8 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
     sector_hhi = float(np.square(sector["Weight"]).sum() * 10000)
     industry_hhi = float(np.square(industry["Weight"]).sum() * 10000)
     issuer_hhi = float(np.square(issuer["Weight"]).sum() * 10000)
-    if not np.isfinite([sector_hhi, industry_hhi, issuer_hhi]).all():
+    account_hhi = float(np.square(account["Weight"]).sum() * 10000)
+    if not np.isfinite([sector_hhi, industry_hhi, issuer_hhi, account_hhi]).all():
         raise ValueError("Classification HHI calculation produced non-finite values.")
     return {
         "snapshot_date": snapshot_date,
@@ -116,6 +118,7 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
         "sector_hhi": sector_hhi,
         "industry_hhi": industry_hhi,
         "issuer_hhi": issuer_hhi,
+        "account_hhi": account_hhi,
         "holdings": snapshot,
         "sector": sector,
         "industry": industry,
@@ -126,7 +129,7 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
 def portfolio_concentration_page() -> None:
     st.title("PORTFOLIO CONCENTRATION INTELLIGENCE")
     st.caption("Position, issuer, sector and industry concentration using actual user-supplied market values. Latest snapshot date is analyzed.")
-    template = pd.DataFrame(columns=["Date", "Symbol", "Market Value", "Sector", "Industry", "Issuer", "Currency"])
+    template = pd.DataFrame(columns=["Date", "Symbol", "Market Value", "Sector", "Industry", "Issuer", "Account", "Currency"])
     st.download_button("DOWNLOAD HOLDINGS TEMPLATE", template.to_csv(index=False).encode(), "ulil_portfolio_holdings_template.csv", "text/csv")
     upload = st.file_uploader("Upload holdings snapshots CSV", type=["csv"], key="ulil_concentration_holdings")
     if upload is None:
@@ -157,8 +160,8 @@ def portfolio_concentration_page() -> None:
     )
     st.subheader("Largest positions")
     st.dataframe(result["holdings"].head(20), use_container_width=True, hide_index=True)
-    tabs = st.tabs(["Sector", "Industry", "Issuer"])
-    for tab, key in zip(tabs, ["sector", "industry", "issuer"]):
+    tabs = st.tabs(["Sector", "Industry", "Issuer", "Account"])
+    for tab, key in zip(tabs, ["sector", "industry", "issuer", "account"]):
         with tab:
             st.dataframe(result[key], use_container_width=True, hide_index=True)
             st.bar_chart(result[key].set_index(key.capitalize() if key != "issuer" else "Issuer")["Weight %"])
@@ -171,9 +174,10 @@ def portfolio_concentration_page() -> None:
         "Sector HHI": result["sector_hhi"],
         "Industry HHI": result["industry_hhi"],
         "Issuer HHI": result["issuer_hhi"],
+        "Account HHI": result["account_hhi"],
     })
     st.download_button("EXPORT CONCENTRATION ANALYSIS CSV", result["holdings"].to_csv(index=False).encode(), "ulil_portfolio_concentration.csv", "text/csv")
-    st.caption("HHI is calculated from normalized market-value weights. Effective holdings equals 1 / sum(weight²). Results depend on issuer and sector classifications supplied by the user; derivatives look-through, fund-of-funds transparency and FX conversion are not inferred.")
+    st.caption("HHI is calculated from normalized market-value weights. Effective holdings equals 1 / sum(weight²). Results depend on issuer, account and sector classifications supplied by the user; derivatives look-through, fund-of-funds transparency and FX conversion are not inferred.")
 
 
 def calculate_concentration_history(frame: pd.DataFrame) -> pd.DataFrame:
