@@ -14,6 +14,8 @@ REQUIRED_MARK_COLUMNS = ["Symbol", "Price", "Currency", "Valuation Date"]
 
 
 def normalize_price_marks(frame: pd.DataFrame, base_currency: str, as_of: date | None = None) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame) or frame.columns.has_duplicates:
+        raise ValueError("Price marks must be a DataFrame with unique columns.")
     missing = [c for c in REQUIRED_MARK_COLUMNS if c not in frame.columns]
     if missing:
         raise ValueError("Kolom price mark wajib hilang: " + ", ".join(missing))
@@ -26,7 +28,9 @@ def normalize_price_marks(frame: pd.DataFrame, base_currency: str, as_of: date |
         raise ValueError("Symbol tidak boleh kosong.")
     if data["Symbol"].duplicated().any():
         raise ValueError("Setiap Symbol hanya boleh memiliki satu price mark.")
-    if data["Price"].isna().any() or (data["Price"] <= 0).any():
+    if frame["Price"].map(lambda x: isinstance(x, (bool, np.bool_))).any():
+        raise ValueError("Price marks must be numeric, not boolean.")
+    if data["Price"].isna().any() or not np.isfinite(data["Price"].to_numpy(dtype=float)).all() or (data["Price"] <= 0).any():
         raise ValueError("Price harus numerik dan lebih besar dari nol.")
     if data["Currency"].eq("").any() or data["Currency"].str.lower().isin(["nan", "none"]).any():
         raise ValueError("Currency wajib diisi.")
@@ -43,22 +47,37 @@ def normalize_price_marks(frame: pd.DataFrame, base_currency: str, as_of: date |
 
 def build_nav_snapshot(account: dict[str, Any], positions: list[dict[str, Any]], cash: float,
                        marks: pd.DataFrame, as_of: date, max_mark_age_days: int = 3) -> dict[str, Any]:
-    if max_mark_age_days < 0:
-        raise ValueError("Batas usia price mark tidak boleh negatif.")
+    if isinstance(max_mark_age_days, (bool, np.bool_)) or not isinstance(max_mark_age_days, (int, np.integer)) or max_mark_age_days < 0:
+        raise ValueError("Batas usia price mark harus bilangan bulat non-negatif.")
+    if not isinstance(account, dict) or not isinstance(positions, list) or not isinstance(as_of, date):
+        raise ValueError("Account, positions, or valuation date is invalid.")
+    if isinstance(cash, (bool, np.bool_)):
+        raise ValueError("Cash balance must be numeric, not boolean.")
+    try:
+        cash = float(cash)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Cash balance is invalid.") from exc
+    if not np.isfinite(cash):
+        raise ValueError("Cash balance must be finite.")
     base = str(account.get("currency", "")).upper()
     if not base:
         raise ValueError("Base currency akun tidak tersedia.")
-    if not pd.notna(cash):
-        raise ValueError("Cash balance tidak valid.")
+    if not account.get("account_id"):
+        raise ValueError("Account ID is required.")
     clean = normalize_price_marks(marks, base, as_of)
     mark_map = clean.set_index("Symbol").to_dict("index")
     rows = []
     missing = []
     for pos in positions:
         symbol = str(pos["symbol"]).upper()
-        qty = float(pos["quantity"])
-        avg = float(pos.get("average_cost", 0))
-        if qty < 0 or avg < 0:
+        if not isinstance(pos, dict) or any(isinstance(pos.get(k), (bool, np.bool_)) for k in ("quantity", "average_cost") if k in pos):
+            raise ValueError("Position quantity and average cost must be numeric, not boolean.")
+        try:
+            qty = float(pos["quantity"])
+            avg = float(pos.get("average_cost", 0))
+        except (TypeError, ValueError, OverflowError, KeyError) as exc:
+            raise ValueError("Position quantity and average cost must be numeric.") from exc
+        if not np.isfinite([qty, avg]).all() or qty < 0 or avg < 0:
             raise ValueError(f"Quantity/average cost tidak valid untuk {symbol}.")
         if symbol not in mark_map:
             missing.append(symbol)
@@ -79,8 +98,11 @@ def build_nav_snapshot(account: dict[str, Any], positions: list[dict[str, Any]],
         })
     if missing:
         raise ValueError("Price mark belum tersedia untuk posisi: " + ", ".join(sorted(missing)))
-    market_value_total = sum(r["Market Value"] for r in rows)
-    nav = float(cash) + market_value_total
+    market_value_total = float(sum(r["Market Value"] for r in rows))
+    nav = cash + market_value_total
+    aggregate_values = [market_value_total, nav, sum(r["Cost Value"] for r in rows), sum(r["Unrealized P&L"] for r in rows)]
+    if not np.isfinite(np.asarray(aggregate_values, dtype=float)).all():
+        raise ValueError("NAV aggregation overflowed; review cash, quantities and marks.")
     if nav <= 0:
         raise ValueError("NAV harus positif untuk menghitung bobot portofolio.")
     for row in rows:
@@ -91,7 +113,7 @@ def build_nav_snapshot(account: dict[str, Any], positions: list[dict[str, Any]],
     ])
     return {
         "account_id": str(account["account_id"]), "account_name": str(account.get("account_name", "")),
-        "currency": base, "as_of": as_of.isoformat(), "cash": float(cash),
+        "currency": base, "as_of": as_of.isoformat(), "cash": cash,
         "market_value": market_value_total, "nav": nav,
         "cost_value": sum(r["Cost Value"] for r in rows),
         "unrealized_pnl": sum(r["Unrealized P&L"] for r in rows),
