@@ -349,14 +349,21 @@ def aggregate_option_portfolio_stress(
     frame = pd.DataFrame(positions).copy()
     required = {"option_type", "side", "quantity", "multiplier", "spot", "strike",
                 "maturity_years", "risk_free_rate", "dividend_yield", "implied_volatility"}
-    if frame.empty or not required.issubset(frame.columns):
-        raise ValueError("Positions are empty or missing required option portfolio columns.")
+    if not isinstance(positions, pd.DataFrame) or frame.empty or not required.issubset(frame.columns):
+        raise ValueError("Positions must be a non-empty DataFrame with required option portfolio columns.")
     if frame.columns.has_duplicates:
         raise ValueError("Option portfolio columns must be unique.")
     numeric_fields = ["quantity", "multiplier", "spot", "strike", "maturity_years",
                       "risk_free_rate", "dividend_yield", "implied_volatility"]
     if frame[numeric_fields].apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
         raise ValueError("Option portfolio numeric fields cannot contain boolean values.")
+    axes = [tuple(spot_shocks), tuple(vol_shocks), tuple(rate_shocks_bps), tuple(day_steps)]
+    if any(len(axis) == 0 for axis in axes):
+        raise ValueError("Every option stress scenario dimension must contain at least one value.")
+    scenario_count = math.prod(len(axis) for axis in axes)
+    if scenario_count > 5000:
+        raise ValueError("Option stress grid is too large; limit the Cartesian scenario grid to 5,000 cases per position.")
+    spot_shocks, vol_shocks, rate_shocks_bps, day_steps = axes
     detail = []
     totals = []
     for row in frame.to_dict("records"):
