@@ -239,7 +239,8 @@ def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
                (fill_key,account_id,order_id,timestamp_utc,symbol,side,quantity,price,
                 fees,cash_delta,realized_pnl,payload_json)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (fill_key, account_id, reference_key, _now(), "CASH", "CASH_ADJUSTMENT",
+            (fill_key, account_id, reference_key, _now(), "CASH",
+             "DIVIDEND" if amount > 0 else "CASH_ADJUSTMENT",
              0.0, 0.0, 0.0, amount, 0.0, json.dumps(payload, allow_nan=False)),
         )
     return {"status": "posted", "fill_key": fill_key, "cash_delta": amount}
