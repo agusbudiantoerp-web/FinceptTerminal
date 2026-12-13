@@ -39,6 +39,20 @@ def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
+def _entropy_metrics(group: pd.DataFrame) -> tuple[float, float]:
+    """Return entropy-equivalent group count and normalized Shannon entropy."""
+    weights = group["Weight"].to_numpy(dtype=float)
+    weights = weights[weights > 0]
+    if not len(weights) or not np.isfinite(weights).all():
+        raise ValueError("Entropy requires finite positive group weights.")
+    entropy = float(-np.sum(weights * np.log(weights)))
+    effective_count = float(np.exp(entropy))
+    normalized_entropy = float(entropy / np.log(len(weights))) if len(weights) > 1 else 0.0
+    if not np.isfinite([entropy, effective_count, normalized_entropy]).all():
+        raise ValueError("Diversification entropy calculation produced non-finite values.")
+    return effective_count, min(1.0, max(0.0, normalized_entropy))
+
+
 def calculate_concentration(frame: pd.DataFrame) -> dict:
     data = normalize_holdings(frame)
     snapshot_date = data["Date"].max()
@@ -102,6 +116,10 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
     industry_hhi = float(np.square(industry["Weight"]).sum() * 10000)
     issuer_hhi = float(np.square(issuer["Weight"]).sum() * 10000)
     account_hhi = float(np.square(account["Weight"]).sum() * 10000)
+    sector_entropy_count, sector_entropy = _entropy_metrics(sector)
+    industry_entropy_count, industry_entropy = _entropy_metrics(industry)
+    issuer_entropy_count, issuer_entropy = _entropy_metrics(issuer)
+    account_entropy_count, account_entropy = _entropy_metrics(account)
     if not np.isfinite([sector_hhi, industry_hhi, issuer_hhi, account_hhi]).all():
         raise ValueError("Classification HHI calculation produced non-finite values.")
     return {
@@ -119,6 +137,14 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
         "industry_hhi": industry_hhi,
         "issuer_hhi": issuer_hhi,
         "account_hhi": account_hhi,
+        "sector_entropy_effective_count": sector_entropy_count,
+        "industry_entropy_effective_count": industry_entropy_count,
+        "issuer_entropy_effective_count": issuer_entropy_count,
+        "account_entropy_effective_count": account_entropy_count,
+        "sector_normalized_entropy": sector_entropy,
+        "industry_normalized_entropy": industry_entropy,
+        "issuer_normalized_entropy": issuer_entropy,
+        "account_normalized_entropy": account_entropy,
         "holdings": snapshot,
         "sector": sector,
         "industry": industry,
@@ -159,6 +185,16 @@ def portfolio_concentration_page() -> None:
         "ulil_portfolio_concentration_history.csv",
         "text/csv",
     )
+    st.subheader("Diversification breadth (Shannon entropy)")
+    st.caption("Entropy-equivalent counts complement HHI: they describe the effective number of equally weighted groups. Normalized entropy ranges from 0 (fully concentrated) to 1 (evenly distributed).")
+    entropy_cols = st.columns(4)
+    for column, label, key, normalized_key in zip(
+        entropy_cols,
+        ["SECTORS", "INDUSTRIES", "ISSUERS", "ACCOUNTS"],
+        ["sector_entropy_effective_count", "industry_entropy_effective_count", "issuer_entropy_effective_count", "account_entropy_effective_count"],
+        ["sector_normalized_entropy", "industry_normalized_entropy", "issuer_normalized_entropy", "account_normalized_entropy"],
+    ):
+        column.metric(label, f'{result[key]:.2f}', f'{result[normalized_key]:.1%} normalized entropy')
     st.subheader("Largest positions")
     st.dataframe(result["holdings"].head(20), use_container_width=True, hide_index=True)
     tabs = st.tabs(["Sector", "Industry", "Issuer", "Account"])
@@ -202,6 +238,14 @@ def calculate_concentration_history(frame: pd.DataFrame) -> pd.DataFrame:
             "Industry HHI": metrics["industry_hhi"],
             "Issuer HHI": metrics["issuer_hhi"],
             "Account HHI": metrics["account_hhi"],
+            "Sector Entropy Effective Count": metrics["sector_entropy_effective_count"],
+            "Industry Entropy Effective Count": metrics["industry_entropy_effective_count"],
+            "Issuer Entropy Effective Count": metrics["issuer_entropy_effective_count"],
+            "Account Entropy Effective Count": metrics["account_entropy_effective_count"],
+            "Sector Normalized Entropy": metrics["sector_normalized_entropy"],
+            "Industry Normalized Entropy": metrics["industry_normalized_entropy"],
+            "Issuer Normalized Entropy": metrics["issuer_normalized_entropy"],
+            "Account Normalized Entropy": metrics["account_normalized_entropy"],
         })
     history = pd.DataFrame(rows).sort_values("Snapshot Date").reset_index(drop=True)
     numeric = history.select_dtypes(include=[np.number]).to_numpy(dtype=float)
