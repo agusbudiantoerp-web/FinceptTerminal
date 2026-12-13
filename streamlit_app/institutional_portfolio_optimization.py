@@ -6,23 +6,34 @@ from scipy.optimize import minimize, linprog
 from portfolio_optimization_engine import optimize_long_only
 
 def clean_returns(frame: pd.DataFrame, min_obs: int = 60) -> pd.DataFrame:
-    if not isinstance(frame,pd.DataFrame) or "Date" not in frame.columns or len(frame.columns)<3:
+    if not isinstance(frame, pd.DataFrame) or "Date" not in frame.columns or len(frame.columns) < 3:
         raise ValueError("CSV wajib berisi Date dan minimal dua kolom return aset.")
-    data=frame.copy()
-    assets=[str(c).strip().upper() for c in data.columns if c!="Date"]
-    if any(not x for x in assets) or len(set(assets))!=len(assets):
+    if frame.columns.has_duplicates:
+        raise ValueError("Nama kolom sumber harus unik.")
+    if not isinstance(min_obs, (int, np.integer)) or isinstance(min_obs, (bool, np.bool_)) or min_obs < 2:
+        raise ValueError("Minimum observations must be an integer of at least two.")
+    source_assets = [c for c in frame.columns if c != "Date"]
+    assets = [str(c).strip().upper() for c in source_assets]
+    if any(not x or x == "DATE" for x in assets) or len(set(assets)) != len(assets):
         raise ValueError("Nama aset wajib unik dan tidak boleh kosong.")
-    data.columns=["Date"]+assets
-    data["Date"]=pd.to_datetime(data["Date"],errors="coerce",utc=True)
-    if data["Date"].isna().any() or data["Date"].duplicated().any():
+    raw_assets = frame.loc[:, source_assets]
+    if raw_assets.apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Return aset tidak boleh berisi nilai boolean.")
+    data = raw_assets.copy()
+    data.columns = assets
+    dates = pd.to_datetime(frame["Date"], errors="coerce", utc=True)
+    if dates.isna().any() or dates.duplicated().any():
         raise ValueError("Tanggal harus valid dan unik.")
-    data[assets]=data[assets].apply(pd.to_numeric,errors="coerce")
-    values=data[assets].to_numpy(dtype=float)
-    if not np.isfinite(values).all() or (values<=-1).any():
+    data = data.apply(pd.to_numeric, errors="coerce")
+    values = data.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= -1).any():
         raise ValueError("Return harus finite dan lebih besar dari -100%; lengkapi data yang hilang.")
-    data=data.sort_values("Date").reset_index(drop=True)
-    if len(data)<min_obs: raise ValueError(f"Minimal {min_obs} observasi diperlukan.")
-    if (data[assets].std(ddof=1)<=0).any(): raise ValueError("Setiap aset harus memiliki volatilitas non-zero.")
+    data.insert(0, "Date", dates.to_numpy())
+    data = data.sort_values("Date").reset_index(drop=True)
+    if len(data) < min_obs:
+        raise ValueError(f"Minimal {min_obs} observasi diperlukan.")
+    if (data[assets].std(ddof=1) <= 0).any():
+        raise ValueError("Setiap aset harus memiliki volatilitas non-zero.")
     return data
 
 def _bounds(n,min_weight,max_weight):
@@ -77,6 +88,11 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
     if current_weights is not None:
         if not isinstance(current_weights, dict):
             raise ValueError("Current weights harus berupa mapping nama aset ke bobot.")
+        unknown_assets = set(current_weights).difference(assets)
+        if unknown_assets:
+            raise ValueError("Current weights berisi aset yang tidak ada pada data: " + ", ".join(map(str, sorted(unknown_assets))))
+        if any(isinstance(value, (bool, np.bool_)) for value in current_weights.values()):
+            raise ValueError("Current weights harus numerik, bukan boolean.")
         try:
             aligned_current=np.array([float(current_weights.get(a,0.0)) for a in assets],dtype=float)
         except (TypeError, ValueError, OverflowError) as exc:
