@@ -107,8 +107,11 @@ def calculate_xva(exposure_profile, valuation_date=None):
     numeric = ["year", "ee", "ene", "discount_factor", "marginal_pd", "own_marginal_pd",
                "counterparty_lgd", "own_lgd", "funding_spread_bps"]
     frame = _numeric(frame, numeric, "Exposure profile")
-    if (frame.year <= 0).any() or (frame.ee < 0).any() or (frame.ene < 0).any():
-        raise ValueError("Year must be positive and EE/ENE non-negative.")
+    if (frame.year.isna().any() or (frame.year <= 0).any() or
+            not np.equal(frame.year.to_numpy(dtype=float), np.floor(frame.year.to_numpy(dtype=float))).all()):
+        raise ValueError("Year must be a positive whole number.")
+    if (frame.ee < 0).any() or (frame.ene < 0).any():
+        raise ValueError("EE and ENE must be non-negative.")
     if ((frame.discount_factor <= 0) | (frame.discount_factor > 1)).any():
         raise ValueError("Discount factors must be in (0, 1].")
     for col in ("marginal_pd", "own_marginal_pd", "counterparty_lgd", "own_lgd"):
@@ -131,6 +134,9 @@ def calculate_xva(exposure_profile, valuation_date=None):
     totals = contributions.sum(axis=0)
     if not np.isfinite(totals).all():
         raise ValueError("XVA aggregation overflowed.")
+    net_xva = float(totals[0] - totals[1] + totals[2])
+    if not np.isfinite(net_xva):
+        raise ValueError("Net XVA aggregation overflowed.")
     summary = {
         "CVA": float(totals[0]),
         "DVA": float(totals[1]),
@@ -140,9 +146,7 @@ def calculate_xva(exposure_profile, valuation_date=None):
         "Peak EE": float(frame.ee.max()),
         "Peak ENE": float(frame.ene.max()),
         "Profile Periods": int(frame.year.nunique()),
-        "Net XVA (CVA-DVA+FVA)": float(frame.cva_contribution.sum() -
-                                      frame.dva_contribution.sum() +
-                                      frame.fva_contribution.sum()),
+        "Net XVA (CVA-DVA+FVA)": net_xva,
     }
     return frame, summary
 
