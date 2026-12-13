@@ -93,26 +93,106 @@ def black_litterman_posterior(returns: pd.DataFrame, market_weights,
             "risk_aversion": risk_aversion, "tau": tau}
 
 
+
+def build_black_litterman_returns_from_warehouse(
+    symbols, interval: str = "1d", start: str | None = None,
+    end: str | None = None, path: str | None = None,
+    min_observations: int = 60,
+) -> pd.DataFrame:
+    """Build strict complete-case decimal returns from the shared OHLCV warehouse."""
+    try:
+        from .market_data_warehouse import read_bars
+    except ImportError:
+        from market_data_warehouse import read_bars
+    if isinstance(symbols, (str, bytes)):
+        raise ValueError("Warehouse symbols must be a list of at least two instruments.")
+    normalized = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
+    if not 2 <= len(normalized) <= 40:
+        raise ValueError("Select between 2 and 40 warehouse instruments.")
+    if interval not in {"1d", "1wk", "1mo"}:
+        raise ValueError("Black-Litterman warehouse interval must be 1d, 1wk or 1mo.")
+    if isinstance(min_observations, bool) or not isinstance(min_observations, int) or min_observations < 2:
+        raise ValueError("Minimum observations must be an integer of at least two.")
+    bars = read_bars(normalized, interval=interval, path=path, start=start, end=end, limit=1_000_000)
+    if bars.empty:
+        raise ValueError("No matching OHLCV bars found in the warehouse. Ingest history first.")
+    bars = bars.copy()
+    bars["timestamp"] = pd.to_datetime(bars["timestamp"], utc=True, errors="coerce")
+    bars["close"] = pd.to_numeric(bars["close"], errors="coerce")
+    bars = bars.dropna(subset=["timestamp", "close"])
+    if (bars["close"] <= 0).any():
+        raise ValueError("Warehouse close prices must be positive.")
+    prices = bars.pivot_table(index="timestamp", columns="symbol", values="close", aggfunc="last")
+    missing = sorted(set(normalized) - set(prices.columns))
+    if missing:
+        raise ValueError("No warehouse prices available for: " + ", ".join(missing))
+    prices = prices.reindex(columns=normalized).sort_index()
+    returns = prices.pct_change(fill_method=None).dropna(how="any")
+    if len(returns) < min_observations:
+        raise ValueError(f"Only {len(returns)} synchronized return observations; need at least {min_observations}.")
+    values = returns.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= -1).any():
+        raise ValueError("Warehouse returns contain invalid or non-finite values.")
+    result = returns.reset_index().rename(columns={"timestamp": "Date"})
+    if "Date" not in result.columns:
+        result = result.rename(columns={result.columns[0]: "Date"})
+    return result
+
 def black_litterman_page():
     st.title("BLACK-LITTERMAN PORTFOLIO ALLOCATION")
     st.caption("Combines market-implied equilibrium returns with explicit investor views and confidence levels, then solves a long-only posterior allocation.")
-    returns_file = st.file_uploader("Daily asset returns CSV (Date + ticker columns)", type=["csv"], key="ulil_bl_returns")
-    if returns_file is None:
-        st.info("Upload aligned daily decimal returns (0.01 = +1%), at least 60 complete observations.")
+    source_mode = st.radio("Historical return source", ["Warehouse OHLCV", "CSV returns"], horizontal=True, key="ulil_bl_source_mode")
+    returns = None
+    if source_mode == "Warehouse OHLCV":
+        try:
+            from .market_data_warehouse import store_inventory
+        except ImportError:
+            from market_data_warehouse import store_inventory
+        inventory, _quotes = store_inventory()
+        available = sorted(inventory.loc[inventory["interval"].isin(["1d", "1wk", "1mo"]), "symbol"].dropna().unique().tolist()) if not inventory.empty else []
+        if not available:
+            st.info("Warehouse masih kosong. Buka Historical Market Data Warehouse untuk ingest Yahoo Finance history atau CSV OHLCV.")
+            return
+        selected = st.multiselect("Warehouse instruments", available, default=available[:min(6, len(available))], key="ulil_bl_warehouse_symbols")
+        interval = st.selectbox("Warehouse bar interval", ["1d", "1wk", "1mo"], key="ulil_bl_warehouse_interval")
+        date1, date2 = st.columns(2)
+        with date1:
+            start_date = st.date_input("History start", value=pd.Timestamp("2018-01-01").date(), key="ulil_bl_warehouse_start")
+        with date2:
+            end_date = st.date_input("History end (inclusive)", value=pd.Timestamp.today().date(), key="ulil_bl_warehouse_end")
+        if st.button("LOAD SYNCHRONIZED RETURNS FROM WAREHOUSE", type="primary", key="ulil_bl_load_warehouse"):
+            try:
+                loaded = build_black_litterman_returns_from_warehouse(selected, interval, start_date.isoformat(), end_date.isoformat())
+                st.session_state["ulil_bl_warehouse_returns"] = loaded
+                st.session_state["ulil_bl_warehouse_signature"] = (tuple(selected), interval, start_date.isoformat(), end_date.isoformat())
+                st.success(f"Loaded {len(loaded)} synchronized return observations for {len(selected)} assets.")
+            except Exception as exc:
+                st.error(f"Warehouse data load failed: {exc}")
+        signature = (tuple(selected), interval, start_date.isoformat(), end_date.isoformat())
+        if st.session_state.get("ulil_bl_warehouse_signature") == signature:
+            raw = st.session_state.get("ulil_bl_warehouse_returns")
+            if raw is not None:
+                returns = raw.set_index("Date").sort_index()
+    else:
+        returns_file = st.file_uploader("Daily asset returns CSV (Date + ticker columns)", type=["csv"], key="ulil_bl_returns")
+        if returns_file is not None:
+            raw = pd.read_csv(returns_file)
+            if "Date" not in raw:
+                raise ValueError("CSV must contain a Date column.")
+            raw["Date"] = pd.to_datetime(raw["Date"], errors="coerce")
+            if raw["Date"].isna().any() or raw["Date"].duplicated().any():
+                raise ValueError("Date values must be valid and unique.")
+            raw = raw.set_index("Date").sort_index()
+            raw.columns = [str(c).strip().upper() for c in raw.columns]
+            if raw.columns.has_duplicates:
+                raise ValueError("Ticker columns must be unique.")
+            if st.checkbox("Returns are entered as percentages", key="ulil_bl_pct"):
+                raw = raw / 100
+            returns = raw
+    if returns is None:
+        st.info("Load at least 60 synchronized observations from the warehouse or upload daily decimal returns CSV (0.01 = +1%).")
         return
     try:
-        raw = pd.read_csv(returns_file)
-        if "Date" not in raw:
-            raise ValueError("CSV must contain a Date column.")
-        raw["Date"] = pd.to_datetime(raw["Date"], errors="coerce")
-        if raw["Date"].isna().any() or raw["Date"].duplicated().any():
-            raise ValueError("Date values must be valid and unique.")
-        returns = raw.set_index("Date").sort_index()
-        returns.columns = [str(c).strip().upper() for c in returns.columns]
-        if returns.columns.has_duplicates:
-            raise ValueError("Ticker columns must be unique.")
-        if st.checkbox("Returns are entered as percentages", key="ulil_bl_pct"):
-            returns = returns / 100
         assets = list(returns.columns)
         st.subheader("Market capitalization / equilibrium weights")
         default = np.repeat(1/len(assets), len(assets))
