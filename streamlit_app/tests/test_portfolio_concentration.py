@@ -150,6 +150,28 @@ class PortfolioConcentrationTests(unittest.TestCase):
         self.assertIn("Account HHI", history.columns)
         self.assertTrue(np.isfinite(history["Account HHI"].to_numpy(dtype=float)).all())
 
+    def test_entropy_effective_counts_are_bounded_by_group_counts(self):
+        frame = self.holdings.copy()
+        frame["Account"] = ["A", "A", "B", "B"] * 2
+        result = calculate_concentration(frame)
+        for group_key, count_key, entropy_key in (
+            ("sector", "sector_entropy_effective_count", "sector_normalized_entropy"),
+            ("industry", "industry_entropy_effective_count", "industry_normalized_entropy"),
+            ("issuer", "issuer_entropy_effective_count", "issuer_normalized_entropy"),
+            ("account", "account_entropy_effective_count", "account_normalized_entropy"),
+        ):
+            self.assertGreaterEqual(result[count_key], 1.0)
+            self.assertLessEqual(result[count_key], len(result[group_key]) + 1e-10)
+            self.assertGreaterEqual(result[entropy_key], 0.0)
+            self.assertLessEqual(result[entropy_key], 1.0)
+
+    def test_single_group_entropy_is_zero_with_one_effective_group(self):
+        frame = self.holdings.copy()
+        frame["Sector"] = "ONE SECTOR"
+        result = calculate_concentration(frame)
+        self.assertAlmostEqual(result["sector_entropy_effective_count"], 1.0)
+        self.assertAlmostEqual(result["sector_normalized_entropy"], 0.0)
+
     def test_currency_codes_are_normalized_before_snapshot_check(self):
         frame = self.holdings.copy()
         frame["Currency"] = ["idr", "IDR", "Idr", "idr"] * 2
