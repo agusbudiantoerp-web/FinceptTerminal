@@ -380,7 +380,7 @@ def aggregate_option_portfolio_stress(
                             raise ValueError("Elapsed days must be a non-negative whole number.")
                         shocks = np.asarray([ds, dv, dr, days], dtype=float)
                         if not np.isfinite(shocks).all() or float(ds) <= -1:
-                            raise ValueError("Scenario shocks must be finite, spot shock must exceed -100%, and elapsed days non-negative.")
+                            raise ValueError("Scenario shocks must be finite, spot shock must exceed -100%, elapsed days non-negative, and resulting spot/volatility must remain positive.")
                         shocked_t = float(row["maturity_years"]) - float(days) / 365.0
                         shocked_spot = float(row["spot"]) * (1.0 + float(ds))
                         shocked_vol = float(row["implied_volatility"]) + float(dv)

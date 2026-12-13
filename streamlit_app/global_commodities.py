@@ -112,7 +112,7 @@ def calculate_calendar_spread(front_price: float, back_price: float, multiplier:
     except (TypeError, ValueError, OverflowError):
         raise ValueError("Prices and contract multiplier must be finite positive numbers.")
     if not np.isfinite([front_price, back_price, multiplier]).all() or front_price <= 0 or back_price <= 0 or multiplier <= 0:
-        raise ValueError("Prices and contract multiplier must be positive.")
+        raise ValueError("Prices and contract multiplier must be finite positive numbers.")
     spread = back_price - front_price
     spread_pct = (back_price / front_price - 1) * 100
     spread_value = spread * multiplier

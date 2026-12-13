@@ -65,6 +65,7 @@ def test_rating_transition_probabilities_sum_to_one():
 
 def test_credit_inputs_reject_boolean_values_and_fractional_simulations():
     bad = DATA.copy()
+    bad["ead"] = bad["ead"].astype(object)
     bad.loc[0, "ead"] = True
     with pytest.raises(ValueError, match="boolean"):
         validate_credit_exposures(bad)

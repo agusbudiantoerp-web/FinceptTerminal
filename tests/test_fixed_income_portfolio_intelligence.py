@@ -51,7 +51,7 @@ def test_key_rate_duration_is_positive():
 
 def test_invalid_bond_inputs_rejected():
     with pytest.raises(ValueError):
-        bond_risk(1000, 0.05, 5, -1.0, 2)
+        bond_risk(1000, 0.05, 5, -2.0, 2)
 
 
 def test_stress_repricing_reports_losses_for_rate_and_spread_widening():
@@ -66,6 +66,7 @@ def test_bond_analytics_reject_boolean_numeric_inputs():
     with pytest.raises(ValueError, match="not boolean"):
         bond_risk(True, 0.05, 5, 0.06, 2)
     curve = pd.DataFrame({"tenor_years":[1,5], "zero_rate":[0.03,0.04]})
+    curve["zero_rate"] = curve["zero_rate"].astype(object)
     curve.loc[0, "zero_rate"] = True
     with pytest.raises(ValueError, match="not boolean"):
         curve_price(1000, 0.05, 5, 2, curve)

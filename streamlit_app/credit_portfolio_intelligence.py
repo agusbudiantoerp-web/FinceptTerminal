@@ -173,7 +173,8 @@ def migration_implied_credit_loss(exposures, transition_probabilities, rating_pd
     matrix.columns = matrix.columns.astype(str).str.strip()
     if (matrix.index == "").any() or (matrix.columns == "").any():
         raise ValueError("Transition matrix rating labels cannot be empty.")
-    states = list(dict.fromkeys(list(matrix.index) + list(matrix.columns) + [str(default_rating)]))
+    pd_rating_labels = [str(key).strip() for key in rating_pd_by_rating] if isinstance(rating_pd_by_rating, dict) else []
+    states = list(dict.fromkeys(list(matrix.index) + list(matrix.columns) + [str(default_rating)] + pd_rating_labels))
     matrix = matrix.reindex(index=states, columns=states, fill_value=0.0)
     matrix = matrix.apply(pd.to_numeric, errors="coerce")
     values = matrix.to_numpy(dtype=float)
@@ -182,7 +183,7 @@ def migration_implied_credit_loss(exposures, transition_probabilities, rating_pd
     totals = matrix.sum(axis=1)
     non_default = [state for state in states if state != str(default_rating)]
     if (totals.loc[non_default] <= 0).any():
-        raise ValueError("Every non-default rating row needs positive transition probability.")
+        raise ValueError("Every non-default rating row needs positive non-default migration weights.")
     matrix.loc[non_default] = matrix.loc[non_default].div(totals.loc[non_default], axis=0)
     matrix.loc[str(default_rating)] = 0.0
     matrix.loc[str(default_rating), str(default_rating)] = 1.0
