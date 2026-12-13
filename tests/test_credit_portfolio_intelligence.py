@@ -96,3 +96,46 @@ def test_migration_counts_and_horizon_reject_booleans():
     _, probs = analyze_rating_migrations(migrations)
     with pytest.raises(ValueError, match="whole number"):
         migration_implied_credit_loss(DATA, probs, {"BBB":0.01,"BB":0.04,"A":0.002}, horizon_years=True)
+
+
+
+def test_migration_projection_calibrates_to_supplied_annual_rating_pd():
+    from credit_portfolio_intelligence import migration_implied_credit_loss
+
+    exposure = DATA.iloc[[0]].copy()
+    migrations = pd.DataFrame([
+        {"from_rating": "BBB", "to_rating": "BBB", "count": 90},
+        {"from_rating": "BBB", "to_rating": "D", "count": 10},
+    ])
+    _, probabilities = analyze_rating_migrations(migrations)
+    projection, calibrated = migration_implied_credit_loss(
+        exposure, probabilities, {"BBB": 0.20}, horizon_years=1
+    )
+    assert calibrated.loc["BBB", "D"] == pytest.approx(0.20)
+    assert calibrated.loc["BBB"].sum() == pytest.approx(1.0)
+    assert projection.iloc[0].cumulative_default_probability == pytest.approx(0.20)
+    assert projection.iloc[0].migration_implied_expected_loss == pytest.approx(
+        exposure.iloc[0].ead * exposure.iloc[0].lgd * 0.20
+    )
+
+
+def test_migration_projection_rejects_missing_nondefault_migration_weights():
+    from credit_portfolio_intelligence import migration_implied_credit_loss
+
+    exposure = DATA.iloc[[0]].copy()
+    transition = pd.DataFrame([[1.0]], index=["D"], columns=["D"])
+    with pytest.raises(ValueError, match="non-default migration weights"):
+        migration_implied_credit_loss(
+            exposure, transition, {"BBB": 0.02}, horizon_years=1
+        )
+
+
+def test_migration_data_rejects_empty_and_duplicate_columns():
+    with pytest.raises(ValueError, match="non-empty"):
+        analyze_rating_migrations(pd.DataFrame(columns=["from_rating", "to_rating", "count"]))
+    duplicate_columns = pd.DataFrame(
+        [["A", "A", 10]], columns=["from_rating", "to_rating", "count"]
+    )
+    duplicate_columns["count"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        analyze_rating_migrations(duplicate_columns)
