@@ -296,6 +296,19 @@ def risk_budgeting_page():
         pct = st.checkbox("Input returns are percentages", key="ulil_risk_budget_pct")
         if pct:
             returns = returns / 100
+        budget_method = st.selectbox(
+            "Risk-budgeting metric",
+            ["Volatility (Euler)", "Historical CVaR"],
+            help="Volatility allocates covariance risk; CVaR allocates historical expected-shortfall contributions.",
+            key="ulil_risk_budget_metric",
+        )
+        cvar_confidence = 0.95
+        if budget_method == "Historical CVaR":
+            cvar_confidence = st.selectbox(
+                "Historical CVaR confidence", [0.90, 0.95, 0.975, 0.99],
+                index=1, format_func=lambda value: f"{value:.1%}",
+                key="ulil_risk_budget_cvar_confidence",
+            )
         st.subheader("Target risk budgets")
         default = pd.DataFrame({"Ticker": returns.columns, "Target Risk Budget %": [100/len(returns.columns)]*len(returns.columns)})
         targets = st.data_editor(default, use_container_width=True, hide_index=True, key="ulil_risk_budget_targets")
@@ -316,29 +329,46 @@ def risk_budgeting_page():
             values = pd.to_numeric(targets["Target Risk Budget %"], errors="coerce")
             if values.isna().any() or (values <= 0).any():
                 raise ValueError("Target budgets must be positive numbers.")
-            optimized = optimize_risk_budget(returns, values.to_numpy(), min_weight=min_weight, max_weight=max_weight,
-                                              covariance_method=covariance_method, half_life=half_life)
+            if budget_method == "Historical CVaR":
+                optimized = optimize_cvar_risk_budget(
+                    returns, values.to_numpy(), confidence=cvar_confidence,
+                    min_weight=min_weight, max_weight=max_weight,
+                )
+                optimized["budget_method"] = budget_method
+            else:
+                optimized = optimize_risk_budget(
+                    returns, values.to_numpy(), min_weight=min_weight, max_weight=max_weight,
+                    covariance_method=covariance_method, half_life=half_life,
+                )
+                optimized["budget_method"] = budget_method
             st.session_state["ulil_risk_budget_optimized"] = optimized
             st.session_state["ulil_risk_budget_returns"] = returns
         result = st.session_state.get("ulil_risk_budget_optimized")
         data = st.session_state.get("ulil_risk_budget_returns")
         if result and data is not None and list(data.columns) == list(returns.columns):
-            report = risk_contribution(data, result["weights"], covariance_method=result["covariance_method"],
-                                       half_life=result["half_life"], annualization_periods=int(annualization_periods))
-            st.metric("OPTIMIZED ANNUALIZED VOLATILITY", f'{report["portfolio_volatility"]*100:.2f}%')
-            st.caption(f'{report["observations"]} aligned observations · {result["covariance_method"]} covariance · optimizer status: {result["message"]}')
+            if result.get("budget_method") == "Historical CVaR":
+                report = cvar_risk_contribution(data, result["weights"], confidence=result["confidence"])
+                st.metric("OPTIMIZED HISTORICAL CVaR", f'{report["cvar"]*100:.3f}% per observation')
+                st.caption(f'{report["observations"]} aligned observations · {report["confidence"]:.1%} confidence · {report["tail_observations"]} tail observations · optimizer status: {result["message"]}')
+            else:
+                report = risk_contribution(data, result["weights"], covariance_method=result["covariance_method"],
+                                           half_life=result["half_life"], annualization_periods=int(annualization_periods))
+                st.metric("OPTIMIZED ANNUALIZED VOLATILITY", f'{report["portfolio_volatility"]*100:.2f}%')
+                st.caption(f'{report["observations"]} aligned observations · {result["covariance_method"]} covariance · optimizer status: {result["message"]}')
             st.metric("MAXIMUM RISK-BUDGET DEVIATION", f'{result["max_budget_deviation"]*100:.2f} pp', f'RMSE {result["budget_rmse"]*100:.2f} pp')
+            contribution_label = "Target CVaR Risk Budget %" if result.get("budget_method") == "Historical CVaR" else "Target Volatility Risk Budget %"
+            achieved_label = "Achieved CVaR Risk Budget %" if result.get("budget_method") == "Historical CVaR" else "Achieved Volatility Risk Budget %"
             comparison = pd.DataFrame({"Ticker": data.columns,
-                "Target Risk Budget %": result["target_budgets"]*100,
-                "Achieved Risk Budget %": result["achieved_budgets"]*100,
+                contribution_label: result["target_budgets"]*100,
+                achieved_label: result["achieved_budgets"]*100,
                 "Optimized Weight %": result["weights"]*100})
             st.dataframe(comparison, use_container_width=True, hide_index=True)
-            st.plotly_chart(px.bar(comparison, x="Ticker", y=["Target Risk Budget %","Achieved Risk Budget %"],
-                                   barmode="group", title="Target vs achieved risk budget"), use_container_width=True)
+            st.plotly_chart(px.bar(comparison, x="Ticker", y=[contribution_label, achieved_label],
+                                   barmode="group", title="Target vs achieved " + result.get("budget_method", "risk") + " budget"), use_container_width=True)
             st.subheader("Euler risk contribution")
             st.dataframe(report["contributions"], use_container_width=True, hide_index=True)
             st.download_button("EXPORT OPTIMIZED WEIGHTS CSV", comparison.to_csv(index=False).encode(), "ulil_optimized_risk_budgets.csv", "text/csv")
             st.download_button("EXPORT RISK CONTRIBUTIONS CSV", report["contributions"].to_csv(index=False).encode(), "ulil_risk_budget_contributions.csv", "text/csv")
-            st.caption("Long-only, fully invested SLSQP solution. Covariance uses the selected sample or exponentially weighted estimator with small diagonal regularization. Results depend on the sample window and may be unstable under regime changes; no transaction costs, taxes, leverage, shorting, or liquidity constraints are modeled.")
+            st.caption("Long-only, fully invested SLSQP solution. Volatility budgeting uses sample or EWMA covariance. Historical CVaR budgeting uses empirical portfolio-tail observations and component expected-shortfall contributions; results can be sensitive to ties, regime shifts and sample length. No transaction costs, taxes, leverage, shorting, or liquidity constraints are modeled.")
     except (ValueError, KeyError, TypeError) as exc:
         st.error(str(exc))
