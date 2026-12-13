@@ -69,10 +69,50 @@ def _load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def load_web_menu_modules() -> set[str]:
+    """Read actual workspace labels from app.py without importing the Streamlit app."""
+    import ast
+
+    app_path = APP_DIR / "app.py"
+    if not app_path.is_file():
+        return set()
+    tree = ast.parse(app_path.read_text(encoding="utf-8"), filename=str(app_path))
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if any(isinstance(target, ast.Name) and target.id == "modules" for target in targets):
+            try:
+                value = ast.literal_eval(node.value)
+            except (ValueError, TypeError):
+                return set()
+            return {str(item) for item in value} if isinstance(value, list) else set()
+    return set()
+
+
+def audit_route_integrity() -> pd.DataFrame:
+    """Verify every mapped upstream route resolves to real workspace labels."""
+    menu_modules = load_web_menu_modules()
+    rows = []
+    for component_id, target in WEB_ROUTES.items():
+        targets = [part.strip() for part in target.split("·")]
+        missing = [part for part in targets if part not in menu_modules]
+        rows.append({
+            "id": component_id,
+            "route_target": target,
+            "target_count": len(targets),
+            "resolved_count": len(targets) - len(missing),
+            "missing_targets": ", ".join(missing),
+            "route_valid": bool(targets) and not missing,
+        })
+    return pd.DataFrame(rows)
+
+
 def load_feature_catalog() -> pd.DataFrame:
     """Compare every upstream component with the local implementation register."""
     local_payload = _load_json(LOCAL_CATALOG_PATH)
     local = pd.DataFrame(local_payload.get("modules", []))
+    route_audit = audit_route_integrity().set_index("id")
     local_by_name = {
         str(row.get("name", "")).casefold(): row
         for row in local.to_dict("records")
@@ -99,7 +139,12 @@ def load_feature_catalog() -> pd.DataFrame:
         title = str(component.get("title") or component_id)
         local_item = local_by_name.get(title.casefold())
         route = WEB_ROUTES.get(component_id, "Not mapped")
-        has_route = route not in {"Not mapped", "Not yet mapped"}
+        has_mapping = route not in {"Not mapped", "Not yet mapped"}
+        has_route = (
+            has_mapping
+            and component_id in route_audit.index
+            and bool(route_audit.loc[component_id, "route_valid"])
+        )
         registered = local_item is not None
         # A catalogue entry alone is not an implementation: both a local
         # implementation record and a reachable web route are required.
@@ -109,7 +154,10 @@ def load_feature_catalog() -> pd.DataFrame:
         elif registered:
             mapping_note = "Local module is registered but no web route is mapped"
         elif has_route:
-            mapping_note = "Web route is mapped but no local implementation record exists"
+            mapping_note = "Web route resolves to an actual workspace but no local implementation record exists"
+        elif has_mapping:
+            missing_targets = route_audit.loc[component_id, "missing_targets"] if component_id in route_audit.index else "route audit unavailable"
+            mapping_note = f"Route mapping has unresolved workspace target(s): {missing_targets}"
         else:
             mapping_note = "No local implementation record or web route is mapped"
         rows.append({
@@ -140,14 +188,19 @@ def feature_coverage_page() -> None:
     partial = int(counts.get("partial", 0))
     missing = int(counts.get("missing", 0))
     mapped = complete + partial
+    route_audit = audit_route_integrity()
+    verified_routes = int(route_audit["route_valid"].sum()) if not route_audit.empty else 0
     mapped_pct = mapped / total * 100 if total else 0.0
     completion_pct = complete / total * 100 if total else 0.0
-    a, b, c, d, e = st.columns(5)
+    a, b, c, d, e, f = st.columns(6)
     a.metric("UPSTREAM COMPONENTS", total)
     b.metric("REGISTERED + ROUTED", mapped)
-    c.metric("PARTIAL WORKFLOWS", partial)
-    d.metric("NOT REGISTERED / ROUTED", missing)
-    e.metric("MAPPING COVERAGE", f"{mapped_pct:.1f}%")
+    c.metric("ROUTES VERIFIED", f"{verified_routes}/{len(route_audit)}")
+    d.metric("PARTIAL WORKFLOWS", partial)
+    e.metric("NOT REGISTERED / ROUTED", missing)
+    f.metric("MAPPING COVERAGE", f"{mapped_pct:.1f}%")
+    with st.expander("Route integrity audit", expanded=False):
+        st.dataframe(route_audit, use_container_width=True, hide_index=True)
     st.metric("CATALOGUE COMPLETION (NOT END-TO-END CERTIFICATION)", f"{completion_pct:.1f}%",
               help="Share of upstream components explicitly marked complete in the local parity register. A mapped route is not proof of full feature parity.")
     st.caption("Important distinction: mapping coverage measures menu/module registration only. Catalogue completion is a conservative status label, not an independently measured runtime score. Each workflow still requires end-to-end validation against the native Fincept desktop behavior.")
