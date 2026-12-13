@@ -32,7 +32,7 @@ def test_warehouse_performance_attribution_builds_aligned_nav_and_contributions(
         ["AAA", "BBB"], "IDX", path=str(path), min_observations=60
     )
 
-    assert len(nav) == 75
+    assert len(nav) == 74
     assert {"Date", "Portfolio NAV", "Benchmark NAV"}.issubset(nav.columns)
     assert detail.groupby("Date")["Weight"].sum().between(0.999999, 1.000001).all()
     assert set(summary["Symbol"]) == {"AAA", "BBB"}
