@@ -5,7 +5,10 @@ on:
     paths:
       - "streamlit_app/oms_ems_bridge.py"
       - "streamlit_app/execution_intelligence.py"
+      - "streamlit_app/order_management.py"
+      - "streamlit_app/portfolio_ledger.py"
       - "tests/test_oms_ems_bridge.py"
+      - "tests/test_portfolio_ledger.py"
       - ".github/workflows/ulil-oms-ems-bridge-tests.yml"
   pull_request:
     branches: [streamlit-web-terminal]
