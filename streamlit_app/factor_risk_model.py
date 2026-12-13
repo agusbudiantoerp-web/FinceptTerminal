@@ -154,57 +154,203 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
             "aligned_returns":joined,"factor_covariance":factor_cov}
 
 
+
+def build_factor_returns_from_warehouse(
+    asset_symbols, factor_symbols, interval: str = "1d",
+    start: str | None = None, end: str | None = None,
+    path: str | None = None, min_observations: int = 60,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build strict synchronized asset/factor returns from shared warehouse OHLCV."""
+    try:
+        from .market_data_warehouse import read_bars
+    except ImportError:
+        from market_data_warehouse import read_bars
+    def normalize_symbols(values, label):
+        if isinstance(values, (str, bytes)):
+            raise ValueError(f"{label} symbols must be provided as a list.")
+        result = list(dict.fromkeys(str(x).strip().upper() for x in values if str(x).strip()))
+        if not result:
+            raise ValueError(f"Select at least one {label.lower()} instrument.")
+        if len(result) > 40:
+            raise ValueError(f"Select no more than 40 {label.lower()} instruments.")
+        return result
+    assets = normalize_symbols(asset_symbols, "Asset")
+    factors = normalize_symbols(factor_symbols, "Factor")
+    overlap = sorted(set(assets).intersection(factors))
+    if overlap:
+        raise ValueError("Asset and factor instruments must be distinct: " + ", ".join(overlap))
+    if interval not in {"1d", "1wk", "1mo"}:
+        raise ValueError("Factor risk warehouse interval must be 1d, 1wk or 1mo.")
+    if isinstance(min_observations, bool) or not isinstance(min_observations, int) or min_observations < 60:
+        raise ValueError("Minimum observations must be an integer of at least 60.")
+    symbols = assets + factors
+    bars = read_bars(symbols, interval=interval, path=path, start=start, end=end, limit=1_000_000)
+    if bars.empty:
+        raise ValueError("No matching OHLCV bars found in the warehouse. Ingest history first.")
+    bars = bars.copy()
+    bars["timestamp"] = pd.to_datetime(bars["timestamp"], utc=True, errors="coerce")
+    bars["close"] = pd.to_numeric(bars["close"], errors="coerce")
+    bars = bars.dropna(subset=["timestamp", "close"])
+    if (bars["close"] <= 0).any():
+        raise ValueError("Warehouse close prices must be positive.")
+    prices = bars.pivot_table(index="timestamp", columns="symbol", values="close", aggfunc="last")
+    missing = sorted(set(symbols) - set(prices.columns))
+    if missing:
+        raise ValueError("No warehouse prices available for: " + ", ".join(missing))
+    prices = prices.reindex(columns=symbols).sort_index()
+    returns = prices.pct_change(fill_method=None).dropna(how="any")
+    if len(returns) < min_observations:
+        raise ValueError(f"Only {len(returns)} synchronized return observations; need at least {min_observations}.")
+    values = returns.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= -1).any():
+        raise ValueError("Warehouse returns contain invalid or non-finite values.")
+    return returns.loc[:, assets].copy(), returns.loc[:, factors].copy()
+
+
+
+def build_factor_returns_from_warehouse(
+    asset_symbols, factor_symbols, interval: str = "1d",
+    start: str | None = None, end: str | None = None,
+    path: str | None = None, min_observations: int = 60,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build strict synchronized asset/factor returns from shared warehouse OHLCV."""
+    try:
+        from .market_data_warehouse import read_bars
+    except ImportError:
+        from market_data_warehouse import read_bars
+    def normalize_symbols(values, label):
+        if isinstance(values, (str, bytes)):
+            raise ValueError(f"{label} symbols must be provided as a list.")
+        result = list(dict.fromkeys(str(x).strip().upper() for x in values if str(x).strip()))
+        if not result:
+            raise ValueError(f"Select at least one {label.lower()} instrument.")
+        if len(result) > 40:
+            raise ValueError(f"Select no more than 40 {label.lower()} instruments.")
+        return result
+    assets = normalize_symbols(asset_symbols, "Asset")
+    factors = normalize_symbols(factor_symbols, "Factor")
+    overlap = sorted(set(assets).intersection(factors))
+    if overlap:
+        raise ValueError("Asset and factor instruments must be distinct: " + ", ".join(overlap))
+    if interval not in {"1d", "1wk", "1mo"}:
+        raise ValueError("Factor risk warehouse interval must be 1d, 1wk or 1mo.")
+    if isinstance(min_observations, bool) or not isinstance(min_observations, int) or min_observations < 60:
+        raise ValueError("Minimum observations must be an integer of at least 60.")
+    symbols = assets + factors
+    bars = read_bars(symbols, interval=interval, path=path, start=start, end=end, limit=1_000_000)
+    if bars.empty:
+        raise ValueError("No matching OHLCV bars found in the warehouse. Ingest history first.")
+    bars = bars.copy()
+    bars["timestamp"] = pd.to_datetime(bars["timestamp"], utc=True, errors="coerce")
+    bars["close"] = pd.to_numeric(bars["close"], errors="coerce")
+    bars = bars.dropna(subset=["timestamp", "close"])
+    if (bars["close"] <= 0).any():
+        raise ValueError("Warehouse close prices must be positive.")
+    prices = bars.pivot_table(index="timestamp", columns="symbol", values="close", aggfunc="last")
+    missing = sorted(set(symbols) - set(prices.columns))
+    if missing:
+        raise ValueError("No warehouse prices available for: " + ", ".join(missing))
+    prices = prices.reindex(columns=symbols).sort_index()
+    returns = prices.pct_change(fill_method=None).dropna(how="any")
+    if len(returns) < min_observations:
+        raise ValueError(f"Only {len(returns)} synchronized return observations; need at least {min_observations}.")
+    values = returns.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= -1).any():
+        raise ValueError("Warehouse returns contain invalid or non-finite values.")
+    return returns.loc[:, assets].copy(), returns.loc[:, factors].copy()
+
 def factor_risk_model_page():
     st.title("FACTOR RISK MODEL")
-    st.caption("OLS multi-factor attribution of asset returns into systematic and residual risk. Upload aligned daily returns; this is a historical statistical model, not a forecast or commercial risk-factor feed.")
-    upload=st.file_uploader("Upload CSV: Date + asset return columns + factor return columns",type=["csv"],key="ulil_factor_model_file")
-    if upload is None:
-        st.info("Use decimal returns (0.01 = +1%). Select asset return columns separately from factor return columns. Minimum 60 aligned observations.")
-        example=pd.DataFrame({"Date":pd.date_range("2025-01-01",periods=80,freq="B"),
-                              "PORTFOLIO_A":np.linspace(-.01,.012,80),
-                              "PORTFOLIO_B":np.sin(np.arange(80)/5)*.009,
-                              "MARKET":np.sin(np.arange(80)/7)*.008,
-                              "VALUE":np.cos(np.arange(80)/9)*.004,
-                              "MOMENTUM":np.sin(np.arange(80)/3)*.003})
-        st.download_button("DOWNLOAD CSV TEMPLATE",example.to_csv(index=False).encode(),"ulil_factor_model_template.csv","text/csv")
+    st.caption("OLS multi-factor attribution of asset returns into systematic and residual risk. Use shared historical warehouse prices or upload aligned CSV returns; this is a historical statistical model, not a forecast or commercial risk-factor feed.")
+    source_mode = st.radio("Historical return source", ["Warehouse OHLCV", "CSV returns"], horizontal=True, key="ulil_factor_source_mode")
+    asset_returns = factor_returns = None
+    if source_mode == "Warehouse OHLCV":
+        try:
+            from .market_data_warehouse import store_inventory
+        except ImportError:
+            from market_data_warehouse import store_inventory
+        inventory, _quotes = store_inventory()
+        available = sorted(inventory.loc[inventory["interval"].isin(["1d", "1wk", "1mo"]), "symbol"].dropna().unique().tolist()) if not inventory.empty else []
+        if len(available) < 2:
+            st.info("Warehouse membutuhkan setidaknya dua instrumen. Buka Historical Market Data Warehouse untuk ingest Yahoo Finance history atau CSV OHLCV.")
+            return
+        asset_symbols = st.multiselect("Asset / portfolio proxy instruments", available, default=available[:1], key="ulil_factor_warehouse_assets")
+        factor_candidates = [symbol for symbol in available if symbol not in asset_symbols]
+        factor_symbols = st.multiselect("Factor proxy instruments", factor_candidates, default=factor_candidates[:min(3, len(factor_candidates))], key="ulil_factor_warehouse_factors")
+        interval = st.selectbox("Warehouse bar interval", ["1d", "1wk", "1mo"], key="ulil_factor_warehouse_interval")
+        date1, date2 = st.columns(2)
+        with date1:
+            start_date = st.date_input("History start", value=pd.Timestamp("2018-01-01").date(), key="ulil_factor_warehouse_start")
+        with date2:
+            end_date = st.date_input("History end (inclusive)", value=pd.Timestamp.today().date(), key="ulil_factor_warehouse_end")
+        if st.button("LOAD SYNCHRONIZED FACTOR RETURNS", type="primary", key="ulil_factor_load_warehouse"):
+            try:
+                loaded_assets, loaded_factors = build_factor_returns_from_warehouse(
+                    asset_symbols, factor_symbols, interval, start_date.isoformat(), end_date.isoformat()
+                )
+                st.session_state["ulil_factor_warehouse_data"] = (loaded_assets, loaded_factors)
+                st.session_state["ulil_factor_warehouse_signature"] = (tuple(asset_symbols), tuple(factor_symbols), interval, start_date.isoformat(), end_date.isoformat())
+                st.success(f"Loaded {len(loaded_assets)} synchronized observations · {len(asset_symbols)} assets · {len(factor_symbols)} factor proxies.")
+            except Exception as exc:
+                st.error(f"Warehouse data load failed: {exc}")
+        signature = (tuple(asset_symbols), tuple(factor_symbols), interval, start_date.isoformat(), end_date.isoformat())
+        if st.session_state.get("ulil_factor_warehouse_signature") == signature:
+            loaded = st.session_state.get("ulil_factor_warehouse_data")
+            if loaded is not None:
+                asset_returns, factor_returns = loaded
+    else:
+        upload = st.file_uploader("Upload CSV: Date + asset return columns + factor return columns", type=["csv"], key="ulil_factor_model_file")
+        if upload is not None:
+            try:
+                raw = pd.read_csv(upload)
+                if "Date" not in raw or raw["Date"].isna().any():
+                    raise ValueError("CSV must contain a Date column.")
+                raw["Date"] = pd.to_datetime(raw["Date"], errors="coerce")
+                if raw["Date"].isna().any() or raw["Date"].duplicated().any():
+                    raise ValueError("Dates must be valid and unique.")
+                data = raw.set_index("Date").sort_index()
+                data.columns = [str(c).strip().upper() for c in data.columns]
+                if data.columns.has_duplicates or len(data.columns) < 2:
+                    raise ValueError("Return columns must have unique names; include assets and factors.")
+                if st.checkbox("Input returns are percentages", key="ulil_factor_model_pct"):
+                    data = data / 100
+                asset_cols = st.multiselect("Asset return columns", list(data.columns), default=[data.columns[0]], key="ulil_factor_asset_cols")
+                factor_options = [c for c in data.columns if c not in asset_cols]
+                factor_cols = st.multiselect("Factor return columns", factor_options, default=factor_options[:min(3, len(factor_options))], key="ulil_factor_factor_cols")
+                if asset_cols and factor_cols:
+                    asset_returns, factor_returns = data[asset_cols], data[factor_cols]
+            except (ValueError, KeyError, TypeError) as exc:
+                st.error(str(exc))
+                return
+        else:
+            example = pd.DataFrame({"Date":pd.date_range("2025-01-01",periods=80,freq="B"),"PORTFOLIO_A":np.linspace(-.01,.012,80),"PORTFOLIO_B":np.sin(np.arange(80)/5)*.009,"MARKET":np.sin(np.arange(80)/7)*.008,"VALUE":np.cos(np.arange(80)/9)*.004,"MOMENTUM":np.sin(np.arange(80)/3)*.003})
+            st.download_button("DOWNLOAD CSV TEMPLATE", example.to_csv(index=False).encode(), "ulil_factor_model_template.csv", "text/csv")
+    if asset_returns is None or factor_returns is None:
+        st.info("Pilih minimal satu asset dan satu factor, lalu muat minimal 60 observasi sinkron dari Warehouse atau unggah CSV.")
         return
-    try:
-        raw=pd.read_csv(upload)
-        if "Date" not in raw or raw["Date"].isna().any():
-            raise ValueError("CSV must contain a Date column.")
-        raw["Date"]=pd.to_datetime(raw["Date"],errors="coerce")
-        if raw["Date"].isna().any() or raw["Date"].duplicated().any():
-            raise ValueError("Dates must be valid and unique.")
-        data=raw.set_index("Date").sort_index()
-        data.columns=[str(c).strip().upper() for c in data.columns]
-        if data.columns.has_duplicates or len(data.columns)<2:
-            raise ValueError("Return columns must have unique names; include assets and factors.")
-        pct=st.checkbox("Input returns are percentages",key="ulil_factor_model_pct")
-        if pct: data=data/100
-        asset_cols=st.multiselect("Asset return columns",list(data.columns),default=[data.columns[0]],key="ulil_factor_asset_cols")
-        factor_options=[c for c in data.columns if c not in asset_cols]
-        factor_cols=st.multiselect("Factor return columns",factor_options,default=factor_options[:min(3,len(factor_options))],key="ulil_factor_factor_cols")
-        use_hac=st.checkbox("Use Newey-West HAC robust beta standard errors",value=True,key="ulil_factor_hac")
-        hac_lags=st.number_input("HAC lag count",min_value=0,max_value=20,value=5,step=1,key="ulil_factor_hac_lags",disabled=not use_hac)
-        if st.button("RUN FACTOR RISK MODEL",type="primary",use_container_width=True):
-            if not asset_cols or not factor_cols:
-                raise ValueError("Select at least one asset and one factor.")
-            result=calculate_factor_decomposition(data[asset_cols],data[factor_cols],hac_lags=int(hac_lags) if use_hac else None)
-            st.session_state["ulil_factor_model_result"]=result
-        result=st.session_state.get("ulil_factor_model_result")
-        if result is not None and set(result["summary"]["Asset"]).issubset(set(data.columns)):
-            st.subheader("Systematic vs idiosyncratic risk")
-            st.dataframe(result["summary"],use_container_width=True,hide_index=True)
-            st.subheader("Factor exposures (OLS beta)")
-            st.dataframe(result["betas"],use_container_width=True,hide_index=True)
-            st.caption("Approximate 95% beta confidence intervals use Beta ± 1.96 × standard error. HAC standard errors are robust estimates; intervals are asymptotic normal approximations, not exact small-sample t intervals.")
-            st.subheader("Factor contribution to systematic variance")
-            st.dataframe(result["factor_contributions"],use_container_width=True,hide_index=True)
-            fig=px.bar(result["summary"],x="Asset",y=["Systematic Volatility %","Idiosyncratic Volatility %"],barmode="stack",title="Annualized risk decomposition")
-            st.plotly_chart(fig,use_container_width=True)
-            st.download_button("EXPORT RISK SUMMARY",result["summary"].to_csv(index=False).encode(),"ulil_factor_risk_summary.csv","text/csv")
-            st.download_button("EXPORT FACTOR BETAS",result["betas"].to_csv(index=False).encode(),"ulil_factor_betas.csv","text/csv")
-            st.download_button("EXPORT FACTOR CONTRIBUTIONS",result["factor_contributions"].to_csv(index=False).encode(),"ulil_factor_contributions.csv","text/csv")
-            st.caption("OLS includes an intercept. Beta standard errors use Newey-West HAC covariance when enabled (Bartlett kernel and selected lag count); disable it for classical OLS standard errors. Systematic volatility is the standard deviation of fitted returns; idiosyncratic volatility is residual standard deviation. Factor variance contributions can be negative when factors hedge one another. Results are sample- and specification-dependent; no multi-collinearity remedy beyond rejecting rank-deficient designs, no factor timing, transaction costs, or live exposure feed.")
-    except (ValueError,KeyError,TypeError) as exc:
-        st.error(str(exc))
+    st.caption(f"Aligned input: {len(asset_returns.index.intersection(factor_returns.index))} matching date rows · {len(asset_returns.columns)} assets · {len(factor_returns.columns)} factors.")
+    use_hac = st.checkbox("Use Newey-West HAC robust beta standard errors", value=True, key="ulil_factor_hac")
+    hac_lags = st.number_input("HAC lag count", min_value=0, max_value=20, value=5, step=1, key="ulil_factor_hac_lags", disabled=not use_hac)
+    if st.button("RUN FACTOR RISK MODEL", type="primary", use_container_width=True):
+        try:
+            result = calculate_factor_decomposition(asset_returns, factor_returns, hac_lags=int(hac_lags) if use_hac else None)
+            st.session_state["ulil_factor_model_result"] = result
+            st.session_state["ulil_factor_model_signature"] = (tuple(asset_returns.columns), tuple(factor_returns.columns), len(asset_returns), len(factor_returns))
+        except (ValueError, KeyError, TypeError) as exc:
+            st.error(str(exc))
+    result = st.session_state.get("ulil_factor_model_result")
+    signature = (tuple(asset_returns.columns), tuple(factor_returns.columns), len(asset_returns), len(factor_returns))
+    if result is not None and st.session_state.get("ulil_factor_model_signature") == signature:
+        st.subheader("Systematic vs idiosyncratic risk")
+        st.dataframe(result["summary"], use_container_width=True, hide_index=True)
+        st.subheader("Factor exposures (OLS beta)")
+        st.dataframe(result["betas"], use_container_width=True, hide_index=True)
+        st.caption("Approximate 95% beta confidence intervals use Beta ± 1.96 × standard error. HAC standard errors are robust estimates; intervals are asymptotic normal approximations, not exact small-sample t intervals.")
+        st.subheader("Factor contribution to systematic variance")
+        st.dataframe(result["factor_contributions"], use_container_width=True, hide_index=True)
+        fig = px.bar(result["summary"], x="Asset", y=["Systematic Volatility %", "Idiosyncratic Volatility %"], barmode="stack", title="Annualized risk decomposition")
+        st.plotly_chart(fig, use_container_width=True)
+        st.download_button("EXPORT RISK SUMMARY", result["summary"].to_csv(index=False).encode(), "ulil_factor_risk_summary.csv", "text/csv")
+        st.download_button("EXPORT FACTOR BETAS", result["betas"].to_csv(index=False).encode(), "ulil_factor_betas.csv", "text/csv")
+        st.download_button("EXPORT FACTOR CONTRIBUTIONS", result["factor_contributions"].to_csv(index=False).encode(), "ulil_factor_contributions.csv", "text/csv")
+        st.caption("OLS includes an intercept. Beta standard errors use Newey-West HAC covariance when enabled (Bartlett kernel and selected lag count); disable it for classical OLS standard errors. Systematic volatility is the standard deviation of fitted returns; idiosyncratic volatility is residual standard deviation. Factor variance contributions can be negative when factors hedge one another. Results are sample- and specification-dependent; no factor timing, transaction costs, or live exposure feed.")
