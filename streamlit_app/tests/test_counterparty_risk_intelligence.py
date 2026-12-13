@@ -82,7 +82,7 @@ class CounterpartyRiskTests(unittest.TestCase):
             wrong_way_risk_stress(self.profile, 0.9, 1.0, 0.0)
 
 
-def test_rejects_boolean_numeric_inputs_and_duplicate_columns(self):
+    def test_rejects_boolean_numeric_inputs_and_duplicate_columns(self):
         trades = self.trades.copy()
         trades.loc[0, "mtm"] = True
         with self.assertRaisesRegex(ValueError, "boolean"):
