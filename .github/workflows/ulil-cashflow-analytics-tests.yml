@@ -5,6 +5,7 @@ on:
     branches: [streamlit-web-terminal]
     paths:
       - "streamlit_app/cashflow_analytics.py"
+      - "streamlit_app/cashflow_analytics_ui.py"
       - "tests/test_cashflow_analytics.py"
       - ".github/workflows/ulil-cashflow-analytics-tests.yml"
   pull_request:
