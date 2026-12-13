@@ -27,8 +27,11 @@ def simulate_portfolio_paths(returns: pd.DataFrame, weights, initial_value: floa
         raise ValueError("Daily simple returns must be finite, complete, and greater than -100%.")
     try:
         raw_weights = np.asarray(weights, dtype=object)
-        if any(isinstance(x, (bool, np.bool_)) for x in raw_weights.reshape(-1)):
-            raise ValueError("Weights must be numeric, not boolean.")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Weights must be finite numeric values matching the assets.") from exc
+    if any(isinstance(x, (bool, np.bool_)) for x in raw_weights.reshape(-1)):
+        raise ValueError("Weights must be numeric, not boolean.")
+    try:
         w = np.asarray(weights, dtype=float).reshape(-1)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Weights must be finite numeric values matching the assets.") from exc
