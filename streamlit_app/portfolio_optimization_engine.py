@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import linprog, minimize
 
 
 def project_bounded_simplex(values, min_weight: float = 0.0, max_weight: float = 1.0) -> np.ndarray:
@@ -187,4 +187,91 @@ def optimize_long_only(
         "maximum_sharpe_index": len(random_weights) + 1,
         "target_volatility_index": len(weights) - 1 if target_result is not None else None,
         "candidate_count": len(random_weights),
+    }
+
+
+def optimize_historical_cvar(
+    returns,
+    min_weight: float = 0.0,
+    max_weight: float = 1.0,
+    confidence: float = 0.95,
+    target_annual_return: float | None = None,
+    periods_per_year: int = 252,
+):
+    """Minimize empirical one-period CVaR with long-only budget/weight and optional return constraints.
+
+    Uses the Rockafellar-Uryasev linear-program formulation. Returns weights,
+    VaR and CVaR in the same per-observation units as the input return matrix.
+    """
+    matrix = np.asarray(returns, dtype=float)
+    if matrix.ndim != 2 or matrix.shape[0] < 20 or matrix.shape[1] < 2:
+        raise ValueError("CVaR optimization requires at least 20 observations and two assets.")
+    if not np.isfinite(matrix).all() or (matrix <= -1).any():
+        raise ValueError("CVaR return observations must be finite and greater than -100%.")
+    n_obs, n_assets = matrix.shape
+    if (not np.isfinite([min_weight, max_weight, confidence]).all()
+            or min_weight < 0 or max_weight > 1 or min_weight > max_weight
+            or min_weight * n_assets > 1 + 1e-10 or max_weight * n_assets < 1 - 1e-10):
+        raise ValueError("CVaR weight bounds are infeasible.")
+    if not 0.50 < confidence < 1.0:
+        raise ValueError("CVaR confidence must be greater than 50% and less than 100%.")
+    if (not isinstance(periods_per_year, (int, np.integer))
+            or isinstance(periods_per_year, (bool, np.bool_))
+            or periods_per_year not in (12, 52, 252, 365)):
+        raise ValueError("CVaR periods per year must be 12, 52, 252 or 365.")
+    if target_annual_return is not None and (
+        not np.isfinite(target_annual_return) or not -1.0 <= target_annual_return <= 5.0
+    ):
+        raise ValueError("CVaR target annual return must be finite and between -100% and 500%.")
+    # Variables are [asset weights, VaR threshold, non-negative tail slacks].
+    objective = np.concatenate([
+        np.zeros(n_assets + 1),
+        np.full(n_obs, 1.0 / ((1.0 - confidence) * n_obs)),
+    ])
+    objective[n_assets] = 1.0
+    tail_constraints = np.zeros((n_obs, n_assets + 1 + n_obs), dtype=float)
+    tail_constraints[:, :n_assets] = -matrix
+    tail_constraints[:, n_assets] = -1.0
+    tail_constraints[np.arange(n_obs), n_assets + 1 + np.arange(n_obs)] = -1.0
+    a_ub = [tail_constraints]
+    b_ub = [np.zeros(n_obs)]
+    if target_annual_return is not None:
+        annual_mu = matrix.mean(axis=0) * periods_per_year
+        return_constraint = np.zeros((1, n_assets + 1 + n_obs), dtype=float)
+        return_constraint[0, :n_assets] = -annual_mu
+        a_ub.append(return_constraint)
+        b_ub.append(np.array([-float(target_annual_return)]))
+    a_eq = np.zeros((1, n_assets + 1 + n_obs), dtype=float)
+    a_eq[0, :n_assets] = 1.0
+    result = linprog(
+        objective,
+        A_ub=np.vstack(a_ub),
+        b_ub=np.concatenate(b_ub),
+        A_eq=a_eq,
+        b_eq=np.array([1.0]),
+        bounds=[(min_weight, max_weight)] * n_assets + [(None, None)] + [(0.0, None)] * n_obs,
+        method="highs",
+    )
+    if not result.success or not np.isfinite(result.x).all():
+        raise RuntimeError("Historical CVaR optimizer failed or target is infeasible: " + str(result.message))
+    weights = result.x[:n_assets]
+    if (abs(float(weights.sum()) - 1.0) > 1e-7
+            or (weights < min_weight - 1e-7).any()
+            or (weights > max_weight + 1e-7).any()):
+        raise RuntimeError("Historical CVaR optimizer returned infeasible portfolio weights.")
+    losses = -(matrix @ weights)
+    var = float(np.quantile(losses, confidence, method="linear"))
+    tail = losses[losses >= var]
+    cvar = float(tail.mean()) if len(tail) else var
+    if not np.isfinite([var, cvar, result.fun]).all():
+        raise ValueError("Historical CVaR results are non-finite.")
+    return {
+        "weights": weights,
+        "var": var,
+        "cvar": cvar,
+        "objective_cvar": float(result.fun),
+        "confidence": float(confidence),
+        "target_annual_return": target_annual_return,
+        "observations": int(n_obs),
+        "periods_per_year": int(periods_per_year),
     }
