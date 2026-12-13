@@ -266,6 +266,84 @@ def mark_open_tax_lots(
         raise ValueError("Open tax-lot aggregate valuation overflowed.")
     return {"lots": out, "market_value": market_value, "unrealized_gain_loss": unrealized, "quote_status": "CURRENT"}
 
+
+def build_portfolio_pnl_income_summary(
+    realized: pd.DataFrame,
+    marked_open_lots: pd.DataFrame | None,
+    dividend_events: pd.DataFrame,
+    account_id: str,
+    account_currency: str,
+) -> pd.DataFrame:
+    """Consolidate portfolio P&L and dividend income by currency without FX assumptions."""
+    account = str(account_id or "").strip().upper()
+    base = str(account_currency or "").strip().upper()
+    if not account or not base:
+        raise ValueError("Portfolio account and currency are required.")
+    if not isinstance(realized, pd.DataFrame) or not isinstance(dividend_events, pd.DataFrame):
+        raise ValueError("Realized results and dividend events must be DataFrames.")
+    if marked_open_lots is not None and not isinstance(marked_open_lots, pd.DataFrame):
+        raise ValueError("Marked open lots must be a DataFrame.")
+    required_realized = {"Realized Gain/Loss"}
+    required_dividends = {"account_id", "currency", "gross_amount", "withholding", "net_amount", "status"}
+    if not required_realized.issubset(realized.columns):
+        raise ValueError("Realized results are missing Realized Gain/Loss.")
+    if not required_dividends.issubset(dividend_events.columns):
+        raise ValueError("Dividend events are missing required accounting columns.")
+    def finite_total(frame: pd.DataFrame, column: str) -> float:
+        values = pd.to_numeric(frame[column], errors="coerce")
+        raw = values.to_numpy(dtype=float)
+        if values.isna().any() or not np.isfinite(raw).all():
+            raise ValueError(f"Non-finite accounting amount in {column}.")
+        total = float(values.sum())
+        if not np.isfinite(total):
+            raise ValueError(f"Accounting aggregate overflowed in {column}.")
+        return total
+    realized_pnl = finite_total(realized, "Realized Gain/Loss") if not realized.empty else 0.0
+    unrealized_pnl = 0.0
+    market_value = 0.0
+    valuation_status = "UNMARKED"
+    if marked_open_lots is not None:
+        if not {"Market Value", "Unrealized Gain/Loss"}.issubset(marked_open_lots.columns):
+            raise ValueError("Marked open lots require Market Value and Unrealized Gain/Loss.")
+        market_value = finite_total(marked_open_lots, "Market Value") if not marked_open_lots.empty else 0.0
+        unrealized_pnl = finite_total(marked_open_lots, "Unrealized Gain/Loss") if not marked_open_lots.empty else 0.0
+        valuation_status = "MARKED"
+    events = dividend_events.copy()
+    events["account_id"] = events["account_id"].astype(str).str.strip().str.upper()
+    events = events[events["account_id"] == account]
+    if not events.empty:
+        events["currency"] = events["currency"].astype(str).str.strip().str.upper()
+        if events["currency"].eq("").any():
+            raise ValueError("Dividend currency cannot be empty.")
+        for column in ["gross_amount", "withholding", "net_amount"]:
+            values = pd.to_numeric(events[column], errors="coerce")
+            if values.isna().any() or not np.isfinite(values.to_numpy(dtype=float)).all():
+                raise ValueError(f"Dividend {column} must be finite.")
+            events[column] = values
+        if (events["gross_amount"] < 0).any() or (events["withholding"] < 0).any() or (events["net_amount"] < 0).any():
+            raise ValueError("Dividend amounts cannot be negative.")
+        if (events["withholding"] > events["gross_amount"] + 0.01).any():
+            raise ValueError("Dividend withholding cannot exceed gross amount.")
+    currencies = sorted(set(events["currency"].tolist()) | {base})
+    rows = []
+    for currency in currencies:
+        group = events[events["currency"] == currency] if not events.empty else events
+        received = group[group["status"].astype(str).str.upper() == "RECEIVED"]
+        expected = group[group["status"].astype(str).str.upper() == "EXPECTED"]
+        rows.append({
+            "Currency": currency,
+            "Realized Gain/Loss": realized_pnl if currency == base else None,
+            "Unrealized Gain/Loss": unrealized_pnl if currency == base else None,
+            "Open-Lot Market Value": market_value if currency == base else None,
+            "Valuation Status": valuation_status if currency == base else "NOT_APPLICABLE",
+            "Received Dividend Gross": finite_total(received, "gross_amount") if not received.empty else 0.0,
+            "Received Withholding": finite_total(received, "withholding") if not received.empty else 0.0,
+            "Received Dividend Net": finite_total(received, "net_amount") if not received.empty else 0.0,
+            "Expected Dividend Net": finite_total(expected, "net_amount") if not expected.empty else 0.0,
+            "Received Events": len(received), "Expected Events": len(expected),
+        })
+    return pd.DataFrame(rows)
+
 def ledger_trade_transactions(snapshot: dict) -> pd.DataFrame:
     """Select only executed BUY/SELL fills from a portfolio ledger snapshot."""
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("transactions"), list):
@@ -345,6 +423,24 @@ def tax_lot_page() -> None:
                 st.error(str(exc))
     else:
         st.success("Seluruh lot telah ditutup.")
+
+    st.subheader("Consolidated portfolio P&L & dividend income")
+    try:
+        try:
+            from .dividend_income import list_events as list_dividend_events
+        except ImportError:
+            from dividend_income import list_events as list_dividend_events
+        dividend_events = list_dividend_events(selected)
+        pnl_summary = build_portfolio_pnl_income_summary(
+            realized, None, dividend_events, selected, snap["account"]["currency"]
+        )
+        st.caption("Realized P&L, dividend cash income and expected income are separated by currency. Unrealized P&L appears after dated market-price marks are supplied above.")
+        st.dataframe(pnl_summary, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT CONSOLIDATED P&L & INCOME CSV", pnl_summary.to_csv(index=False).encode("utf-8"),
+                           "ulil_portfolio_pnl_income_by_currency.csv", "text/csv")
+    except (ValueError, KeyError, TypeError) as exc:
+        st.error(f"Portfolio P&L summary: {exc}")
+
     st.subheader("Base-currency tax-lot translation")
     st.caption("Opsional: unggah FX marks dengan kolom Currency, Rate to Base, Valuation Date. Nilai native tetap dipertahankan; kurs tidak pernah ditebak.")
     fx_upload = st.file_uploader("Upload dated FX marks CSV", type=["csv"], key="tax_lot_fx_marks")
