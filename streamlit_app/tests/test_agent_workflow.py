@@ -50,3 +50,43 @@ def test_fingerprint_normalizes_non_finite_market_data_values():
     clean = run_fingerprint("A", "task", ["Agent"], {"bad": None}, "model")
     missing = run_fingerprint("A", "task", ["Agent"], {"bad": float("nan")}, "model")
     assert clean == missing
+
+
+
+def test_agent_checkpoint_round_trip_preserves_resume_state():
+    from agent_workflow import export_agent_run, restore_agent_run
+
+    run = create_agent_run("fingerprint", ["Equity Analyst", "Quant Risk Analyst"])
+    record_agent_result(run, "Equity Analyst", "Evidence-based note")
+    restored = restore_agent_run(export_agent_run(run))
+    assert restored == run
+    assert next_pending_agent(restored) == "Quant Risk Analyst"
+
+
+@pytest.mark.parametrize("payload", [
+    "not json",
+    '{"format":"other","version":1,"run":{}}',
+    '{"format":"ulil-agent-run","version":2,"run":{}}',
+    '{"format":"ulil-agent-run","version":1,"run":{"fingerprint":"x","planned_roles":["A","B"],"completed_roles":["B"],"outputs":[{"agent":"B","analysis":"note"}],"status":"running","last_error":""}}',
+    '{"format":"ulil-agent-run","version":1,"run":{"fingerprint":"x","planned_roles":["A"],"completed_roles":["A"],"outputs":[{"agent":"A","analysis":"NaN"}],"status":"completed","last_error":"","extra":NaN}}',
+])
+def test_agent_checkpoint_import_rejects_malformed_or_unsafe_payload(payload):
+    from agent_workflow import restore_agent_run
+
+    with pytest.raises(ValueError):
+        restore_agent_run(payload)
+
+
+def test_agent_checkpoint_enforces_size_limit():
+    from agent_workflow import restore_agent_run
+
+    with pytest.raises(ValueError, match="1 MB"):
+        restore_agent_run(b"x" * 1_000_001)
+
+
+def test_agent_checkpoint_export_rejects_corrupt_run():
+    from agent_workflow import export_agent_run
+
+    with pytest.raises(ValueError):
+        export_agent_run({"fingerprint": "x", "planned_roles": ["A", "B"],
+                          "completed_roles": ["B"], "outputs": [], "status": "running"})
