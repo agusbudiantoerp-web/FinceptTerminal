@@ -27,7 +27,7 @@ jobs:
           from io import StringIO
           import numpy as np
           sys.path.insert(0, "streamlit_app")
-          from market_maker_intelligence import parse_trade_tape, parse_l2_book, flow_summary, market_maker_quotes
+          from market_maker_intelligence import parse_trade_tape, parse_l2_book, flow_summary, market_maker_quotes, simulate_book_sweep
           tape = """Timestamp,Symbol,Price,Size,AggressorSide
           2026-01-01 09:00:00,TEST,100,10,BUY
           2026-01-01 09:00:01,TEST,100.1,15,SELL
@@ -42,6 +42,14 @@ jobs:
           """
           book, depth = parse_l2_book(StringIO(book_csv))
           assert len(depth) == 10 and book["Bid Depth"].iloc[0] == 150
+          sweep, metrics = simulate_book_sweep(depth, "BUY", 15, float(book["Mid"].iloc[0]))
+          assert metrics["Displayed Quantity Filled"] == 15
+          assert metrics["Unfilled Quantity"] == 0
+          try:
+              simulate_book_sweep(depth, "BUY", float("nan"), 100)
+              raise AssertionError("non-finite sweep quantity was accepted")
+          except ValueError:
+              pass
           q = market_maker_quotes(100, 20, 1000, 2, 5, 10000)
           assert q["Indicative Bid"] < q["Reservation Price"] < q["Indicative Ask"]
           # Reject malformed trade rows rather than silently dropping them.
