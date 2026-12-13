@@ -87,13 +87,21 @@ def build_execution_schedule(orders: pd.DataFrame, slices: int = 6, participatio
     rows, summaries = [], []
     for order_id, row in d.reset_index(drop=True).iterrows():
         lot, qty = int(row['Lot Size']), float(row['Quantity'])
-        cap = max(0, int((float(row['ADV']) * participation) / slices / lot) * lot)
         base, remaining = int(qty // lot) * lot, int(qty // lot) * lot
         for n in range(1, slices + 1):
-            if remaining <= 0: break
-            target = remaining if n == slices else min(remaining, max(lot, int((base * float(weights[n-1])) // lot) * lot))
-            child = int(min(target, cap) // lot) * lot
-            if child <= 0: continue
+            if remaining <= 0:
+                break
+            slice_weight = float(weights[n - 1])
+            # Volume-profile algorithms use the supplied slice volume share to
+            # derive each interval's market-volume budget and participation cap.
+            slice_cap = max(0, int((float(row['ADV']) * participation * slice_weight) / lot) * lot)
+            if algorithm.upper() == 'POV':
+                target = remaining
+            else:
+                target = max(0, int((base * slice_weight) // lot) * lot)
+            child = int(min(target, slice_cap, remaining) // lot) * lot
+            if child <= 0:
+                continue
             part = child / float(row['ADV']) * 100
             slip = max(0.0, impact_bps * float(row['Volatility']) / 0.02 * np.sqrt(part / 10.0))
             gross = child * float(row['Reference Price'])
@@ -140,7 +148,7 @@ def portfolio_execution_page():
     with b: participation = st.slider("Max ADV participation (%)", 1, 50, 10) / 100
     with c: fee_bps = st.number_input("Fee assumption (bps)", min_value=0.0, max_value=500.0, value=5.0)
     with d: impact_bps = st.number_input("Impact scale (bps at 2% vol)", min_value=0.0, max_value=500.0, value=10.0)
-    algorithm = st.selectbox('Scheduling algorithm', ['TWAP', 'VWAP', 'POV'], help='VWAP/POV require explicit per-slice volume weights; no generic curve is fabricated. Planning only.')
+    algorithm = st.selectbox('Scheduling algorithm', ['TWAP', 'VWAP', 'POV'], help='TWAP uses equal slices. VWAP distributes parent quantity by supplied volume shares. POV consumes remaining quantity subject to each slice volume participation cap. VWAP/POV require explicit volume weights.')
     profile_text = st.text_input('Optional volume weights (comma-separated)', placeholder='1, 1.2, 1.8, 2.0, 1.4, 1')
     profile = None
     if profile_text.strip():
