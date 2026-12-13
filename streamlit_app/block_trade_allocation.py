@@ -152,7 +152,7 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
              allocated_commission=("Allocated Commission", "sum"))
     )
     account_summary = (
-        detail.groupby(["Account", "Currency"], as_index=False, sort=True)
+        detail.groupby(["Account", "Symbol", "Side", "Currency"], as_index=False, sort=True)
         .agg(blocks=("Trade Ref", "nunique"),
              allocated_quantity=("Allocated Quantity", "sum"),
              allocated_notional=("Allocated Notional", "sum"),
