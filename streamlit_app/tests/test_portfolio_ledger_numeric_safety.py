@@ -75,3 +75,43 @@ class PortfolioLedgerNumericSafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_execution_ids_block_cumulative_snapshot_overlap(self):
+        first = post_fill(
+            "TEST", {"Side": "BUY", "Symbol": "AAA", "Order ID": "EMS-1", "Filled Quantity": 2},
+            {"Fill Quantity": 2, "Fill Price": 100}, path=self.db,
+            idempotency_key="EMS-1:first", execution_ids=["EX-1", "EX-2"],
+        )
+        self.assertEqual(first["status"], "posted")
+        with self.assertRaisesRegex(ValueError, "overlaps previously posted"):
+            post_fill(
+                "TEST", {"Side": "BUY", "Symbol": "AAA", "Order ID": "EMS-1", "Filled Quantity": 3},
+                {"Fill Quantity": 3, "Fill Price": 101}, path=self.db,
+                idempotency_key="EMS-1:cumulative", execution_ids=["EX-1", "EX-2", "EX-3"],
+            )
+        self.assertAlmostEqual(account_snapshot("TEST", path=self.db)["positions"][0]["quantity"], 2)
+
+    def test_execution_ids_are_idempotent_even_with_changed_report_fingerprint(self):
+        first = post_fill(
+            "TEST", {"Side": "BUY", "Symbol": "AAA", "Order ID": "EMS-2", "Filled Quantity": 1},
+            {"Fill Quantity": 1, "Fill Price": 100}, path=self.db,
+            idempotency_key="EMS-2:report-a", execution_ids=["BROKER-EXEC-77"],
+        )
+        second = post_fill(
+            "TEST", {"Side": "BUY", "Symbol": "AAA", "Order ID": "EMS-2", "Filled Quantity": 1},
+            {"Fill Quantity": 1, "Fill Price": 100}, path=self.db,
+            idempotency_key="EMS-2:report-b", execution_ids=["BROKER-EXEC-77"],
+        )
+        self.assertEqual(first["status"], "posted")
+        self.assertEqual(second["status"], "duplicate")
+        self.assertAlmostEqual(account_snapshot("TEST", path=self.db)["positions"][0]["quantity"], 1)
+
+    def test_execution_ids_must_be_nonempty_and_unique(self):
+        for values in ([], ["", "EX-1"], ["EX-1", "EX-1"]):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                post_fill(
+                    "TEST", {"Side": "BUY", "Symbol": "AAA", "Order ID": "EMS-3", "Filled Quantity": 1},
+                    {"Fill Quantity": 1, "Fill Price": 100}, path=self.db,
+                    idempotency_key="EMS-3:" + str(values), execution_ids=values,
+                )
