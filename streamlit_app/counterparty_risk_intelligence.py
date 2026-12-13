@@ -181,3 +181,71 @@ def wrong_way_risk_stress(exposure_profile, ee_multiplier=1.5,
                               "base_cva", "stressed_cva"]].to_numpy(dtype=float)).all():
         raise ValueError("Wrong-way stress output is not finite.")
     return frame
+
+
+def summarize_counterparty_exposure(netting_exposure):
+    """Aggregate netting-set exposure by counterparty with transparent concentration shares."""
+    frame = pd.DataFrame(netting_exposure).copy()
+    required = {"counterparty", "netting_set", "current_exposure", "pfe_proxy", "net_mtm"}
+    if frame.columns.has_duplicates:
+        raise ValueError("Netting exposure columns must be unique.")
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError("Netting exposure missing: " + ", ".join(sorted(missing)))
+    if frame.empty:
+        raise ValueError("Netting exposure cannot be empty.")
+    for column in ("counterparty", "netting_set"):
+        frame[column] = frame[column].astype(str).str.strip()
+        if frame[column].eq("").any():
+            raise ValueError(f"{column} cannot be empty.")
+    frame = _numeric(frame, ["current_exposure", "pfe_proxy", "net_mtm"], "Netting exposure")
+    if (frame[["current_exposure", "pfe_proxy"]] < 0).any().any():
+        raise ValueError("Current exposure and PFE proxy must be non-negative.")
+    if frame.duplicated(["counterparty", "netting_set"]).any():
+        raise ValueError("Each counterparty/netting_set pair must be unique.")
+    result = (
+        frame.groupby("counterparty", as_index=False, sort=True)
+        .agg(netting_sets=("netting_set", "nunique"),
+             net_mtm=("net_mtm", "sum"),
+             current_exposure=("current_exposure", "sum"),
+             pfe_proxy=("pfe_proxy", "sum"))
+    )
+    total_current = float(result.current_exposure.sum())
+    total_pfe = float(result.pfe_proxy.sum())
+    if not np.isfinite([total_current, total_pfe]).all():
+        raise ValueError("Counterparty exposure aggregation overflowed.")
+    result["current_exposure_share_pct"] = (
+        result.current_exposure / total_current * 100 if total_current > 0 else 0.0
+    )
+    result["pfe_share_pct"] = result.pfe_proxy / total_pfe * 100 if total_pfe > 0 else 0.0
+    result = result.sort_values(["pfe_proxy", "current_exposure"], ascending=False).reset_index(drop=True)
+    if not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Counterparty summary output is not finite.")
+    return result
+
+
+def build_xva_stress_scenarios(exposure_profile):
+    """Return base, moderate and severe deterministic wrong-way CVA scenarios."""
+    base_profile, base_summary = calculate_xva(exposure_profile)
+    scenarios = [
+        ("Base", 1.0, 1.0, 0.0),
+        ("Moderate wrong-way", 1.25, 1.5, 0.05),
+        ("Severe wrong-way", 1.75, 2.0, 0.10),
+    ]
+    rows = []
+    for name, ee_mult, pd_mult, lgd_uplift in scenarios:
+        stressed = wrong_way_risk_stress(
+            base_profile, ee_multiplier=ee_mult,
+            pd_multiplier=pd_mult, lgd_uplift=lgd_uplift
+        )
+        total = float(stressed.stressed_cva.sum())
+        if not np.isfinite(total):
+            raise ValueError("XVA stress scenario aggregation overflowed.")
+        rows.append({
+            "scenario": name, "ee_multiplier": ee_mult,
+            "pd_multiplier": pd_mult, "lgd_uplift": lgd_uplift,
+            "CVA": total, "change_vs_base": total - base_summary["CVA"],
+            "change_pct_vs_base": ((total / base_summary["CVA"] - 1) * 100
+                                   if base_summary["CVA"] > 0 else np.nan),
+        })
+    return pd.DataFrame(rows)
