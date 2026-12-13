@@ -195,6 +195,49 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
        "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage,
        "cvar":cvar_result}
 
+
+def build_optimizer_returns_from_warehouse(
+    symbols,
+    interval: str = "1d",
+    start: str | None = None,
+    end: str | None = None,
+    path: str | None = None,
+    min_observations: int = 60,
+) -> pd.DataFrame:
+    """Build complete-case decimal returns directly from the local OHLCV warehouse."""
+    from market_data_warehouse import read_bars
+    if isinstance(symbols, (str, bytes)):
+        raise ValueError("Warehouse symbols must be a list of at least two instruments.")
+    normalized = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
+    if len(normalized) < 2 or len(normalized) > 40:
+        raise ValueError("Select between 2 and 40 warehouse instruments.")
+    if not isinstance(interval, str) or interval not in {"1d", "1wk", "1mo"}:
+        raise ValueError("Optimizer warehouse interval must be 1d, 1wk or 1mo.")
+    bars = read_bars(normalized, interval=interval, path=path, start=start, end=end, limit=1_000_000)
+    if bars.empty:
+        raise ValueError("No matching OHLCV bars found in the warehouse. Ingest history first.")
+    bars = bars.copy()
+    bars["timestamp"] = pd.to_datetime(bars["timestamp"], utc=True, errors="coerce")
+    bars["close"] = pd.to_numeric(bars["close"], errors="coerce")
+    bars = bars.dropna(subset=["timestamp", "close"])
+    if (bars["close"] <= 0).any():
+        raise ValueError("Warehouse close prices must be positive.")
+    prices = bars.pivot_table(index="timestamp", columns="symbol", values="close", aggfunc="last")
+    missing = sorted(set(normalized) - set(prices.columns))
+    if missing:
+        raise ValueError("No warehouse prices available for: " + ", ".join(missing))
+    prices = prices.reindex(columns=normalized).sort_index()
+    returns = prices.pct_change(fill_method=None).dropna(how="any")
+    if returns.empty or len(returns) < min_observations:
+        raise ValueError(f"Only {len(returns)} synchronized return observations; need at least {min_observations}.")
+    if not np.isfinite(returns.to_numpy(dtype=float)).all() or (returns.to_numpy(dtype=float) <= -1).any():
+        raise ValueError("Warehouse returns contain invalid or non-finite values.")
+    result = returns.reset_index().rename(columns={"timestamp": "Date"})
+    if "Date" not in result.columns:
+        result = result.rename(columns={result.columns[0]: "Date"})
+    return clean_returns(result, min_obs=min_observations)
+
+
 def institutional_portfolio_optimization_page():
     st.title("INSTITUTIONAL PORTFOLIO OPTIMIZATION & ALLOCATION INTELLIGENCE")
     st.caption("Mean-variance allocation, constrained efficient frontier, maximum Sharpe, minimum volatility, risk parity, historical CVaR optimization and optional rebalance cost estimate. Research and planning only.")
@@ -202,11 +245,46 @@ def institutional_portfolio_optimization_page():
         "BBCA.JK":np.sin(np.arange(80)/5)*.008,"TLKM.JK":np.cos(np.arange(80)/7)*.007,
         "SPY":np.sin(np.arange(80)/9)*.006,"GLD":np.cos(np.arange(80)/11)*.004})
     st.download_button("DOWNLOAD RETURNS TEMPLATE",template.to_csv(index=False).encode(),"ulil_institutional_optimizer_template.csv","text/csv")
-    upload=st.file_uploader("Upload aligned asset returns CSV (Date + asset columns)",type=["csv"],key="ulil_institutional_optimizer_returns")
-    if upload is None:
-        st.info("Masukkan return decimal, misalnya 0.01 = 1%. Minimum 60 observasi dan dua aset."); return
+    source_mode=st.radio("Historical return source",["Warehouse OHLCV","CSV returns"],horizontal=True,key="ulil_optimizer_source_mode")
+    data=None
+    if source_mode=="Warehouse OHLCV":
+        from market_data_warehouse import store_inventory
+        inventory,_quotes=store_inventory()
+        available=sorted(inventory["symbol"].dropna().unique().tolist()) if not inventory.empty else []
+        if not available:
+            st.info("Warehouse masih kosong. Buka Historical Market Data Warehouse, lalu ingest Yahoo Finance history atau CSV OHLCV.")
+            return
+        selected=st.multiselect("Warehouse instruments",available,default=available[:min(6,len(available))],key="ulil_optimizer_warehouse_symbols")
+        interval=st.selectbox("Warehouse bar interval",["1d","1wk","1mo"],key="ulil_optimizer_warehouse_interval")
+        date1,date2=st.columns(2)
+        with date1:
+            start_date=st.date_input("History start",value=pd.Timestamp("2018-01-01").date(),key="ulil_optimizer_warehouse_start")
+        with date2:
+            end_date=st.date_input("History end (inclusive)",value=pd.Timestamp.today().date(),key="ulil_optimizer_warehouse_end")
+        if st.button("LOAD SYNCHRONIZED RETURNS FROM WAREHOUSE",type="primary",key="ulil_optimizer_load_warehouse"):
+            try:
+                loaded=build_optimizer_returns_from_warehouse(selected,interval,start_date.isoformat(),end_date.isoformat())
+                st.session_state["ulil_optimizer_warehouse_returns"]=loaded
+                st.session_state["ulil_optimizer_warehouse_signature"]=(tuple(selected),interval,start_date.isoformat(),end_date.isoformat())
+                st.success(f"Loaded {len(loaded)} synchronized return observations for {len(selected)} assets.")
+            except Exception as exc:
+                st.error(f"Warehouse data load failed: {exc}")
+        signature=(tuple(selected),interval,start_date.isoformat(),end_date.isoformat())
+        if st.session_state.get("ulil_optimizer_warehouse_signature")==signature:
+            data=st.session_state.get("ulil_optimizer_warehouse_returns")
+    else:
+        upload=st.file_uploader("Upload aligned asset returns CSV (Date + asset columns)",type=["csv"],key="ulil_institutional_optimizer_returns")
+        if upload is not None:
+            try:
+                data=clean_returns(pd.read_csv(upload))
+            except Exception as exc:
+                st.error(f"CSV returns validation failed: {exc}")
+                return
+    if data is None:
+        st.info("Pilih sumber data dan muat setidaknya 60 observasi sinkron dari warehouse, atau unggah CSV return decimal.")
+        return
     try:
-        data=clean_returns(pd.read_csv(upload)); assets=[x for x in data.columns if x!="Date"]
+        assets=[x for x in data.columns if x!="Date"]
         a,b,c,d=st.columns(4)
         freq=a.selectbox("Frequency",[("Daily",252),("Weekly",52),("Monthly",12),("Calendar daily",365)],format_func=lambda x:x[0],key="ulil_optimizer_freq")
         rf=b.number_input("Risk-free rate %",value=3.0,step=.25,key="ulil_optimizer_rf")/100
