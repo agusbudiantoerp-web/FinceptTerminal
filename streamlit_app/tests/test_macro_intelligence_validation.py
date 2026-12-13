@@ -48,6 +48,7 @@ class MacroIntelligenceValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             build_macro_regime_summary(panel)
         panel.loc[1, "Year"] = 2024
+        panel["Value"] = panel["Value"].astype(object)
         panel.loc[1, "Value"] = True
         with self.assertRaisesRegex(ValueError, "boolean"):
             build_macro_regime_summary(panel)
