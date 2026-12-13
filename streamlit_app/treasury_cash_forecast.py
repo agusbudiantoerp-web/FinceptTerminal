@@ -15,10 +15,19 @@ def build_cash_forecast(balances: pd.DataFrame, events: pd.DataFrame, as_of: str
         raise ValueError("Opening balances wajib memiliki Currency dan Opening Balance.")
     if events is None or not set(EVENT_COLUMNS).issubset(events.columns):
         raise ValueError("Events wajib memiliki Date, Currency, Event Type, Description dan Amount.")
+    if isinstance(horizon_days, (bool, np.bool_)) or not isinstance(horizon_days, (int, np.integer)) or not 1 <= horizon_days <= 365:
+        raise ValueError("Horizon must be a whole number from 1 to 365 days.")
     horizon = int(horizon_days)
-    stress, realization = float(stress_outflows), float(inflow_realization)
-    if not 1 <= horizon <= 365 or not np.isfinite([stress, realization]).all() or stress < 0 or not 0 <= realization <= 1:
-        raise ValueError("Horizon 1–365 hari; stress outflow >=0; inflow realization 0–1.")
+    if isinstance(stress_outflows, (bool, np.bool_)) or isinstance(inflow_realization, (bool, np.bool_)):
+        raise ValueError("Stress and inflow realization must be numeric, not boolean.")
+    try:
+        stress, realization = float(stress_outflows), float(inflow_realization)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Stress and inflow realization must be numeric.") from exc
+    if not np.isfinite([stress, realization]).all() or stress < 0 or not 0 <= realization <= 1:
+        raise ValueError("Stress outflow must be finite and non-negative; inflow realization must be between 0 and 1.")
+    if not isinstance(balances, pd.DataFrame) or balances.columns.has_duplicates or not isinstance(events, pd.DataFrame) or events.columns.has_duplicates:
+        raise ValueError("Balances and events must be DataFrames with unique column names.")
     start = pd.to_datetime(as_of, errors="coerce")
     if pd.isna(start):
         raise ValueError("Tanggal as-of tidak valid.")
@@ -59,6 +68,9 @@ def build_cash_forecast(balances: pd.DataFrame, events: pd.DataFrame, as_of: str
         frames.append(pd.DataFrame({"Date": dates, "Currency": currency, "Opening Balance": opening,
                                     "Net Cash Flow": flows.to_numpy(), "Projected Closing Balance": closing.to_numpy()}))
     result = pd.concat(frames, ignore_index=True)
+    numeric = result[["Opening Balance", "Net Cash Flow", "Projected Closing Balance"]].to_numpy(dtype=float)
+    if not np.isfinite(numeric).all():
+        raise ValueError("Cash forecast calculations overflowed; reduce balance, event or stress magnitudes.")
     result["Funding Required"] = (-result["Projected Closing Balance"]).clip(lower=0)
     result["Liquidity Status"] = np.where(result["Projected Closing Balance"] < 0, "DEFICIT", "FUNDED")
     return result
@@ -93,7 +105,7 @@ def build_consolidated_cash_forecast(forecast: pd.DataFrame, fx_rates: pd.DataFr
     base = str(base_currency or "").strip().upper()
     if len(base) != 3 or not base.isalpha():
         raise ValueError("Base currency must be a three-letter ISO currency code.")
-    if not isinstance(max_fx_age_days, int) or max_fx_age_days < 0:
+    if isinstance(max_fx_age_days, (bool, np.bool_)) or not isinstance(max_fx_age_days, (int, np.integer)) or max_fx_age_days < 0:
         raise ValueError("Maximum FX age must be a non-negative integer.")
     start = pd.to_datetime(as_of, errors="coerce")
     if pd.isna(start):
@@ -137,16 +149,24 @@ def build_consolidated_cash_forecast(forecast: pd.DataFrame, fx_rates: pd.DataFr
     if not np.isclose(float(shocks.loc[shocks["Currency"].eq(base), "FX Shock %"].iloc[0]), 0.0):
         raise ValueError("Base currency FX shock must be 0%.")
     fx = fx.merge(shocks, on="Currency", how="inner", validate="one_to_one")
-    fx["Stressed Rate to Base"] = fx["Rate to Base"] * (1 + fx["FX Shock %"] / 100.0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        fx["Stressed Rate to Base"] = fx["Rate to Base"] * (1 + fx["FX Shock %"] / 100.0)
+    if not np.isfinite(fx["Stressed Rate to Base"].to_numpy(dtype=float)).all() or (fx["Stressed Rate to Base"] <= 0).any():
+        raise ValueError("Stressed FX rates must remain finite and positive.")
     rate_map = fx.set_index("Currency")["Stressed Rate to Base"]
     detail = forecast.copy()
     detail["Currency"] = detail["Currency"].astype(str).str.strip().str.upper()
     detail["FX Rate to Base"] = detail["Currency"].map(rate_map)
-    detail["Closing Cash (Base)"] = detail["Projected Closing Balance"] * detail["FX Rate to Base"]
-    detail["Net Cash Flow (Base)"] = detail["Net Cash Flow"] * detail["FX Rate to Base"]
+    with np.errstate(over="ignore", invalid="ignore"):
+        detail["Closing Cash (Base)"] = detail["Projected Closing Balance"] * detail["FX Rate to Base"]
+        detail["Net Cash Flow (Base)"] = detail["Net Cash Flow"] * detail["FX Rate to Base"]
+    if not np.isfinite(detail[["Closing Cash (Base)", "Net Cash Flow (Base)"]].to_numpy(dtype=float)).all():
+        raise ValueError("Consolidated cash translation overflowed; check balances and FX rates.")
     consolidated = detail.groupby("Date", as_index=False).agg(
         **{"Consolidated Closing Cash (Base)": ("Closing Cash (Base)", "sum"),
            "Consolidated Net Cash Flow (Base)": ("Net Cash Flow (Base)", "sum")})
+    if not np.isfinite(consolidated[["Consolidated Closing Cash (Base)", "Consolidated Net Cash Flow (Base)"]].to_numpy(dtype=float)).all():
+        raise ValueError("Consolidated cash aggregation overflowed.")
     consolidated["Funding Required (Base)"] = (-consolidated["Consolidated Closing Cash (Base)"]).clip(lower=0)
     summary = detail.groupby("Currency", as_index=False).agg(
         **{"Minimum Closing Cash (Base)": ("Closing Cash (Base)", "min"),
@@ -171,12 +191,17 @@ def simulate_cashflow_at_risk(balances: pd.DataFrame, events: pd.DataFrame, as_o
                               seed: int = 2026) -> dict:
     """Monte Carlo cash ladder with uncertain outflow sizes and inflow realization."""
     build_cash_forecast(balances, events, as_of, horizon_days, 0.0, 1.0)
-    if not isinstance(simulations, int) or not 100 <= simulations <= 50000:
+    if isinstance(simulations, (bool, np.bool_)) or not isinstance(simulations, (int, np.integer)) or not 100 <= simulations <= 50000:
         raise ValueError("Simulations must be an integer between 100 and 50,000.")
-    assumptions = [float(outflow_volatility), float(inflow_realization), float(inflow_volatility)]
+    if any(isinstance(x, (bool, np.bool_)) for x in (outflow_volatility, inflow_realization, inflow_volatility)):
+        raise ValueError("Monte Carlo assumptions must be numeric, not boolean.")
+    try:
+        assumptions = [float(outflow_volatility), float(inflow_realization), float(inflow_volatility)]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Monte Carlo assumptions must be numeric.") from exc
     if not np.isfinite(assumptions).all() or not 0 <= outflow_volatility <= 1.5 or not 0 <= inflow_realization <= 1 or not 0 <= inflow_volatility <= 1:
         raise ValueError("Invalid outflow volatility or inflow realization assumptions.")
-    if not isinstance(seed, int) or seed < 0:
+    if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, (int, np.integer)) or seed < 0:
         raise ValueError("Random seed must be a non-negative integer.")
     start = pd.to_datetime(as_of).normalize()
     dates = pd.date_range(start, start + pd.Timedelta(days=int(horizon_days)), freq="D")
