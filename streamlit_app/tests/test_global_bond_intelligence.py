@@ -44,5 +44,57 @@ class GlobalBondIntelligenceTests(unittest.TestCase):
             parse_sovereign_debt(raw)
 
 
+    def test_credit_history_rejects_duplicate_columns(self):
+        frame = pd.DataFrame([[1.0, 2.0]], columns=["Spread", "Spread"],
+                             index=pd.to_datetime(["2025-01-01"]))
+        from streamlit_app.global_bond_intelligence import parse_credit_history
+        with self.assertRaisesRegex(ValueError, "duplicate columns"):
+            parse_credit_history(frame)
+
+    def test_credit_history_rejects_duplicate_dates(self):
+        frame = pd.DataFrame({"Spread": [1.0, 1.1]},
+                             index=pd.to_datetime(["2025-01-01", "2025-01-01"]))
+        from streamlit_app.global_bond_intelligence import parse_credit_history
+        with self.assertRaisesRegex(ValueError, "duplicate observation dates"):
+            parse_credit_history(frame)
+
+    def test_credit_history_rejects_boolean_observations(self):
+        frame = pd.DataFrame({"Spread": [True, 1.2]},
+                             index=pd.to_datetime(["2025-01-01", "2025-01-02"]))
+        from streamlit_app.global_bond_intelligence import parse_credit_history
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            parse_credit_history(frame)
+
+    def test_sovereign_yields_reject_boolean_values(self):
+        raw = io.StringIO("Date,Country,Tenor,Yield (%)\\n2025-01-01,Indonesia,10Y,True\\n")
+        from streamlit_app.global_bond_intelligence import parse_sovereign_yields
+        with self.assertRaisesRegex(ValueError, "not booleans"):
+            parse_sovereign_yields(raw)
+
+    def test_sovereign_yields_reject_duplicate_observations(self):
+        raw = io.StringIO(
+            "Date,Country,Tenor,Yield (%)\\n"
+            "2025-01-01,Indonesia,10Y,6.1\\n"
+            "2025-01-01,Indonesia,10Y,6.2\\n"
+        )
+        from streamlit_app.global_bond_intelligence import parse_sovereign_yields
+        with self.assertRaisesRegex(ValueError, "duplicate Date/Country/Tenor"):
+            parse_sovereign_yields(raw)
+
+    def test_sovereign_debt_rejects_boolean_values(self):
+        raw = io.StringIO("Country,Year,Government Debt (% GDP)\\nIndonesia,True,39.5\\n")
+        with self.assertRaisesRegex(ValueError, "not booleans"):
+            parse_sovereign_debt(raw)
+
+    def test_sovereign_debt_rejects_duplicate_country_year(self):
+        raw = io.StringIO(
+            "Country,Year,Government Debt (% GDP)\\n"
+            "Indonesia,2024,39.5\\n"
+            "Indonesia,2024,40.0\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate Country/Year"):
+            parse_sovereign_debt(raw)
+
+
 if __name__ == "__main__":
     unittest.main()
