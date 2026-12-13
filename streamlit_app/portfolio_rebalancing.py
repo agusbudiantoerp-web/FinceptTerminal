@@ -10,12 +10,14 @@ def calculate_rebalance(holdings: pd.DataFrame, transaction_cost_bps: float = 10
                         min_trade_value: float = 0.0, drift_threshold_pct: float = 0.0,
                         cash_reserve_pct: float = 0.0) -> dict:
     required = {"Ticker", "Current Value", "Target Weight"}
-    if not isinstance(holdings, pd.DataFrame) or not required.issubset(holdings.columns):
+    if not isinstance(holdings, pd.DataFrame):
+        raise ValueError("Required input: a DataFrame with Ticker, Current Value, Target Weight.")
+    if holdings.columns.has_duplicates:
+        raise ValueError("Portfolio input columns must be unique.")
+    if not required.issubset(holdings.columns):
         raise ValueError("Required input: a DataFrame with Ticker, Current Value, Target Weight.")
     if holdings.empty:
         raise ValueError("Portfolio holdings cannot be empty.")
-    if holdings.columns.has_duplicates:
-        raise ValueError("Portfolio input columns must be unique.")
     frame = holdings.copy()
     if frame["Ticker"].isna().any():
         raise ValueError("Ticker values must be non-empty and unique.")
