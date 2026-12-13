@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from streamlit_app.portfolio_concentration import calculate_concentration, normalize_holdings
+from streamlit_app.portfolio_concentration import calculate_concentration, calculate_concentration_history, normalize_holdings
 
 
 class PortfolioConcentrationTests(unittest.TestCase):
@@ -108,6 +108,28 @@ class PortfolioConcentrationTests(unittest.TestCase):
         self.assertGreaterEqual(result["hhi"], 10000 / result["holdings_count"])
         self.assertLessEqual(result["hhi"], 10000)
 
+
+
+    def test_concentration_history_tracks_each_snapshot(self):
+        history = calculate_concentration_history(self.holdings)
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history["Holdings"].tolist(), [4, 4])
+        self.assertAlmostEqual(history.iloc[0]["HHI"], 3000.0)
+        self.assertAlmostEqual(history.iloc[1]["HHI"], 3450.0)
+        self.assertTrue((history["Top 10 %"] <= 100.0 + 1e-9).all())
+
+    def test_concentration_history_allows_currency_change_between_dates(self):
+        frame = self.holdings.copy()
+        frame["Currency"] = ["IDR"] * 4 + ["USD"] * 4
+        history = calculate_concentration_history(frame)
+        self.assertEqual(history["Currency"].tolist(), ["IDR", "USD"])
+        self.assertEqual(len(history), 2)
+
+    def test_concentration_history_rejects_mixed_currency_within_snapshot(self):
+        frame = self.holdings.copy()
+        frame["Currency"] = ["IDR", "USD", "IDR", "IDR"] * 2
+        with self.assertRaisesRegex(ValueError, "beberapa mata uang"):
+            calculate_concentration_history(frame)
 
     def test_reports_top_contributors_and_classification_hhi(self):
         result = calculate_concentration(self.holdings)
