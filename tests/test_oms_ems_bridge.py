@@ -72,7 +72,7 @@ class OMSEMSBridgeTests(unittest.TestCase):
             max_symbol_concentration_pct=100, max_adv_participation_pct=100,
         )
         self.assertTrue(gated["Risk Decision"].eq("APPROVE").all())
-        self.assertEqual(report["Gate Status"], "MATCHED")
+        self.assertEqual(report["Gate Status"], "PASS")
         self.assertFalse(report["Broker Routed"])
 
     def test_pretrade_gate_blocks_restricted_symbol(self):
@@ -112,7 +112,7 @@ class OMSEMSBridgeTests(unittest.TestCase):
         result, report = reconcile_ems_fills(schedule, fills)
         self.assertTrue(result["Status"].eq("FILLED").all())
         self.assertEqual(report["Matched Filled"], len(schedule))
-        self.assertEqual(report["Gate Status"], "PASS")
+        self.assertEqual(report["Gate Status"], "MATCHED")
 
     def test_execution_reconciliation_detects_partial_overfill_and_unknown_child(self):
         schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
