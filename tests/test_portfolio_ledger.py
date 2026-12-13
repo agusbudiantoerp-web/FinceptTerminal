@@ -66,3 +66,17 @@ def test_cash_adjustment_is_idempotent_and_does_not_create_position(tmp_path):
     assert snap["cash"] == 525
     assert snap["positions"] == []
     assert snap["transactions"][0]["side"] == "DIVIDEND"
+
+
+def test_custom_execution_reconciliation_idempotency_key(tmp_path):
+    db = tmp_path / "portfolio.sqlite3"
+    create_account("A1", "Test", 1000, path=db)
+    first = post_fill("A1", order("O1", "BUY"), event(2, 100), path=db,
+                      idempotency_key="EMS:O1:REPORT-ABC")
+    duplicate = post_fill("A1", order("O1", "BUY"), event(2, 100), path=db,
+                          idempotency_key="EMS:O1:REPORT-ABC")
+    assert first["status"] == "posted"
+    assert duplicate["status"] == "duplicate"
+    snap = account_snapshot("A1", db)
+    assert snap["cash"] == 800
+    assert len(snap["transactions"]) == 1
