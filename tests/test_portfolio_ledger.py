@@ -58,14 +58,28 @@ def test_cash_adjustment_is_idempotent_and_does_not_create_position(tmp_path):
     from streamlit_app.portfolio_ledger import post_cash_adjustment
     db = tmp_path / "portfolio.sqlite3"
     create_account("A1", "Test", 500, path=db)
-    first = post_cash_adjustment("A1", "DIVIDEND:1", 25, "IDR", "Dividend BBCA", path=db)
-    second = post_cash_adjustment("A1", "DIVIDEND:1", 25, "IDR", "Dividend BBCA", path=db)
+    first = post_cash_adjustment("A1", "DIVIDEND:1", 25, "IDR", "Dividend BBCA", path=db, transaction_type="DIVIDEND")
+    second = post_cash_adjustment("A1", "DIVIDEND:1", 25, "IDR", "Dividend BBCA", path=db, transaction_type="DIVIDEND")
     assert first["status"] == "posted"
     assert second["status"] == "duplicate"
     snap = account_snapshot("A1", db)
     assert snap["cash"] == 525
     assert snap["positions"] == []
     assert snap["transactions"][0]["side"] == "DIVIDEND"
+
+
+
+def test_positive_and_negative_external_adjustments_keep_same_explicit_type(tmp_path):
+    from streamlit_app.portfolio_ledger import post_cash_adjustment
+    db = tmp_path / "portfolio.sqlite3"
+    create_account("A1", "Test", 500, path=db)
+    post_cash_adjustment("A1", "DEPOSIT:1", 100, "IDR", "Investor contribution", path=db)
+    post_cash_adjustment("A1", "WITHDRAWAL:1", -50, "IDR", "Investor withdrawal", path=db)
+    snap = account_snapshot("A1", db)
+    by_ref = {row["order_id"]: row for row in snap["transactions"]}
+    assert by_ref["DEPOSIT:1"]["side"] == "CASH_ADJUSTMENT"
+    assert by_ref["WITHDRAWAL:1"]["side"] == "CASH_ADJUSTMENT"
+    assert snap["cash"] == 550
 
 
 def test_custom_execution_reconciliation_idempotency_key(tmp_path):
