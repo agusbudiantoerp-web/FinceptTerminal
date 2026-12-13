@@ -121,6 +121,7 @@ def validate_workflow_config(config: dict) -> dict:
 
 
 def execute_workflow(source: pd.DataFrame, steps: list[dict]) -> tuple[pd.DataFrame, list[dict]]:
+    validate_workflow_config({"name": "Workflow", "operations": steps, "format": "ulil-workflow-v1"})
     frame = source.copy()
     log = [{"Node": "01 · CSV Source", "Rows": len(frame), "Columns": len(frame.columns), "Status": "OK"}]
     for index, step in enumerate(steps, start=2):
