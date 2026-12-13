@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import unittest
 
 from streamlit_app.native_backtesting import validate_backtest_request
@@ -76,6 +75,16 @@ class NativeBacktestValidationTests(unittest.TestCase):
         payload = valid_payload()
         payload["symbols"] = []
         with self.assertRaisesRegex(ValueError, "symbols"):
+            validate_backtest_request(payload)
+
+    def test_rejects_unhashable_interval_and_fill_timing(self):
+        payload = valid_payload()
+        payload["interval"] = ["1d"]
+        with self.assertRaisesRegex(ValueError, "interval"):
+            validate_backtest_request(payload)
+        payload = valid_payload()
+        payload["fillTiming"] = ["next_open"]
+        with self.assertRaisesRegex(ValueError, "fill timing"):
             validate_backtest_request(payload)
 
 
