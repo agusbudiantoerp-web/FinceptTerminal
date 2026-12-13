@@ -81,6 +81,24 @@ class BrokerFlowValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "boolean"):
             summarize_broker_flow(normalized, "Ticker")
 
+    def test_summary_rejects_inconsistent_net_values(self):
+        normalized = normalize_broker_flow(sample())
+        normalized.loc[0, "Net Value"] = 999.0
+        with self.assertRaisesRegex(ValueError, "do not reconcile"):
+            summarize_broker_flow(normalized, "Ticker")
+
+    def test_summary_rejects_one_sided_foreign_values(self):
+        normalized = normalize_broker_flow(sample())
+        normalized.loc[0, "Foreign Sell Value"] = float("nan")
+        with self.assertRaisesRegex(ValueError, "supplied together"):
+            summarize_broker_flow(normalized, "Ticker")
+
+    def test_summary_rejects_nonfinite_required_values(self):
+        normalized = normalize_broker_flow(sample())
+        normalized.loc[0, "Buy Value"] = float("inf")
+        with self.assertRaisesRegex(ValueError, "finite"):
+            summarize_broker_flow(normalized, "Ticker")
+
 
 if __name__ == "__main__":
     unittest.main()
