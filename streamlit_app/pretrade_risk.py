@@ -261,6 +261,41 @@ def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
     return pd.DataFrame(rows), report
 
 
+
+def build_oms_paper_order_handoff(decisions: pd.DataFrame) -> pd.DataFrame:
+    """Return only fully approved pre-trade rows as paper OMS parent-order tickets."""
+    if not isinstance(decisions, pd.DataFrame) or decisions.empty:
+        raise ValueError("A non-empty pre-trade decision ledger is required.")
+    required = {"Symbol", "Side", "Quantity", "Reference Price", "Decision", "Warnings", "Reasons"}
+    missing = required.difference(decisions.columns)
+    if missing:
+        raise ValueError("Pre-trade decisions missing columns: " + ", ".join(sorted(missing)))
+    if not decisions["Decision"].eq("APPROVE").all():
+        raise ValueError("OMS handoff requires every order to have an APPROVE decision.")
+    warnings = decisions["Warnings"].fillna("").astype(str).str.strip()
+    reasons = decisions["Reasons"].fillna("").astype(str).str.strip()
+    if warnings.ne("").any() or reasons.ne("").any():
+        raise ValueError("OMS handoff is blocked when any warning or rejection reason remains.")
+    rows = decisions[["Symbol", "Side", "Quantity", "Reference Price"]].copy()
+    if rows[["Symbol", "Side"]].isna().any().any():
+        raise ValueError("Approved OMS tickets require populated symbols and sides.")
+    rows["Symbol"] = rows["Symbol"].astype(str).str.strip().str.upper()
+    rows["Side"] = rows["Side"].astype(str).str.strip().str.upper()
+    if rows["Symbol"].eq("").any() or not rows["Side"].isin(["BUY", "SELL"]).all():
+        raise ValueError("OMS ticket symbols and BUY/SELL sides must be valid.")
+    if rows["Symbol"].duplicated().any():
+        raise ValueError("Aggregate duplicate symbols before creating OMS parent orders.")
+    for column in ("Quantity", "Reference Price"):
+        if rows[column].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{column} cannot contain boolean values.")
+        rows[column] = pd.to_numeric(rows[column], errors="coerce")
+    numeric = rows[["Quantity", "Reference Price"]].to_numpy(dtype=float)
+    if not np.isfinite(numeric).all() or (numeric <= 0).any():
+        raise ValueError("OMS ticket quantities and reference prices must be finite and positive.")
+    if not np.isfinite(numeric[:, 0] * numeric[:, 1]).all():
+        raise ValueError("OMS ticket notional overflowed.")
+    return rows.reset_index(drop=True)
+
 def pretrade_risk_page() -> None:
     st.title("PRE-TRADE RISK CONTROLS & COMPLIANCE GATE")
     st.caption("Sequential policy checks for proposed paper orders. A pass is a local policy result, not broker/exchange approval.")
@@ -356,6 +391,79 @@ def pretrade_risk_page() -> None:
         st.dataframe(result, use_container_width=True, hide_index=True)
         st.download_button("EXPORT RISK DECISION AUDIT CSV", result.to_csv(index=False).encode(), "ulil_pretrade_risk_audit.csv", "text/csv")
         st.download_button("EXPORT SUMMARY CSV", pd.DataFrame([summary]).to_csv(index=False).encode(), "ulil_pretrade_risk_summary.csv", "text/csv")
+        st.markdown("**PRE-TRADE → OMS PAPER ORDER HANDOFF**")
+        st.caption("Only fully APPROVE rows with no warnings can become OMS parent tickets. This creates paper records; it does not route to a broker.")
+        if summary["Approved"] == len(result) and summary["Warnings"] == 0 and summary["Rejected"] == 0:
+            try:
+                oms_tickets = build_oms_paper_order_handoff(result)
+                try:
+                    from .order_management import create_order
+                    from .oms_persistence import save_order_event, load_state
+                    from .portfolio_ledger import list_accounts
+                except ImportError:
+                    from order_management import create_order
+                    from oms_persistence import save_order_event, load_state
+                    from portfolio_ledger import list_accounts
+                account_rows = list_accounts()
+                account_options = [row["account_id"] for row in account_rows]
+                if account_options:
+                    selected_account = st.selectbox("OMS paper account", account_options, key="pretrade_oms_account")
+                    import hashlib
+                    import json
+                    batch_identity = {
+                        "account": selected_account,
+                        "tickets": oms_tickets.to_dict("records"),
+                    }
+                    batch_key = hashlib.sha256(
+                        json.dumps(batch_identity, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+                    ).hexdigest()
+                    created_keys = st.session_state.setdefault("ulil_pretrade_oms_batches", [])
+                    if batch_key in created_keys:
+                        st.info("This exact approved batch has already been transferred to OMS in this session.")
+                    elif st.button("CREATE APPROVED PAPER PARENT ORDERS IN OMS", type="primary", key=f"pretrade_oms_create_{batch_key}"):
+                        try:
+                            if not st.session_state.get("ulil_oms_persistence_loaded"):
+                                stored_orders, stored_events = load_state()
+                                st.session_state.setdefault("ulil_oms_orders", stored_orders)
+                                st.session_state.setdefault("ulil_oms_events", stored_events)
+                                st.session_state["ulil_oms_persistence_loaded"] = True
+                            orders = st.session_state.setdefault("ulil_oms_orders", [])
+                            events = st.session_state.setdefault("ulil_oms_events", [])
+                            existing_ids = {str(row.get("Order ID")) for row in orders}
+                            created = []
+                            for _, ticket in oms_tickets.iterrows():
+                                order = create_order(
+                                    ticket["Symbol"], ticket["Side"], "MARKET",
+                                    float(ticket["Quantity"]), float(ticket["Reference Price"]),
+                                    tif="DAY", account_id=selected_account,
+                                )
+                                if order["Order ID"] in existing_ids:
+                                    raise ValueError("Generated OMS order ID collision; no further tickets were created.")
+                                event = {
+                                    "Timestamp UTC": order["Created UTC"], "Order ID": order["Order ID"],
+                                    "Action": "CREATE", "Previous Status": None, "New Status": order["Status"],
+                                    "Fill Quantity": 0.0, "Fill Price": None,
+                                    "Remaining Quantity": order["Remaining Quantity"],
+                                    "Source": "PRETRADE_APPROVED_HANDOFF", "Pre-Trade Batch Key": batch_key,
+                                }
+                                save_order_event(order, event)
+                                created.append((order, event))
+                                existing_ids.add(order["Order ID"])
+                            for order, event in created:
+                                orders.insert(0, order)
+                                events.append(event)
+                            st.session_state["ulil_oms_orders"] = orders
+                            st.session_state["ulil_oms_events"] = events
+                            created_keys.append(batch_key)
+                            st.success(f"{len(created)} approved parent order(s) created in OMS · PAPER ONLY. Open Order Management to review.")
+                        except (ValueError, TypeError, KeyError) as exc:
+                            st.error(f"OMS handoff failed: {exc}")
+                else:
+                    st.warning("No paper account is configured. Create a paper account in Portfolio Ledger first.")
+            except (ValueError, TypeError) as exc:
+                st.error(f"OMS handoff is unavailable: {exc}")
+        else:
+            st.info("OMS handoff remains locked until every order is APPROVE with zero warnings and zero rejections.")
         if summary["Rejected"]:
             st.error("Terdapat order yang ditolak oleh policy gate. Jangan teruskan order tersebut pada paper OMS.")
         elif summary["Warnings"]:
