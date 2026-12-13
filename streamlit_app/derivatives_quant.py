@@ -7,6 +7,19 @@ import streamlit as st
 import yfinance as yf
 
 
+def _finite_inputs(values, label: str) -> np.ndarray:
+    raw = np.asarray(values, dtype=object)
+    if any(isinstance(value, (bool, np.bool_)) for value in raw.flat):
+        raise ValueError(f"{label} cannot contain boolean values.")
+    try:
+        result = np.asarray(values, dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be finite numeric values.") from exc
+    if not np.isfinite(result).all():
+        raise ValueError(f"{label} must be finite numeric values.")
+    return result
+
+
 def _cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
@@ -16,11 +29,8 @@ def _pdf(x: float) -> float:
 
 
 def _bs(S: float, K: float, T: float, r: float, q: float, sigma: float, kind: str) -> dict:
-    try:
-        values = np.asarray([S, K, T, r, q, sigma], dtype=float)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("Option inputs must be finite numeric scalars.") from exc
-    if values.shape != (6,) or not np.isfinite(values).all():
+    values = _finite_inputs([S, K, T, r, q, sigma], "Option inputs")
+    if values.shape != (6,):
         raise ValueError("Option inputs must be finite numeric scalars.")
     S, K, T, r, q, sigma = values.tolist()
     if min(S, K, T, sigma) <= 0:
@@ -53,10 +63,13 @@ def _bs(S: float, K: float, T: float, r: float, q: float, sigma: float, kind: st
 
 
 def _binomial_european_price(spot, strike, maturity, rate, volatility, steps, kind="Call"):
-    values = np.asarray([spot, strike, maturity, rate, volatility], dtype=float)
-    if not np.isfinite(values).all() or spot <= 0 or strike <= 0 or maturity <= 0 or volatility <= 0:
+    values = _finite_inputs([spot, strike, maturity, rate, volatility], "Binomial inputs")
+    spot, strike, maturity, rate, volatility = values.tolist()
+    if spot <= 0 or strike <= 0 or maturity <= 0 or volatility <= 0:
         raise ValueError("Binomial inputs must be finite; spot, strike, maturity and volatility must be positive.")
-    if maturity > 100 or volatility > 10 or abs(rate) > 5 or not isinstance(steps, (int, np.integer)) or not 1 <= steps <= 500:
+    if (maturity > 100 or volatility > 10 or abs(rate) > 5
+            or isinstance(steps, (bool, np.bool_)) or not isinstance(steps, (int, np.integer))
+            or not 1 <= steps <= 500):
         raise ValueError("Binomial maturity/rate/volatility or step count is outside the supported range.")
     if kind not in ("Call", "Put"):
         raise ValueError("Option kind must be Call or Put.")
@@ -84,10 +97,12 @@ def _binomial_european_price(spot, strike, maturity, rate, volatility, steps, ki
 
 
 def _bond_price_duration(face, coupon_rate, ytm, maturity, frequency):
-    values = np.asarray([face, coupon_rate, ytm, maturity], dtype=float)
-    if not np.isfinite(values).all() or face <= 0 or coupon_rate < 0 or maturity <= 0:
+    values = _finite_inputs([face, coupon_rate, ytm, maturity], "Bond inputs")
+    face, coupon_rate, ytm, maturity = values.tolist()
+    if face <= 0 or coupon_rate < 0 or maturity <= 0:
         raise ValueError("Bond inputs must be finite; face/maturity positive and coupon non-negative.")
-    if maturity > 100 or abs(ytm) > 5 or not isinstance(frequency, (int, np.integer)) or frequency not in (1, 2, 4):
+    if (maturity > 100 or abs(ytm) > 5 or isinstance(frequency, (bool, np.bool_))
+            or not isinstance(frequency, (int, np.integer)) or frequency not in (1, 2, 4)):
         raise ValueError("Bond maturity, yield or coupon frequency is outside the supported range.")
     periods_float = maturity * frequency
     if periods_float > 1200:
