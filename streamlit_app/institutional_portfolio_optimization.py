@@ -133,7 +133,7 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
           options={"maxiter":1500,"ftol":1e-11})
         if res.success:
             ret,net_ret,vol,sh,turnover,estimated_cost=port_metrics(res.x)
-            frontier.append({"Target Gross Return":ret,"Estimated Net Return":net_ret,
+            frontier.append({"Target Return":ret,"Target Gross Return":ret,"Estimated Net Return":net_ret,
                 "Volatility":vol,"Net Sharpe":sh,"One-way Turnover":turnover,
                 "Estimated Transaction Cost":estimated_cost,
                 **{f"Weight {a}":float(x) for a,x in zip(assets,res.x)}})
