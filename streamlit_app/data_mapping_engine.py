@@ -144,7 +144,7 @@ def apply_mapping(
         raise ValueError("Source columns must be unique.")
     if not isinstance(mapping, dict) or not mapping:
         raise ValueError("At least one target-to-source field mapping is required.")
-    if any(not str(k).strip() or v not in source.columns for k, v in mapping.items()):
+    if any(not str(k).strip() or (v != "" and v not in source.columns) for k, v in mapping.items()):
         raise ValueError("Every mapping needs a target name and an existing source column.")
     if len({str(k).casefold() for k in mapping}) != len(mapping):
         raise ValueError("Target field names must be unique.")
@@ -168,7 +168,8 @@ def apply_mapping(
         values: list[Any] = []
         ok = empty = errors = 0
         first_error = ""
-        for idx, raw in source[source_col].items():
+        raw_series = source[source_col] if source_col else pd.Series([None] * len(source), index=source.index)
+        for idx, raw in raw_series.items():
             try:
                 casted = _cast(raw, kind, decimal=decimal, date_format=date_formats.get(target),
                                transform=transforms.get(target), scale=scales.get(target, 1.0))
