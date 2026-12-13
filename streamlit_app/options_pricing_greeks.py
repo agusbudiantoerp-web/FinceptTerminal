@@ -263,14 +263,23 @@ def diagnose_option_surface(surface: pd.DataFrame, calendar_tolerance: float = 1
         raise ValueError("Surface is missing required calibrated columns.")
     if surface.empty:
         raise ValueError("Surface cannot be empty.")
+    if surface.columns.has_duplicates:
+        raise ValueError("Surface columns must be unique.")
+    if isinstance(calendar_tolerance, (bool, np.bool_)):
+        raise ValueError("calendar_tolerance must be numeric, not boolean.")
     tol = float(calendar_tolerance)
     if not np.isfinite(tol) or tol < 0:
         raise ValueError("calendar_tolerance must be finite and non-negative.")
     df = surface.copy()
-    numeric = ["strike", "maturity_years", "spot", "implied_volatility", "total_variance"]
+    numeric = ["strike", "maturity_years", "spot", "implied_volatility", "total_variance",
+               "risk_free_rate", "dividend_yield"]
+    if "market_price" in df.columns:
+        numeric.append("market_price")
+    if df[numeric].apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Surface numeric fields cannot contain boolean values.")
     for col in numeric:
         df[col] = pd.to_numeric(df[col], errors="coerce")
-    diagnostic_numeric = numeric + ["risk_free_rate", "dividend_yield"]
+    diagnostic_numeric = numeric
     if not np.isfinite(df[diagnostic_numeric].to_numpy(dtype=float)).all():
         raise ValueError("Surface numeric values must be finite.")
     if (df[["strike", "maturity_years", "spot", "implied_volatility"]] <= 0).any().any():
@@ -342,6 +351,12 @@ def aggregate_option_portfolio_stress(
                 "maturity_years", "risk_free_rate", "dividend_yield", "implied_volatility"}
     if frame.empty or not required.issubset(frame.columns):
         raise ValueError("Positions are empty or missing required option portfolio columns.")
+    if frame.columns.has_duplicates:
+        raise ValueError("Option portfolio columns must be unique.")
+    numeric_fields = ["quantity", "multiplier", "spot", "strike", "maturity_years",
+                      "risk_free_rate", "dividend_yield", "implied_volatility"]
+    if frame[numeric_fields].apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Option portfolio numeric fields cannot contain boolean values.")
     detail = []
     totals = []
     for row in frame.to_dict("records"):
@@ -359,8 +374,12 @@ def aggregate_option_portfolio_stress(
             for dv in vol_shocks:
                 for dr in rate_shocks_bps:
                     for days in day_steps:
+                        if any(isinstance(value, (bool, np.bool_)) for value in (ds, dv, dr, days)):
+                            raise ValueError("Scenario shocks and elapsed days cannot be boolean values.")
+                        if not isinstance(days, (int, np.integer)) or days < 0:
+                            raise ValueError("Elapsed days must be a non-negative whole number.")
                         shocks = np.asarray([ds, dv, dr, days], dtype=float)
-                        if not np.isfinite(shocks).all() or days < 0 or float(ds) <= -1:
+                        if not np.isfinite(shocks).all() or float(ds) <= -1:
                             raise ValueError("Scenario shocks must be finite, spot shock must exceed -100%, and elapsed days non-negative.")
                         shocked_t = float(row["maturity_years"]) - float(days) / 365.0
                         shocked_spot = float(row["spot"]) * (1.0 + float(ds))
