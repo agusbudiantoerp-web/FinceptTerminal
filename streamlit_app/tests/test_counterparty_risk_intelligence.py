@@ -84,3 +84,39 @@ class CounterpartyRiskTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_rejects_boolean_numeric_inputs_and_duplicate_columns(self):
+        trades = self.trades.copy()
+        trades.loc[0, "mtm"] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            calculate_netting_exposure(trades)
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            calculate_netting_exposure(self.trades, True)
+        profile = self.profile.copy()
+        profile.loc[0, "ee"] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            calculate_xva(profile)
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            wrong_way_risk_stress(self.profile, True, 1.0, 0.0)
+
+        duplicate = pd.DataFrame(
+            [["T1", "CP1", "N1", 1, 0, 0, 0, 0, 0, 0, 0]],
+            columns=["trade_id", "counterparty", "netting_set", "mtm",
+                     "collateral_received", "collateral_posted", "threshold",
+                     "independent_amount", "minimum_transfer_amount", "pfe_addon", "pfe_addon"]
+        )
+        with self.assertRaisesRegex(ValueError, "unique columns"):
+            calculate_netting_exposure(duplicate)
+
+    def test_rejects_xva_and_netting_aggregation_overflow(self):
+        profile = self.profile.copy()
+        profile["ee"] = 1e308
+        profile["marginal_pd"] = 1.0
+        profile["counterparty_lgd"] = 1.0
+        with self.assertRaisesRegex(ValueError, "overflowed"):
+            calculate_xva(profile)
+        trades = self.trades.copy()
+        trades["mtm"] = 1e308
+        with self.assertRaisesRegex(ValueError, "not finite"):
+            calculate_netting_exposure(trades)
