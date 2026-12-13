@@ -76,7 +76,40 @@ def summarize_broker_flow(data: pd.DataFrame, group: str) -> pd.DataFrame:
                "Foreign Sell Value", "Foreign Net Value"]
     if data[numeric].apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
         raise ValueError("Broker-flow summary numeric fields must not be boolean.")
-    result = data.groupby(group, dropna=False).agg(
+    numeric_data = data[numeric].apply(pd.to_numeric, errors="coerce")
+    required_numeric = ["Buy Value", "Sell Value", "Net Value"]
+    if numeric_data[required_numeric].isna().any().any():
+        raise ValueError("Broker-flow summary contains missing or non-numeric required values.")
+    required_values = numeric_data[required_numeric].to_numpy(dtype=float)
+    if not np.isfinite(required_values).all():
+        raise ValueError("Broker-flow summary required values must be finite.")
+    if (numeric_data[["Buy Value", "Sell Value"]] < 0).any().any():
+        raise ValueError("Broker-flow summary buy and sell values cannot be negative.")
+    foreign_values = numeric_data[["Foreign Buy Value", "Foreign Sell Value", "Foreign Net Value"]].to_numpy(dtype=float)
+    if np.isinf(foreign_values).any():
+        raise ValueError("Broker-flow summary foreign values must be finite when supplied.")
+    if not np.allclose(
+        numeric_data["Net Value"].to_numpy(dtype=float),
+        (numeric_data["Buy Value"] - numeric_data["Sell Value"]).to_numpy(dtype=float),
+        rtol=1e-9, atol=1e-8,
+    ):
+        raise ValueError("Broker-flow summary net values do not reconcile to buy minus sell.")
+    foreign_pair = numeric_data[["Foreign Buy Value", "Foreign Sell Value"]]
+    pair_present = foreign_pair.notna().all(axis=1)
+    pair_absent = foreign_pair.isna().all(axis=1)
+    if not (pair_present | pair_absent).all():
+        raise ValueError("Broker-flow summary foreign buy and sell values must be supplied together.")
+    expected_foreign_net = foreign_pair["Foreign Buy Value"] - foreign_pair["Foreign Sell Value"]
+    actual_foreign_net = numeric_data["Foreign Net Value"]
+    if not np.allclose(
+        actual_foreign_net[pair_present].to_numpy(dtype=float),
+        expected_foreign_net[pair_present].to_numpy(dtype=float),
+        rtol=1e-9, atol=1e-8,
+    ) or actual_foreign_net[pair_absent].notna().any():
+        raise ValueError("Broker-flow summary foreign net values do not reconcile.")
+    clean_data = data.copy()
+    clean_data[numeric] = numeric_data
+    result = clean_data.groupby(group, dropna=False).agg(
         Buy_Value=("Buy Value", "sum"),
         Sell_Value=("Sell Value", "sum"),
         Net_Value=("Net Value", "sum"),
