@@ -40,7 +40,10 @@ def parse_futures_chain(upload) -> pd.DataFrame:
     missing = required.difference(frame.columns)
     if missing:
         raise ValueError("Missing columns: " + ", ".join(sorted(missing)))
-    if frame["Price"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+    if frame["Price"].map(
+        lambda value: isinstance(value, (bool, np.bool_))
+        or (isinstance(value, str) and value.strip().lower() in {"true", "false"})
+    ).any():
         raise ValueError("Futures contract prices must be numeric values, not booleans.")
     frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
     frame["Expiry"] = pd.to_datetime(frame["Expiry"], errors="coerce")
