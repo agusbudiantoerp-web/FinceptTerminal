@@ -96,6 +96,31 @@ def calculate_performance_risk(frame: pd.DataFrame, periods_per_year: int = 252)
     return result
 
 
+
+def build_integrated_risk_snapshot(performance, holdings=None, trades=None, exposure_profile=None):
+    """Combine NAV risk with optional holdings concentration and counterparty/XVA layers."""
+    if not isinstance(performance, dict):
+        raise ValueError("A validated performance-risk result is required.")
+    required = {"historical_var_95", "historical_cvar_95", "annualized_volatility", "max_drawdown"}
+    if not required.issubset(performance):
+        raise ValueError("Performance result is missing risk metrics.")
+    result = {"performance": {key: performance[key] for key in sorted(required)}}
+    if holdings is not None:
+        from portfolio_concentration import calculate_concentration
+        result["concentration"] = calculate_concentration(holdings)
+    if trades is not None:
+        from counterparty_risk_intelligence import calculate_netting_exposure, summarize_counterparty_exposure
+        netting = calculate_netting_exposure(trades)
+        result["netting_exposure"] = netting
+        result["counterparty_summary"] = summarize_counterparty_exposure(netting)
+    if exposure_profile is not None:
+        from counterparty_risk_intelligence import calculate_xva, build_xva_stress_scenarios
+        profile, summary = calculate_xva(exposure_profile)
+        result["xva_profile"] = profile
+        result["xva_summary"] = summary
+        result["xva_stress"] = build_xva_stress_scenarios(exposure_profile)
+    return result
+
 def institutional_portfolio_risk_cockpit_page() -> None:
     st.title("INSTITUTIONAL PORTFOLIO PERFORMANCE & RISK COCKPIT")
     st.caption("NAV-based performance, volatility and drawdown analytics. Upload verified snapshots; no synthetic prices or returns.")
