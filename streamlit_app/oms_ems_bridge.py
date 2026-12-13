@@ -8,11 +8,6 @@ from __future__ import annotations
 import math
 import pandas as pd
 
-try:
-    from .execution_intelligence import build_execution_schedule, execution_summary
-except ImportError:
-    from execution_intelligence import build_execution_schedule, execution_summary
-
 ACTIVE_PARENT_STATUSES = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
 
 
@@ -55,6 +50,11 @@ def build_ems_plan(
         symbols = bars["Symbol"].astype(str).str.strip().str.upper()
         if symbols.isna().any() or not symbols.eq(symbol).all():
             raise ValueError("All uploaded market bars must match the OMS parent symbol.")
+    # Import lazily so OMS-only tests do not require charting dependencies.
+    try:
+        from .execution_intelligence import build_execution_schedule, execution_summary
+    except ImportError:
+        from execution_intelligence import build_execution_schedule, execution_summary
     schedule = build_execution_schedule(
         bars, side=side, quantity=remaining, algorithm=algorithm,
         participation=participation, half_spread_bps=half_spread_bps,
