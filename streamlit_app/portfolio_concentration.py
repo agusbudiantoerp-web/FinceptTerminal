@@ -133,7 +133,9 @@ def portfolio_concentration_page() -> None:
         st.info("Required: Date, Symbol, Market Value. Sector, Industry, Issuer and Currency are optional classification fields.")
         return
     try:
-        result = calculate_concentration(pd.read_csv(upload))
+        holdings_frame = pd.read_csv(upload)
+        result = calculate_concentration(holdings_frame)
+        history = calculate_concentration_history(holdings_frame)
     except (ValueError, KeyError, TypeError, pd.errors.ParserError) as exc:
         st.error(str(exc))
         return
@@ -143,6 +145,16 @@ def portfolio_concentration_page() -> None:
     c.metric("EFFECTIVE HOLDINGS", f'{result["effective_holdings"]:.1f}')
     d.metric("TOP 10 WEIGHT", f'{result["top10_weight"]:.2%}')
     st.caption(f'Snapshot: {result["snapshot_date"].date()} · Total market value: {result["total_market_value"]:,.2f} {result["currency"]}')
+    st.subheader("Historical concentration trend")
+    st.caption("Each date is calculated independently. Market values are not compared across currencies.")
+    st.line_chart(history.set_index("Snapshot Date")[["HHI", "Sector HHI", "Industry HHI", "Issuer HHI"]])
+    st.dataframe(history, use_container_width=True, hide_index=True)
+    st.download_button(
+        "EXPORT FULL CONCENTRATION HISTORY CSV",
+        history.to_csv(index=False).encode(),
+        "ulil_portfolio_concentration_history.csv",
+        "text/csv",
+    )
     st.subheader("Largest positions")
     st.dataframe(result["holdings"].head(20), use_container_width=True, hide_index=True)
     tabs = st.tabs(["Sector", "Industry", "Issuer"])
