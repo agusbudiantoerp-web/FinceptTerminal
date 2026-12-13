@@ -137,7 +137,27 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
     detail, summary = pd.DataFrame(rows), pd.DataFrame(summaries)
     if not detail.empty:
         detail["Allocation Weight Actual %"] = detail.groupby("Trade Ref")["Allocated Notional"].transform(lambda x: x/x.sum()*100)
+    currency_summary = (
+        summary.groupby("Currency", as_index=False, sort=True)
+        .agg(blocks=("Trade Ref", "count"),
+             gross_notional=("Gross Notional", "sum"),
+             allocated_commission=("Allocated Commission", "sum"))
+    )
+    instrument_summary = (
+        summary.groupby(["Symbol", "Side", "Currency"], as_index=False, sort=True)
+        .agg(blocks=("Trade Ref", "count"),
+             filled_quantity=("Filled Quantity", "sum"),
+             allocated_quantity=("Allocated Quantity", "sum"),
+             gross_notional=("Gross Notional", "sum"),
+             allocated_commission=("Allocated Commission", "sum"))
+    )
+    for table, label in ((currency_summary, "Currency"), (instrument_summary, "Instrument")):
+        numeric = table.select_dtypes(include=[np.number]).to_numpy(dtype=float)
+        if not np.isfinite(numeric).all():
+            raise ValueError(f"{label} summary contains non-finite totals.")
     return {"allocations": detail, "summary": summary,
+            "currency_summary": currency_summary,
+            "instrument_summary": instrument_summary,
             "total_filled_quantity": float(summary["Filled Quantity"].sum()),
             "total_allocated_quantity": float(summary["Allocated Quantity"].sum()),
             "total_commission": float(summary["Allocated Commission"].sum()),
