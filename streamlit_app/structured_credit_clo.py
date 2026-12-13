@@ -26,7 +26,7 @@ def validate_collateral(loans: pd.DataFrame) -> pd.DataFrame:
     d["loan_id"] = d["loan_id"].astype(str).str.strip()
     if d.empty or d["loan_id"].eq("").any() or d["loan_id"].duplicated().any():
         raise ValueError("Collateral must contain unique, non-empty loan IDs.")
-    if d[LOAN_COLUMNS[1:]].map(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
+    if d[LOAN_COLUMNS[1:]].apply(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
         raise ValueError("Collateral numeric fields must not contain boolean values.")
     for c in LOAN_COLUMNS[1:]:
         d[c] = pd.to_numeric(d[c], errors="coerce")
@@ -54,7 +54,7 @@ def run_clo_waterfall(loans: pd.DataFrame, tranches: pd.DataFrame, years: int = 
         raise ValueError("Tranche table requires: " + ", ".join(required))
     t = tranches[required].copy()
     numeric_tranche = ["seniority", "initial_balance", "coupon", "oc_test_min", "ic_test_min"]
-    if t[numeric_tranche].map(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
+    if t[numeric_tranche].apply(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
         raise ValueError("Tranche numeric fields must not contain boolean values.")
     t["initial_balance"] = pd.to_numeric(t["initial_balance"], errors="coerce")
     t["coupon"] = pd.to_numeric(t["coupon"], errors="coerce")

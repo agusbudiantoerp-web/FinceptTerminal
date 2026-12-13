@@ -52,6 +52,8 @@ def test_liquidity_rejects_boolean_inputs_and_duplicate_columns():
 
 
 def test_liquidity_rejects_derived_overflow():
-    huge = sample(); huge.loc[0, "Market Value"] = 1e308; huge.loc[0, "Average Daily Value"] = 1e308
+    huge = sample().astype({"Market Value": float, "Average Daily Value": float})
+    huge.loc[0, "Market Value"] = 1e308
+    huge.loc[0, "Average Daily Value"] = 1e308
     with pytest.raises(ValueError, match="overflowed"):
         analyze_liquidity(huge)
