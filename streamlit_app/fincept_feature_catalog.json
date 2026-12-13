@@ -353,7 +353,7 @@
     {
       "name": "Monte Carlo Portfolio Simulation",
       "category": "Portfolio Management",
-      "scope": "Correlated historical bootstrap and multivariate-normal portfolio scenarios; terminal wealth distribution, loss probability with 95% Wilson sampling interval, 1st–99th percentile tail diagnostics, VaR/CVaR, drawdown and percentile fan chart; deterministic seed and regression tests",
+      "scope": "Correlated historical bootstrap and multivariate-normal portfolio scenarios; terminal wealth distribution, loss probability with 95% Wilson sampling interval, 1st–99th percentile tail diagnostics, VaR/CVaR, drawdown and percentile fan chart; deterministic seed and regression tests; direct Historical Market Data Warehouse OHLCV source for selected multi-asset instruments, daily/weekly/monthly bars, date filters, strict synchronized complete-case returns, positive-close validation and minimum 60 observations; CSV returns upload remains available",
       "status": "partial"
     },
     {
