@@ -470,7 +470,7 @@ def order_management_page() -> None:
                     st.warning("Portfolio posting is disabled because the pre-trade risk gate did not PASS.")
                 else:
                     st.markdown("**Controlled paper portfolio posting**")
-                    st.caption("This action posts the reconciled aggregate fill to the selected paper account and updates the OMS parent lifecycle. It is idempotent for the same reconciliation report.")
+                    st.caption("Posting requires a new/incremental-only execution report with a unique Execution ID on every fill. Do not upload cumulative broker snapshots here: previously posted executions could be counted again. Re-uploading the exact same report is blocked by its reconciliation fingerprint.")
                     st.write({
                         "Fill Quantity": parent_fill["Fill Quantity"],
                         "Weighted Average Price": parent_fill["Fill Price"],
@@ -487,6 +487,7 @@ def order_management_page() -> None:
                         )
                         fill_event["Source"] = "EMS_EXECUTION_RECONCILIATION"
                         fill_event["EMS Reconciliation Key"] = parent_fill["Reconciliation Key"]
+                        fill_event["EMS Execution IDs"] = "|".join(parent_fill["Execution IDs"])
                         fill_event["EMS Child Order IDs"] = ",".join(
                             recon_frame.loc[recon_frame["Actual Filled Qty"].gt(0), "Child Order ID"].astype(str).tolist()
                         )
