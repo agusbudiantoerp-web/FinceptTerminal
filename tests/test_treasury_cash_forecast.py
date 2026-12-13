@@ -144,3 +144,43 @@ def test_monte_carlo_cashflow_at_risk_rejects_invalid_simulation_settings():
         simulate_cashflow_at_risk(balances,events,"2026-12-12",5,50)
     with pytest.raises(ValueError, match="assumptions"):
         simulate_cashflow_at_risk(balances,events,"2026-12-12",5,100,outflow_volatility=2.0)
+
+def test_cash_forecast_rejects_fractional_horizon_and_boolean_assumptions():
+    balances, events = inputs()
+    with pytest.raises(ValueError, match="whole number"):
+        build_cash_forecast(balances, events, "2026-12-12", 2.5)
+    with pytest.raises(ValueError, match="not boolean"):
+        build_cash_forecast(balances, events, "2026-12-12", 5, True, 1.0)
+
+
+def test_cash_forecast_detects_numeric_overflow():
+    balances = pd.DataFrame([{"Currency":"USD","Opening Balance":1e308}])
+    events = pd.DataFrame([
+        {"Date":"2026-12-13","Currency":"USD","Event Type":"OUTFLOW","Description":"Stress","Amount":1e308}
+    ])
+    with pytest.raises(ValueError, match="overflowed"):
+        build_cash_forecast(balances, events, "2026-12-12", 2, 2.0, 1.0)
+
+
+def test_consolidated_cash_rejects_boolean_fx_age_and_overflowed_stress_rate():
+    from treasury_cash_forecast import build_consolidated_cash_forecast
+    balances, events = inputs()
+    forecast = build_cash_forecast(balances, events, "2026-12-12", 5, 0, 1)
+    rates = pd.DataFrame([
+        {"Currency":"IDR","Rate to Base":1.0,"Valuation Date":"2026-12-12"},
+        {"Currency":"USD","Rate to Base":1e308,"Valuation Date":"2026-12-12"},
+    ])
+    shocks = pd.DataFrame([{"Currency":"IDR","FX Shock %":0.0},{"Currency":"USD","FX Shock %":500.0}])
+    with pytest.raises(ValueError, match="non-negative integer"):
+        build_consolidated_cash_forecast(forecast, rates, "IDR", "2026-12-12", max_fx_age_days=True)
+    with pytest.raises(ValueError, match="finite and positive"):
+        build_consolidated_cash_forecast(forecast, rates, "IDR", "2026-12-12", shocks)
+
+
+def test_monte_carlo_rejects_boolean_simulation_count_and_seed():
+    from treasury_cash_forecast import simulate_cashflow_at_risk
+    balances, events = inputs()
+    with pytest.raises(ValueError, match="integer between"):
+        simulate_cashflow_at_risk(balances, events, "2026-12-12", 5, True)
+    with pytest.raises(ValueError, match="Random seed"):
+        simulate_cashflow_at_risk(balances, events, "2026-12-12", 5, 100, seed=True)
