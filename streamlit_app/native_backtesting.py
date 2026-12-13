@@ -30,6 +30,44 @@ def split_backtest_window(start: date, end: date, train_fraction: float = 0.70):
     return (start, split), (split, end)
 
 
+
+def build_walk_forward_windows(
+    start: date,
+    end: date,
+    train_days: int = 252,
+    test_days: int = 63,
+    step_days: int = 63,
+    max_windows: int = 100,
+):
+    """Build rolling chronological train/test windows; all end dates are exclusive."""
+    if not isinstance(start, date) or not isinstance(end, date):
+        raise ValueError("Walk-forward boundaries must be dates.")
+    if start >= end:
+        raise ValueError("Walk-forward end must be later than start.")
+    for name, value in (("train_days", train_days), ("test_days", test_days),
+                        ("step_days", step_days), ("max_windows", max_windows)):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name} must be an integer.")
+    if train_days < 30 or test_days < 5 or step_days < 1:
+        raise ValueError("Training must be at least 30 days, test at least 5 days, and step at least 1 day.")
+    if not 1 <= max_windows <= 100:
+        raise ValueError("max_windows must be between 1 and 100.")
+    if (end - start).days < train_days + test_days:
+        raise ValueError("Date range is too short for one complete walk-forward window.")
+    windows = []
+    train_start = start
+    while len(windows) < max_windows:
+        train_end = train_start + timedelta(days=train_days)
+        test_end = train_end + timedelta(days=test_days)
+        if test_end > end:
+            break
+        windows.append((train_start, train_end, train_end, test_end))
+        train_start += timedelta(days=step_days)
+    if not windows:
+        raise ValueError("No complete walk-forward windows could be generated.")
+    return windows
+
+
 def validate_backtest_request(payload: dict) -> None:
     """Reject malformed or unsafe backtest requests before invoking the native engine."""
     if not isinstance(payload, dict):
