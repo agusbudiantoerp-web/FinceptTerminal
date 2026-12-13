@@ -147,6 +147,7 @@ class OMSEMSBridgeTests(unittest.TestCase):
         fills = schedule[["Child Order ID", "Filled Qty", "Simulated Fill Price"]].rename(
             columns={"Filled Qty": "Fill Qty", "Simulated Fill Price": "Fill Price"}
         )
+        fills["Execution ID"] = [f"EXEC-{i}" for i in range(len(fills))]
         recon, _ = reconcile_ems_fills(schedule, fills)
         summary = summarize_parent_fill(recon, parent())
         self.assertAlmostEqual(summary["Fill Quantity"], parent()["Remaining Quantity"])
