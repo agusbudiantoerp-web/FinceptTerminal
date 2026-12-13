@@ -194,7 +194,6 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
        "frontier":frontier_frame,"min_vol_weights":min_w,"max_sharpe_weights":maxs_w,"risk_parity_weights":rp.x,
        "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage,
        "cvar":cvar_result}
-       "cvar":cvar_result}
 
 def institutional_portfolio_optimization_page():
     st.title("INSTITUTIONAL PORTFOLIO OPTIMIZATION & ALLOCATION INTELLIGENCE")
