@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from market_data_hub import normalize_history, normalize_uploaded_history
+from market_data_hub import (normalize_history, normalize_uploaded_history, build_close_matrix, normalize_performance, calculate_cross_asset_risk)
 
 
 class UploadedMarketHistoryTests(unittest.TestCase):
@@ -51,6 +51,18 @@ class UploadedMarketHistoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing required columns"):
             normalize_uploaded_history(pd.DataFrame([{"date": "2026-01-02", "close": 100}]))
 
+    def test_rejects_null_symbol_instead_of_creating_nan_ticker(self):
+        source = pd.DataFrame([{"date": "2026-01-02", "symbol": None,
+            "open": 100, "high": 110, "low": 95, "close": 105}])
+        with self.assertRaisesRegex(ValueError, "No valid OHLCV"):
+            normalize_uploaded_history(source)
+
+    def test_rejects_duplicate_normalized_headers(self):
+        source = pd.DataFrame([["2026-01-02", 100, 110, 95, 105, 100]],
+            columns=["date", "open", "high", "low", "close", " Open "])
+        with self.assertRaisesRegex(ValueError, "duplicate columns"):
+            normalize_uploaded_history(source)
+
 
 class ProviderMarketHistoryTests(unittest.TestCase):
     def _history(self, rows):
@@ -80,6 +92,40 @@ class ProviderMarketHistoryTests(unittest.TestCase):
         ])
         with self.assertRaisesRegex(ValueError, "no valid positive and internally consistent OHLCV"):
             normalize_history(source, "TEST")
+
+    def test_rejects_invalid_provider_timestamps(self):
+        source = pd.DataFrame(
+            [{"Open": 100, "High": 110, "Low": 95, "Close": 105}],
+            index=["not-a-date"],
+        )
+        with self.assertRaisesRegex(ValueError, "invalid timestamps"):
+            normalize_history(source, "TEST")
+
+
+class CrossAssetRiskTests(unittest.TestCase):
+    def test_close_matrix_and_rebased_performance_do_not_backfill(self):
+        bars = pd.DataFrame([
+            {"Date": "2026-01-01", "Symbol": "AAA", "Close": 100},
+            {"Date": "2026-01-02", "Symbol": "AAA", "Close": 110},
+            {"Date": "2026-01-02", "Symbol": "BBB", "Close": 50},
+            {"Date": "2026-01-03", "Symbol": "BBB", "Close": 55},
+        ])
+        matrix = build_close_matrix(bars)
+        performance = normalize_performance(matrix)
+        self.assertTrue(pd.isna(performance.loc[pd.Timestamp("2026-01-01"), "BBB"]))
+        self.assertAlmostEqual(performance.loc[pd.Timestamp("2026-01-02"), "AAA"], 110)
+
+    def test_risk_statistics_and_invalid_annualization(self):
+        close = pd.DataFrame({"AAA": [100, 101, 99, 102, 104], "BBB": [50, 51, 52, 51, 53]})
+        risk = calculate_cross_asset_risk(close, annualization=252)
+        self.assertEqual(set(risk["Symbol"]), {"AAA", "BBB"})
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            calculate_cross_asset_risk(close, annualization=True)
+
+    def test_rejects_cumulative_wealth_overflow(self):
+        close = pd.DataFrame({"AAA": [1e-300, 1e300, 1e-300, 1e300]})
+        with self.assertRaisesRegex(ValueError, "overflowed"):
+            calculate_cross_asset_risk(close)
 
 
 if __name__ == "__main__":
