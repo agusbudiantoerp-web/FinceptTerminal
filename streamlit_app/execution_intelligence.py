@@ -77,6 +77,18 @@ def fetch_execution_ohlcv(symbol: str, period: str, interval: str) -> pd.DataFra
     return frame.sort_values("Date").reset_index(drop=True)
 
 
+def _numeric_parameter(value, label: str) -> float:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{label} must be numeric, not boolean.")
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be numeric.") from exc
+    if not np.isfinite(result):
+        raise ValueError(f"{label} must be finite.")
+    return result
+
+
 def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
                              algorithm: str, participation: float = 0.10,
                              half_spread_bps: float = 2.0,
@@ -87,14 +99,11 @@ def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
         raise ValueError("Side must be BUY or SELL.")
     if algorithm not in {"TWAP", "VWAP", "POV"}:
         raise ValueError("Algorithm must be TWAP, VWAP or POV.")
-    try:
-        quantity = float(quantity)
-        participation = float(participation)
-        half_spread_bps = float(half_spread_bps)
-        impact_bps = float(impact_bps)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("Quantity and execution assumptions must be numeric.") from exc
-    if not np.isfinite(quantity) or quantity <= 0 or not isinstance(market, pd.DataFrame) or market.empty:
+    quantity = _numeric_parameter(quantity, "Quantity")
+    participation = _numeric_parameter(participation, "Participation")
+    half_spread_bps = _numeric_parameter(half_spread_bps, "Half-spread")
+    impact_bps = _numeric_parameter(impact_bps, "Impact coefficient")
+    if quantity <= 0 or not isinstance(market, pd.DataFrame) or market.empty:
         raise ValueError("Quantity and market data must be finite, positive and non-empty.")
     if not np.isfinite(participation) or not 0 < participation <= 1:
         raise ValueError("Participation must be finite and between 0 and 1.")
@@ -111,11 +120,15 @@ def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
     if (bars["Date"].isna().any() or not np.isfinite(numeric_bars).all()
             or (bars[["Close", "Volume"]] <= 0).any().any()):
         raise ValueError("Market dates must be valid and Close/Volume finite and positive.")
+    if bars["Date"].duplicated().any():
+        raise ValueError("Market bars must have unique timestamps; aggregate duplicate bars first.")
     bars = bars.sort_values("Date").reset_index(drop=True)
     volumes = bars["Volume"].astype(float).to_numpy()
     total_volume = float(volumes.sum())
     if not np.isfinite(total_volume) or total_volume <= 0:
         raise ValueError("Total market volume must be finite and positive.")
+    if algorithm == "VWAP" and (not np.isfinite(quantity * volumes).all()):
+        raise ValueError("VWAP allocation overflowed; reduce order quantity or use scaled volume data.")
     if algorithm == "TWAP":
         targets = np.full(len(bars), quantity / len(bars))
     elif algorithm == "VWAP":
@@ -134,9 +147,13 @@ def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
             continue
         participation_actual = fill_qty / float(row["Volume"])
         # Transparent illustrative impact model; not an exchange fill model.
-        impact = impact_bps * np.sqrt(max(participation_actual, 0.0))
-        total_adjustment = (half_spread_bps + impact) / 10000.0
-        fill_price = float(row["Close"]) * (1.0 + signed * total_adjustment)
+        with np.errstate(over="ignore", invalid="ignore"):
+            impact = impact_bps * np.sqrt(max(participation_actual, 0.0))
+            total_adjustment = (half_spread_bps + impact) / 10000.0
+            fill_price = float(row["Close"]) * (1.0 + signed * total_adjustment)
+            notional = fill_qty * fill_price
+        if not np.isfinite([impact, total_adjustment, fill_price, notional]).all() or fill_price <= 0:
+            raise ValueError("Execution impact model produced non-finite or non-positive prices/notional.")
         rows.append({
             "Date": row["Date"], "Side": side, "Algorithm": algorithm,
             "Market Close": float(row["Close"]), "Bar Volume": float(row["Volume"]),
@@ -145,7 +162,7 @@ def build_execution_schedule(market: pd.DataFrame, side: str, quantity: float,
             "Participation (%)": participation_actual * 100,
             "Spread Cost (bps)": half_spread_bps, "Impact Estimate (bps)": impact,
             "Simulated Fill Price": fill_price,
-            "Notional": fill_qty * fill_price,
+            "Notional": notional,
         })
         remaining -= fill_qty
         if remaining <= 1e-9:
