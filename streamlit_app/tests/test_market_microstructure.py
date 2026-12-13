@@ -74,20 +74,16 @@ class MarketMicrostructureInputTests(unittest.TestCase):
 
     def test_orderbook_parser_rejects_derived_depth_overflow(self):
         csv = io.StringIO(
-            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize
-"
-            "2026-01-01T09:00:00,AAA,99,1e308,101,1e308
-"
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
+            "2026-01-01T09:00:00,AAA,99,1e308,101,1e308\n"
         )
         with self.assertRaisesRegex(ValueError, "Derived order-book"):
             parse_orderbook(csv)
 
     def test_orderbook_parser_rejects_microprice_overflow(self):
         csv = io.StringIO(
-            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize
-"
-            "2026-01-01T09:00:00,AAA,1e308,1e308,1.1e308,1e308
-"
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
+            "2026-01-01T09:00:00,AAA,1e308,1e308,1.1e308,1e308\n"
         )
         with self.assertRaisesRegex(ValueError, "Derived order-book"):
             parse_orderbook(csv)
@@ -115,10 +111,8 @@ class MarketMicrostructureInputTests(unittest.TestCase):
 
     def test_orderbook_parser_allows_zero_displayed_depth(self):
         csv = io.StringIO(
-            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize
-"
-            "2026-01-01T09:00:00,AAA,99,0,101,0
-"
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\n"
+            "2026-01-01T09:00:00,AAA,99,0,101,0\n"
         )
         result = parse_orderbook(csv)
         self.assertEqual(result.iloc[0]["Top Depth"], 0)
