@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
-from oms_ems_bridge import build_ems_plan, apply_pretrade_gate
+from oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills
 
 
 def parent(**overrides):
@@ -102,6 +102,44 @@ class OMSEMSBridgeTests(unittest.TestCase):
                 schedule, holdings, cash_available=float("inf"),
                 max_order_notional=10_000_000, max_gross_exposure=20_000_000,
             )
+
+
+    def test_execution_reconciliation_matches_child_fills(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        fills = schedule[["Child Order ID", "Filled Qty", "Simulated Fill Price"]].rename(
+            columns={"Filled Qty": "Fill Qty", "Simulated Fill Price": "Fill Price"}
+        )
+        result, report = reconcile_ems_fills(schedule, fills)
+        self.assertTrue(result["Status"].eq("FILLED").all())
+        self.assertEqual(report["Matched Filled"], len(schedule))
+        self.assertEqual(report["Gate Status"], "PASS")
+
+    def test_execution_reconciliation_detects_partial_overfill_and_unknown_child(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        fills = pd.DataFrame([
+            {"Child Order ID": schedule.iloc[0]["Child Order ID"], "Fill Qty": 1.0, "Fill Price": 9000.0},
+            {"Child Order ID": schedule.iloc[1]["Child Order ID"], "Fill Qty": 999999.0, "Fill Price": 9100.0},
+            {"Child Order ID": "UNKNOWN-CHILD", "Fill Qty": 2.0, "Fill Price": 9100.0},
+        ])
+        result, report = reconcile_ems_fills(schedule, fills)
+        statuses = set(result["Status"])
+        self.assertIn("PARTIAL", statuses)
+        self.assertIn("OVERFILLED", statuses)
+        self.assertIn("UNKNOWN_CHILD", statuses)
+        self.assertEqual(report["Gate Status"], "EXCEPTION")
+
+    def test_execution_reconciliation_rejects_duplicate_execution_ids_and_invalid_values(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        child_id = schedule.iloc[0]["Child Order ID"]
+        duplicate = pd.DataFrame([
+            {"Child Order ID": child_id, "Fill Qty": 1.0, "Fill Price": 9000.0, "Execution ID": "EXEC-1"},
+            {"Child Order ID": child_id, "Fill Qty": 1.0, "Fill Price": 9000.0, "Execution ID": "EXEC-1"},
+        ])
+        with self.assertRaises(ValueError):
+            reconcile_ems_fills(schedule, duplicate)
+        invalid = pd.DataFrame([{"Child Order ID": child_id, "Fill Qty": True, "Fill Price": 9000.0}])
+        with self.assertRaises(ValueError):
+            reconcile_ems_fills(schedule, invalid)
 
 if __name__ == "__main__":
     unittest.main()
