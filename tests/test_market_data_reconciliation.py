@@ -44,6 +44,21 @@ class MarketDataReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate symbol/provider/timestamp"):
             normalize_provider_quotes(duplicate)
 
+    def test_rejects_malformed_quote_row_instead_of_silently_dropping(self):
+        mixed = pd.concat([
+            self.quotes.iloc[[0]],
+            pd.DataFrame({"Symbol": ["BAD"], "Provider": ["X"], "Last": [float("inf")],
+                          "Timestamp": ["2026-01-05T09:00:00Z"]}),
+        ], ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            normalize_provider_quotes(mixed)
+
+    def test_rejects_malformed_optional_provider_price(self):
+        malformed = self.quotes.iloc[[0]].copy()
+        malformed["Bid"] = ["not-a-price"]
+        with self.assertRaisesRegex(ValueError, "Bid contains"):
+            normalize_provider_quotes(malformed)
+
     def test_rejects_invalid_or_duplicate_holiday_dates(self):
         with self.assertRaisesRegex(ValueError, "valid date"):
             build_session_calendar(
