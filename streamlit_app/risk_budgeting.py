@@ -45,7 +45,37 @@ def _numeric_vector(values, label: str) -> np.ndarray:
     return result
 
 
-def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8) -> dict:
+def _estimate_covariance(returns: pd.DataFrame, method: str = "Sample", half_life: float = 20.0) -> np.ndarray:
+    """Estimate daily covariance using sample or unbiased exponentially weighted returns."""
+    if method not in {"Sample", "EWMA"}:
+        raise ValueError("Covariance estimator must be Sample or EWMA.")
+    if isinstance(half_life, (bool, np.bool_)) or not np.isfinite(float(half_life)) or float(half_life) <= 0:
+        raise ValueError("EWMA half-life must be finite and positive.")
+    values = returns.to_numpy(dtype=float)
+    if method == "Sample":
+        covariance = returns.cov().to_numpy(dtype=float)
+    else:
+        age = np.arange(len(values) - 1, -1, -1, dtype=float)
+        weights = np.exp(-np.log(2.0) * age / float(half_life))
+        weights /= weights.sum()
+        mean = np.sum(values * weights[:, None], axis=0)
+        centered = values - mean
+        correction = 1.0 - float(np.square(weights).sum())
+        if correction <= 0:
+            raise ValueError("EWMA observations are insufficient for covariance estimation.")
+        covariance = (centered * weights[:, None]).T @ centered / correction
+    if covariance.shape != (values.shape[1], values.shape[1]) or not np.isfinite(covariance).all():
+        raise ValueError("Estimated covariance matrix contains invalid values.")
+    covariance = (covariance + covariance.T) / 2.0
+    eigenvalues = np.linalg.eigvalsh(covariance)
+    if not np.isfinite(eigenvalues).all() or eigenvalues.min() < -1e-8:
+        raise ValueError("Estimated covariance matrix is not positive semi-definite.")
+    return covariance
+
+
+def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8,
+                      covariance_method: str = "Sample", half_life: float = 20.0,
+                      annualization_periods: int = 252) -> dict:
     """Covariance-based Euler volatility contributions for a long-only portfolio."""
     frame = _validated_returns(returns)
     ridge_value = _numeric_vector([ridge], "Covariance ridge")[0]
@@ -55,15 +85,17 @@ def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8) -> di
     if w.shape != (frame.shape[1],) or (w < 0).any() or w.sum() <= 0:
         raise ValueError("Weights must be finite, non-negative, and match the asset columns.")
     w = w / w.sum()
-    cov = frame.cov().to_numpy(dtype=float)
+    cov = _estimate_covariance(frame, covariance_method, half_life)
     cov = cov + np.eye(len(w)) * ridge_value
+    if isinstance(annualization_periods, (bool, np.bool_)) or int(annualization_periods) != annualization_periods or annualization_periods <= 0:
+        raise ValueError("Annualization periods must be a positive integer.")
     variance = float(w @ cov @ w)
     if not np.isfinite(variance) or variance <= 0:
         raise ValueError("Portfolio variance must be positive.")
     sigma = float(np.sqrt(variance))
     component = w * (cov @ w) / sigma
     marginal = (cov @ w) / sigma
-    annual = np.sqrt(252.0)
+    annual = np.sqrt(float(annualization_periods))
     table = pd.DataFrame({
         "Ticker": frame.columns,
         "Weight %": w * 100,
@@ -73,11 +105,14 @@ def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8) -> di
         "Component Volatility Contribution %": component * annual * 100,
     })
     return {"weights": w, "covariance": cov, "portfolio_volatility": sigma * annual,
-            "contributions": table, "observations": len(frame), "returns": frame}
+            "contributions": table, "observations": len(frame), "returns": frame,
+            "covariance_method": covariance_method, "half_life": float(half_life),
+            "annualization_periods": int(annualization_periods)}
 
 
 def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1e-8,
-                         min_weight: float = 0.0, max_weight: float = 1.0) -> dict:
+                         min_weight: float = 0.0, max_weight: float = 1.0,
+                         covariance_method: str = "Sample", half_life: float = 20.0) -> dict:
     """Find long-only fully-invested weights matching target Euler risk budgets."""
     frame = _validated_returns(returns)
     budget = _numeric_vector(target_budgets, "Target risk budgets")
@@ -95,7 +130,7 @@ def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1
     if n * min_weight > 1 + 1e-12 or n * max_weight < 1 - 1e-12:
         raise ValueError("Weight bounds are infeasible for a fully invested portfolio.")
     budget = budget / budget.sum()
-    cov = frame.cov().to_numpy(dtype=float) + np.eye(n) * float(ridge)
+    cov = _estimate_covariance(frame, covariance_method, half_life) + np.eye(n) * float(ridge)
     if not np.isfinite(cov).all() or np.any(np.diag(cov) <= 0):
         raise ValueError("Covariance matrix is invalid.")
     def objective(w):
@@ -117,7 +152,10 @@ def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1
         raise RuntimeError("Risk-budget optimizer returned infeasible portfolio weights.")
     return {"weights": w, "target_budgets": budget, "achieved_budgets": achieved,
             "objective": objective_value, "success": bool(result.success), "message": str(result.message),
-            "min_weight": float(min_weight), "max_weight": float(max_weight)}
+            "min_weight": float(min_weight), "max_weight": float(max_weight),
+            "covariance_method": covariance_method, "half_life": float(half_life),
+            "max_budget_deviation": float(np.max(np.abs(achieved - budget))),
+            "budget_rmse": float(np.sqrt(np.mean(np.square(achieved - budget))))}
 
 
 def risk_budgeting_page():
@@ -156,21 +194,27 @@ def risk_budgeting_page():
             max_weight = st.number_input("Maximum position weight %", min_value=0.0, max_value=100.0,
                                           value=100.0, step=0.5, key="ulil_risk_budget_max_weight") / 100
         st.caption("Position bounds constrain each asset while keeping the portfolio fully invested.")
+        covariance_method = st.selectbox("Covariance estimator", ["Sample", "EWMA"], help="EWMA gives greater weight to recent observations.")
+        half_life = st.number_input("EWMA half-life (trading observations)", min_value=2.0, max_value=252.0, value=20.0, step=1.0, disabled=covariance_method != "EWMA")
+        annualization_periods = st.number_input("Trading observations per year", min_value=1, max_value=366, value=252, step=1)
         if st.button("OPTIMIZE RISK BUDGET", type="primary", use_container_width=True):
             if targets["Ticker"].astype(str).str.upper().tolist() != list(returns.columns):
                 raise ValueError("Keep one target budget row per ticker, in the displayed order.")
             values = pd.to_numeric(targets["Target Risk Budget %"], errors="coerce")
             if values.isna().any() or (values <= 0).any():
                 raise ValueError("Target budgets must be positive numbers.")
-            optimized = optimize_risk_budget(returns, values.to_numpy(), min_weight=min_weight, max_weight=max_weight)
+            optimized = optimize_risk_budget(returns, values.to_numpy(), min_weight=min_weight, max_weight=max_weight,
+                                              covariance_method=covariance_method, half_life=half_life)
             st.session_state["ulil_risk_budget_optimized"] = optimized
             st.session_state["ulil_risk_budget_returns"] = returns
         result = st.session_state.get("ulil_risk_budget_optimized")
         data = st.session_state.get("ulil_risk_budget_returns")
         if result and data is not None and list(data.columns) == list(returns.columns):
-            report = risk_contribution(data, result["weights"])
+            report = risk_contribution(data, result["weights"], covariance_method=result["covariance_method"],
+                                       half_life=result["half_life"], annualization_periods=int(annualization_periods))
             st.metric("OPTIMIZED ANNUALIZED VOLATILITY", f'{report["portfolio_volatility"]*100:.2f}%')
-            st.caption(f'{report["observations"]} aligned observations · optimizer status: {result["message"]}')
+            st.caption(f'{report["observations"]} aligned observations · {result["covariance_method"]} covariance · optimizer status: {result["message"]}')
+            st.metric("MAXIMUM RISK-BUDGET DEVIATION", f'{result["max_budget_deviation"]*100:.2f} pp', f'RMSE {result["budget_rmse"]*100:.2f} pp')
             comparison = pd.DataFrame({"Ticker": data.columns,
                 "Target Risk Budget %": result["target_budgets"]*100,
                 "Achieved Risk Budget %": result["achieved_budgets"]*100,
@@ -182,6 +226,6 @@ def risk_budgeting_page():
             st.dataframe(report["contributions"], use_container_width=True, hide_index=True)
             st.download_button("EXPORT OPTIMIZED WEIGHTS CSV", comparison.to_csv(index=False).encode(), "ulil_optimized_risk_budgets.csv", "text/csv")
             st.download_button("EXPORT RISK CONTRIBUTIONS CSV", report["contributions"].to_csv(index=False).encode(), "ulil_risk_budget_contributions.csv", "text/csv")
-            st.caption("Long-only, fully invested SLSQP solution. Covariance uses sample daily returns with small diagonal regularization. Results depend on the sample window and may be unstable under regime changes; no transaction costs, taxes, leverage, shorting, or liquidity constraints are modeled.")
+            st.caption("Long-only, fully invested SLSQP solution. Covariance uses the selected sample or exponentially weighted estimator with small diagonal regularization. Results depend on the sample window and may be unstable under regime changes; no transaction costs, taxes, leverage, shorting, or liquidity constraints are modeled.")
     except (ValueError, KeyError, TypeError) as exc:
         st.error(str(exc))
