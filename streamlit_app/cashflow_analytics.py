@@ -52,8 +52,10 @@ def xirr(cashflows: pd.DataFrame, initial_value: float,
         raise ValueError("Ending portfolio value harus finite dan tidak negatif.")
     if pd.isna(end_date):
         raise ValueError("Valuation date tidak valid.")
+    if not isinstance(cashflows, pd.DataFrame):
+        raise ValueError("Cashflows must be supplied as a pandas DataFrame.")
     flows = cashflows.copy()
-    if not isinstance(flows, pd.DataFrame) or flows.empty or flows.columns.has_duplicates:
+    if flows.empty or flows.columns.has_duplicates:
         raise ValueError("Cashflows harus berupa DataFrame non-empty dengan kolom unik.")
     if not {"Date", "External Flow"}.issubset(flows.columns):
         raise ValueError("Cashflows harus memiliki Date dan External Flow.")
