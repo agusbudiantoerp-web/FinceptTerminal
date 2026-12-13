@@ -16,6 +16,13 @@ def _secret(name: str) -> str:
         return os.getenv(name, "").strip()
 
 
+def safe_connector_error(exc: Exception) -> str:
+    """Build a diagnostic message without exposing request URLs or credentials."""
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    suffix = f" (HTTP {status_code})" if status_code is not None else ""
+    return f"{type(exc).__name__}: provider check failed{suffix}; details redacted."
+
 def data_sources_page() -> None:
     import pandas as pd
     from io import BytesIO
@@ -74,7 +81,7 @@ def data_sources_page() -> None:
                 status="PASSED"
                 st.success(f"{provider}: {detail}")
             except Exception as exc:
-                detail=str(exc); st.error(f"{provider}: {detail}")
+                detail=safe_connector_error(exc); st.error(f"{provider}: {detail}")
             elapsed=round(time.time()-start_time,3)
             record={"Timestamp UTC":datetime.now(timezone.utc).isoformat(),"Provider":provider,"Result":status,"Latency (s)":elapsed,"Detail":detail[:240]}
             history=st.session_state.get("connector_test_history",[])
