@@ -57,6 +57,15 @@ class MarketFeedEngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_quote("AAPL", "TestFeed", {"last": 100, "volume": -1}, timestamp=self.now)
 
+    def test_normalize_quote_rejects_boolean_numeric_fields(self):
+        for payload in ({"last": True}, {"last": 100, "change": False}, {"last": 100, "volume": True}):
+            with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, "boolean"):
+                normalize_quote("AAPL", "TestFeed", payload, timestamp=self.now)
+
+    def test_normalize_quote_rejects_non_mapping_payload(self):
+        with self.assertRaisesRegex(ValueError, "mapping"):
+            normalize_quote("AAPL", "TestFeed", [], timestamp=self.now)
+
     def test_normalize_quote_flags_materially_future_timestamp(self):
         quote = normalize_quote(
             "AAPL", "TestFeed",
@@ -80,6 +89,11 @@ class MarketFeedEngineTests(unittest.TestCase):
         self.assertEqual(len(normalized), 1)
         self.assertEqual(normalized.iloc[0]["Symbol"], "AAPL")
         self.assertEqual(normalized.iloc[0]["Provider"], "CSV REPLAY")
+
+    def test_quote_csv_rejects_duplicate_normalized_columns(self):
+        raw = pd.DataFrame([[ "AAPL", "200", "201" ]], columns=["Ticker", " ticker ", "Price"])
+        with self.assertRaisesRegex(ValueError, "unique"):
+            validate_quote_frame(raw)
 
     def test_provider_comparison_flags_price_divergence(self):
         adapters = [
