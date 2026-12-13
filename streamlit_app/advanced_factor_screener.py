@@ -15,11 +15,37 @@ FACTOR_COLUMNS = {
 }
 
 
-def calculate_factor_scores(frame: pd.DataFrame) -> pd.DataFrame:
-    """Cross-sectional percentile ranks; unavailable fields remain missing and are not imputed."""
-    if frame is None or frame.empty:
-        return pd.DataFrame() if frame is None else frame.copy()
+def calculate_factor_scores(
+    frame: pd.DataFrame, weights: dict[str, float] | None = None, min_factors: int = 2
+) -> pd.DataFrame:
+    """Weighted cross-sectional percentile ranks; missing factors are not imputed."""
+    if not isinstance(min_factors, (int, np.integer)) or isinstance(min_factors, (bool, np.bool_)) or not 1 <= min_factors <= 4:
+        raise ValueError("min_factors must be an integer from 1 to 4.")
+    if frame is None or not isinstance(frame, pd.DataFrame):
+        raise ValueError("Factor input must be a DataFrame.")
+    if frame.empty:
+        return frame.copy()
+    if frame.columns.has_duplicates:
+        raise ValueError("Factor input columns must be unique.")
     data = frame.copy()
+    factor_names = ("Momentum", "Value", "Quality", "Low Volatility")
+    supplied_weights = weights or {name: 1.0 for name in factor_names}
+    if not isinstance(supplied_weights, dict) or set(supplied_weights) - set(factor_names):
+        raise ValueError("Weights may only contain Momentum, Value, Quality and Low Volatility.")
+    normalized_weights = {}
+    for name in factor_names:
+        value = supplied_weights.get(name, 1.0)
+        if isinstance(value, (bool, np.bool_)):
+            raise ValueError("Factor weights must be numeric, not boolean.")
+        try:
+            value = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Factor weights must be finite non-negative numbers.") from exc
+        if not np.isfinite(value) or value < 0:
+            raise ValueError("Factor weights must be finite non-negative numbers.")
+        normalized_weights[name] = value
+    if sum(normalized_weights.values()) <= 0:
+        raise ValueError("At least one factor weight must be positive.")
     specifications = {
         "Momentum": ("12M Momentum %", True),
         "Value": ("Earnings Yield %", True),
@@ -37,9 +63,13 @@ def calculate_factor_scores(frame: pd.DataFrame) -> pd.DataFrame:
         else:
             data[label + " Score"] = np.nan
         score_cols.append(label + " Score")
-    data["Composite Factor Score"] = data[score_cols].mean(axis=1, skipna=True)
+    score_weights = pd.Series({name + " Score": normalized_weights[name] for name in factor_names})
+    active_weights = score_weights[score_weights > 0]
+    weighted_scores = data[active_weights.index].mul(active_weights, axis="columns")
+    available_weight = data[active_weights.index].notna().mul(active_weights, axis="columns").sum(axis=1)
+    data["Composite Factor Score"] = weighted_scores.sum(axis=1, min_count=1).div(available_weight.where(available_weight > 0))
     data["Available Factors"] = data[score_cols].notna().sum(axis=1)
-    data.loc[data["Available Factors"] < 2, "Composite Factor Score"] = np.nan
+    data.loc[data["Available Factors"] < min_factors, "Composite Factor Score"] = np.nan
     data = data.sort_values(["Composite Factor Score", "Ticker"], ascending=[False, True], na_position="last")
     data["Factor Rank"] = pd.Series(
         np.where(data["Composite Factor Score"].notna(),
@@ -126,12 +156,18 @@ def advanced_factor_screener_page() -> None:
     period = st.selectbox("History window", ["1y", "2y", "5y"], index=1, key="factor_screener_period")
     minimum_factors = st.selectbox("Minimum available factor scores", [2, 3, 4], index=0, key="factor_screener_min_factors")
     symbols = tuple(dict.fromkeys(x.strip().upper() for x in raw.replace("\n", ",").split(",") if x.strip()))[:80]
+    st.caption("Factor weights are normalized across the available factors for each instrument.")
+    weight_cols = st.columns(4)
+    factor_weights = {}
+    for col, factor, default in zip(weight_cols, ("Momentum", "Value", "Quality", "Low Volatility"), (25, 25, 25, 25)):
+        factor_weights[factor] = col.number_input(f"{factor} weight", min_value=0, max_value=100, value=default, step=5, key=f"factor_weight_{factor}")
     if st.button("RUN GLOBAL FACTOR SCAN", type="primary", key="run_global_factor_scan"):
         if not symbols:
             st.error("Enter at least one ticker.")
         else:
             with st.spinner(f"Scanning {len(symbols)} instruments…"):
                 result, failures = fetch_factor_universe(symbols, period)
+            result = calculate_factor_scores(result, factor_weights, minimum_factors)
             st.session_state["ulil_factor_results"] = result
             st.session_state["ulil_factor_failures"] = failures
     data = st.session_state.get("ulil_factor_results", pd.DataFrame())
