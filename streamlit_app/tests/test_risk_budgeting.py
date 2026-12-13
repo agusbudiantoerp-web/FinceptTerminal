@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from streamlit_app.risk_budgeting import (
-    optimize_risk_budget, risk_contribution, cvar_risk_contribution, optimize_cvar_risk_budget,
+    optimize_risk_budget, risk_contribution, cvar_risk_contribution, optimize_cvar_risk_budget, build_optimizer_risk_attribution,
 )
 
 
@@ -92,6 +92,28 @@ class RiskBudgetingTests(unittest.TestCase):
             optimize_risk_budget(self.returns, [0.5, 0.0, 0.5])
         with self.assertRaisesRegex(ValueError, "infeasible"):
             optimize_risk_budget(self.returns, [1, 1, 1], min_weight=0.5, max_weight=0.8)
+
+
+    def test_optimizer_allocation_risk_attribution_reconciles(self):
+        dates = pd.date_range("2026-01-01", periods=len(self.returns), freq="B")
+        source = self.returns.copy()
+        source.insert(0, "Date", dates)
+        result = build_optimizer_risk_attribution(source, {"AAA": 0.4, "BBB": 0.35, "CCC": 0.25}, confidence=0.90)
+        self.assertGreater(result["volatility"]["portfolio_volatility"], 0)
+        self.assertAlmostEqual(float(result["volatility"]["contributions"]["Weight %"].sum()), 100.0, places=6)
+        self.assertAlmostEqual(float(result["cvar"]["component_cvar"].sum()), result["cvar"]["cvar"], places=10)
+
+    def test_optimizer_risk_attribution_rejects_symbol_mismatch(self):
+        source = self.returns.copy()
+        source.insert(0, "Date", pd.date_range("2026-01-01", periods=len(source), freq="B"))
+        with self.assertRaisesRegex(ValueError, "match"):
+            build_optimizer_risk_attribution(source, {"AAA": 0.5, "BBB": 0.5})
+
+    def test_optimizer_risk_attribution_rejects_weights_not_summing_to_one(self):
+        source = self.returns.copy()
+        source.insert(0, "Date", pd.date_range("2026-01-01", periods=len(source), freq="B"))
+        with self.assertRaisesRegex(ValueError, "sum to 100"):
+            build_optimizer_risk_attribution(source, {"AAA": 0.5, "BBB": 0.3, "CCC": 0.3})
 
 
 if __name__ == "__main__":
