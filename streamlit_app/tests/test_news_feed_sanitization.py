@@ -1,7 +1,11 @@
 import unittest
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pandas as pd
 
-from streamlit_app.intelligence import enrich_news_frame
+from intelligence import enrich_news_frame
 
 
 class NewsFeedSanitizationTests(unittest.TestCase):
