@@ -16,6 +16,89 @@ def _secret(name: str) -> str:
         return os.getenv(name, "").strip()
 
 
+def connector_health_grade(summary: dict) -> str:
+    """Classify connector checks from observed pass/fail counts."""
+    checks = int(summary.get("checks", 0) or 0)
+    passed = int(summary.get("passed", 0) or 0)
+    if checks <= 0:
+        return "NOT TESTED"
+    if passed >= checks:
+        return "HEALTHY"
+    if passed > 0:
+        return "DEGRADED"
+    return "UNAVAILABLE"
+
+
+def profile_market_data(frame):
+    """Profile uploaded timestamp/price data and annotate suspicious observations."""
+    import numpy as np
+    import pandas as pd
+
+    if frame is None or frame.empty:
+        raise ValueError("Market data file is empty.")
+    data = frame.copy()
+    data.columns = [str(column).strip().lower().replace(" ", "_") for column in data.columns]
+    if len(set(data.columns)) != len(data.columns):
+        raise ValueError("Duplicate columns after header normalization.")
+    timestamp_col = next((name for name in ("timestamp", "datetime", "date") if name in data.columns), None)
+    price_col = next((name for name in ("close", "price") if name in data.columns), None)
+    if timestamp_col is None or price_col is None:
+        raise ValueError("Market data requires a timestamp/date and close/price column.")
+    parsed_time = pd.to_datetime(data[timestamp_col], errors="coerce", utc=True).dt.tz_convert(None)
+    price = pd.to_numeric(data[price_col], errors="coerce")
+    finite_price = np.isfinite(price.to_numpy(dtype=float, na_value=np.nan))
+    invalid_price = price.isna() | ~finite_price | (price <= 0)
+    invalid_time = parsed_time.isna()
+    duplicate_time = parsed_time.notna() & parsed_time.duplicated(keep=False)
+    flags = [[] for _ in range(len(data))]
+    for i in range(len(data)):
+        if invalid_time.iloc[i]: flags[i].append("invalid_timestamp")
+        if invalid_price.iloc[i]: flags[i].append("invalid_or_nonpositive_close")
+        if duplicate_time.iloc[i]: flags[i].append("duplicate_timestamp")
+    valid = ~invalid_time & ~invalid_price
+    ordered = pd.DataFrame({"timestamp": parsed_time[valid], "close": price[valid]}).sort_values("timestamp")
+    large_gap_count = 0
+    return_outlier_count = 0
+    if len(ordered) >= 2:
+        gaps = ordered["timestamp"].diff().dt.total_seconds().div(86400).dropna()
+        positive_gaps = gaps[gaps > 0]
+        if not positive_gaps.empty:
+            median_gap = float(positive_gaps.median())
+            large_gaps = gaps > median_gap * 1.8
+            large_gap_count = int(large_gaps.sum())
+            large_indices = ordered.index[large_gaps.fillna(False)]
+            for idx in large_indices:
+                flags[data.index.get_loc(idx)].append("large_timestamp_gap")
+        returns = ordered["close"].pct_change(fill_method=None)
+        outliers = returns.abs() > 0.25
+        return_outlier_count = int(outliers.sum())
+        for idx in ordered.index[outliers.fillna(False)]:
+            flags[data.index.get_loc(idx)].append("return_outlier_over_25pct")
+    if {"high", "low"}.issubset(data.columns):
+        high = pd.to_numeric(data["high"], errors="coerce")
+        low = pd.to_numeric(data["low"], errors="coerce")
+        invalid_ohlc = high.isna() | low.isna() | (high < low) | (price > high) | (price < low)
+        for i, bad in enumerate(invalid_ohlc.fillna(True).tolist()):
+            if bad: flags[i].append("invalid_ohlc_range")
+    data["parsed_timestamp"] = parsed_time
+    data["parsed_close"] = price
+    data["quality_flags"] = ["; ".join(dict.fromkeys(items)) for items in flags]
+    total = len(data)
+    flagged_rows = int(data["quality_flags"].ne("").sum())
+    metrics = {
+        "rows": total,
+        "valid_rows": int(valid.sum()),
+        "coverage_pct": round(float(valid.mean() * 100), 2),
+        "flagged_rows": flagged_rows,
+        "invalid_prices": int(invalid_price.sum()),
+        "invalid_timestamps": int(invalid_time.sum()),
+        "duplicate_timestamp_rows": int(duplicate_time.sum()),
+        "large_gap_count": large_gap_count,
+        "return_outliers_over_25pct": return_outlier_count,
+    }
+    return metrics, data
+
+
 def safe_connector_error(exc: Exception) -> str:
     """Build a diagnostic message without exposing request URLs or credentials."""
     response = getattr(exc, "response", None)
