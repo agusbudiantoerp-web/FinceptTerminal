@@ -319,11 +319,67 @@ def summarize_fills(fills: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+
+def build_rebalance_execution_preview(rebalance_result: dict) -> pd.DataFrame:
+    """Convert a rebalancer result into a read-only, value-based execution preview."""
+    if not isinstance(rebalance_result, dict) or not isinstance(rebalance_result.get("trades"), pd.DataFrame):
+        raise ValueError("A valid portfolio rebalancing result is required.")
+    trades = rebalance_result["trades"].copy()
+    required = {"Ticker", "Trade Value", "Action"}
+    missing = required.difference(trades.columns)
+    if missing:
+        raise ValueError("Rebalancing result is missing: " + ", ".join(sorted(missing)))
+    if trades["Ticker"].isna().any() or trades["Ticker"].astype(str).str.strip().eq("").any():
+        raise ValueError("Rebalancing tickers must be non-empty.")
+    if trades["Ticker"].astype(str).str.upper().duplicated().any():
+        raise ValueError("Rebalancing tickers must be unique.")
+    if not trades["Action"].isin(["BUY", "SELL", "HOLD"]).all():
+        raise ValueError("Rebalancing actions must be BUY, SELL or HOLD.")
+    raw = trades["Trade Value"].to_numpy(dtype=object)
+    if any(isinstance(value, (bool, np.bool_)) for value in raw):
+        raise ValueError("Trade values cannot be boolean.")
+    try:
+        values = pd.to_numeric(trades["Trade Value"], errors="raise").to_numpy(dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Trade values must be numeric.") from exc
+    if not np.isfinite(values).all():
+        raise ValueError("Trade values must be finite.")
+    expected = np.where(values > 0.005, "BUY", np.where(values < -0.005, "SELL", "HOLD"))
+    if not np.array_equal(expected, trades["Action"].to_numpy()):
+        raise ValueError("Trade action does not reconcile with signed trade value.")
+    preview = pd.DataFrame({
+        "Symbol": trades["Ticker"].astype(str).str.strip().str.upper(),
+        "Side": np.where(values > 0.005, "BUY", np.where(values < -0.005, "SELL", "HOLD")),
+        "Estimated Notional": np.abs(values),
+        "Signed Trade Value": values,
+    })
+    if "Estimated Cost" in trades:
+        costs = pd.to_numeric(trades["Estimated Cost"], errors="coerce").to_numpy(dtype=float)
+        if not np.isfinite(costs).all() or (costs < 0).any():
+            raise ValueError("Estimated rebalancing costs must be finite and non-negative.")
+        preview["Estimated Cost"] = costs
+    preview = preview[preview["Side"].isin(["BUY", "SELL"])].reset_index(drop=True)
+    return preview
+
 def execution_intelligence_page():
     st.title("MULTI-ASSET EXECUTION & TRANSACTION COST INTELLIGENCE")
     st.caption("Research-grade execution simulator and TCA workspace. VWAP/TWAP/POV schedules use uploaded OHLCV bars and an explicit illustrative spread/impact model. No live broker routing.")
     sim_tab, tca_tab, guide_tab = st.tabs(["Execution Simulator", "Transaction Cost Analysis", "Data Specification"])
     with sim_tab:
+        rebalance_result = st.session_state.get("ulil_rebalance_result")
+        if rebalance_result is not None:
+            with st.expander("REBALANCING → EXECUTION INTELLIGENCE HANDOFF", expanded=True):
+                try:
+                    order_preview = build_rebalance_execution_preview(rebalance_result)
+                    if order_preview.empty:
+                        st.info("Tidak ada order BUY/SELL yang lolos filter rebalancing.")
+                    else:
+                        st.caption("Read-only order preview from the latest rebalancing calculation. Values are not share quantities; confirm instrument currency and convert notional to executable quantity before any broker workflow.")
+                        st.metric("PLANNED PARENT ORDERS", len(order_preview))
+                        st.dataframe(order_preview, use_container_width=True, hide_index=True)
+                        st.download_button("EXPORT EXECUTION ORDER PREVIEW", order_preview.to_csv(index=False).encode(), "ulil_rebalance_execution_preview.csv", "text/csv")
+                except ValueError as exc:
+                    st.warning(f"Rebalancing handoff unavailable: {exc}")
         source = st.radio("MARKET DATA SOURCE", ["Yahoo Finance", "Upload CSV"], horizontal=True, key="exec_data_source")
         uploaded = None
         if source == "Yahoo Finance":
