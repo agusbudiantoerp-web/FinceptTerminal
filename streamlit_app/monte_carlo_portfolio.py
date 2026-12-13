@@ -220,6 +220,9 @@ def monte_carlo_portfolio_page():
                 raise ValueError("Ticker columns must be unique and non-empty.")
             if st.checkbox("Returns are entered as percentages", key="ulil_mc_pct"):
                 returns = returns / 100
+        except (ValueError, TypeError, pd.errors.ParserError) as exc:
+            st.error(str(exc))
+            return
         assets = list(returns.columns)
         st.subheader("Portfolio assumptions")
         default_weights = np.repeat(100.0 / len(assets), len(assets))
