@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +45,50 @@ class AlgoTradingEngineTests(unittest.TestCase):
         first_trigger = states.index(True)
         self.assertTrue(all(not state for state in states[:first_trigger]))
         self.assertTrue(all(states[first_trigger:]))
+        self.assertTrue(metrics["Circuit Breaker"])
+
+    def test_signal_executes_at_next_open_without_an_extra_bar_delay(self):
+        frame = self._frame().iloc[:35].copy()
+        frame.loc[1, ["Open", "High", "Low", "Close"]] = [100, 111, 99, 110]
+        signals = pd.Series(np.ones(len(frame)), index=frame.index)
+        with patch("algo_trading_engine.strategy_signal", return_value=signals):
+            result, _, _ = run_paper_backtest(
+                frame, initial_capital=1_000_000, fee_bps=0, slippage_bps=0,
+                max_daily_loss_pct=20,
+            )
+        self.assertGreater(result.loc[1, "Target Weight"], 0)
+        self.assertAlmostEqual(result.loc[1, "Gross Return"], 0.95 * 0.10, places=8)
+
+    def test_intraday_stop_loss_creates_a_filled_exit_at_stop_price(self):
+        frame = self._frame().iloc[:35].copy()
+        frame.loc[1, ["Open", "High", "Low", "Close"]] = [100, 101, 97, 99]
+        signals = pd.Series(np.ones(len(frame)), index=frame.index)
+        with patch("algo_trading_engine.strategy_signal", return_value=signals):
+            result, orders, _ = run_paper_backtest(
+                frame, initial_capital=1_000_000, stop_loss_pct=2,
+                fee_bps=0, slippage_bps=0, max_daily_loss_pct=20,
+            )
+        self.assertEqual(result.loc[1, "Target Weight"], 0.0)
+        stop_orders = orders[orders["Reason"] == "Stop loss"]
+        self.assertEqual(len(stop_orders), 1)
+        self.assertAlmostEqual(float(stop_orders.iloc[0]["Reference Price"]), 98.0)
+
+    def test_circuit_breaker_liquidates_at_following_open(self):
+        frame = self._frame().iloc[:35].copy()
+        frame.loc[1, ["Open", "High", "Low", "Close"]] = [100, 100, 100, 100]
+        frame.loc[2, ["Open", "High", "Low", "Close"]] = [90, 90, 90, 90]
+        frame.loc[3, ["Open", "High", "Low", "Close"]] = [90, 90, 90, 90]
+        signals = pd.Series(np.ones(len(frame)), index=frame.index)
+        with patch("algo_trading_engine.strategy_signal", return_value=signals):
+            result, orders, metrics = run_paper_backtest(
+                frame, initial_capital=1_000_000, fee_bps=0, slippage_bps=0,
+                max_daily_loss_pct=3,
+            )
+        self.assertTrue(result.loc[2, "Circuit Breaker"])
+        self.assertEqual(result.loc[3, "Target Weight"], 0.0)
+        liquidation = orders[orders["Reason"] == "Circuit breaker liquidation"]
+        self.assertEqual(len(liquidation), 1)
+        self.assertEqual(liquidation.iloc[0]["Side"], "SELL")
         self.assertTrue(metrics["Circuit Breaker"])
 
     def test_backtest_rejects_nonfinite_ohlcv(self):
