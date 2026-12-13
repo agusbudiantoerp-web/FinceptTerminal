@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
-from oms_ems_bridge import build_ems_plan
+from oms_ems_bridge import build_ems_plan, apply_pretrade_gate
 
 
 def parent(**overrides):
@@ -61,6 +61,47 @@ class OMSEMSBridgeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_ems_plan(parent(**{"Remaining Quantity": value}), bars())
 
+
+
+    def test_pretrade_gate_approves_child_schedule_and_reports_paper_only(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        holdings = pd.DataFrame(columns=["Symbol", "Quantity", "Market Price"])
+        gated, report = apply_pretrade_gate(
+            schedule, holdings, cash_available=10_000_000,
+            max_order_notional=10_000_000, max_gross_exposure=20_000_000,
+            max_symbol_concentration_pct=100, max_adv_participation_pct=100,
+        )
+        self.assertTrue(gated["Risk Decision"].eq("APPROVE").all())
+        self.assertEqual(report["Gate Status"], "PASS")
+        self.assertFalse(report["Broker Routed"])
+
+    def test_pretrade_gate_blocks_restricted_symbol(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        holdings = pd.DataFrame(columns=["Symbol", "Quantity", "Market Price"])
+        gated, report = apply_pretrade_gate(
+            schedule, holdings, cash_available=10_000_000,
+            max_order_notional=10_000_000, max_gross_exposure=20_000_000,
+            max_symbol_concentration_pct=100, max_adv_participation_pct=100,
+            restricted_symbols=["BBCA.JK"],
+        )
+        self.assertTrue(gated["Risk Decision"].eq("REJECT").all())
+        self.assertEqual(report["Gate Status"], "BLOCKED")
+        self.assertTrue(gated["Risk Reasons"].str.contains("RESTRICTED_SYMBOL").all())
+
+    def test_pretrade_gate_rejects_missing_holdings_and_bad_limits(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        with self.assertRaises(ValueError):
+            apply_pretrade_gate(
+                schedule, pd.DataFrame(columns=["Wrong"]),
+                cash_available=10_000_000, max_order_notional=10_000_000,
+                max_gross_exposure=20_000_000,
+            )
+        holdings = pd.DataFrame(columns=["Symbol", "Quantity", "Market Price"])
+        with self.assertRaises(ValueError):
+            apply_pretrade_gate(
+                schedule, holdings, cash_available=float("inf"),
+                max_order_notional=10_000_000, max_gross_exposure=20_000_000,
+            )
 
 if __name__ == "__main__":
     unittest.main()
