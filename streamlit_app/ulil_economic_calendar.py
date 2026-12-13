@@ -59,7 +59,7 @@ def normalize_calendar_csv(content: bytes, max_rows: int = MAX_CALENDAR_ROWS) ->
             rename[column] = canonical
     raw = raw.rename(columns=rename)
     if "Date" not in raw.columns or "Event" not in raw.columns:
-        raise ValueError("CSV wajib memiliki kolom Date dan Event.")
+        raise ValueError("CSV must include Date and Event columns.")
     for column in raw.columns:
         if column not in CALENDAR_COLUMNS:
             raw = raw.drop(columns=[column])
