@@ -151,7 +151,19 @@ def _call_remote_tool(endpoint: str, token: str, session_id: str | None,
     }, token, session_id=session_id, timeout=timeout)
     if not isinstance(payload, dict) or "result" not in payload:
         raise RuntimeError("MCP server did not return a valid tools/call result.")
-    return payload["result"], session_id
+    result = payload["result"]
+    if not isinstance(result, dict):
+        raise RuntimeError("MCP tools/call result must be a JSON object.")
+    if result.get("isError") is True:
+        blocks = result.get("content", [])
+        messages = [
+            str(block.get("text", "")).strip()
+            for block in blocks
+            if isinstance(block, dict) and block.get("type") == "text" and block.get("text")
+        ] if isinstance(blocks, list) else []
+        detail = "; ".join(messages)[:1200] or "The remote tool reported an execution error."
+        raise RuntimeError(f"MCP tool execution error: {detail}")
+    return result, session_id
 
 
 
