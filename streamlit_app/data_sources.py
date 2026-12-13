@@ -66,8 +66,11 @@ def profile_market_data(frame):
             median_gap = float(positive_gaps.median())
             large_gaps = gaps > median_gap * 1.8
             large_gap_count = int(large_gaps.sum())
-            large_indices = ordered.index[large_gaps.fillna(False)]
-            for idx in large_indices:
+            # A gap belongs to the later observation; align the n-1 gap series
+            # to the n-row ordered frame before selecting rows.
+            large_gap_mask = pd.Series(False, index=ordered.index)
+            large_gap_mask.iloc[1:] = large_gaps.fillna(False).to_numpy(dtype=bool)
+            for idx in ordered.index[large_gap_mask]:
                 flags[data.index.get_loc(idx)].append("large_timestamp_gap")
         returns = ordered["close"].pct_change(fill_method=None)
         outliers = returns.abs() > 0.25
