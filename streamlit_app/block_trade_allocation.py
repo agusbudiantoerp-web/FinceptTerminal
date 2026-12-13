@@ -18,6 +18,8 @@ OPTIONAL_INSTRUCTION = ["Priority", "Lot Size"]
 def _numeric(frame: pd.DataFrame, columns: list[str], label: str) -> pd.DataFrame:
     d = frame.copy()
     for col in columns:
+        if d[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{label}: {col} cannot contain boolean values.")
         d[col] = pd.to_numeric(d[col], errors="coerce")
     if d[columns].isna().any().any() or not np.isfinite(d[columns].to_numpy(dtype=float)).all():
         raise ValueError(f"{label}: numeric fields must be finite.")
@@ -31,16 +33,24 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
     Largest-remainder rounding preserves the exact executable quantity in lots.
     The residual is assigned by fractional remainder, then priority, then account.
     """
-    if not isinstance(fills, pd.DataFrame) or not set(FILL_FIELDS).issubset(fills.columns):
+    if not isinstance(fills, pd.DataFrame):
+        raise ValueError("Fills must be supplied as a DataFrame.")
+    if not isinstance(instructions, pd.DataFrame):
+        raise ValueError("Instructions must be supplied as a DataFrame.")
+    if fills.columns.has_duplicates or instructions.columns.has_duplicates:
+        raise ValueError("Input columns must be unique.")
+    if not set(FILL_FIELDS).issubset(fills.columns):
         raise ValueError("Fills require: " + ", ".join(FILL_FIELDS))
-    if not isinstance(instructions, pd.DataFrame) or not set(INSTRUCTION_FIELDS).issubset(instructions.columns):
+    if not set(INSTRUCTION_FIELDS).issubset(instructions.columns):
         raise ValueError("Instructions require: " + ", ".join(INSTRUCTION_FIELDS))
     if fills.empty or instructions.empty:
         raise ValueError("Fills and allocation instructions cannot be empty.")
-    if allocation_tolerance < 0:
-        raise ValueError("Allocation tolerance cannot be negative.")
+    if isinstance(allocation_tolerance, (bool, np.bool_)) or not np.isfinite(allocation_tolerance) or allocation_tolerance < 0:
+        raise ValueError("Allocation tolerance must be a finite non-negative number.")
     f = fills.copy()
     i = instructions.copy()
+    if f[["Trade Ref", "Symbol", "Side"]].isna().any().any() or i[["Trade Ref", "Account"]].isna().any().any():
+        raise ValueError("Trade Ref, Symbol, Side and Account cannot be null.")
     for col in ["Trade Ref", "Symbol", "Side"]:
         f[col] = f[col].astype(str).str.strip().str.upper()
     for col in ["Trade Ref", "Account"]:
@@ -98,8 +108,15 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
         if remaining != 0:
             raise ValueError(f"{fill['Trade Ref']}: residual {remaining:g} cannot be allocated under supplied lot sizes; review the fill quantity/lot rules.")
         allocated_qty = base_lots * lots
-        notionals = allocated_qty * float(fill["Average Price"])
-        commissions = float(fill["Commission"]) * (notionals / notionals.sum()) if notionals.sum() > 0 else np.zeros(len(alloc))
+        with np.errstate(over="ignore", invalid="ignore"):
+            notionals = allocated_qty.astype(float) * float(fill["Average Price"])
+            gross_notional = qty * float(fill["Average Price"])
+            notional_total = float(notionals.sum())
+        if not np.isfinite(notionals).all() or not np.isfinite([gross_notional, notional_total]).all():
+            raise ValueError(f"{fill['Trade Ref']}: allocated notional overflowed or is non-finite.")
+        commissions = float(fill["Commission"]) * (notionals / notional_total) if notional_total > 0 else np.zeros(len(alloc))
+        if not np.isfinite(commissions).all():
+            raise ValueError(f"{fill['Trade Ref']}: commission allocation overflowed.")
         for n, (_, instruction) in enumerate(alloc.iterrows()):
             rows.append({
                 "Trade Ref": fill["Trade Ref"], "Symbol": fill["Symbol"], "Side": fill["Side"],
@@ -113,7 +130,7 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
             "Trade Ref": fill["Trade Ref"], "Symbol": fill["Symbol"], "Side": fill["Side"],
             "Filled Quantity": qty, "Allocated Quantity": int(allocated_qty.sum()),
             "Quantity Difference": qty - float(allocated_qty.sum()),
-            "Gross Notional": float(fill["Filled Quantity"]) * float(fill["Average Price"]),
+            "Gross Notional": gross_notional,
             "Allocated Commission": float(commissions.sum()), "Currency": fill["Currency"],
             "Status": "ALLOCATED" if abs(qty-float(allocated_qty.sum())) < 1e-9 else "BREAK",
         })
