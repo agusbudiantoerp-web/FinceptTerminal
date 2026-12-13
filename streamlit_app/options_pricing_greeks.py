@@ -207,7 +207,11 @@ def build_implied_volatility_surface(option_chain: pd.DataFrame) -> pd.DataFrame
         raise ValueError("Option chain requires: " + ", ".join(sorted(required)))
     if option_chain.empty:
         raise ValueError("Option chain cannot be empty.")
-    frame = option_chain[list(required)].copy()
+    if option_chain.columns.has_duplicates or any(not str(column).strip() for column in option_chain.columns):
+        raise ValueError("Option chain columns must be unique and non-empty.")
+    frame = option_chain[list(sorted(required))].copy()
+    if frame.apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Option chain numeric fields cannot contain boolean values.")
     frame["option_type"] = frame["option_type"].astype(str).str.strip().str.upper()
     if not frame["option_type"].isin(["CALL", "PUT"]).all():
         raise ValueError("option_type values must be CALL or PUT.")
@@ -220,6 +224,10 @@ def build_implied_volatility_surface(option_chain: pd.DataFrame) -> pd.DataFrame
         raise ValueError("Option chain numeric fields must be finite.")
     if (frame[["strike", "maturity_years", "spot"]] <= 0).any().any():
         raise ValueError("Strike, maturity and spot must be positive.")
+    if (frame["maturity_years"] > 100).any():
+        raise ValueError("Option maturity cannot exceed 100 years.")
+    if (frame[["risk_free_rate", "dividend_yield"]].abs() > 5).any().any():
+        raise ValueError("Absolute interest and dividend rates cannot exceed 500%.")
     if (frame["market_price"] < 0).any():
         raise ValueError("Market option prices cannot be negative.")
     if frame.duplicated(["option_type", "strike", "maturity_years"]).any():
@@ -243,7 +251,7 @@ def build_implied_volatility_surface(option_chain: pd.DataFrame) -> pd.DataFrame
             "pricing_residual": float(model_price - row["market_price"]),
         })
     result = pd.DataFrame(rows)
-    if not np.isfinite(result[["implied_volatility", "total_variance", "model_price"]].to_numpy()).all():
+    if not np.isfinite(result[["implied_volatility", "total_variance", "model_price", "pricing_residual", "moneyness", "log_moneyness"]].to_numpy()).all():
         raise ValueError("Surface calibration produced non-finite values.")
     return result.sort_values(["maturity_years", "log_moneyness", "option_type"]).reset_index(drop=True)
 
