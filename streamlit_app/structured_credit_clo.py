@@ -134,7 +134,7 @@ def run_clo_waterfall(loans: pd.DataFrame, tranches: pd.DataFrame, years: int = 
                                  "interest_due":interest_due[i],"interest_paid":interest_paid[i],
                                  "principal_paid":paid_principal[i],"closing_balance":balances[i],
                                  "interest_shortfall":interest_due[i]-interest_paid[i]})
-        annual_values = [opening_pool, defaults.sum(), recoveries.sum(), prepay.sum(), scheduled.sum(), interest_income, annual_expenses, oc_ratio, ic_ratio, sum(paid_principal), diverted_interest, pool_end, sum(balances)]
+        annual_values = [opening_pool, defaults.sum(), recoveries.sum(), prepay.sum(), scheduled.sum(), interest_income, annual_expenses, ic_ratio, sum(paid_principal), diverted_interest, pool_end, sum(balances)]
         if not np.isfinite(np.asarray(annual_values, dtype=float)).all():
             raise ValueError(f"CLO waterfall calculations overflowed in projection year {yr}.")
         rows.append({"year":yr,"opening_collateral":opening_pool,"defaults":float(defaults.sum()),
