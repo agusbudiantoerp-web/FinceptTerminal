@@ -52,3 +52,23 @@ def test_invalid_prices_and_unknown_strategy_are_rejected():
         build_strategy_backtest(prices().iloc[:40])
     with pytest.raises(ValueError):
         build_strategy_backtest(prices(), strategy="Unsupported")
+
+
+def test_backtest_rejects_boolean_prices_and_duplicate_dates():
+    series = prices()
+    boolean_prices = series.copy()
+    boolean_prices.iloc[0] = True
+    with pytest.raises(ValueError, match="boolean"):
+        build_strategy_backtest(boolean_prices)
+    duplicate_dates = pd.Series(series.to_numpy(), index=[series.index[0]] * len(series))
+    with pytest.raises(ValueError, match="unique dates"):
+        build_strategy_backtest(duplicate_dates)
+
+
+def test_backtest_rejects_boolean_window_and_nonfinite_equity_inputs():
+    with pytest.raises(ValueError, match="whole-number"):
+        build_strategy_backtest(prices(), lookback=True)
+    extreme = pd.Series(np.geomspace(1e-300, 1e300, 180),
+                        index=pd.bdate_range("2024-01-02", periods=180))
+    with pytest.raises(ValueError):
+        build_strategy_backtest(extreme, strategy="Momentum", lookback=2)
