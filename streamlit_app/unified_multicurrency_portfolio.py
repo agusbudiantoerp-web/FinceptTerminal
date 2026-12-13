@@ -11,6 +11,55 @@ from fx_cash_reconciliation import audit_fx_cash_ledger
 from institutional_fx_valuation import build_multicurrency_valuation
 
 
+
+def summarize_portfolio_ledger_activity(oms: dict) -> dict:
+    """Separate investor flows, dividend income and trading cash movements."""
+    transactions = oms.get("transactions", [])
+    if not isinstance(transactions, list):
+        raise ValueError("OMS transactions must be a list.")
+    totals = {
+        "external_contributions": 0.0, "external_withdrawals": 0.0,
+        "dividend_income": 0.0, "buy_cash_outflow": 0.0,
+        "sell_cash_inflow": 0.0, "unclassified_cash": 0.0,
+        "external_flow_count": 0, "dividend_count": 0,
+        "buy_count": 0, "sell_count": 0,
+    }
+    for tx in transactions:
+        if not isinstance(tx, dict):
+            raise ValueError("OMS transaction row must be a dictionary.")
+        side = str(tx.get("side", "")).strip().upper()
+        try:
+            amount = float(tx.get("cash_delta", 0.0))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("OMS transaction cash_delta must be numeric.") from exc
+        if not __import__("math").isfinite(amount):
+            raise ValueError("OMS transaction cash_delta must be finite.")
+        if side == "CASH_ADJUSTMENT":
+            if amount > 0:
+                totals["external_contributions"] += amount
+            elif amount < 0:
+                totals["external_withdrawals"] += abs(amount)
+            totals["external_flow_count"] += 1
+        elif side == "DIVIDEND":
+            totals["dividend_income"] += amount
+            totals["dividend_count"] += 1
+        elif side == "BUY":
+            totals["buy_cash_outflow"] += abs(amount)
+            totals["buy_count"] += 1
+        elif side == "SELL":
+            totals["sell_cash_inflow"] += amount
+            totals["sell_count"] += 1
+        else:
+            totals["unclassified_cash"] += amount
+    numeric_keys = ("external_contributions", "external_withdrawals", "dividend_income",
+                    "buy_cash_outflow", "sell_cash_inflow", "unclassified_cash")
+    if not all(__import__("math").isfinite(totals[k]) for k in numeric_keys):
+        raise ValueError("OMS ledger activity totals overflowed.")
+    totals["net_external_flow"] = totals["external_contributions"] - totals["external_withdrawals"]
+    totals["net_external_flow_count"] = totals["external_flow_count"]
+    return totals
+
+
 def build_unified_multicurrency_view(oms: dict, fx: dict, fx_rates: pd.DataFrame,
                                      as_of: date, max_age_days: int = 3,
                                      tolerance: float = 0.01) -> dict:
@@ -99,8 +148,10 @@ def build_unified_multicurrency_view(oms: dict, fx: dict, fx_rates: pd.DataFrame
     if not all(__import__("math").isfinite(x) for x in (oms_cash, fx_base_cash, difference, fx_cash_value, fx_carrying_cost)):
         raise ValueError("Unified cash totals overflowed or contain non-finite values.")
     reconciliation = "MATCHED" if abs(difference) <= tolerance else "CASH_MISMATCH"
+    ledger_activity = summarize_portfolio_ledger_activity(oms)
     return {"base_currency": base, "oms_cash": oms_cash, "fx_base_cash": fx_base_cash,
         "cash_difference": difference, "cash_reconciliation": reconciliation,
+        "ledger_activity": ledger_activity,
         "fx_cash": cash_frame, "fx_cash_market_value": fx_cash_value,
         "fx_cash_carrying_cost": fx_carrying_cost,
         "fx_cash_unrealized": fx_cash_value - fx_carrying_cost,
@@ -161,6 +212,22 @@ def unified_multicurrency_portfolio_page():
         "OMS cash":result["oms_cash"],"FX cash":result["fx_base_cash"],
         "Difference":result["cash_difference"],"Status":result["cash_reconciliation"]}]),
         use_container_width=True, hide_index=True)
+    st.subheader("Portfolio ledger activity classification")
+    st.caption("External contributions/withdrawals, dividend income and trading settlements are reported separately. These figures are audit breakdowns and are not added again to NAV.")
+    activity = result["ledger_activity"]
+    activity_frame = pd.DataFrame([
+        {"Activity":"Investor contributions","Amount":activity["external_contributions"],"Events":activity["external_flow_count"]},
+        {"Activity":"Investor withdrawals","Amount":activity["external_withdrawals"],"Events":activity["external_flow_count"]},
+        {"Activity":"Net external flows","Amount":activity["net_external_flow"],"Events":activity["net_external_flow_count"]},
+        {"Activity":"Dividend income","Amount":activity["dividend_income"],"Events":activity["dividend_count"]},
+        {"Activity":"BUY cash outflow","Amount":activity["buy_cash_outflow"],"Events":activity["buy_count"]},
+        {"Activity":"SELL cash inflow","Amount":activity["sell_cash_inflow"],"Events":activity["sell_count"]},
+        {"Activity":"Unclassified cash movement","Amount":activity["unclassified_cash"],"Events":0},
+    ])
+    st.dataframe(activity_frame, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT PORTFOLIO LEDGER ACTIVITY AUDIT",
+        activity_frame.to_csv(index=False).encode("utf-8"),
+        "ulil_portfolio_ledger_activity_audit.csv", "text/csv")
     st.subheader("FX cash portfolio valuation")
     metrics = st.columns(3)
     metrics[0].metric("FX CASH MARKET VALUE", f'{result["fx_cash_market_value"]:,.2f} {result["base_currency"]}')
