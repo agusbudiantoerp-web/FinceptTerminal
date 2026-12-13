@@ -455,7 +455,7 @@
     {
       "name": "Order Management & Trade Lifecycle",
       "category": "Trading & Execution",
-      "scope": "Persistent paper OMS with market/limit/stop/stop-limit order tickets, DAY/GTC/IOC/FOK time-in-force, validated partial/full fills, cancel/reject/expire/trigger transitions, amend/replace of active orders with remaining-quantity and price validation, append-only lifecycle audit, CSV blotter export and paper-ledger fill posting; simulated only, no live broker routing; accepts approved pre-trade parent-order handoff with selected paper account and append-only CREATE events; paper only",
+      "scope": "Persistent paper OMS with market/limit/stop/stop-limit order tickets, DAY/GTC/IOC/FOK time-in-force, validated partial/full fills, cancel/reject/expire/trigger transitions, amend/replace of active orders with remaining-quantity and price validation, append-only lifecycle audit, CSV blotter export and paper-ledger fill posting; simulated only, no live broker routing; accepts approved pre-trade parent-order handoff with selected paper account and append-only CREATE events; paper only; OMS-to-EMS TWAP/VWAP/POV child plans and incremental execution reconciliation are persisted as immutable SQLite artifacts keyed by parent order and plan/report fingerprint; latest plan and reconciliation restore after Streamlit session reload; duplicate artifact keys are idempotently rejected; broker routing remains disabled",
       "status": "partial"
     },
     {
