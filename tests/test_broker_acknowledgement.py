@@ -114,20 +114,24 @@ def test_prior_acknowledgement_allows_monotonic_progression():
 def test_prior_acknowledgement_rejects_status_regression_and_fill_decrease():
     previous = pd.DataFrame([{
         "Client Order ID": "O-2", "Broker Order ID": "B-2",
-        "Normalized Status": "PARTIALLY_FILLED", "Cumulative Filled Qty": 20,
+        "Normalized Status": "ACKNOWLEDGED", "Cumulative Filled Qty": 0,
     }])
     regressed = pd.DataFrame([{
-        "Client Order ID": "O-2", "Broker Order ID": "B-2", "Status": "New",
-        "Cumulative Filled Qty": 20, "Leaves Qty": 30, "Average Fill Price": 5000,
+        "Client Order ID": "O-2", "Broker Order ID": "B-2", "Status": "Pending",
+        "Cumulative Filled Qty": 0, "Leaves Qty": 50,
     }])
     with pytest.raises(ValueError, match="regression"):
         normalize_broker_acknowledgements(regressed, oms(), previous_acknowledgements=previous)
+    previous_partial = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2",
+        "Normalized Status": "PARTIALLY_FILLED", "Cumulative Filled Qty": 20,
+    }])
     decreased = pd.DataFrame([{
         "Client Order ID": "O-2", "Broker Order ID": "B-2", "Status": "PartiallyFilled",
         "Cumulative Filled Qty": 10, "Leaves Qty": 40, "Average Fill Price": 5000,
     }])
     with pytest.raises(ValueError, match="decreased"):
-        normalize_broker_acknowledgements(decreased, oms(), previous_acknowledgements=previous)
+        normalize_broker_acknowledgements(decreased, oms(), previous_acknowledgements=previous_partial)
 
 
 def test_prior_acknowledgement_rejects_broker_id_change_and_terminal_reopen():
