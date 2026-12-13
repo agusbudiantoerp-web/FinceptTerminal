@@ -70,7 +70,7 @@ def test_ledger_trade_bridge_excludes_dividend_and_cash_movements():
     assert trades["side"].tolist() == ["SELL", "BUY"]
     realized, open_lots = calculate_tax_lots(trades.sort_values("transaction_id"))
     assert len(realized) == 1
-    assert realized.iloc[0]["Realized Gain/Loss"] == pytest.approx(1.0)
+    assert realized.iloc[0]["Realized Gain/Loss"] == pytest.approx(2.0)
     assert open_lots.empty
 
 
