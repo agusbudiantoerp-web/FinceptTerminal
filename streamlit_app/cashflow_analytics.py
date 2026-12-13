@@ -166,15 +166,68 @@ def modified_dietz(cashflows: pd.DataFrame, initial_value: float,
             "period_days": days}
 
 
+
+def ledger_external_flows(snapshot: dict) -> pd.DataFrame:
+    """Extract only explicit external cash adjustments from the paper portfolio ledger.
+
+    BUY/SELL trade settlements and DIVIDEND income are deliberately excluded:
+    they are investment activity/return, not investor contributions or withdrawals.
+    """
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("transactions"), list):
+        raise ValueError("Portfolio ledger snapshot tidak valid.")
+    rows = []
+    for tx in snapshot["transactions"]:
+        if not isinstance(tx, dict):
+            raise ValueError("Portfolio ledger transaction tidak valid.")
+        if str(tx.get("side", "")).strip().upper() != "CASH_ADJUSTMENT":
+            continue
+        rows.append({"Date": tx.get("timestamp_utc"), "External Flow": tx.get("cash_delta")})
+    if not rows:
+        raise ValueError("Ledger belum memiliki external cash adjustment; BUY/SELL dan dividend tidak dihitung sebagai external flow.")
+    return prepare_external_flows(pd.DataFrame(rows))
+
 def cashflow_analytics_page() -> None:
     st.title("PORTFOLIO CASH FLOW & MONEY-WEIGHTED RETURN")
     st.caption("External contributions/withdrawals · XIRR · Modified Dietz · dated cash-flow audit.")
     st.info("Masukkan External Flow dari perspektif portofolio: kontribusi/deposit positif, withdrawal negatif. Angka awal dan akhir adalah nilai portofolio, bukan arus kas eksternal.")
-    template = pd.DataFrame(columns=["Date", "External Flow"])
-    st.download_button("DOWNLOAD CASH FLOW TEMPLATE", template.to_csv(index=False).encode(),
-                       "ulil_portfolio_cashflows_template.csv", "text/csv")
-    upload = st.file_uploader("Upload dated external cash flows CSV", type=["csv"],
-                              key="ulil_cashflow_upload")
+    source = st.radio("Cash-flow source", ["Portfolio ledger", "CSV upload"], horizontal=True,
+                      key="ulil_cashflow_source")
+    flows = None
+    if source == "Portfolio ledger":
+        try:
+            try:
+                from .portfolio_ledger import list_accounts, account_snapshot
+            except ImportError:
+                from portfolio_ledger import list_accounts, account_snapshot
+            accounts = list_accounts()
+            if not accounts:
+                st.warning("Belum ada portfolio ledger account.")
+                return
+            labels = {a["account_id"]: f'{a["account_id"]} · {a["account_name"]} · {a["currency"]}' for a in accounts}
+            selected = st.selectbox("Portfolio account", list(labels), format_func=lambda x: labels[x],
+                                    key="ulil_cashflow_account")
+            snapshot = account_snapshot(selected)
+            try:
+                flows = ledger_external_flows(snapshot)
+                st.caption("Sumber ledger: hanya CASH_ADJUSTMENT yang eksplisit. BUY/SELL settlement dan DIVIDEND dikecualikan agar tidak salah diklasifikasikan sebagai setoran investor.")
+                st.dataframe(flows, use_container_width=True, hide_index=True)
+            except ValueError as exc:
+                st.info(str(exc))
+        except (ImportError, ValueError, OSError) as exc:
+            st.error(f"Portfolio ledger tidak dapat dibaca: {exc}")
+            return
+    else:
+        template = pd.DataFrame(columns=["Date", "External Flow"])
+        st.download_button("DOWNLOAD CASH FLOW TEMPLATE", template.to_csv(index=False).encode(),
+                           "ulil_portfolio_cashflows_template.csv", "text/csv")
+        upload = st.file_uploader("Upload dated external cash flows CSV", type=["csv"],
+                                  key="ulil_cashflow_upload")
+        if upload is not None:
+            try:
+                flows = prepare_external_flows(pd.read_csv(upload))
+            except (ValueError, pd.errors.ParserError) as exc:
+                st.error(f"Cash-flow CSV tidak valid: {exc}")
+                return
     a, b, c = st.columns(3)
     with a:
         initial = st.number_input("Initial portfolio value", min_value=0.0, value=100000000.0,
@@ -184,11 +237,10 @@ def cashflow_analytics_page() -> None:
                                  step=1000000.0, key="ulil_cf_ending")
     with c:
         valuation_date = st.date_input("Valuation date", key="ulil_cf_valuation")
-    if upload is None:
-        st.caption("Unggah cash-flow CSV untuk menghitung return berbobot uang. Tidak ada arus kas contoh yang digunakan sebagai hasil.")
+    if flows is None:
+        st.caption("Pilih akun dengan external cash adjustment atau unggah CSV yang tervalidasi. Tidak ada arus kas contoh yang digunakan sebagai hasil.")
         return
     try:
-        flows = prepare_external_flows(pd.read_csv(upload))
         xr = xirr(flows, initial, ending, pd.Timestamp(valuation_date))
         md = modified_dietz(flows, initial, ending, pd.Timestamp(valuation_date))
         cols = st.columns(4)
