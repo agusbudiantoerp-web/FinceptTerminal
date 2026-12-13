@@ -15,9 +15,9 @@ except ImportError:  # Streamlit adds streamlit_app/ directly to sys.path.
 
 
 try:
-    from .oms_ems_bridge import build_ems_plan, apply_pretrade_gate
+    from .oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills
 except ImportError:
-    from oms_ems_bridge import build_ems_plan, apply_pretrade_gate
+    from oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills
 
 
 ACTIVE = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
@@ -413,6 +413,41 @@ def order_management_page() -> None:
         plan_frame = pd.DataFrame(saved_plan.get("schedule", []))
         st.dataframe(plan_frame, use_container_width=True, hide_index=True)
         st.download_button("EXPORT EMS CHILD-ORDER PLAN CSV", plan_frame.to_csv(index=False).encode("utf-8"), f"{order.get('Order ID')}_ems_child_plan.csv", "text/csv")
+        st.markdown("**EMS execution report reconciliation**")
+        st.caption("Import broker/execution reports to compare actual fills with planned child orders. This does not amend OMS status or post fills to the portfolio ledger.")
+        execution_report_file = st.file_uploader(
+            "Upload execution fills CSV (Child Order ID, Fill Qty, Fill Price; optional Execution ID)",
+            type=["csv"], key=f"oms_ems_fills_{order.get('Order ID')}",
+        )
+        if execution_report_file is not None and st.button(
+            "RECONCILE CHILD EXECUTIONS", key=f"oms_ems_reconcile_{order.get('Order ID')}"
+        ):
+            try:
+                execution_fills = pd.read_csv(execution_report_file)
+                recon, recon_summary = reconcile_ems_fills(plan_frame, execution_fills)
+                st.session_state["ulil_oms_ems_recon"] = {
+                    "parent_order_id": order.get("Order ID"),
+                    "rows": recon.to_dict("records"), "summary": recon_summary,
+                }
+            except (ValueError, TypeError, KeyError) as exc:
+                st.error(f"Execution reconciliation rejected: {exc}")
+        saved_recon = st.session_state.get("ulil_oms_ems_recon")
+        if saved_recon and saved_recon.get("parent_order_id") == order.get("Order ID"):
+            recon_summary = saved_recon.get("summary", {})
+            st.metric("Execution reconciliation", recon_summary.get("Gate Status", "NOT RUN"))
+            rc = st.columns(4)
+            rc[0].metric("Matched", recon_summary.get("Matched Filled", 0))
+            rc[1].metric("Partial", recon_summary.get("Partial", 0))
+            rc[2].metric("Overfilled", recon_summary.get("Overfilled", 0))
+            rc[3].metric("Unknown child", recon_summary.get("Unknown Child IDs", 0))
+            recon_frame = pd.DataFrame(saved_recon.get("rows", []))
+            st.dataframe(recon_frame, use_container_width=True, hide_index=True)
+            st.download_button(
+                "EXPORT CHILD EXECUTION RECON CSV",
+                recon_frame.to_csv(index=False).encode("utf-8"),
+                f"{order.get('Order ID')}_ems_execution_reconciliation.csv",
+                "text/csv",
+            )
     status = order.get("Status")
     if status not in TERMINAL:
         action_options = ["CANCEL", "REJECT"]
