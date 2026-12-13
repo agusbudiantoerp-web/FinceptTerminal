@@ -46,6 +46,7 @@ def test_checkpoint_rejects_empty_or_oversized_analysis(analysis):
         record_agent_result(run, "Equity Analyst", analysis)
 
 
-def test_fingerprint_rejects_non_finite_json_values():
-    with pytest.raises(ValueError):
-        run_fingerprint("A", "task", ["Agent"], {"bad": float("nan")}, "model")
+def test_fingerprint_normalizes_non_finite_market_data_values():
+    clean = run_fingerprint("A", "task", ["Agent"], {"bad": None}, "model")
+    missing = run_fingerprint("A", "task", ["Agent"], {"bad": float("nan")}, "model")
+    assert clean == missing
