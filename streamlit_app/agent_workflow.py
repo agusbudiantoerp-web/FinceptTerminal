@@ -81,3 +81,71 @@ def record_agent_result(run: dict[str, Any], role: str, analysis: str) -> dict[s
     run["status"] = "completed" if next_pending_agent(run) is None else "running"
     run["last_error"] = ""
     return run
+
+
+
+def export_agent_run(run: dict[str, Any]) -> str:
+    """Serialize a validated checkpoint for explicit user-controlled backup."""
+    validate_agent_run(run)
+    payload = {"format": "ulil-agent-run", "version": 1, "run": run}
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False)
+    if len(encoded.encode("utf-8")) > 1_000_000:
+        raise ValueError("Agent checkpoint export exceeds the 1 MB safety limit.")
+    return encoded
+
+
+def restore_agent_run(raw: str | bytes) -> dict[str, Any]:
+    """Restore a user-supplied checkpoint after strict structure validation."""
+    if isinstance(raw, bytes):
+        if len(raw) > 1_000_000:
+            raise ValueError("Agent checkpoint file exceeds the 1 MB safety limit.")
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("Agent checkpoint must be UTF-8 JSON.") from exc
+    if not isinstance(raw, str) or len(raw.encode("utf-8")) > 1_000_000:
+        raise ValueError("Agent checkpoint must be UTF-8 JSON no larger than 1 MB.")
+    try:
+        payload = json.loads(raw, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise ValueError("Agent checkpoint contains invalid JSON.") from exc
+    if not isinstance(payload, dict) or payload.get("format") != "ulil-agent-run" or payload.get("version") != 1:
+        raise ValueError("Unsupported agent checkpoint format or version.")
+    run = payload.get("run")
+    validate_agent_run(run)
+    return run
+
+
+def validate_agent_run(run: dict[str, Any]) -> None:
+    """Validate checkpoint invariants before import or export."""
+    if not isinstance(run, dict):
+        raise ValueError("Agent checkpoint must contain an object.")
+    fingerprint = run.get("fingerprint")
+    planned = run.get("planned_roles")
+    completed = run.get("completed_roles")
+    outputs = run.get("outputs")
+    if not isinstance(fingerprint, str) or not fingerprint or len(fingerprint) > 256:
+        raise ValueError("Agent checkpoint fingerprint is invalid.")
+    if not isinstance(planned, list) or not planned or len(planned) > 20:
+        raise ValueError("Agent checkpoint planned roles are invalid.")
+    if any(not isinstance(role, str) or not role.strip() or len(role) > 100 for role in planned):
+        raise ValueError("Agent checkpoint contains an invalid role.")
+    if len(set(planned)) != len(planned):
+        raise ValueError("Agent checkpoint contains duplicate planned roles.")
+    if not isinstance(completed, list) or not isinstance(outputs, list):
+        raise ValueError("Agent checkpoint results are malformed.")
+    if completed != planned[:len(completed)] or len(completed) > len(planned):
+        raise ValueError("Agent checkpoint completed roles are out of sequence.")
+    if len(outputs) != len(completed):
+        raise ValueError("Agent checkpoint output count does not match completed roles.")
+    for index, item in enumerate(outputs):
+        if not isinstance(item, dict) or item.get("agent") != completed[index]:
+            raise ValueError("Agent checkpoint output sequence is invalid.")
+        analysis = item.get("analysis")
+        if not isinstance(analysis, str) or not analysis.strip() or len(analysis) > 200_000:
+            raise ValueError("Agent checkpoint contains an invalid analysis result.")
+    if run.get("status") not in {"ready", "running", "completed", "interrupted"}:
+        raise ValueError("Agent checkpoint status is invalid.")
+    if not isinstance(run.get("last_error", ""), str) or len(run.get("last_error", "")) > 2000:
+        raise ValueError("Agent checkpoint error field is invalid.")
