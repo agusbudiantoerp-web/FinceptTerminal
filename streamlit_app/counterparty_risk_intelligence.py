@@ -18,6 +18,10 @@ PROFILE_REQUIRED = {
 
 def _numeric(frame, columns, label):
     frame = frame.copy()
+    if frame.columns.has_duplicates:
+        raise ValueError(f"{label} columns must be unique.")
+    if frame[columns].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+        raise ValueError(f"{label} numeric inputs must not contain boolean values.")
     frame[columns] = frame[columns].apply(pd.to_numeric, errors="coerce")
     values = frame[columns].to_numpy(dtype=float)
     if not np.isfinite(values).all():
@@ -28,6 +32,8 @@ def _numeric(frame, columns, label):
 def calculate_netting_exposure(trades, pfe_multiplier=2.33):
     """Aggregate trades by enforceable netting set and apply collateral terms once."""
     frame = pd.DataFrame(trades).copy()
+    if frame.columns.has_duplicates:
+        raise ValueError("Trade columns must be unique.")
     missing = TRADE_REQUIRED - set(frame.columns)
     if missing:
         raise ValueError("Trade file missing: " + ", ".join(sorted(missing)))
@@ -45,7 +51,12 @@ def calculate_netting_exposure(trades, pfe_multiplier=2.33):
     if (frame[["collateral_received", "collateral_posted", "threshold",
                "independent_amount", "minimum_transfer_amount", "pfe_addon"]] < 0).any().any():
         raise ValueError("Collateral, thresholds, independent amounts, MTA and PFE add-ons cannot be negative.")
-    multiplier = float(pfe_multiplier)
+    if isinstance(pfe_multiplier, (bool, np.bool_)):
+        raise ValueError("PFE multiplier must be numeric, not boolean.")
+    try:
+        multiplier = float(pfe_multiplier)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("PFE multiplier must be numeric.") from exc
     if not np.isfinite(multiplier) or multiplier < 0 or multiplier > 10:
         raise ValueError("PFE multiplier must be between 0 and 10.")
     rows = []
@@ -82,6 +93,8 @@ def calculate_netting_exposure(trades, pfe_multiplier=2.33):
 def calculate_xva(exposure_profile, valuation_date=None):
     """Compute simplified unilateral CVA, DVA and funding cost from supplied EE profiles."""
     frame = pd.DataFrame(exposure_profile).copy()
+    if frame.columns.has_duplicates:
+        raise ValueError("Exposure profile columns must be unique.")
     missing = PROFILE_REQUIRED - set(frame.columns)
     if missing:
         raise ValueError("Exposure profile missing: " + ", ".join(sorted(missing)))
@@ -112,10 +125,16 @@ def calculate_xva(exposure_profile, valuation_date=None):
                                   frame.own_marginal_pd * frame.own_lgd)
     frame["fva_contribution"] = (frame.ee * frame.discount_factor *
                                   frame.funding_spread_bps / 10000.0)
+    contributions = frame[["cva_contribution", "dva_contribution", "fva_contribution"]].to_numpy(dtype=float)
+    if not np.isfinite(contributions).all():
+        raise ValueError("XVA contribution calculation overflowed.")
+    totals = contributions.sum(axis=0)
+    if not np.isfinite(totals).all():
+        raise ValueError("XVA aggregation overflowed.")
     summary = {
-        "CVA": float(frame.cva_contribution.sum()),
-        "DVA": float(frame.dva_contribution.sum()),
-        "FVA": float(frame.fva_contribution.sum()),
+        "CVA": float(totals[0]),
+        "DVA": float(totals[1]),
+        "FVA": float(totals[2]),
         "EPE": float(frame.ee.mean()),
         "ENE": float(frame.ene.mean()),
         "Peak EE": float(frame.ee.max()),
@@ -132,7 +151,12 @@ def wrong_way_risk_stress(exposure_profile, ee_multiplier=1.5,
                           pd_multiplier=1.5, lgd_uplift=0.05):
     """Deterministic wrong-way stress: jointly increase EE, marginal PD and LGD."""
     frame, _ = calculate_xva(exposure_profile)
-    ee_mult, pd_mult, uplift = map(float, (ee_multiplier, pd_multiplier, lgd_uplift))
+    if any(isinstance(value, (bool, np.bool_)) for value in (ee_multiplier, pd_multiplier, lgd_uplift)):
+        raise ValueError("Wrong-way stress assumptions must be numeric, not boolean.")
+    try:
+        ee_mult, pd_mult, uplift = map(float, (ee_multiplier, pd_multiplier, lgd_uplift))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Wrong-way stress assumptions must be numeric.") from exc
     if not np.isfinite([ee_mult, pd_mult, uplift]).all():
         raise ValueError("Wrong-way stress assumptions must be finite.")
     if ee_mult < 1 or pd_mult < 1 or uplift < 0 or uplift > 1:
@@ -149,6 +173,7 @@ def wrong_way_risk_stress(exposure_profile, ee_multiplier=1.5,
     frame["base_cva"] = frame.ee * frame.discount_factor * frame.marginal_pd * frame.counterparty_lgd
     frame["stressed_cva"] = (frame.stressed_ee * frame.discount_factor *
                               frame.stressed_marginal_pd * frame.stressed_lgd)
-    if not np.isfinite(frame[["base_cva", "stressed_cva"]].to_numpy(dtype=float)).all():
+    if not np.isfinite(frame[["stressed_ee", "stressed_marginal_pd", "stressed_lgd",
+                              "base_cva", "stressed_cva"]].to_numpy(dtype=float)).all():
         raise ValueError("Wrong-way stress output is not finite.")
     return frame
