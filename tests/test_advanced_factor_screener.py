@@ -55,6 +55,14 @@ class AdvancedFactorScreenerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unique"):
             calculate_factor_scores(frame)
 
+    def test_rejects_missing_or_duplicate_tickers(self):
+        with self.assertRaisesRegex(ValueError, "Ticker"):
+            calculate_factor_scores(self.frame.drop(columns=["Ticker"]))
+        duplicate = self.frame.copy()
+        duplicate.loc[1, "Ticker"] = "AAA"
+        with self.assertRaisesRegex(ValueError, "unique"):
+            calculate_factor_scores(duplicate)
+
 
 if __name__ == "__main__":
     unittest.main()
