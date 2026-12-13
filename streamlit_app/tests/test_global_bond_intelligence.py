@@ -11,9 +11,9 @@ from streamlit_app.global_bond_intelligence import parse_sovereign_debt
 class GlobalBondIntelligenceTests(unittest.TestCase):
     def test_accepts_valid_sovereign_debt_history(self):
         raw = io.StringIO(
-            "Country,Year,Government Debt (% GDP)\\n"
-            "Indonesia,2024,39.5\\n"
-            "Japan,2024,250.0\\n"
+            "Country,Year,Government Debt (% GDP)\n"
+            "Indonesia,2024,39.5\n"
+            "Japan,2024,250.0\n"
         )
         result = parse_sovereign_debt(raw)
         self.assertEqual(len(result), 2)
@@ -21,24 +21,24 @@ class GlobalBondIntelligenceTests(unittest.TestCase):
 
     def test_rejects_infinite_debt_ratio(self):
         raw = io.StringIO(
-            "Country,Year,Government Debt (% GDP)\\n"
-            "A,2024,inf\\n"
+            "Country,Year,Government Debt (% GDP)\n"
+            "A,2024,inf\n"
         )
         with self.assertRaisesRegex(ValueError, "finite"):
             parse_sovereign_debt(raw)
 
     def test_rejects_fractional_year(self):
         raw = io.StringIO(
-            "Country,Year,Government Debt (% GDP)\\n"
-            "A,2024.5,50\\n"
+            "Country,Year,Government Debt (% GDP)\n"
+            "A,2024.5,50\n"
         )
         with self.assertRaisesRegex(ValueError, "integer years"):
             parse_sovereign_debt(raw)
 
     def test_rejects_blank_country(self):
         raw = io.StringIO(
-            "Country,Year,Government Debt (% GDP)\\n"
-            " ,2024,50\\n"
+            "Country,Year,Government Debt (% GDP)\n"
+            " ,2024,50\n"
         )
         with self.assertRaisesRegex(ValueError, "nonblank countries"):
             parse_sovereign_debt(raw)
@@ -66,31 +66,31 @@ class GlobalBondIntelligenceTests(unittest.TestCase):
             parse_credit_history(frame)
 
     def test_sovereign_yields_reject_boolean_values(self):
-        raw = io.StringIO("Date,Country,Tenor,Yield (%)\\n2025-01-01,Indonesia,10Y,True\\n")
+        raw = io.StringIO("Date,Country,Tenor,Yield (%)\n2025-01-01,Indonesia,10Y,True\n")
         from streamlit_app.global_bond_intelligence import parse_sovereign_yields
         with self.assertRaisesRegex(ValueError, "not booleans"):
             parse_sovereign_yields(raw)
 
     def test_sovereign_yields_reject_duplicate_observations(self):
         raw = io.StringIO(
-            "Date,Country,Tenor,Yield (%)\\n"
-            "2025-01-01,Indonesia,10Y,6.1\\n"
-            "2025-01-01,Indonesia,10Y,6.2\\n"
+            "Date,Country,Tenor,Yield (%)\n"
+            "2025-01-01,Indonesia,10Y,6.1\n"
+            "2025-01-01,Indonesia,10Y,6.2\n"
         )
         from streamlit_app.global_bond_intelligence import parse_sovereign_yields
         with self.assertRaisesRegex(ValueError, "duplicate Date/Country/Tenor"):
             parse_sovereign_yields(raw)
 
     def test_sovereign_debt_rejects_boolean_values(self):
-        raw = io.StringIO("Country,Year,Government Debt (% GDP)\\nIndonesia,True,39.5\\n")
+        raw = io.StringIO("Country,Year,Government Debt (% GDP)\nIndonesia,True,39.5\n")
         with self.assertRaisesRegex(ValueError, "not booleans"):
             parse_sovereign_debt(raw)
 
     def test_sovereign_debt_rejects_duplicate_country_year(self):
         raw = io.StringIO(
-            "Country,Year,Government Debt (% GDP)\\n"
-            "Indonesia,2024,39.5\\n"
-            "Indonesia,2024,40.0\\n"
+            "Country,Year,Government Debt (% GDP)\n"
+            "Indonesia,2024,39.5\n"
+            "Indonesia,2024,40.0\n"
         )
         with self.assertRaisesRegex(ValueError, "duplicate Country/Year"):
             parse_sovereign_debt(raw)
