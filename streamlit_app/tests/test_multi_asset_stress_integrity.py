@@ -59,7 +59,7 @@ class MultiAssetStressIntegrityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "columns must be unique"):
             normalize_holdings(frame)
         frame = sample_shocks()
-        frame.columns = ["Asset Class", "Shock %", "Shock %"]
+        frame.columns = ["Shock %", "Shock %"]
         with self.assertRaisesRegex(ValueError, "columns must be unique"):
             normalize_shocks(frame)
 
