@@ -42,6 +42,13 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         raise ValueError("HAC lags must be a non-negative integer or None.")
     if asset_returns.empty or factor_returns.empty or asset_returns.shape[1] < 1 or factor_returns.shape[1] < 1:
         raise ValueError("Select at least one asset and one factor.")
+    for label, frame in (("Asset", asset_returns), ("Factor", factor_returns)):
+        if not isinstance(frame.index, pd.DatetimeIndex) or frame.index.hasnans:
+            raise ValueError(f"{label} return index must be a valid DatetimeIndex without NaT.")
+        if frame.apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+            raise ValueError(f"{label} returns cannot contain boolean values.")
+        if any(not str(column).strip() for column in frame.columns):
+            raise ValueError(f"{label} names cannot be blank.")
     assets = asset_returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
     factors = factor_returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
     if assets.columns.has_duplicates or factors.columns.has_duplicates:
@@ -57,6 +64,8 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
     joined = pd.concat([assets.loc[common], factors.loc[common]], axis=1).dropna()
     if not np.isfinite(joined.to_numpy(dtype=float)).all():
         raise ValueError("Aligned asset and factor returns must be finite.")
+    if not joined.index.is_monotonic_increasing:
+        joined = joined.sort_index()
     if len(joined) < max(60, 5 * (factors.shape[1] + 1)):
         raise ValueError("Insufficient aligned observations; provide at least 60 and five per model parameter.")
     y_frame = joined.loc[:, assets.columns]
@@ -94,9 +103,12 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         beta_t_statistics = np.divide(factor_beta, beta_standard_errors,
                                       out=np.full_like(factor_beta, np.nan),
                                       where=beta_standard_errors > 0)
-        total_var = float(np.var(y, ddof=1))
-        systematic_var = float(np.var(fitted, ddof=1))
-        residual_var = float(np.var(residual, ddof=1))
+        with np.errstate(over="ignore", invalid="ignore"):
+            total_var = float(np.var(y, ddof=1))
+            systematic_var = float(np.var(fitted, ddof=1))
+            residual_var = float(np.var(residual, ddof=1))
+        if not np.isfinite([total_var, systematic_var, residual_var]).all():
+            raise ValueError(f"Variance decomposition overflowed for {asset}.")
         factor_component = factor_beta * (factor_cov @ factor_beta)
         explained_variance = float(factor_beta @ factor_cov @ factor_beta)
         if not np.isfinite(factor_component).all():
