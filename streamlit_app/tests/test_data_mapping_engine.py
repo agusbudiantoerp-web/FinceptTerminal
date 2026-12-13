@@ -30,10 +30,19 @@ class DataMappingEngineTests(unittest.TestCase):
             required_fields={"Price"},
         )
         self.assertEqual(result["data"].loc[0, "Price"], 1234.5)
-        self.assertEqual(result["data"].loc[1, "Price"], None)
+        self.assertTrue(pd.isna(result["data"].loc[1, "Price"]))
         self.assertEqual(result["data"].loc[0, "Active"], True)
         self.assertEqual(result["error_cells"], 3)
         self.assertEqual(len(result["issues"]), 3)
+
+    def test_default_values_are_cast_and_used_before_required_check(self):
+        source = pd.DataFrame({"price": [None, "3.5"]})
+        result = apply_mapping(
+            source, {"Price": "price"}, field_types={"Price": "number"},
+            defaults={"Price": "10.25"}, required_fields={"Price"},
+        )
+        self.assertEqual(result["data"].loc[0, "Price"], 10.25)
+        self.assertEqual(result["error_cells"], 0)
 
     def test_period_date_and_integer_casts(self):
         source = pd.DataFrame({"period": ["FY2024", "2024Q2"], "date": ["2024-01-02", "bad"], "qty": ["2", "2.5"]})
