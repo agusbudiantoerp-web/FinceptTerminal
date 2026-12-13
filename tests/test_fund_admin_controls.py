@@ -45,3 +45,21 @@ def test_source_profile_flags_duplicate_keys():
     out = profile_institutional_data_sources({"Admin": frame}, {"Admin": ["ID"]})
     assert out.loc[0, "Duplicate Key Rows"] == 1
     assert out.loc[0, "Status"] == "REVIEW"
+
+
+def test_reconciliation_rejects_duplicate_columns_boolean_tolerance_and_overlap():
+    base = pd.DataFrame({"ID": ["A"], "NAV": [10.0]})
+    duplicate = pd.DataFrame([[ "A", "A", 10.0 ]], columns=["ID", "ID", "NAV"])
+    with pytest.raises(ValueError, match="unique"):
+        reconcile_fund_administrator(duplicate, base, ["ID"], ["NAV"])
+    with pytest.raises(ValueError, match="boolean"):
+        reconcile_fund_administrator(base, base, ["ID"], ["NAV"], {"NAV": True})
+    with pytest.raises(ValueError, match="overlapping"):
+        reconcile_fund_administrator(base, base, ["ID"], ["ID"])
+
+
+def test_nav_restatement_rejects_boolean_and_overflow():
+    with pytest.raises(ValueError, match="boolean"):
+        assess_nav_restatement(True, 10.0, 1.0, 0.1)
+    with pytest.raises(ValueError, match="overflowed"):
+        assess_nav_restatement(1.0, 1e308, 1e308, 0.1)
