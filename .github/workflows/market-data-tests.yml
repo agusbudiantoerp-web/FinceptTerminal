@@ -6,6 +6,8 @@ on:
       - streamlit-web-terminal
     paths:
       - "streamlit_app/treasury_cash_forecast.py"
+      - "streamlit_app/settlement_custody.py"
+      - "tests/test_settlement_custody.py"
       - "streamlit_app/fund_admin_controls.py"
       - "tests/test_fund_admin_controls.py"
       - "streamlit_app/institutional_nav.py"
@@ -77,6 +79,8 @@ on:
   pull_request:
     paths:
       - "streamlit_app/treasury_cash_forecast.py"
+      - "streamlit_app/settlement_custody.py"
+      - "tests/test_settlement_custody.py"
       - "streamlit_app/fund_admin_controls.py"
       - "tests/test_fund_admin_controls.py"
       - "streamlit_app/institutional_nav.py"
@@ -158,4 +162,4 @@ jobs:
       - name: Run market data regression tests
         run: |
           python -m unittest discover -s streamlit_app/tests -p "test_*.py" -v
-          python -m pytest tests/test_fx_cash_ledger.py tests/test_fx_cash_reconciliation.py tests/test_institutional_fx_attribution.py tests/test_institutional_fx_valuation.py tests/test_liquidity_redemption.py tests/test_structured_credit_clo.py tests/test_fund_admin_controls.py tests/test_institutional_nav.py -q
+          python -m pytest tests/test_fx_cash_ledger.py tests/test_fx_cash_reconciliation.py tests/test_institutional_fx_attribution.py tests/test_institutional_fx_valuation.py tests/test_liquidity_redemption.py tests/test_structured_credit_clo.py tests/test_fund_admin_controls.py tests/test_institutional_nav.py tests/test_settlement_custody.py -q
