@@ -41,8 +41,8 @@ def apply_share_ratio(account_id: str, symbol: str, reference_key: str,
         if not pos or float(pos["quantity"])<=0:
             raise ValueError(f"Tidak ada posisi terbuka {symbol} pada akun {account_id}.")
         old_qty=float(pos["quantity"]); old_cost=float(pos["average_cost"])
-        new_qty=old_qty*ratio
-        new_cost=old_cost/ratio
+        new_qty=round(old_qty*ratio, 10)
+        new_cost=round(old_cost/ratio, 10)
         delta=new_qty-old_qty
         if not math.isfinite(new_qty) or not math.isfinite(new_cost) or new_qty<=0:
             raise ValueError("Hasil penyesuaian posisi tidak valid.")
