@@ -194,11 +194,11 @@ def block_trade_allocation_page() -> None:
         return
     summary=result["summary"]; detail=result["allocations"]
     k=st.columns(4)
-    k[0].metric("BLOCK FILLED QTY",f"{result['total_filled_quantity']:,.0f}")
-    k[1].metric("ALLOCATED QTY",f"{result['total_allocated_quantity']:,.0f}")
-    k[2].metric("COMMISSION ALLOCATED",f"{result['total_commission']:,.2f}")
-    k[3].metric("EXCEPTIONS",len(result["exceptions"]))
-    t1,t2,t3=st.tabs(["Allocation Book","Block Reconciliation","Method & Controls"])
+    k[0].metric("BLOCKS", len(summary))
+    k[1].metric("ALLOCATED ACCOUNTS", detail["Account"].nunique())
+    k[2].metric("CURRENCIES", summary["Currency"].nunique())
+    k[3].metric("EXCEPTIONS", len(result["exceptions"]))
+    t1,t2,t3,t4=st.tabs(["Allocation Book","Block Reconciliation","Currency & Instrument","Method & Controls"])
     with t1:
         st.dataframe(detail,use_container_width=True,hide_index=True)
         st.download_button("EXPORT ALLOCATION BOOK CSV",detail.to_csv(index=False).encode(),"ulil_block_allocation_book.csv","text/csv")
@@ -206,5 +206,16 @@ def block_trade_allocation_page() -> None:
         st.dataframe(summary,use_container_width=True,hide_index=True)
         st.download_button("EXPORT BLOCK CONTROL CSV",summary.to_csv(index=False).encode(),"ulil_block_allocation_control.csv","text/csv")
     with t3:
+        st.subheader("Currency-level reconciliation")
+        st.dataframe(result["currency_summary"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT CURRENCY SUMMARY CSV",
+                           result["currency_summary"].to_csv(index=False).encode(),
+                           "ulil_block_currency_summary.csv", "text/csv")
+        st.subheader("Instrument-level reconciliation")
+        st.dataframe(result["instrument_summary"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT INSTRUMENT SUMMARY CSV",
+                           result["instrument_summary"].to_csv(index=False).encode(),
+                           "ulil_block_instrument_summary.csv", "text/csv")
+    with t4:
         st.markdown("- Pro-rata allocation based on approved allocation percentages.\n- Whole-lot rounding uses largest fractional remainder, then priority and account as deterministic tie-breakers.\n- Commission is apportioned by allocated notional.\n- Every fill must have matching instructions; no account is silently dropped.\n- Mixed-currency totals are not FX-normalized.\n- Review mandate restrictions, restricted lists, minimum denominations, client fairness, and applicable market rules before approval.")
         st.warning("No live broker, fund administrator, custodian, or regulatory system is connected. Output requires independent approval and reconciliation.")
