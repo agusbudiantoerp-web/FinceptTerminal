@@ -31,6 +31,8 @@ def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
             data[optional] = "UNCLASSIFIED"
         data[optional] = data[optional].fillna("UNCLASSIFIED").astype(str).str.strip()
         data.loc[data[optional].eq(""), optional] = "UNCLASSIFIED"
+        if optional == "Currency":
+            data[optional] = data[optional].str.upper()
     if data.duplicated(["Date", "Symbol"]).any():
         raise ValueError("Duplikasi Symbol pada tanggal yang sama. Konsolidasikan posisi terlebih dahulu.")
     data = data.sort_values(["Date", "Symbol"]).reset_index(drop=True)
@@ -95,6 +97,11 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
     minimum_hhi = 10000.0 / len(snapshot)
     if hhi < minimum_hhi - 1e-7 or hhi > 10000.0 + 1e-7:
         raise ValueError("HHI is outside the mathematically valid range for this portfolio.")
+    sector_hhi = float(np.square(sector["Weight"]).sum() * 10000)
+    industry_hhi = float(np.square(industry["Weight"]).sum() * 10000)
+    issuer_hhi = float(np.square(issuer["Weight"]).sum() * 10000)
+    if not np.isfinite([sector_hhi, industry_hhi, issuer_hhi]).all():
+        raise ValueError("Classification HHI calculation produced non-finite values.")
     return {
         "snapshot_date": snapshot_date,
         "currency": currency,
@@ -102,8 +109,13 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
         "holdings_count": int(len(snapshot)),
         "hhi": hhi,
         "effective_holdings": effective,
+        "top1_weight": float(snapshot.head(1)["Weight"].sum()),
+        "top3_weight": float(snapshot.head(3)["Weight"].sum()),
         "top5_weight": top5,
         "top10_weight": top10,
+        "sector_hhi": sector_hhi,
+        "industry_hhi": industry_hhi,
+        "issuer_hhi": issuer_hhi,
         "holdings": snapshot,
         "sector": sector,
         "industry": industry,
@@ -142,8 +154,11 @@ def portfolio_concentration_page() -> None:
     st.write({
         "Top 5 holdings weight": result["top5_weight"],
         "Top 10 holdings weight": result["top10_weight"],
-        "Sector HHI": float(np.square(result["sector"]["Weight"]).sum() * 10000),
-        "Issuer HHI": float(np.square(result["issuer"]["Weight"]).sum() * 10000),
+        "Top 1 holding weight": result["top1_weight"],
+        "Top 3 holdings weight": result["top3_weight"],
+        "Sector HHI": result["sector_hhi"],
+        "Industry HHI": result["industry_hhi"],
+        "Issuer HHI": result["issuer_hhi"],
     })
     st.download_button("EXPORT CONCENTRATION ANALYSIS CSV", result["holdings"].to_csv(index=False).encode(), "ulil_portfolio_concentration.csv", "text/csv")
     st.caption("HHI is calculated from normalized market-value weights. Effective holdings equals 1 / sum(weight²). Results depend on issuer and sector classifications supplied by the user; derivatives look-through, fund-of-funds transparency and FX conversion are not inferred.")
