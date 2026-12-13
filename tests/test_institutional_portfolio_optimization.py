@@ -33,3 +33,35 @@ def test_bad_inputs_rejected():
     with pytest.raises(ValueError): clean_returns(d)
     with pytest.raises(ValueError): optimize_institutional_portfolio(sample(),min_weight=.4,max_weight=.5)
     with pytest.raises(ValueError): clean_returns(sample().head(10))
+
+
+def test_allocation_metrics_reconcile_to_transaction_cost():
+    r = optimize_institutional_portfolio(
+        sample(),
+        current_weights={"A": .70, "B": .20, "C": .10},
+        transaction_cost_bps=35.0,
+        frontier_points=7,
+        candidates=150,
+    )
+    allocations = r["allocations"]
+    expected = allocations["Gross Expected Return"] - (
+        allocations["One-way Turnover"] * 35.0 / 10000.0
+    )
+    assert np.allclose(
+        allocations["Expected Return (Net of Est. Cost)"], expected, atol=1e-12
+    )
+    assert np.isfinite(allocations.select_dtypes(include=[np.number])).all().all()
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"periods_per_year": True}, "Frekuensi"),
+        ({"frontier_points": 7.5}, "integer"),
+        ({"candidates": True}, "integer"),
+        ({"current_weights": {"A": np.nan, "B": .5, "C": .5}}, "Current weights"),
+    ],
+)
+def test_optimizer_rejects_invalid_institutional_parameters(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        optimize_institutional_portfolio(sample(), **kwargs)
