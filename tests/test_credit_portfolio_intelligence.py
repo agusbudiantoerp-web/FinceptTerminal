@@ -134,8 +134,10 @@ def test_migration_data_rejects_empty_and_duplicate_columns():
     with pytest.raises(ValueError, match="non-empty"):
         analyze_rating_migrations(pd.DataFrame(columns=["from_rating", "to_rating", "count"]))
     duplicate_columns = pd.DataFrame(
-        [["A", "A", 10]], columns=["from_rating", "to_rating", "count"]
+        [["A", "A", 10, 11]], columns=["from_rating", "to_rating", "count", "count"]
     )
-    duplicate_columns["count"] = True
-    with pytest.raises(ValueError, match="boolean"):
+    with pytest.raises(ValueError, match="unique columns"):
         analyze_rating_migrations(duplicate_columns)
+    boolean_count = pd.DataFrame([{"from_rating": "A", "to_rating": "A", "count": True}])
+    with pytest.raises(ValueError, match="boolean"):
+        analyze_rating_migrations(boolean_count)
