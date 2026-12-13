@@ -1,0 +1,28 @@
+name: ULIL Mapping Spec Persistence Tests
+
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/mapping_spec_store.py"
+      - "streamlit_app/tests/test_mapping_spec_store.py"
+      - ".github/workflows/ulil-mapping-spec-store-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/mapping_spec_store.py"
+      - "streamlit_app/tests/test_mapping_spec_store.py"
+      - ".github/workflows/ulil-mapping-spec-store-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: pip install pandas pytest
+      - run: python -m compileall -q streamlit_app
+      - run: python -m pytest -q streamlit_app/tests/test_mapping_spec_store.py streamlit_app/tests/test_data_mapping_engine.py
