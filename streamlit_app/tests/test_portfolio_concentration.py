@@ -46,5 +46,37 @@ class PortfolioConcentrationTests(unittest.TestCase):
         self.assertEqual(result["sector"]["Sector"].iloc[0], "UNCLASSIFIED")
 
 
+    def test_rejects_boolean_market_values_and_duplicate_columns(self):
+        bad = self.holdings.copy()
+        bad.loc[0, "Market Value"] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            normalize_holdings(bad)
+        duplicate = pd.DataFrame(
+            [["2026-01-01", "AAA", 10, 20]],
+            columns=["Date", "Symbol", "Market Value", "Market Value"]
+        )
+        with self.assertRaisesRegex(ValueError, "duplikat"):
+            normalize_holdings(duplicate)
+
+    def test_rejects_empty_holdings_and_total_overflow(self):
+        with self.assertRaisesRegex(ValueError, "tidak kosong"):
+            normalize_holdings(pd.DataFrame(columns=["Date", "Symbol", "Market Value"]))
+        huge = self.holdings.iloc[:2].copy()
+        huge["Market Value"] = [1e308, 1e308]
+        with self.assertRaisesRegex(ValueError, "Total portfolio"):
+            calculate_concentration(huge)
+
+    def test_rejects_weighted_group_aggregation_overflow(self):
+        frame = pd.DataFrame({
+            "Date": ["2026-01-01"] * 2,
+            "Symbol": ["AAA", "BBB"],
+            "Market Value": [1e308, 1e308],
+            "Sector": ["Tech", "Finance"],
+            "Issuer": ["A", "B"],
+        })
+        with self.assertRaisesRegex(ValueError, "Total portfolio"):
+            calculate_concentration(frame)
+
+
 if __name__ == "__main__":
     unittest.main()
