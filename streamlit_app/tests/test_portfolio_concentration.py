@@ -26,6 +26,18 @@ class PortfolioConcentrationTests(unittest.TestCase):
         self.assertAlmostEqual(result["top5_weight"], 1.0)
         self.assertAlmostEqual(float(result["sector"]["Weight"].sum()), 1.0)
 
+    def test_rejects_mixed_currency_snapshot_instead_of_summing_incompatible_values(self):
+        mixed = self.holdings.copy()
+        mixed["Currency"] = ["IDR", "USD", "IDR", "USD"] * 2
+        with self.assertRaisesRegex(ValueError, "beberapa mata uang"):
+            calculate_concentration(mixed)
+
+    def test_returns_single_snapshot_currency(self):
+        single = self.holdings.copy()
+        single["Currency"] = "IDR"
+        result = calculate_concentration(single)
+        self.assertEqual(result["currency"], "IDR")
+
     def test_rejects_duplicate_symbol_on_same_date(self):
         duplicate = pd.concat([self.holdings, self.holdings.iloc[[0]]], ignore_index=True)
         with self.assertRaisesRegex(ValueError, "Duplikasi Symbol"):
