@@ -9,25 +9,54 @@ from scipy.optimize import minimize
 from streamlit_app.portfolio_optimization_engine import project_bounded_simplex
 
 
-def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8) -> dict:
-    """Covariance-based Euler volatility contributions for a long-only portfolio."""
+def _validated_returns(returns: pd.DataFrame) -> pd.DataFrame:
     if not isinstance(returns, pd.DataFrame) or returns.empty or returns.shape[1] < 2:
-        raise ValueError("Provide at least two asset return columns.")
+        raise ValueError("At least two asset return columns are required.")
     if returns.columns.has_duplicates or any(not str(column).strip() for column in returns.columns):
         raise ValueError("Asset return columns must have unique, non-empty names.")
-    if not np.isfinite(ridge) or ridge < 0:
-        raise ValueError("Covariance ridge must be finite and non-negative.")
-    frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    if returns.index.has_duplicates:
+        raise ValueError("Return observation dates must be unique.")
+    if returns.apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Boolean values are not valid asset returns.")
+    try:
+        frame = returns.apply(pd.to_numeric, errors="raise")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Asset returns must contain numeric values only.") from exc
+    if np.isinf(frame.to_numpy(dtype=float)).any():
+        raise ValueError("Asset returns cannot contain infinite values.")
+    frame = frame.dropna()
     if len(frame) < 30:
         raise ValueError("At least 30 complete observations are required.")
     if (frame <= -1).any().any():
         raise ValueError("Returns must be greater than -100%.")
-    w = np.asarray(weights, dtype=float)
-    if w.shape != (frame.shape[1],) or not np.isfinite(w).all() or (w < 0).any() or w.sum() <= 0:
+    return frame
+
+
+def _numeric_vector(values, label: str) -> np.ndarray:
+    raw = np.asarray(values, dtype=object)
+    if any(isinstance(value, (bool, np.bool_)) for value in raw.flat):
+        raise ValueError(f"{label} cannot contain boolean values.")
+    try:
+        result = np.asarray(values, dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must contain numeric values.") from exc
+    if not np.isfinite(result).all():
+        raise ValueError(f"{label} must contain finite values.")
+    return result
+
+
+def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8) -> dict:
+    """Covariance-based Euler volatility contributions for a long-only portfolio."""
+    frame = _validated_returns(returns)
+    ridge_value = _numeric_vector([ridge], "Covariance ridge")[0]
+    if ridge_value < 0:
+        raise ValueError("Covariance ridge must be non-negative.")
+    w = _numeric_vector(weights, "Weights")
+    if w.shape != (frame.shape[1],) or (w < 0).any() or w.sum() <= 0:
         raise ValueError("Weights must be finite, non-negative, and match the asset columns.")
     w = w / w.sum()
     cov = frame.cov().to_numpy(dtype=float)
-    cov = cov + np.eye(len(w)) * float(ridge)
+    cov = cov + np.eye(len(w)) * ridge_value
     variance = float(w @ cov @ w)
     if not np.isfinite(variance) or variance <= 0:
         raise ValueError("Portfolio variance must be positive.")
@@ -50,19 +79,15 @@ def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8) -> di
 def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1e-8,
                          min_weight: float = 0.0, max_weight: float = 1.0) -> dict:
     """Find long-only fully-invested weights matching target Euler risk budgets."""
-    if not isinstance(returns, pd.DataFrame) or returns.shape[1] < 2:
-        raise ValueError("At least two asset return columns are required.")
-    frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
-    if len(frame) < 30:
-        raise ValueError("At least 30 complete observations are required.")
-    if (frame <= -1).any().any():
-        raise ValueError("Returns must be greater than -100%.")
-    budget = np.asarray(target_budgets, dtype=float)
+    frame = _validated_returns(returns)
+    budget = _numeric_vector(target_budgets, "Target risk budgets")
     n = frame.shape[1]
     if budget.shape != (n,) or not np.isfinite(budget).all() or (budget <= 0).any():
         raise ValueError("Each asset needs a finite, positive target risk budget.")
-    if not np.isfinite([min_weight, max_weight, ridge]).all() or ridge < 0:
-        raise ValueError("Weight bounds and covariance regularization must be finite; ridge cannot be negative.")
+    controls = _numeric_vector([min_weight, max_weight, ridge], "Weight bounds and covariance ridge")
+    min_weight, max_weight, ridge = map(float, controls)
+    if ridge < 0:
+        raise ValueError("Covariance ridge cannot be negative.")
     if not np.isfinite(budget.sum()) or budget.sum() <= 0:
         raise ValueError("Target risk budgets must have a finite positive total.")
     if min_weight < 0 or max_weight > 1 or min_weight > max_weight:
