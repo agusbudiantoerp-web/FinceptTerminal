@@ -46,3 +46,26 @@ def test_future_and_invalid_fx_marks_rejected():
     rates.loc[rates["Currency"] == "USD", "Valuation Date"] = "2026-12-13"
     with pytest.raises(ValueError, match="setelah tanggal valuasi"):
         build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date())
+
+
+def test_rejects_boolean_age_tolerance_and_nonfinite_fx_rate():
+    oms, fx, rates = sample()
+    with pytest.raises(ValueError, match="whole number"):
+        build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date(), max_age_days=True)
+    with pytest.raises(ValueError, match="tolerance"):
+        build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date(), tolerance=float("inf"))
+    rates.loc[rates["Currency"] == "USD", "Rate to Base"] = float("inf")
+    with pytest.raises(ValueError, match="finite"):
+        build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date())
+
+
+def test_rejects_nonfinite_balance_and_valuation_overflow():
+    oms, fx, rates = sample()
+    fx["balances"][1]["quantity"] = float("inf")
+    with pytest.raises(ValueError, match="finite"):
+        build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date())
+    oms, fx, rates = sample()
+    fx["balances"][1]["quantity"] = 1e308
+    rates.loc[rates["Currency"] == "USD", "Rate to Base"] = 1e308
+    with pytest.raises(ValueError, match="overflowed"):
+        build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date())
