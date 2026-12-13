@@ -65,3 +65,58 @@ def test_decode_json_rpc_error_is_reported():
     )
     with pytest.raises(RuntimeError, match="Method not found"):
         mcp_servers._decode_response(response)
+
+
+
+def test_tool_schema_validation_accepts_valid_nested_arguments():
+    schema = {
+        "type": "object",
+        "required": ["symbol", "options"],
+        "additionalProperties": False,
+        "properties": {
+            "symbol": {"type": "string", "minLength": 1, "maxLength": 12},
+            "options": {
+                "type": "object",
+                "required": ["limit"],
+                "properties": {
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "enabled": {"type": "boolean"},
+                },
+            },
+            "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
+        },
+    }
+    mcp_servers._validate_tool_arguments(
+        {"symbol": "BBCA.JK", "options": {"limit": 20, "enabled": True}, "tags": ["idx"]},
+        schema,
+    )
+
+
+@pytest.mark.parametrize("arguments, message", [
+    ({"options": {"limit": 2}}, "Missing required"),
+    ({"symbol": "BBCA.JK", "options": {"limit": 101}}, "exceeds its maximum"),
+    ({"symbol": "BBCA.JK", "options": {"limit": True}}, "must be integer"),
+    ({"symbol": "BBCA.JK", "options": {"limit": 2}, "unexpected": 1}, "Unsupported argument"),
+    ({"symbol": "", "options": {"limit": 2}}, "shorter than allowed"),
+])
+def test_tool_schema_validation_rejects_invalid_arguments(arguments, message):
+    schema = {
+        "type": "object",
+        "required": ["symbol", "options"],
+        "additionalProperties": False,
+        "properties": {
+            "symbol": {"type": "string", "minLength": 1},
+            "options": {
+                "type": "object",
+                "required": ["limit"],
+                "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100}},
+            },
+        },
+    }
+    with pytest.raises(ValueError, match=message):
+        mcp_servers._validate_tool_arguments(arguments, schema)
+
+
+def test_tool_schema_validation_rejects_non_object_schema():
+    with pytest.raises(ValueError, match="JSON object"):
+        mcp_servers._validate_tool_arguments({"x": 1}, {"type": "array"})
