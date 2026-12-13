@@ -233,12 +233,16 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
 
 def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
                          currency: str, description: str,
-                         path: str | Path | None = None) -> dict[str, Any]:
-    """Post an idempotent cash movement; positive amounts add cash, negative amounts debit it."""
+                         path: str | Path | None = None,
+                         transaction_type: str = "CASH_ADJUSTMENT") -> dict[str, Any]:
+    """Post an idempotent cash movement with an explicit, auditable event type."""
     account_id = str(account_id or "").strip().upper()
     reference_key = str(reference_key or "").strip()
     currency = str(currency or "").strip().upper()
     description = str(description or "").strip()
+    transaction_type = str(transaction_type or "").strip().upper()
+    if transaction_type not in {"CASH_ADJUSTMENT", "DIVIDEND"}:
+        raise ValueError("Transaction type harus CASH_ADJUSTMENT atau DIVIDEND.")
     try:
         amount = float(amount)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -273,7 +277,7 @@ def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
             raise ValueError("Cash adjustment menghasilkan saldo non-finite.")
         if amount < 0 and resulting_cash < -1e-9:
             raise ValueError(f"Cash debit ditolak: cash tersedia {current_cash:.2f}, debit {-amount:.2f}.")
-        payload = {"type": "CASH_ADJUSTMENT", "reference_key": reference_key,
+        payload = {"type": transaction_type, "reference_key": reference_key,
                    "account_id": account_id, "currency": currency, "amount": amount,
                    "direction": "INFLOW" if amount > 0 else "OUTFLOW",
                    "description": description}
@@ -283,7 +287,7 @@ def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
                 fees,cash_delta,realized_pnl,payload_json)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (fill_key, account_id, reference_key, _now(), "CASH",
-             "DIVIDEND" if amount > 0 else "CASH_ADJUSTMENT",
+             transaction_type,
              0.0, 0.0, 0.0, amount, 0.0, json.dumps(payload, allow_nan=False)),
         )
     return {"status": "posted", "fill_key": fill_key, "cash_delta": amount}
