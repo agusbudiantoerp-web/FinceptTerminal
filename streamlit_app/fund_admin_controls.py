@@ -7,11 +7,19 @@ import streamlit as st
 
 def reconcile_fund_administrator(internal: pd.DataFrame, administrator: pd.DataFrame, keys: list[str], fields: list[str], tolerances: dict[str, float] | None = None) -> pd.DataFrame:
     """Outer-join internal/admin records and classify missing, duplicate and value breaks."""
-    tolerances = tolerances or {}
-    required = set(keys + fields)
-    if not keys or not fields or not required.issubset(internal.columns) or not required.issubset(administrator.columns):
+    if not isinstance(internal, pd.DataFrame) or not isinstance(administrator, pd.DataFrame):
+        raise ValueError("Both reconciliation inputs must be DataFrames.")
+    if internal.columns.has_duplicates or administrator.columns.has_duplicates:
+        raise ValueError("Reconciliation inputs must have unique column names.")
+    if not keys or not fields or len(set(keys)) != len(keys) or len(set(fields)) != len(fields) or set(keys) & set(fields):
+        raise ValueError("Select distinct, non-overlapping keys and comparison fields.")
+    required = list(dict.fromkeys(keys + fields))
+    if not set(required).issubset(internal.columns) or not set(required).issubset(administrator.columns):
         raise ValueError("Both files must contain the selected key and comparison columns.")
-    left, right = internal[list(required)].copy(), administrator[list(required)].copy()
+    left, right = internal[required].copy(), administrator[required].copy()
+    tolerances = tolerances or {}
+    if not isinstance(tolerances, dict) or set(tolerances) - set(fields):
+        raise ValueError("Tolerances must be a dictionary for selected comparison fields only.")
     for frame in (left, right):
         for key in keys:
             frame[key] = frame[key].astype(str).str.strip()
@@ -28,7 +36,10 @@ def reconcile_fund_administrator(internal: pd.DataFrame, administrator: pd.DataF
         both = merged["_merge"].eq("both")
         invalid = both & (a.isna() | b.isna())
         diff = (a - b).abs()
-        tol = float(tolerances.get(field, 0.0))
+        raw_tol = tolerances.get(field, 0.0)
+        if isinstance(raw_tol, (bool, np.bool_)):
+            raise ValueError("Tolerances must be numeric, not boolean.")
+        tol = float(raw_tol)
         if tol < 0 or not np.isfinite(tol):
             raise ValueError("Tolerances must be finite and non-negative.")
         mismatch = both & ~invalid & (diff > tol)
@@ -40,11 +51,23 @@ def reconcile_fund_administrator(internal: pd.DataFrame, administrator: pd.DataF
 
 def assess_nav_restatement(original_nav: float, corrected_nav: float, units_outstanding: float, materiality_per_unit: float, holdings: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     vals = [original_nav, corrected_nav, units_outstanding, materiality_per_unit]
-    if not all(np.isfinite(float(x)) for x in vals) or original_nav <= 0 or corrected_nav <= 0 or units_outstanding < 0 or materiality_per_unit < 0:
+    if any(isinstance(x, (bool, np.bool_)) for x in vals):
+        raise ValueError("NAV inputs must be numeric, not boolean.")
+    try:
+        vals = [float(x) for x in vals]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("NAV inputs must be finite numeric values.") from exc
+    if not np.isfinite(vals).all() or vals[0] <= 0 or vals[1] <= 0 or vals[2] < 0 or vals[3] < 0:
         raise ValueError("NAV inputs must be finite; NAVs positive and units/materiality non-negative.")
+    original_nav, corrected_nav, units_outstanding, materiality_per_unit = vals
     delta = corrected_nav - original_nav
+    if not np.isfinite([delta, delta / original_nav, delta * units_outstanding]).all():
+        raise ValueError("NAV restatement impact calculation overflowed.")
     summary = pd.DataFrame([{"Original NAV": original_nav, "Corrected NAV": corrected_nav, "Impact per Unit": delta, "Absolute Impact %": abs(delta / original_nav) * 100, "Fund-Level Impact": delta * units_outstanding, "Materiality Threshold / Unit": materiality_per_unit, "Review Flag": "REVIEW_REQUIRED" if abs(delta) >= materiality_per_unit else "BELOW_CONFIGURED_THRESHOLD"}])
     investor = pd.DataFrame(columns=["Investor ID", "Units", "Investor Impact"])
+    if holdings is not None:
+        if not isinstance(holdings, pd.DataFrame) or holdings.columns.has_duplicates:
+            raise ValueError("Investor holdings must be a DataFrame with unique columns.")
     if holdings is not None and not holdings.empty:
         if not {"Investor ID", "Units"}.issubset(holdings.columns):
             raise ValueError("Holdings require Investor ID and Units.")
@@ -53,12 +76,17 @@ def assess_nav_restatement(original_nav: float, corrected_nav: float, units_outs
         if investor["Units"].isna().any() or not np.isfinite(investor["Units"].to_numpy(dtype=float)).all() or (investor["Units"] < 0).any():
             raise ValueError("Investor units must be finite and non-negative.")
         investor["Investor Impact"] = investor["Units"] * delta
+        if not np.isfinite(investor["Investor Impact"].to_numpy(dtype=float)).all():
+            raise ValueError("Investor NAV impact calculation overflowed.")
     return summary, investor
 
 
 def build_regulatory_reporting_pack(portfolio: pd.DataFrame, investors: pd.DataFrame, cash: pd.DataFrame, required_fields: dict[str, list[str]] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     required_fields = required_fields or {"Portfolio": ["Fund", "Asset Class", "Country", "Market Value"], "Investors": ["Investor ID", "Fund", "Units"], "Cash": ["Fund", "Currency", "Balance"]}
     sources = {"Portfolio": portfolio, "Investors": investors, "Cash": cash}
+    for name, frame in sources.items():
+        if not isinstance(frame, pd.DataFrame) or frame.columns.has_duplicates:
+            raise ValueError(f"{name} must be a DataFrame with unique columns.")
     checks = []
     for name, fields in required_fields.items():
         frame = sources.get(name)
@@ -76,15 +104,23 @@ def build_regulatory_reporting_pack(portfolio: pd.DataFrame, investors: pd.DataF
         if p["Market Value"].isna().any() or not np.isfinite(p["Market Value"].to_numpy(dtype=float)).all():
             raise ValueError("Portfolio market values must be finite numbers.")
         exposure = p.groupby(["Fund", "Asset Class", "Country"], dropna=False, as_index=False)["Market Value"].sum()
+        if not np.isfinite(exposure["Market Value"].to_numpy(dtype=float)).all():
+            raise ValueError("Aggregated fund exposures overflowed.")
         totals = exposure.groupby("Fund")["Market Value"].transform("sum")
+        if not np.isfinite(totals.to_numpy(dtype=float)).all():
+            raise ValueError("Fund exposure totals overflowed.")
         exposure["Fund Exposure %"] = np.where(totals.abs() > 1e-12, exposure["Market Value"] / totals * 100, np.nan)
     return completeness, exposure
 
 
 def profile_institutional_data_sources(sources: dict[str, pd.DataFrame], key_fields: dict[str, list[str]] | None = None) -> pd.DataFrame:
     key_fields = key_fields or {}
+    if not isinstance(sources, dict) or not isinstance(key_fields or {}, dict):
+        raise ValueError("Sources and key fields must be dictionaries.")
     rows = []
     for name, frame in sources.items():
+        if not isinstance(frame, pd.DataFrame) or frame.columns.has_duplicates:
+            raise ValueError(f"{name} must be a DataFrame with unique columns.")
         keys = key_fields.get(name, [])
         missing_keys = [k for k in keys if k not in frame.columns]
         duplicate_keys = int(frame.duplicated(keys).sum()) if keys and not missing_keys else 0
