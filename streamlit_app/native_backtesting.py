@@ -319,8 +319,12 @@ def native_backtesting_page():
                 except Exception as exc:
                     st.error(f"Portfolio backtest failed: {exc}")
             bt_result = st.session_state.get("ulil_optimizer_backtest_result")
+            config = st.session_state.get("ulil_optimizer_backtest_config", {})
+            current_config = {"strategy": strategy_label, "rebalance": portfolio_rebalance, "capital": portfolio_capital, "cost_bps": portfolio_cost_bps}
+            if bt_result is not None and config != current_config:
+                st.info("Konfigurasi optimizer atau biaya berubah sejak simulasi terakhir. Jalankan ulang backtest agar hasil sesuai input terkini.")
+                bt_result = None
             if bt_result is not None:
-                config = st.session_state.get("ulil_optimizer_backtest_config", {})
                 series = bt_result["Portfolio Return"].astype(float)
                 periods = st.selectbox("Annualization periods", [252, 52, 12, 365], index=0, key="ulil_optimizer_bt_periods")
                 volatility = float(series.std(ddof=1) * math.sqrt(periods)) if len(series) > 1 else 0.0
