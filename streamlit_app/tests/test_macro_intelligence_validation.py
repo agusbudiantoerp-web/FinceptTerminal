@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
 from streamlit_app.macro_intelligence import (
-    build_macro_regime_summary, load_macro_panel, normalize_observations
+    build_macro_regime_summary, fetch_world_bank_indicator, load_macro_panel, normalize_observations
 )
 
 
@@ -83,6 +84,42 @@ class MacroIntelligenceValidationTests(unittest.TestCase):
     def test_panel_rejects_boolean_end_year(self):
         with self.assertRaisesRegex(ValueError, "integers"):
             load_macro_panel(["IDN"], ["GDP growth (%)"], 2020, True)
+
+
+    def test_panel_rejects_scalar_country_or_indicator_inputs(self):
+        with self.assertRaisesRegex(ValueError, "Country codes"):
+            load_macro_panel("IDN", ["GDP growth (%)"], 2020, 2025)
+        with self.assertRaisesRegex(ValueError, "Indicator names"):
+            load_macro_panel(["IDN"], "GDP growth (%)", 2020, 2025)
+
+    def test_panel_rejects_empty_selection_and_deduplicates_valid_lists(self):
+        with self.assertRaisesRegex(ValueError, "at least one"):
+            load_macro_panel([], ["GDP growth (%)"], 2020, 2025)
+        with patch("streamlit_app.macro_intelligence.fetch_world_bank_indicator", return_value=pd.DataFrame()) as fetch:
+            load_macro_panel(["IDN", "IDN"], ["GDP growth (%)"], 2020, 2025)
+        self.assertEqual(fetch.call_count, 1)
+
+    def test_direct_world_bank_fetch_rejects_untrusted_path_values_before_network(self):
+        with patch("streamlit_app.macro_intelligence.requests.get") as get:
+            with self.assertRaisesRegex(ValueError, "country code"):
+                fetch_world_bank_indicator("../IDN", "NY.GDP.MKTP.KD.ZG", 2020, 2025)
+            with self.assertRaisesRegex(ValueError, "indicator code"):
+                fetch_world_bank_indicator("IDN", "../indicator", 2020, 2025)
+            get.assert_not_called()
+
+    def test_direct_world_bank_fetch_rejects_invalid_year_types_before_network(self):
+        with patch("streamlit_app.macro_intelligence.requests.get") as get:
+            with self.assertRaisesRegex(ValueError, "integers"):
+                fetch_world_bank_indicator("IDN", "NY.GDP.MKTP.KD.ZG", True, 2025)
+            get.assert_not_called()
+
+    def test_direct_world_bank_fetch_rejects_invalid_json_payload(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.side_effect = ValueError("invalid json")
+        with patch("streamlit_app.macro_intelligence.requests.get", return_value=response):
+            with self.assertRaisesRegex(ValueError, "invalid JSON"):
+                fetch_world_bank_indicator("IDN", "NY.GDP.MKTP.KD.ZG", 2020, 2025)
 
 
 if __name__ == "__main__":
