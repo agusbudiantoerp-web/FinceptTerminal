@@ -24,21 +24,22 @@ def data_mapping_page():
     st.subheader("Source preview")
     st.caption(f"{len(source):,} rows · {len(source.columns)} columns")
     st.dataframe(source.head(30), use_container_width=True, hide_index=True)
+    from target_schema_engine import get_schema, schema_names, suggest_columns, validate_schema_output
+
+    target_schema_name = st.selectbox(
+        "Native Fincept target schema",
+        schema_names(),
+        index=0,
+        key="mapping_target_schema",
+        help="Choose one of the nine normalized schemas used by Fincept Data Mapping.",
+    )
+    target_schema = get_schema(target_schema_name)
+    st.caption(f"{target_schema.name} · {target_schema.description}")
     schema = {
-        "Date / Timestamp": ["date", "datetime", "timestamp", "time", "period"],
-        "Instrument / Entity": ["symbol", "ticker", "instrument", "asset", "security", "entity"],
-        "Open": ["open", "opening_price"],
-        "High": ["high", "day_high"],
-        "Low": ["low", "day_low"],
-        "Close / Value": ["close", "price", "last", "value", "nav"],
-        "Volume": ["volume", "vol", "quantity"],
-        "Currency": ["currency", "ccy"],
-        "Source": ["source", "provider", "vendor"],
+        field.name: list(field.aliases)
+        for field in target_schema.fields
     }
-    lower = {str(col).strip().lower(): col for col in source.columns}
-    suggestions = {}
-    for target, aliases in schema.items():
-        suggestions[target] = next((lower[a] for a in aliases if a in lower), None)
+    suggestions = suggest_columns(target_schema, list(source.columns))
     # Apply a selected saved mapping before rendering widgets so Streamlit state is set safely.
     pending_spec = st.session_state.pop("_mapping_spec_load_pending", None)
     if pending_spec:
@@ -129,15 +130,21 @@ def data_mapping_page():
         field_types[target] = st.selectbox(
             f"Type · {target}", type_options, index=type_idx, key=f"map_type_{target}"
         )
+    mandatory_schema_fields = [
+        field.name for field in target_schema.fields if field.required and field.name in mapping
+    ]
+    default_keys = [field for field in target_schema.key_fields if field in mapping]
     required_fields = st.multiselect(
-        "Required target fields", list(mapping), default=[
-            field for field in ["Date / Timestamp", "Instrument / Entity", "Close / Value"]
-            if field in mapping
-        ], key="mapping_required_fields",
+        "Required target fields (native mandatory fields are always enforced)",
+        list(mapping),
+        default=list(dict.fromkeys(mandatory_schema_fields)),
+        key="mapping_required_fields",
     )
+    required_fields = list(dict.fromkeys(required_fields + mandatory_schema_fields))
     key_fields = st.multiselect(
-        "Duplicate-detection key fields", list(mapping),
-        default=[field for field in ["Date / Timestamp", "Instrument / Entity"] if field in mapping],
+        "Duplicate-detection key fields",
+        list(mapping),
+        default=default_keys,
         key="mapping_key_fields",
     )
     c1, c2, c3 = st.columns(3)
@@ -160,6 +167,16 @@ def data_mapping_page():
     mapped = result["data"]
     stats = result["field_stats"]
     issues_frame = result["issues"]
+    schema_issues = validate_schema_output(mapped, target_schema_name)
+    st.subheader("Native schema validation")
+    if schema_issues.empty:
+        st.success(f"{target_schema_name}: no cross-field or domain integrity issues detected.")
+    else:
+        st.warning(f"{len(schema_issues):,} native schema integrity issue(s) detected.")
+        st.dataframe(schema_issues.head(500), use_container_width=True, hide_index=True)
+        issues_frame = pd.concat([issues_frame, schema_issues.assign(
+            source_column="", source_value=""
+        )[["source_row","field","source_column","source_value","issue"]]], ignore_index=True)
     st.subheader("Mapping quality and diagnostics")
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Input rows", f"{result['rows_in']:,}")
