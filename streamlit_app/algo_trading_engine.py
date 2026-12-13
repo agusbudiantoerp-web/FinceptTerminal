@@ -10,14 +10,22 @@ REQUIRED = {"Date", "Open", "High", "Low", "Close", "Volume"}
 
 def validate_ohlcv(upload) -> pd.DataFrame:
     frame = pd.read_csv(upload)
+    if frame.empty or frame.columns.has_duplicates:
+        raise ValueError("OHLCV CSV must be non-empty with unique columns.")
     missing = REQUIRED.difference(frame.columns)
     if missing:
         raise ValueError("OHLCV CSV missing: " + ", ".join(sorted(missing)))
     frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
     for col in REQUIRED - {"Date"}:
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    frame = frame.dropna(subset=list(REQUIRED)).sort_values("Date")
-    frame = frame.drop_duplicates("Date", keep="last").reset_index(drop=True)
+    if frame[list(REQUIRED)].isna().any().any():
+        raise ValueError("OHLCV rows must contain valid dates and numeric values; invalid rows are not silently dropped.")
+    if not np.isfinite(frame[list(REQUIRED - {"Date"})].to_numpy(dtype=float)).all():
+        raise ValueError("OHLCV values must be finite.")
+    frame = frame.sort_values("Date")
+    if frame["Date"].duplicated().any():
+        raise ValueError("OHLCV dates must be unique; duplicate bars are not silently removed.")
+    frame = frame.reset_index(drop=True)
     if len(frame) < 30:
         raise ValueError("Minimal 30 bar OHLCV diperlukan.")
     if (frame[["Open", "High", "Low", "Close"]] <= 0).any().any():
@@ -34,10 +42,21 @@ def validate_ohlcv(upload) -> pd.DataFrame:
 def strategy_signal(frame: pd.DataFrame, strategy: str, fast: int = 20,
                     slow: int = 50, rsi_entry: float = 30,
                     rsi_exit: float = 55, momentum_window: int = 20) -> pd.Series:
-    close = frame["Close"].astype(float)
+    if not isinstance(frame, pd.DataFrame) or frame.empty or frame.columns.has_duplicates:
+        raise ValueError("Strategy input must be a non-empty OHLCV DataFrame with unique columns.")
+    if not {"Close", "High"}.issubset(frame.columns):
+        raise ValueError("Strategy input requires Close and High columns.")
+    close = pd.to_numeric(frame["Close"], errors="coerce")
+    if close.isna().any() or not np.isfinite(close.to_numpy(dtype=float)).all() or (close <= 0).any():
+        raise ValueError("Close prices must be valid, finite and positive.")
+    if any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, np.integer)) or v < 2
+           for v in (fast, slow, momentum_window)):
+        raise ValueError("Fast, slow and momentum windows must be whole numbers of at least 2.")
+    if fast >= slow and strategy in {"Moving Average Crossover", "MACD Crossover"}:
+        raise ValueError("Fast window must be smaller than slow window.")
+    if not np.isfinite([rsi_entry, rsi_exit]).all() or not 0 <= rsi_entry < rsi_exit <= 100:
+        raise ValueError("RSI thresholds must satisfy 0 <= entry < exit <= 100.")
     if strategy == "Moving Average Crossover":
-        if fast >= slow:
-            raise ValueError("Fast MA harus lebih kecil dari Slow MA.")
         fast_ma, slow_ma = close.rolling(fast).mean(), close.rolling(slow).mean()
         signal = (fast_ma > slow_ma).astype(float)
         signal[fast_ma.isna() | slow_ma.isna()] = 0.0
@@ -62,8 +81,6 @@ def strategy_signal(frame: pd.DataFrame, strategy: str, fast: int = 20,
         momentum = close.pct_change(momentum_window)
         return (momentum > 0).astype(float).where(momentum.notna(), 0.0)
     if strategy == "MACD Crossover":
-        if fast >= slow:
-            raise ValueError("Fast EMA harus lebih kecil dari Slow EMA.")
         fast_ema = close.ewm(span=fast, adjust=False, min_periods=fast).mean()
         slow_ema = close.ewm(span=slow, adjust=False, min_periods=slow).mean()
         macd = fast_ema - slow_ema
@@ -95,16 +112,34 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
                        fee_bps: float = 10.0, slippage_bps: float = 5.0,
                        stop_loss_pct: float = 0.0, take_profit_pct: float = 0.0,
                        max_daily_loss_pct: float = 3.0) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    if not isinstance(frame, pd.DataFrame) or frame.empty or frame.columns.has_duplicates:
+        raise ValueError("Backtest input must be a non-empty OHLCV DataFrame with unique columns.")
+    if not REQUIRED.issubset(frame.columns):
+        raise ValueError("Backtest input requires Date, Open, High, Low, Close and Volume.")
+    numeric_params = [initial_capital, risk_pct, max_position_pct, fee_bps, slippage_bps,
+                      stop_loss_pct, take_profit_pct, max_daily_loss_pct]
+    if any(isinstance(v, (bool, np.bool_)) for v in numeric_params) or not np.isfinite(numeric_params).all():
+        raise ValueError("Capital, risk and execution parameters must be finite numeric values.")
     if initial_capital <= 0 or not 0 < risk_pct <= 10 or not 0 < max_position_pct <= 100:
         raise ValueError("Periksa modal, risk budget (0–10%) dan batas posisi (0–100%).")
-    if min(fee_bps, slippage_bps, stop_loss_pct, take_profit_pct, max_daily_loss_pct) < 0:
-        raise ValueError("Biaya, stop, target dan batas rugi tidak boleh negatif.")
+    if min(fee_bps, slippage_bps, stop_loss_pct, take_profit_pct, max_daily_loss_pct) < 0 or max(fee_bps, slippage_bps) > 5000 or max(stop_loss_pct, take_profit_pct, max_daily_loss_pct) > 100:
+        raise ValueError("Biaya harus 0–5,000 bps; stop, target dan batas rugi harus 0–100%.")
     data = frame.copy().reset_index(drop=True)
+    for col in REQUIRED - {"Date"}:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce")
+    if data[list(REQUIRED)].isna().any().any() or not np.isfinite(data[list(REQUIRED - {"Date"})].to_numpy(dtype=float)).all():
+        raise ValueError("Backtest OHLCV rows must be valid and finite.")
+    if data["Date"].duplicated().any() or not data["Date"].is_monotonic_increasing:
+        raise ValueError("Backtest dates must be unique and chronological.")
+    if (data[["Open", "High", "Low", "Close"]] <= 0).any().any() or (data["Volume"] < 0).any():
+        raise ValueError("OHLC prices must be positive and volume must be non-negative.")
+    if (data["High"] < data[["Open", "Close", "Low"]].max(axis=1)).any() or (data["Low"] > data[["Open", "Close", "High"]].min(axis=1)).any():
+        raise ValueError("OHLC high/low range is inconsistent.")
     raw = strategy_signal(data, strategy, fast, slow, rsi_entry, rsi_exit, momentum_window)
     # Signals are formed on close and only become tradable on the next bar.
     desired = raw.shift(1).fillna(0.0).clip(0, 1)
     close_ret = data["Close"].pct_change().fillna(0.0)
-    open_to_close = data["Close"] / data["Open"] - 1
     # Risk-based notional cap: risk budget divided by stop distance, bounded by max allocation.
     risk_weight = min(max_position_pct / 100.0,
                       (risk_pct / stop_loss_pct) if stop_loss_pct > 0 else max_position_pct / 100.0)
@@ -144,6 +179,8 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
             if daily <= -max_daily_loss_pct / 100.0:
                 halted = True
         equity *= max(0.0, 1.0 + daily)
+        if not np.isfinite(equity):
+            raise ValueError("Paper backtest equity overflowed.")
         equity_values.append(equity)
         net_returns.append(daily)
         costs.append(day_cost)
