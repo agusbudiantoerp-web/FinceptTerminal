@@ -8,10 +8,10 @@ import pandas as pd
 import streamlit as st
 
 try:
-    from .oms_persistence import database_path, load_state, save_order_event
+    from .oms_persistence import database_path, load_state, save_order_event, save_ems_artifact, load_latest_ems_artifact
     from .portfolio_ledger import list_accounts, post_fill
 except ImportError:  # Streamlit adds streamlit_app/ directly to sys.path.
-    from oms_persistence import database_path, load_state, save_order_event
+    from oms_persistence import database_path, load_state, save_order_event, save_ems_artifact, load_latest_ems_artifact
     from portfolio_ledger import list_accounts, post_fill
 
 
@@ -396,16 +396,23 @@ def order_management_page() -> None:
                 plan_key = hashlib.sha256(
                     pd.DataFrame(plan_records).to_json(orient="records", date_format="iso").encode("utf-8")
                 ).hexdigest()
-                st.session_state["ulil_oms_ems_plan"] = {
+                plan_payload = {
                     "parent_order_id": order.get("Order ID"), "plan_key": plan_key,
                     "schedule": plan_records, "summary": ems_summary,
                 }
-                st.success(f"Created {len(schedule)} simulated child-order slices. Broker routing: DISABLED.")
+                save_ems_artifact(order.get("Order ID"), "PLAN", plan_key, plan_payload)
+                st.session_state["ulil_oms_ems_plan"] = plan_payload
+                st.success(f"Created {len(schedule)} simulated child-order slices. Saved to OMS database. Broker routing: DISABLED.")
             except (ValueError, TypeError, KeyError) as exc:
                 st.error(f"EMS plan rejected: {exc}")
     else:
         st.caption("EMS planning is available only for active paper parent orders.")
     saved_plan = st.session_state.get("ulil_oms_ems_plan")
+    if not saved_plan or saved_plan.get("parent_order_id") != order.get("Order ID"):
+        stored_plan = load_latest_ems_artifact(order.get("Order ID"), "PLAN")
+        saved_plan = stored_plan.get("payload") if stored_plan else None
+        if saved_plan:
+            st.session_state["ulil_oms_ems_plan"] = saved_plan
     if saved_plan and saved_plan.get("parent_order_id") == order.get("Order ID"):
         st.markdown("**Latest simulated execution plan**")
         summary = saved_plan.get("summary", {})
@@ -438,14 +445,24 @@ def order_management_page() -> None:
             try:
                 execution_fills = pd.read_csv(execution_report_file)
                 recon, recon_summary = reconcile_ems_fills(plan_frame, execution_fills)
-                st.session_state["ulil_oms_ems_recon"] = {
+                recon_payload = {
                     "parent_order_id": order.get("Order ID"),
                     "plan_key": saved_plan.get("plan_key"),
                     "rows": recon.to_dict("records"), "summary": recon_summary,
                 }
+                recon_key = hashlib.sha256(
+                    pd.DataFrame(recon.to_dict("records")).to_json(orient="records", date_format="iso").encode("utf-8")
+                ).hexdigest()
+                save_ems_artifact(order.get("Order ID"), "RECONCILIATION", recon_key, recon_payload)
+                st.session_state["ulil_oms_ems_recon"] = recon_payload
             except (ValueError, TypeError, KeyError) as exc:
                 st.error(f"Execution reconciliation rejected: {exc}")
         saved_recon = st.session_state.get("ulil_oms_ems_recon")
+        if not saved_recon or saved_recon.get("parent_order_id") != order.get("Order ID"):
+            stored_recon = load_latest_ems_artifact(order.get("Order ID"), "RECONCILIATION")
+            saved_recon = stored_recon.get("payload") if stored_recon else None
+            if saved_recon:
+                st.session_state["ulil_oms_ems_recon"] = saved_recon
         if (saved_recon and saved_recon.get("parent_order_id") == order.get("Order ID")
                 and saved_recon.get("plan_key") == saved_plan.get("plan_key")):
             recon_summary = saved_recon.get("summary", {})
