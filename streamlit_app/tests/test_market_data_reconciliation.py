@@ -25,16 +25,15 @@ class ProviderReconciliationTests(unittest.TestCase):
         frame = self.quotes()
         frame.loc[0, "Last"] = float("inf")
         frame.loc[1, "Provider"] = " "
-        with self.assertRaisesRegex(ValueError, "No valid quote"):
+        with self.assertRaisesRegex(ValueError, "Last contains non-numeric or non-finite"):
             normalize_provider_quotes(frame)
 
     def test_rejects_crossed_optional_bid_ask(self):
         frame = self.quotes()
         frame.loc[0, "Bid"] = 101.0
         frame.loc[0, "Ask"] = 100.0
-        result = normalize_provider_quotes(frame)
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result.iloc[0]["Provider"], "Feed B")
+        with self.assertRaisesRegex(ValueError, "One or more quote rows are invalid"):
+            normalize_provider_quotes(frame)
 
     def test_reconciliation_flags_price_skew_and_stale(self):
         frame = self.quotes()
@@ -53,11 +52,22 @@ class ProviderReconciliationTests(unittest.TestCase):
 
     def test_quote_normalization_handles_optional_numeric_fields(self):
         frame = self.quotes()
-        frame.loc[0, "Volume"] = float("inf")
-        frame.loc[1, "Volume"] = -1
+        frame.loc[0, "Volume"] = float("nan")
         result = normalize_provider_quotes(frame)
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result.iloc[0]["Provider"], "Feed A")
+        self.assertEqual(len(result), 2)
+        self.assertTrue(result["Volume"].isna().all())
+
+    def test_rejects_nonfinite_supplied_optional_volume(self):
+        frame = self.quotes()
+        frame.loc[0, "Volume"] = float("inf")
+        with self.assertRaisesRegex(ValueError, "Volume contains non-numeric or non-finite"):
+            normalize_provider_quotes(frame)
+
+    def test_rejects_negative_optional_volume(self):
+        frame = self.quotes()
+        frame.loc[0, "Volume"] = -1
+        with self.assertRaisesRegex(ValueError, "One or more quote rows are invalid"):
+            normalize_provider_quotes(frame)
 
     def test_session_calendar_rejects_invalid_weekdays(self):
         with self.assertRaisesRegex(ValueError, "Weekdays"):
