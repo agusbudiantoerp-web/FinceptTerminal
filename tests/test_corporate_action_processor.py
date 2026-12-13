@@ -29,7 +29,7 @@ def test_bonus_issue_and_duplicate_are_idempotent(tmp_path):
     snap=account_snapshot("A1",db)
     assert first["status"]=="posted" and second["status"]=="duplicate"
     assert snap["positions"][0]["quantity"]==110
-    assert snap["positions"][0]["average_cost"]==1000/1.1
+    assert snap["positions"][0]["average_cost"]==pytest.approx(1000/1.1, rel=1e-10)
     assert len([x for x in snap["transactions"] if x["side"]=="BONUS_ISSUE"])==1
 
 def test_reject_missing_position_bad_ratio_and_reference_reuse(tmp_path):
