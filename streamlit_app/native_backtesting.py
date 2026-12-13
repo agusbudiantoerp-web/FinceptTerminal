@@ -127,9 +127,43 @@ def validate_backtest_request(payload: dict) -> None:
         raise ValueError("Strategy parameters must be an object.")
 
 
+
+def validate_monte_carlo_request(payload: dict) -> None:
+    """Validate Monte Carlo controls before invoking the native Fincept provider."""
+    if not isinstance(payload, dict):
+        raise ValueError("Monte Carlo request must be an object.")
+    method = payload.get("mcMethod", "block_bootstrap")
+    if not isinstance(method, str) or method not in {
+        "trade_bootstrap", "trade_shuffle", "returns_bootstrap", "block_bootstrap"
+    }:
+        raise ValueError("Unsupported Monte Carlo resampling method.")
+    for field, low, high in (("mcSimulations", 100, 20000), ("mcSeed", 0, 2147483647)):
+        value = payload.get(field, 1000 if field == "mcSimulations" else 42)
+        if isinstance(value, bool):
+            raise ValueError(f"{field} must be an integer.")
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{field} must be an integer.") from None
+        if not math.isfinite(numeric) or not numeric.is_integer() or not low <= numeric <= high:
+            raise ValueError(f"{field} must be an integer between {low} and {high}.")
+    for field, low, high in (("mcBlockSize", 1.0, 500.0), ("mcRuinLevel", 0.01, 0.99)):
+        value = payload.get(field, 20.0 if field == "mcBlockSize" else 0.5)
+        if isinstance(value, bool):
+            raise ValueError(f"{field} must be finite and between {low} and {high}.")
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{field} must be finite and between {low} and {high}.") from None
+        if not math.isfinite(numeric) or not low <= numeric <= high:
+            raise ValueError(f"{field} must be finite and between {low} and {high}.")
+
+
 def _native_backtest_call(command: str, payload: dict, timeout: int = 600):
-    if command == "run_backtest":
+    if command in {"run_backtest", "monte_carlo"}:
         validate_backtest_request(payload)
+    if command == "monte_carlo":
+        validate_monte_carlo_request(payload)
     if not PROVIDER.is_file():
         raise FileNotFoundError("Native Fincept backtesting provider is missing from the repository.")
     env = os.environ.copy()
@@ -258,6 +292,44 @@ def native_backtesting_page():
             with wf3:
                 wf_step_days = int(st.number_input("Advance each window (days)", min_value=1, max_value=365, value=63, step=7))
             st.caption("Each test window is evaluated by the native engine using the same frozen strategy configuration. Training windows roll forward; this is not automatic parameter optimization.")
+
+        st.subheader("Monte Carlo robustness")
+        run_monte_carlo = st.checkbox("Run Monte Carlo after the backtest", value=False, key="native_bt_mc_enabled")
+        mc_method = "block_bootstrap"
+        mc_simulations, mc_seed, mc_block_size, mc_ruin_level = 2000, 42, 20.0, 0.5
+        if run_monte_carlo:
+            mc1, mc2 = st.columns(2)
+            with mc1:
+                mc_method = st.selectbox(
+                    "Resampling method",
+                    ["block_bootstrap", "returns_bootstrap", "trade_bootstrap", "trade_shuffle"],
+                    format_func=lambda x: {
+                        "block_bootstrap": "Stationary block bootstrap (recommended)",
+                        "returns_bootstrap": "Independent daily-return bootstrap",
+                        "trade_bootstrap": "Trade bootstrap (minimum 3 trades)",
+                        "trade_shuffle": "Trade shuffle (drawdown path only)",
+                    }[x],
+                    key="native_bt_mc_method",
+                )
+                mc_simulations = int(st.number_input(
+                    "Simulation paths", min_value=100, max_value=20000, value=2000, step=100,
+                    key="native_bt_mc_sims",
+                ))
+            with mc2:
+                mc_seed = int(st.number_input(
+                    "Reproducible random seed", min_value=0, max_value=2147483647, value=42,
+                    key="native_bt_mc_seed",
+                ))
+                mc_block_size = float(st.number_input(
+                    "Mean block length (bars)", min_value=1.0, max_value=500.0, value=20.0, step=1.0,
+                    disabled=mc_method != "block_bootstrap", key="native_bt_mc_block",
+                ))
+                mc_ruin_level = float(st.slider(
+                    "Ruin threshold (% of initial capital)", min_value=1, max_value=99, value=50,
+                    key="native_bt_mc_ruin",
+                )) / 100.0
+            st.caption("Monte Carlo reruns the native backtest before resampling. Block bootstrap preserves short-range return clustering; results are scenario distributions, not forecasts.")
+
         st.subheader("Strategy parameters")
         params = {}
         required_params = []
@@ -323,6 +395,14 @@ def native_backtesting_page():
                 "params": params,
             },
         }
+        if run_monte_carlo:
+            payload.update({
+                "mcMethod": mc_method,
+                "mcSimulations": mc_simulations,
+                "mcSeed": mc_seed,
+                "mcBlockSize": mc_block_size,
+                "mcRuinLevel": mc_ruin_level,
+            })
         if use_holdout and use_walk_forward:
             st.error("Choose either a single holdout or rolling walk-forward validation, not both.")
             return
@@ -414,6 +494,14 @@ def native_backtesting_page():
             st.error(f"Native backtest failed: {exc}")
             return
         data = result.get("data") or {}
+        monte_carlo_result = None
+        if run_monte_carlo:
+            try:
+                with st.spinner("Running native Monte Carlo resampling paths…"):
+                    mc_response, _mc_diagnostics = _native_backtest_call("monte_carlo", payload, timeout=900)
+                monte_carlo_result = mc_response.get("data") or {}
+            except Exception as exc:
+                st.warning(f"Backtest completed, but Monte Carlo did not: {exc}")
         stats = data.get("statistics") or {}
         costs = data.get("costs") or {}
         st.session_state["native_bt_last_result"] = data
@@ -459,6 +547,33 @@ def native_backtesting_page():
                 "application/json",
             )
             st.warning("The holdout is evaluated separately with unchanged strategy parameters. It is a single chronological split, not walk-forward analysis; results remain sensitive to market regime, survivorship and data quality.")
+        if monte_carlo_result:
+            st.subheader("Monte Carlo robustness distribution")
+            mc_stats = monte_carlo_result.get("stats") or monte_carlo_result.get("statistics") or {}
+            mc_metrics = [
+                ("Probability of loss", mc_stats.get("probLoss"), "percent"),
+                ("Probability of ruin", mc_stats.get("probRuin"), "percent"),
+                ("95th percentile max drawdown", mc_stats.get("ddP95"), "percent"),
+                ("Median final equity", mc_stats.get("finalP50"), "number"),
+                ("5th percentile final equity", mc_stats.get("finalP5"), "number"),
+                ("95th percentile final equity", mc_stats.get("finalP95"), "number"),
+            ]
+            mc_cols = st.columns(3)
+            for mc_col, (label, value, kind) in zip(mc_cols * 2, mc_metrics):
+                if value is None:
+                    shown = "Not available for this resampling method"
+                elif kind == "percent":
+                    shown = f"{float(value) * 100:.2f}%"
+                else:
+                    shown = f"{float(value):,.2f}"
+                mc_col.metric(label, shown)
+            st.download_button(
+                "EXPORT MONTE CARLO RESULTS JSON",
+                json.dumps(monte_carlo_result, indent=2, ensure_ascii=False, default=str).encode("utf-8"),
+                "native_fincept_monte_carlo.json",
+                "application/json",
+            )
+            st.caption("Monte Carlo results are conditional on the selected historical strategy, data and resampling assumptions. They are not probability forecasts or investment recommendations.")
         st.subheader("Backtest results" + (" · OUT-OF-SAMPLE HOLDOUT" if holdout_data else ""))
         preferred = [
             ("Total return", stats.get("totalReturn"), "%"),
