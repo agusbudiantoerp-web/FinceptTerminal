@@ -5,11 +5,13 @@ on:
     paths:
       - "streamlit_app/risk_budgeting.py"
       - "tests/test_risk_budgeting.py"
+      - "streamlit_app/tests/test_risk_budgeting.py"
       - ".github/workflows/ulil-risk-budgeting-tests.yml"
   pull_request:
     paths:
       - "streamlit_app/risk_budgeting.py"
       - "tests/test_risk_budgeting.py"
+      - "streamlit_app/tests/test_risk_budgeting.py"
       - ".github/workflows/ulil-risk-budgeting-tests.yml"
 
 jobs:
