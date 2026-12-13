@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import math
 import numpy as np
 import pandas as pd
@@ -386,7 +387,14 @@ def order_management_page() -> None:
                     ems_summary["Pre-Trade Risk"] = risk_report
                 else:
                     ems_summary["Pre-Trade Risk"] = {"Gate Status": "NOT RUN", "Reason": "Upload holdings to evaluate child orders."}
-                st.session_state["ulil_oms_ems_plan"] = {"parent_order_id": order.get("Order ID"), "schedule": schedule.to_dict("records"), "summary": ems_summary}
+                plan_records = schedule.to_dict("records")
+                plan_key = hashlib.sha256(
+                    pd.DataFrame(plan_records).to_json(orient="records", date_format="iso").encode("utf-8")
+                ).hexdigest()
+                st.session_state["ulil_oms_ems_plan"] = {
+                    "parent_order_id": order.get("Order ID"), "plan_key": plan_key,
+                    "schedule": plan_records, "summary": ems_summary,
+                }
                 st.success(f"Created {len(schedule)} simulated child-order slices. Broker routing: DISABLED.")
             except (ValueError, TypeError, KeyError) as exc:
                 st.error(f"EMS plan rejected: {exc}")
@@ -427,12 +435,14 @@ def order_management_page() -> None:
                 recon, recon_summary = reconcile_ems_fills(plan_frame, execution_fills)
                 st.session_state["ulil_oms_ems_recon"] = {
                     "parent_order_id": order.get("Order ID"),
+                    "plan_key": saved_plan.get("plan_key"),
                     "rows": recon.to_dict("records"), "summary": recon_summary,
                 }
             except (ValueError, TypeError, KeyError) as exc:
                 st.error(f"Execution reconciliation rejected: {exc}")
         saved_recon = st.session_state.get("ulil_oms_ems_recon")
-        if saved_recon and saved_recon.get("parent_order_id") == order.get("Order ID"):
+        if (saved_recon and saved_recon.get("parent_order_id") == order.get("Order ID")
+                and saved_recon.get("plan_key") == saved_plan.get("plan_key")):
             recon_summary = saved_recon.get("summary", {})
             st.metric("Execution reconciliation", recon_summary.get("Gate Status", "NOT RUN"))
             rc = st.columns(4)
@@ -479,12 +489,15 @@ def order_management_page() -> None:
                             order.get("Account ID", "PAPER-DEFAULT"), updated_order, fill_event,
                             idempotency_key=f"EMS:{order.get('Order ID')}:{parent_fill['Reconciliation Key']}",
                         )
-                        save_order_event(updated_order, fill_event)
-                        existing[selected] = updated_order
-                        st.session_state["ulil_oms_orders"] = existing
-                        st.session_state.setdefault("ulil_oms_events", []).append(fill_event)
-                        st.success(f"Paper ledger posting: {posting.get('status')} · OMS: {updated_order['Status']}")
-                        st.rerun()
+                        if posting.get("status") == "duplicate":
+                            st.warning("This exact EMS reconciliation was already posted. OMS lifecycle was not advanced again.")
+                        else:
+                            save_order_event(updated_order, fill_event)
+                            existing[selected] = updated_order
+                            st.session_state["ulil_oms_orders"] = existing
+                            st.session_state.setdefault("ulil_oms_events", []).append(fill_event)
+                            st.success(f"Paper ledger posting: {posting.get('status')} · OMS: {updated_order['Status']}")
+                            st.rerun()
             except (ValueError, TypeError, KeyError) as exc:
                 st.warning(f"Paper ledger posting is unavailable: {exc}")
     status = order.get("Status")
