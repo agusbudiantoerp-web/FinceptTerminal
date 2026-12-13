@@ -11,10 +11,18 @@ JOURNAL_COLUMNS = ["Journal ID","Line No","Date","Account Code","Description","D
 
 
 def _finite_numeric(frame: pd.DataFrame, cols: list[str]) -> bool:
-    return all(pd.to_numeric(frame[c], errors="coerce").notna().all() and np.isfinite(pd.to_numeric(frame[c], errors="coerce").to_numpy(dtype=float)).all() for c in cols)
+    for column in cols:
+        if frame[column].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            return False
+        values = pd.to_numeric(frame[column], errors="coerce")
+        if values.isna().any() or not np.isfinite(values.to_numpy(dtype=float)).all():
+            return False
+    return True
 
 
 def validate_accruals(accruals: pd.DataFrame, account_codes: set[str]) -> tuple[pd.DataFrame, list[str]]:
+    if not isinstance(accruals, pd.DataFrame) or accruals.columns.has_duplicates:
+        return pd.DataFrame(), ["Accrual input must be a DataFrame with unique columns."]
     missing=[c for c in ACCRUAL_COLUMNS if c not in accruals.columns]
     if missing: return pd.DataFrame(), [f"Missing accrual columns: {', '.join(missing)}"]
     out=accruals[ACCRUAL_COLUMNS].copy()
@@ -42,7 +50,10 @@ def validate_accruals(accruals: pd.DataFrame, account_codes: set[str]) -> tuple[
 def build_accrual_journal(accruals: pd.DataFrame, base_currency: str) -> pd.DataFrame:
     rows=[]
     for _,r in accruals.iterrows():
-        base_amount=round(float(r["Foreign Amount"])*float(r["Booking FX to Base"]),2)
+        with np.errstate(over="ignore", invalid="ignore"):
+            base_amount=round(float(r["Foreign Amount"])*float(r["Booking FX to Base"]),2)
+        if not np.isfinite(base_amount):
+            raise ValueError(f"Accrual journal amount overflowed for {r['Accrual ID']}.")
         common={"Date":r["Accrual Date"],"Description":r["Description"],"Base Currency":base_currency.upper(),
                 "Source Currency":r["Currency"],"Source Amount":float(r["Foreign Amount"]),"FX Rate":float(r["Booking FX to Base"])}
         rows.extend([
@@ -53,6 +64,8 @@ def build_accrual_journal(accruals: pd.DataFrame, base_currency: str) -> pd.Data
 
 
 def validate_settlements(settlements: pd.DataFrame, accruals: pd.DataFrame, account_codes: set[str] | None = None) -> tuple[pd.DataFrame,list[str]]:
+    if not isinstance(settlements, pd.DataFrame) or settlements.columns.has_duplicates:
+        return pd.DataFrame(), ["Settlement input must be a DataFrame with unique columns."]
     missing=[c for c in SETTLEMENT_COLUMNS if c not in settlements.columns]
     if missing: return pd.DataFrame(),[f"Missing settlement columns: {', '.join(missing)}"]
     out=settlements[SETTLEMENT_COLUMNS].copy()
@@ -69,14 +82,21 @@ def validate_settlements(settlements: pd.DataFrame, accruals: pd.DataFrame, acco
         if (out["Foreign Amount Settled"]<=0).any() or (out["Settlement FX to Base"]<=0).any(): errors.append("Settlement amount and FX must be positive.")
     known=set(accruals["Accrual ID"])
     if not set(out["Accrual ID"]).issubset(known): errors.append("Settlement references an unknown accrual.")
-    if not out["Cash Account"].isin(set(accruals["Debit Account"])|set(accruals["Credit Account"])|set(out["Cash Account"])).all():
-        errors.append("Invalid cash account.")
+    if account_codes is not None:
+        unknown_cash = set(out["Cash Account"]) - set(account_codes)
+        if unknown_cash:
+            errors.append("Unknown cash accounts: " + ", ".join(sorted(unknown_cash)))
+    elif out["Cash Account"].eq("").any():
+        errors.append("Cash account is required.")
     if not errors:
         booked=accruals.set_index("Accrual ID")
         totals=out.groupby("Accrual ID")["Foreign Amount Settled"].sum()
-        for aid,amount in totals.items():
-            if amount-float(booked.loc[aid,"Foreign Amount"])>1e-8:
-                errors.append(f"Settlements exceed accrued foreign amount for {aid}.")
+        if not np.isfinite(totals.to_numpy(dtype=float)).all():
+            errors.append("Settlement totals overflowed.")
+        else:
+            for aid,amount in totals.items():
+                if amount-float(booked.loc[aid,"Foreign Amount"])>1e-8:
+                    errors.append(f"Settlements exceed accrued foreign amount for {aid}.")
     return out,errors
 
 
@@ -86,9 +106,12 @@ def build_settlement_journal(accruals: pd.DataFrame, settlements: pd.DataFrame, 
     rows=[]
     for _,s in settlements.iterrows():
         a=lookup.loc[s["Accrual ID"]]
-        carrying=round(float(s["Foreign Amount Settled"])*float(a["Booking FX to Base"]),2)
-        cash=round(float(s["Foreign Amount Settled"])*float(s["Settlement FX to Base"]),2)
-        delta=round(cash-carrying,2)
+        with np.errstate(over="ignore", invalid="ignore"):
+            carrying=round(float(s["Foreign Amount Settled"])*float(a["Booking FX to Base"]),2)
+            cash=round(float(s["Foreign Amount Settled"])*float(s["Settlement FX to Base"]),2)
+            delta=round(cash-carrying,2)
+        if not np.isfinite([carrying, cash, delta]).all():
+            raise ValueError(f"Settlement journal amount overflowed for {s['Settlement ID']}.")
         jid=f"SETTLE-{s['Settlement ID']}"
         common={"Date":s["Settlement Date"],"Base Currency":base_currency.upper(),"Source Currency":a["Currency"],
                 "Source Amount":float(s["Foreign Amount Settled"]),"FX Rate":float(s["Settlement FX to Base"])}
@@ -146,6 +169,13 @@ def build_open_fx_remeasurement(accruals: pd.DataFrame, settlements: pd.DataFram
 def validate_generated_journals(journal: pd.DataFrame, account_codes: set[str], tolerance: float=0.01) -> list[str]:
     errors=[]
     if journal.empty: return errors
+    required = {"Journal ID", "Account Code", "Debit", "Credit"}
+    if not required.issubset(journal.columns):
+        return ["Generated journal is missing required control columns."]
+    if not _finite_numeric(journal, ["Debit", "Credit"]):
+        return ["Generated journal debit and credit values must be finite numeric values."]
+    if (journal[["Debit", "Credit"]] < 0).any().any():
+        return ["Generated journal debit and credit values cannot be negative."]
     unknown=set(journal["Account Code"])-account_codes
     if unknown: errors.append("Generated journal references unknown accounts: "+", ".join(sorted(unknown)))
     totals=journal.groupby("Journal ID")[["Debit","Credit"]].sum()
