@@ -55,3 +55,41 @@ def test_rejects_duplicate_accounts_per_trade():
     instructions.loc[1, "Account"] = "A"
     with pytest.raises(ValueError, match="unique"):
         allocate_block_fills(fills, instructions)
+
+
+def test_rejects_duplicate_input_columns():
+    fills, instructions = sample()
+    fills.columns = ["Trade Ref", "Symbol", "Side", "Filled Quantity", "Average Price", "Average Price", "Currency"]
+    with pytest.raises(ValueError, match="columns must be unique"):
+        allocate_block_fills(fills, instructions)
+
+
+def test_rejects_null_identifiers_before_string_normalization():
+    fills, instructions = sample()
+    fills.loc[0, "Trade Ref"] = None
+    with pytest.raises(ValueError, match="cannot be null"):
+        allocate_block_fills(fills, instructions)
+
+
+def test_rejects_boolean_numeric_fields():
+    fills, instructions = sample()
+    fills["Filled Quantity"] = fills["Filled Quantity"].astype(object)
+    fills.loc[0, "Filled Quantity"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        allocate_block_fills(fills, instructions)
+
+
+def test_rejects_boolean_allocation_tolerance():
+    fills, instructions = sample()
+    with pytest.raises(ValueError, match="finite non-negative"):
+        allocate_block_fills(fills, instructions, True)
+
+
+def test_rejects_overflowed_allocated_notional():
+    fills, instructions = sample()
+    fills.loc[0, "Filled Quantity"] = 2
+    fills.loc[0, "Average Price"] = 1e308
+    instructions["Allocation %"] = [50, 50]
+    instructions["Lot Size"] = [1, 1]
+    with pytest.raises(ValueError, match="notional overflowed"):
+        allocate_block_fills(fills, instructions)
