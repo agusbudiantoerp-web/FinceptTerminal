@@ -165,6 +165,11 @@ def analyze_rating_migrations(migrations):
 def migration_implied_credit_loss(exposures, transition_probabilities, rating_pd_by_rating,
                                   horizon_years=5, default_rating="D"):
     """Project obligor rating-state probabilities and migration-implied cumulative default loss."""
+    if isinstance(horizon_years, (bool, np.bool_)) or not isinstance(horizon_years, (int, np.integer)):
+        raise ValueError("Projection horizon must be a whole number from 1 to 30 years.")
+    horizon = int(horizon_years)
+    if horizon < 1 or horizon > 30:
+        raise ValueError("Projection horizon must be a whole number from 1 to 30 years.")
     frame = validate_credit_exposures(exposures)
     matrix = pd.DataFrame(transition_probabilities).copy()
     if matrix.empty or matrix.index.has_duplicates or matrix.columns.has_duplicates:
@@ -187,11 +192,6 @@ def migration_implied_credit_loss(exposures, transition_probabilities, rating_pd
     matrix.loc[non_default] = matrix.loc[non_default].div(totals.loc[non_default], axis=0)
     matrix.loc[str(default_rating)] = 0.0
     matrix.loc[str(default_rating), str(default_rating)] = 1.0
-    if isinstance(horizon_years, (bool, np.bool_)) or not isinstance(horizon_years, (int, np.integer)):
-        raise ValueError("Projection horizon must be a whole number from 1 to 30 years.")
-    horizon = int(horizon_years)
-    if horizon < 1 or horizon > 30:
-        raise ValueError("Projection horizon must be a whole number from 1 to 30 years.")
     if not isinstance(rating_pd_by_rating, dict) or not rating_pd_by_rating:
         raise ValueError("Rating PD assumptions must be a non-empty mapping.")
     pd_map = {str(k).strip(): _probability(v, f"PD for rating {k}") for k, v in rating_pd_by_rating.items()}

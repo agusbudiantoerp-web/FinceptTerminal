@@ -189,7 +189,7 @@ def test_fail_risk_triage_scores_old_open_delivery_fail_as_high():
 
 
 def test_settlement_reconciliation_rejects_boolean_fields_and_tolerances():
-    bad = trade(); bad.loc[0, "Quantity"] = True
+    bad = trade(); bad["Quantity"] = bad["Quantity"].astype(object); bad.loc[0, "Quantity"] = True
     with pytest.raises(ValueError, match="boolean"):
         reconcile_settlements(bad, custodian())
     with pytest.raises(ValueError, match="boolean"):

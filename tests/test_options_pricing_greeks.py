@@ -108,6 +108,7 @@ def test_implied_volatility_surface_calibrates_chain_and_total_variance():
 @pytest.mark.parametrize("bad_value", [True, __import__("numpy").bool_(True)])
 def test_volatility_surface_rejects_boolean_numeric_inputs(bad_value):
     chain = _sample_option_chain()
+    chain["market_price"] = chain["market_price"].astype(object)
     chain.loc[0, "market_price"] = bad_value
     with pytest.raises(ValueError, match="boolean"):
         build_implied_volatility_surface(chain)
@@ -138,6 +139,7 @@ def test_volatility_surface_rejects_extreme_maturity_and_rates():
 
 def test_surface_diagnostics_reject_boolean_values_and_tolerance():
     surface = build_implied_volatility_surface(_sample_option_chain())
+    surface["total_variance"] = surface["total_variance"].astype(object)
     surface.loc[0, "total_variance"] = True
     with pytest.raises(ValueError, match="boolean"):
         diagnose_option_surface(surface)
@@ -151,6 +153,7 @@ def test_option_portfolio_stress_rejects_boolean_fields_and_fractional_days():
         "spot":100,"strike":100,"maturity_years":1,"risk_free_rate":0.03,"dividend_yield":0,
         "implied_volatility":0.2}])
     invalid = positions.copy()
+    invalid["quantity"] = invalid["quantity"].astype(object)
     invalid.loc[0, "quantity"] = True
     with pytest.raises(ValueError, match="boolean"):
         aggregate_option_portfolio_stress(invalid)
