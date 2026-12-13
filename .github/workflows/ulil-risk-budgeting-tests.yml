@@ -25,4 +25,4 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install numpy pandas scipy pytest plotly streamlit
-      - run: PYTHONPATH=. pytest -q ../tests/test_risk_budgeting.py
+      - run: PYTHONPATH=.. pytest -q tests/test_risk_budgeting.py
