@@ -92,15 +92,29 @@ def parse_orderbook(upload) -> pd.DataFrame:
             frame["MidPrice"],
         )
     frame["Top Depth"] = total
-    if (not np.isfinite(frame[["Microprice", "Top Depth"]].to_numpy(dtype=float)).all()
-            or not np.isfinite(frame.loc[total > 0, "Top Imbalance"].to_numpy(dtype=float)).all()):
+    with np.errstate(over="ignore", invalid="ignore"):
+        frame["Bid Notional"] = frame["BidPrice"] * frame["BidSize"]
+        frame["Ask Notional"] = frame["AskPrice"] * frame["AskSize"]
+        frame["Depth Notional"] = frame["Bid Notional"] / 2 + frame["Ask Notional"] / 2
+    frame["Depth Imbalance"] = np.where(
+        frame["Depth Notional"] > 0,
+        (frame["Bid Notional"] - frame["Ask Notional"]) / (frame["Bid Notional"] + frame["Ask Notional"]),
+        np.nan,
+    )
+    frame = frame.sort_values(["Symbol", "Timestamp"]).reset_index(drop=True)
+    frame["Mid Return (bps)"] = frame.groupby("Symbol", sort=False)["MidPrice"].pct_change() * 10000
+    frame["Spread Percentile"] = frame.groupby("Symbol", sort=False)["Spread (bps)"].rank(pct=True) * 100
+    derived = ["Microprice", "Top Depth", "Bid Notional", "Ask Notional", "Depth Notional"]
+    if (not np.isfinite(frame[derived].to_numpy(dtype=float)).all()
+            or not np.isfinite(frame.loc[total > 0, "Top Imbalance"].to_numpy(dtype=float)).all()
+            or not np.isfinite(frame.loc[frame["Depth Notional"] > 0, "Depth Imbalance"].to_numpy(dtype=float)).all()):
         raise ValueError("Derived order-book imbalance, microprice and depth must remain finite.")
-    return frame.sort_values(["Symbol", "Timestamp"]).reset_index(drop=True)
+    return frame
 
 
 def microstructure_metrics(bars: pd.DataFrame, bins: int = 40) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    if not isinstance(bars, pd.DataFrame) or bars.empty:
-        raise ValueError("OHLCV bars must be a non-empty DataFrame.")
+    if not isinstance(bars, pd.DataFrame) or bars.empty or bars.columns.has_duplicates:
+        raise ValueError("OHLCV bars must be a non-empty DataFrame with unique columns.")
     if not isinstance(bins, int) or isinstance(bins, bool) or bins < 2 or bins > 500:
         raise ValueError("Volume profile bins must be an integer between 2 and 500.")
     required = {"Date", "Open", "High", "Low", "Close", "Volume"}
@@ -108,10 +122,21 @@ def microstructure_metrics(bars: pd.DataFrame, bins: int = 40) -> tuple[pd.DataF
     if missing:
         raise ValueError("Missing microstructure fields: " + ", ".join(sorted(missing)))
     numeric = ["Open", "High", "Low", "Close", "Volume"]
-    values = bars[numeric].to_numpy(dtype=float)
-    if not np.isfinite(values).all() or (bars[["Open", "High", "Low", "Close"]] <= 0).any().any() or (bars["Volume"] < 0).any():
+    if any(pd.api.types.is_bool_dtype(bars[col]) for col in numeric):
+        raise ValueError("Microstructure OHLCV numeric fields cannot be boolean.")
+    data = bars.copy()
+    for col in numeric:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce")
+    values = data[numeric].to_numpy(dtype=float)
+    if (data[numeric].isna().any().any() or not np.isfinite(values).all()
+            or (data[["Open", "High", "Low", "Close"]] <= 0).any().any()
+            or (data["Volume"] < 0).any()):
         raise ValueError("Microstructure OHLCV inputs must be finite with positive prices and non-negative volume.")
-    data = bars.sort_values("Date").copy()
+    if ((data["High"] < data[["Open", "Close", "Low"]].max(axis=1)).any()
+            or (data["Low"] > data[["Open", "Close", "High"]].min(axis=1)).any()):
+        raise ValueError("Microstructure OHLCV high/low range is inconsistent.")
+    data = data.sort_values("Date").copy()
     if data["Date"].isna().any() or data["Date"].duplicated().any():
         raise ValueError("Microstructure dates must be valid and unique.")
     data["Return"] = data["Close"].pct_change()
@@ -178,11 +203,18 @@ def liquidity_stress(book: pd.DataFrame | None, bars: pd.DataFrame, order_notion
     avg_dv = float((bars["Close"] * bars["Volume"]).replace(0, np.nan).mean())
     if not np.isfinite(avg_dv) and not np.isnan(avg_dv):
         raise ValueError("Average daily dollar volume overflowed.")
+    if avg_dv < 0:
+        raise ValueError("Average daily dollar volume cannot be negative.")
     if book is not None and not book.empty:
+        required_book = {"Spread (bps)", "Top Depth", "Depth Notional"}
+        if not isinstance(book, pd.DataFrame) or not required_book.issubset(book.columns):
+            raise ValueError("Order-book stress input is missing validated spread/depth fields.")
+        book_values = book[["Spread (bps)", "Top Depth", "Depth Notional"]].to_numpy(dtype=float)
+        if not np.isfinite(book_values).all() or (book[["Spread (bps)", "Top Depth", "Depth Notional"]] < 0).any().any():
+            raise ValueError("Order-book stress inputs must be finite and non-negative.")
         spread_bps = float(book["Spread (bps)"].median())
         depth = float(book["Top Depth"].median())
-        depth_notional = float(((book["BidPrice"] * book["BidSize"]) +
-                                (book["AskPrice"] * book["AskSize"])) .median() / 2)
+        depth_notional = float(book["Depth Notional"].median())
     else:
         spread_bps, depth, depth_notional = np.nan, np.nan, np.nan
     participation = order_notional / avg_dv if avg_dv > 0 else np.nan
