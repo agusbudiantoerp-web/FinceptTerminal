@@ -4,6 +4,7 @@ on:
     branches: [streamlit-web-terminal]
     paths:
       - "streamlit_app/global_bond_intelligence.py"
+      - "streamlit_app/tests/test_global_bond_intelligence.py"
       - ".github/workflows/ulil-bond-tests.yml"
   pull_request:
     branches: [streamlit-web-terminal]
