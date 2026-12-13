@@ -48,7 +48,9 @@ jobs:
           """
           book = parse_orderbook(StringIO(book_csv))
           assert (book["Spread"] >= 0).all()
-          assert (book["Top Imbalance"].between(-1, 1)).all()\n          assert (book["Depth Imbalance"].between(-1, 1)).all()\n          assert (book["Depth Notional"] > 0).all()
+          assert (book["Top Imbalance"].between(-1, 1)).all()
+          assert (book["Depth Imbalance"].between(-1, 1)).all()
+          assert (book["Depth Notional"] > 0).all()
           stress = liquidity_stress(book, bars, 100000, 1.0, 8.0)
           assert len(stress) == 4 and stress["Total Cost Estimate (bps)"].notna().all()
           print("Market microstructure tests passed")
