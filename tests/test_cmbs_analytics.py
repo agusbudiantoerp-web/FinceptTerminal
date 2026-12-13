@@ -51,3 +51,37 @@ def test_sequential_pay_waterfall():
 def test_maturity_ladder_groups_terms():
     ladder = cmbs_maturity_ladder(sample_cmbs_loans())
     assert ladder.loan_count.sum() == len(sample_cmbs_loans())
+
+
+def test_cmbs_loan_tape_rejects_duplicate_columns_and_booleans():
+    d=sample_cmbs_loans(); d["balance"]=True
+    with pytest.raises(ValueError): validate_cmbs_loans(d)
+    duplicate=pd.DataFrame([[ "L1","Office",100,0.05,60,120,200,10,0.01,0.6,0.1,101 ]],columns=["loan_id","property_type","balance","coupon","term_months","amortization_months","property_value","annual_noi","annual_default_rate","recovery_rate","maturity_default_rate","balance"])
+    with pytest.raises(ValueError): validate_cmbs_loans(duplicate)
+
+
+def test_cmbs_loan_terms_must_be_whole_and_consistent():
+    d=sample_cmbs_loans(); d.loc[0,"term_months"]=12.5
+    with pytest.raises(ValueError): validate_cmbs_loans(d)
+    d=sample_cmbs_loans(); d.loc[0,"term_months"]=400
+    with pytest.raises(ValueError): validate_cmbs_loans(d)
+
+
+def test_cmbs_projection_rejects_boolean_and_fractional_horizon():
+    d=sample_cmbs_loans()
+    with pytest.raises(ValueError): project_cmbs_pool(d,months=True)
+    with pytest.raises(ValueError): project_cmbs_pool(d,months=12.5)
+    with pytest.raises(ValueError): project_cmbs_pool(d,noi_stress=True)
+
+
+def test_cmbs_waterfall_rejects_bad_pool_and_tranche_values():
+    d=sample_cmbs_loans(); pool=project_cmbs_pool(d,months=2); total=float(pool.opening_balance.iloc[0])
+    bad=tranche_stack(total); bad.loc[0,"coupon"]=True
+    with pytest.raises(ValueError): run_cmbs_tranche_waterfall(pool,bad)
+    bad_pool=pool.copy(); bad_pool.loc[0,"interest"]=True
+    with pytest.raises(ValueError): run_cmbs_tranche_waterfall(bad_pool,tranche_stack(total))
+
+
+def test_cmbs_waterfall_rejects_duplicate_pool_months():
+    d=sample_cmbs_loans(); pool=project_cmbs_pool(d,months=2); pool.loc[1,"month"]=pool.loc[0,"month"]
+    with pytest.raises(ValueError): run_cmbs_tranche_waterfall(pool,tranche_stack(float(pool.opening_balance.iloc[0])))
