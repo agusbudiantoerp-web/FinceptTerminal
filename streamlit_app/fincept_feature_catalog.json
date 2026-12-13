@@ -341,7 +341,7 @@
     {
       "name": "Portfolio Rebalancing Engine",
       "category": "Portfolio Management",
-      "scope": "Target-weight trade sizing, current versus target allocation, one-way turnover, minimum trade/drift filters, estimated transaction costs and configurable cash reserve carved out before target allocation; regression-tested long-only planning; no broker routing",
+      "scope": "Optimizer-session handoff from Institutional Portfolio Optimization with exact symbol/weight matching and user-entered current market values; target-weight trade sizing, current versus target allocation, one-way turnover, minimum trade/drift filters, estimated transaction costs and configurable cash reserve; regression-tested long-only planning; CSV override/export; no broker routing",
       "status": "partial"
     },
     {
