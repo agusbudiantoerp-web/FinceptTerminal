@@ -1,0 +1,27 @@
+name: ULIL Derivatives Quant Tests
+
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/derivatives_quant.py"
+      - "streamlit_app/tests/test_derivatives_quant_engine.py"
+      - ".github/workflows/ulil-derivatives-quant-tests.yml"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/derivatives_quant.py"
+      - "streamlit_app/tests/test_derivatives_quant_engine.py"
+      - ".github/workflows/ulil-derivatives-quant-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install numpy pandas streamlit yfinance
+      - run: python -m unittest streamlit_app.tests.test_derivatives_quant_engine -v
