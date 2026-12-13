@@ -83,7 +83,9 @@ def calculate_performance_risk(frame: pd.DataFrame, periods_per_year: int = 252)
               "annualized_volatility": vol, "sharpe": float(sharpe), "sortino": float(sortino),
               "max_drawdown": max_dd, "calmar": float(calmar), "max_drawdown_duration_days": max_recovery_days,
               "best_period": float(returns.max()), "worst_period": float(returns.min()),
-              "observations": int(len(returns)), "periods_per_year": periods_per_year,\n              "historical_var_95": var_95, "historical_cvar_95": cvar_95,\n              "cvar_tail_observations": int(len(tail))}
+              "observations": int(len(returns)), "periods_per_year": periods_per_year,
+              "historical_var_95": var_95, "historical_cvar_95": cvar_95,
+              "cvar_tail_observations": int(len(tail))}
     if "Benchmark NAV" in data and data["Benchmark NAV"].notna().sum() >= 3:
         paired = data[["NAV", "Benchmark NAV"]].dropna().copy()
         pr = paired["NAV"].pct_change().dropna()
