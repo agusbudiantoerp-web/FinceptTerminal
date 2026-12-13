@@ -24,3 +24,36 @@ def test_bad_rate_shock_rejected():
 
 def test_oas_unbracketed_rejected():
     with pytest.raises(ValueError): solve_oas(1e20,1_000_000,6,300,24,5.5,4.5)
+
+
+@pytest.mark.parametrize("args", [
+    (True, 6, 300, 24, 5.5, 4.5),
+    (1_000_000, 6, 300.5, 24, 5.5, 4.5),
+    (1_000_000, 6, 300, -1, 5.5, 4.5),
+    (1_000_000, float("inf"), 300, 24, 5.5, 4.5),
+])
+def test_price_pool_rejects_invalid_numeric_inputs(args):
+    with pytest.raises(ValueError):
+        price_pool(*args)
+
+
+def test_price_pool_rejects_invalid_discount_floor_and_overflow():
+    with pytest.raises(ValueError):
+        price_pool(1_000_000, 6, 300, 24, 5.5, -120)
+    with pytest.raises(ValueError):
+        price_pool(1e308, 100, 600, 0, 0, -99)
+
+
+def test_effective_risk_rejects_boolean_or_invalid_shock():
+    with pytest.raises(ValueError):
+        effective_risk(1_000_000, 6, 300, 24, 5.5, 4.5, shock_bp=True)
+    with pytest.raises(ValueError):
+        effective_risk(1_000_000, 6, 300, 24, 5.5, 4.5, shock_bp=float("inf"))
+
+
+def test_oas_rejects_boolean_bounds_and_invalid_tolerance():
+    args=(1_000_000,6,300,24,5.5,4.5)
+    with pytest.raises(ValueError):
+        solve_oas(100_000,*args,low_bp=True)
+    with pytest.raises(ValueError):
+        solve_oas(100_000,*args,tolerance=0)
