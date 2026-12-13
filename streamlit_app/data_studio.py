@@ -26,6 +26,12 @@ def data_mapping_page():
     st.dataframe(source.head(30), use_container_width=True, hide_index=True)
     from target_schema_engine import get_schema, schema_names, suggest_columns, validate_schema_output
 
+    pending_spec = st.session_state.pop("_mapping_spec_load_pending", None)
+    if pending_spec:
+        pending_saved = pending_spec.get("spec", {})
+        if pending_saved.get("target_schema") in schema_names():
+            st.session_state["mapping_target_schema"] = pending_saved["target_schema"]
+
     target_schema_name = st.selectbox(
         "Native Fincept target schema",
         schema_names(),
@@ -41,7 +47,6 @@ def data_mapping_page():
     }
     suggestions = suggest_columns(target_schema, list(source.columns))
     # Apply a selected saved mapping before rendering widgets so Streamlit state is set safely.
-    pending_spec = st.session_state.pop("_mapping_spec_load_pending", None)
     if pending_spec:
         saved = pending_spec.get("spec", {})
         valid_targets = {
@@ -50,12 +55,9 @@ def data_mapping_page():
         }
         for target in schema:
             st.session_state[f"map_{target}"] = "— Not mapped —"
+        schema_types = {field.name: field.kind for field in target_schema.fields}
         for target in schema:
-            st.session_state[f"map_type_{target}"] = (
-                "date" if target == "Date / Timestamp" else
-                "number" if target in {"Open", "High", "Low", "Close / Value", "Volume"} else
-                "string"
-            )
+            st.session_state[f"map_type_{target}"] = schema_types.get(target, "string")
         for target, source_col in saved.get("mapping", {}).items():
             if target in valid_targets:
                 st.session_state[f"map_{target}"] = source_col
@@ -121,10 +123,9 @@ def data_mapping_page():
     type_options = ["string", "number", "integer", "boolean", "date", "period", "json"]
     field_types = {}
     for target in mapping:
-        default_type = (
-            "date" if target == "Date / Timestamp" else
-            "number" if target in {"Open", "High", "Low", "Close / Value", "Volume"} else
-            "string"
+        default_type = next(
+            (field.kind for field in target_schema.fields if field.name == target),
+            "string",
         )
         type_idx = type_options.index(default_type)
         field_types[target] = st.selectbox(
@@ -212,6 +213,7 @@ def data_mapping_page():
         spec_payload = {
             "version": 1,
             "name": spec_name,
+            "target_schema": target_schema_name,
             "mapping": mapping,
             "field_types": field_types,
             "options": {
