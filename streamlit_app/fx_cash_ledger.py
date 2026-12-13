@@ -82,6 +82,8 @@ def list_accounts(path=None):
 
 
 def _finite(value, label, allow_zero=True):
+    if isinstance(value, (bool,)):
+        raise ValueError(label + " tidak boleh berupa boolean.")
     number = float(value)
     if not pd.notna(number) or number == float("inf") or number == float("-inf"):
         raise ValueError(label + " harus finite.")
@@ -203,7 +205,13 @@ def post_fx_conversion(account_id: str, reference_key: str, source_currency: str
         avg_source_basis = src["base_cost"] / src["quantity"] if src["quantity"] > 1e-12 else 0.0
         source_cost = source_amount * avg_source_basis
         destination_fair_value = destination_amount * destination_rate
+        source_fair_value = source_amount * source_rate
+        if any(not pd.notna(x) or x in (float("inf"), float("-inf"))
+               for x in (source_cost, destination_fair_value, source_fair_value)):
+            raise ValueError("FX conversion menghasilkan nilai non-finite; periksa nominal dan kurs.")
         realized = destination_fair_value - source_cost - fee_base
+        if not pd.notna(realized) or realized in (float("inf"), float("-inf")):
+            raise ValueError("Realized FX overflow; periksa nominal, kurs, dan biaya.")
         new_src_q = src["quantity"] - source_amount
         new_src_cost = src["base_cost"] - source_cost
         new_dst_q = dst["quantity"] + destination_amount
@@ -220,12 +228,12 @@ def post_fx_conversion(account_id: str, reference_key: str, source_currency: str
             (account_id,destination_currency,new_dst_q,new_dst_cost,_now()))
         import json
         payload = {"source_amount":source_amount,"destination_amount":destination_amount,
-                   "source_rate_to_base":source_rate,"destination_rate_to_base":destination_rate,
+                   "source_rate_to_base":source_rate,"destination_rate_to_base":destination_rate,\n                   "source_fair_value_base":source_fair_value,
                    "source_cost_base":source_cost,"destination_fair_value_base":destination_fair_value,
                    "fee_base":fee_base,"realized_fx":realized}
         rows = [
             (reference_key+":OUT",account_id,_now(),"FX_CONVERSION_OUT",source_currency,
-             -source_amount,-source_cost,source_amount*source_rate,0.0,description,json.dumps(payload,allow_nan=False)),
+             -source_amount,-source_cost,source_fair_value,0.0,description,json.dumps(payload,allow_nan=False)),
             (reference_key+":IN",account_id,_now(),"FX_CONVERSION_IN",destination_currency,
              destination_amount,source_cost+fee_base,destination_fair_value,realized,description,json.dumps(payload,allow_nan=False))
         ]
@@ -243,6 +251,9 @@ def post_fx_conversion(account_id: str, reference_key: str, source_currency: str
 
 
 def account_snapshot(account_id: str, path=None):
+    account_id = str(account_id or "").strip().upper()
+    if not account_id:
+        raise ValueError("Account ID wajib diisi.")
     initialize(path)
     with _connect(path) as conn:
         account = conn.execute("SELECT * FROM fx_cash_accounts WHERE account_id=?",(account_id,)).fetchone()
