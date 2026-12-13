@@ -132,7 +132,7 @@ def post_received_dividend(event_id: int, path: str | Path | None = None,
     return post_cash_adjustment(
         row["account_id"], f"DIVIDEND:{int(event_id)}", float(row["net_amount"]),
         row["currency"], f"Dividend {row['symbol']} pay date {row['pay_date']}",
-        path=portfolio_path,
+        path=portfolio_path, transaction_type="DIVIDEND",
     )
 
 def list_events(account_id: str | None = None, path: str | Path | None = None) -> pd.DataFrame:
