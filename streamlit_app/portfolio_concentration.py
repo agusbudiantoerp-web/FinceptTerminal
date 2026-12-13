@@ -39,6 +39,13 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
     data = normalize_holdings(frame)
     snapshot_date = data["Date"].max()
     snapshot = data.loc[data["Date"].eq(snapshot_date)].copy()
+    currencies = sorted(snapshot["Currency"].unique().tolist())
+    if len(currencies) != 1:
+        raise ValueError(
+            "Snapshot memuat beberapa mata uang. Konversikan seluruh Market Value "
+            "ke satu mata uang dasar sebelum menghitung konsentrasi."
+        )
+    currency = currencies[0]
     total = float(snapshot["Market Value"].sum())
     if not np.isfinite(total) or total <= 0:
         raise ValueError("Total portfolio market value harus positif.")
@@ -78,6 +85,7 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
         raise ValueError("Top holdings concentration aggregation overflowed.")
     return {
         "snapshot_date": snapshot_date,
+        "currency": currency,
         "total_market_value": total,
         "holdings_count": int(len(snapshot)),
         "hhi": hhi,
@@ -110,7 +118,7 @@ def portfolio_concentration_page() -> None:
     b.metric("HHI", f'{result["hhi"]:.0f}', "0–10,000 scale")
     c.metric("EFFECTIVE HOLDINGS", f'{result["effective_holdings"]:.1f}')
     d.metric("TOP 10 WEIGHT", f'{result["top10_weight"]:.2%}')
-    st.caption(f'Snapshot: {result["snapshot_date"].date()} · Total market value: {result["total_market_value"]:,.2f}')
+    st.caption(f'Snapshot: {result["snapshot_date"].date()} · Total market value: {result["total_market_value"]:,.2f} {result["currency"]}')
     st.subheader("Largest positions")
     st.dataframe(result["holdings"].head(20), use_container_width=True, hide_index=True)
     tabs = st.tabs(["Sector", "Industry", "Issuer"])
