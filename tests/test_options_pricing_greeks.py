@@ -4,7 +4,8 @@ import pytest
 
 from options_pricing_greeks import (black_scholes_price, black_scholes_greeks,
                                     implied_volatility, option_scenario_grid,
-                                    aggregate_option_portfolio)
+                                    aggregate_option_portfolio,
+                                    build_implied_volatility_surface)
 
 
 def test_put_call_parity_with_dividend_yield():
@@ -77,3 +78,56 @@ def test_option_portfolio_rejects_boolean_contract_quantity():
         "implied_volatility":0.2}])
     with pytest.raises(ValueError, match="boolean"):
         aggregate_option_portfolio(positions)
+
+
+
+def _sample_option_chain():
+    rows = []
+    for maturity in (0.25, 0.5):
+        for strike in (90.0, 100.0, 110.0):
+            for kind in ("CALL", "PUT"):
+                vol = 0.22 + abs(strike - 100.0) / 1000
+                price = black_scholes_price(100, strike, maturity, 0.03, 0.0, vol, kind)
+                rows.append({"option_type": kind, "strike": strike, "maturity_years": maturity,
+                             "market_price": price, "spot": 100, "risk_free_rate": 0.03,
+                             "dividend_yield": 0.0})
+    return pd.DataFrame(rows)
+
+
+def test_implied_volatility_surface_calibrates_chain_and_total_variance():
+    surface = build_implied_volatility_surface(_sample_option_chain())
+    assert len(surface) == 12
+    assert surface["implied_volatility"].between(0.21, 0.24).all()
+    assert (surface["total_variance"] > 0).all()
+    assert surface["pricing_residual"].abs().max() < 1e-6
+    assert surface["moneyness"].gt(0).all()
+
+
+@pytest.mark.parametrize("bad_value", [True, __import__("numpy").bool_(True)])
+def test_volatility_surface_rejects_boolean_numeric_inputs(bad_value):
+    chain = _sample_option_chain()
+    chain.loc[0, "market_price"] = bad_value
+    with pytest.raises(ValueError, match="boolean"):
+        build_implied_volatility_surface(chain)
+
+
+def test_volatility_surface_rejects_duplicate_columns_and_expired_contracts():
+    chain = _sample_option_chain()
+    duplicated = pd.concat([chain, chain.iloc[:, [0]]], axis=1)
+    duplicated.columns = list(chain.columns) + ["option_type"]
+    with pytest.raises(ValueError, match="unique"):
+        build_implied_volatility_surface(duplicated)
+    chain.loc[0, "maturity_years"] = 0
+    with pytest.raises(ValueError, match="positive"):
+        build_implied_volatility_surface(chain)
+
+
+def test_volatility_surface_rejects_extreme_maturity_and_rates():
+    chain = _sample_option_chain()
+    chain.loc[0, "maturity_years"] = 101
+    with pytest.raises(ValueError, match="100 years"):
+        build_implied_volatility_surface(chain)
+    chain = _sample_option_chain()
+    chain.loc[0, "risk_free_rate"] = 5.1
+    with pytest.raises(ValueError, match="500%"):
+        build_implied_volatility_surface(chain)
