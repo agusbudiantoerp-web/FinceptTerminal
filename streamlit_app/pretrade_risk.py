@@ -74,6 +74,74 @@ def validate_orders(frame: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
+
+def build_rebalance_pretrade_orders(rebalance_result: dict, reference_prices: dict,
+                                    adv_by_symbol: dict | None = None) -> pd.DataFrame:
+    """Convert rebalance notionals to paper-order quantities using user-confirmed prices."""
+    if not isinstance(rebalance_result, dict) or not isinstance(rebalance_result.get("trades"), pd.DataFrame):
+        raise ValueError("A valid portfolio rebalancing result is required.")
+    trades = rebalance_result["trades"].copy()
+    required = {"Ticker", "Trade Value", "Action"}
+    if not required.issubset(trades.columns):
+        raise ValueError("Rebalancing result requires Ticker, Trade Value and Action.")
+    if trades["Ticker"].isna().any():
+        raise ValueError("Rebalancing symbols must be populated.")
+    trades["Ticker"] = trades["Ticker"].astype(str).str.strip().str.upper()
+    if trades["Ticker"].eq("").any() or trades["Ticker"].duplicated().any():
+        raise ValueError("Rebalancing symbols must be non-empty and unique.")
+    raw_values = trades["Trade Value"].to_numpy(dtype=object)
+    if any(isinstance(value, (bool, np.bool_)) for value in raw_values):
+        raise ValueError("Rebalancing trade values cannot be boolean.")
+    values = pd.to_numeric(trades["Trade Value"], errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("Rebalancing trade values must be finite.")
+    expected = np.where(values > 0.005, "BUY", np.where(values < -0.005, "SELL", "HOLD"))
+    if not np.array_equal(expected, trades["Action"].astype(str).str.upper().to_numpy()):
+        raise ValueError("Rebalancing actions do not reconcile with signed trade values.")
+    prices = {}
+    for symbol, value in (reference_prices or {}).items():
+        key = str(symbol).strip().upper()
+        if not key or key in prices or isinstance(value, (bool, np.bool_)):
+            raise ValueError("Reference prices must have unique symbols and numeric values.")
+        try:
+            price = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Reference prices must be numeric.") from exc
+        if not np.isfinite(price) or price <= 0:
+            raise ValueError("Reference prices must be finite and greater than zero.")
+        prices[key] = price
+    advs = {}
+    for symbol, value in (adv_by_symbol or {}).items():
+        key = str(symbol).strip().upper()
+        if not key or key in advs or isinstance(value, (bool, np.bool_)):
+            raise ValueError("ADV values must have unique symbols and numeric values.")
+        try:
+            adv = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("ADV values must be numeric.") from exc
+        if not np.isfinite(adv) or adv <= 0:
+            raise ValueError("Provided ADV values must be finite and greater than zero.")
+        advs[key] = adv
+    active = trades.loc[expected != "HOLD"].copy()
+    missing_prices = sorted(set(active["Ticker"]) - set(prices))
+    if missing_prices:
+        raise ValueError("User-confirmed reference prices are required for: " + ", ".join(missing_prices))
+    rows = []
+    for _, trade in active.iterrows():
+        symbol = trade["Ticker"]
+        notional = abs(float(trade["Trade Value"]))
+        price = prices[symbol]
+        quantity = notional / price
+        if not np.isfinite([notional, quantity]).all() or quantity <= 0:
+            raise ValueError(f"Converted order quantity is invalid for {symbol}.")
+        row = {"Symbol": symbol, "Side": str(trade["Action"]).upper(),
+               "Quantity": quantity, "Reference Price": price}
+        if symbol in advs:
+            row["ADV"] = advs[symbol]
+        rows.append(row)
+    result = pd.DataFrame(rows, columns=["Symbol", "Side", "Quantity", "Reference Price", "ADV"])
+    return validate_orders(result)
+
 def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
                       cash_available: float, max_order_notional: float,
                       max_gross_exposure: float, max_symbol_concentration_pct: float,
