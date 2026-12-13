@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
-from oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills
+from oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills, summarize_parent_fill
 
 
 def parent(**overrides):
@@ -140,6 +140,41 @@ class OMSEMSBridgeTests(unittest.TestCase):
         invalid = pd.DataFrame([{"Child Order ID": child_id, "Fill Qty": True, "Fill Price": 9000.0}])
         with self.assertRaises(ValueError):
             reconcile_ems_fills(schedule, invalid)
+
+
+    def test_parent_fill_summary_aggregates_reconciled_child_executions(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        fills = schedule[["Child Order ID", "Filled Qty", "Simulated Fill Price"]].rename(
+            columns={"Filled Qty": "Fill Qty", "Simulated Fill Price": "Fill Price"}
+        )
+        recon, _ = reconcile_ems_fills(schedule, fills)
+        summary = summarize_parent_fill(recon, parent())
+        self.assertAlmostEqual(summary["Fill Quantity"], parent()["Remaining Quantity"])
+        self.assertGreater(summary["Fill Price"], 0)
+        self.assertFalse(summary["Broker Routed"])
+
+    def test_parent_fill_summary_blocks_overfill_unknown_or_price_variance(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        fills = pd.DataFrame([
+            {"Child Order ID": schedule.iloc[0]["Child Order ID"], "Fill Qty": 999999.0, "Fill Price": 9000.0},
+            {"Child Order ID": "UNKNOWN-CHILD", "Fill Qty": 1.0, "Fill Price": 9000.0},
+        ])
+        recon, _ = reconcile_ems_fills(schedule, fills)
+        with self.assertRaises(ValueError):
+            summarize_parent_fill(recon, parent())
+
+    def test_parent_fill_summary_rejects_wrong_parent_and_excess_quantity(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        fills = schedule[["Child Order ID", "Filled Qty", "Simulated Fill Price"]].rename(
+            columns={"Filled Qty": "Fill Qty", "Simulated Fill Price": "Fill Price"}
+        )
+        recon, _ = reconcile_ems_fills(schedule, fills)
+        wrong_parent = parent(**{"Order ID": "OTHER"})
+        with self.assertRaises(ValueError):
+            summarize_parent_fill(recon, wrong_parent)
+        excessive = parent(**{"Remaining Quantity": 1.0})
+        with self.assertRaises(ValueError):
+            summarize_parent_fill(recon, excessive)
 
 if __name__ == "__main__":
     unittest.main()
