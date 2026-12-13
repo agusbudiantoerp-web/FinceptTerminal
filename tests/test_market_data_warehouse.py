@@ -111,3 +111,38 @@ if __name__ == "__main__":
         self.assertEqual(ingest_quotes(boolean_price, self.db), 0)
         invalid_date = pd.DataFrame([{"Symbol":"AAPL","Timestamp UTC":"bad-date","Last":10,"Provider":"Mock"}])
         self.assertEqual(ingest_quotes(invalid_date, self.db), 0)
+
+
+    def test_archive_market_feed_snapshot_to_quote_warehouse(self):
+        quotes = pd.DataFrame([
+            {"Symbol": "AAPL", "Provider": "Yahoo Finance", "Last": 190.5,
+             "Change": 1.5, "Change %": 0.79, "Volume": 1000,
+             "Timestamp UTC": "2026-12-13T09:30:00Z", "Status": "FRESH"},
+            {"Symbol": "MSFT", "Provider": "Yahoo Finance", "Last": float("nan"),
+             "Change": float("nan"), "Change %": float("nan"), "Volume": float("nan"),
+             "Timestamp UTC": "—", "Status": "UNAVAILABLE"},
+        ])
+        self.assertEqual(archive_feed_snapshot(quotes, self.db), 1)
+        stored = read_quotes(["AAPL", "MSFT"], self.db)
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored.iloc[0]["symbol"], "AAPL")
+        self.assertEqual(stored.iloc[0]["provider"], "Yahoo Finance")
+        self.assertAlmostEqual(float(stored.iloc[0]["last"]), 190.5)
+
+    def test_archive_market_feed_rejects_malformed_valid_quote(self):
+        quotes = pd.DataFrame([{
+            "Symbol": "AAPL", "Provider": "Yahoo Finance", "Last": float("inf"),
+            "Timestamp UTC": "2026-12-13T09:30:00Z",
+        }])
+        with self.assertRaisesRegex(ValueError, "finite positive price"):
+            archive_feed_snapshot(quotes, self.db)
+
+    def test_archive_market_feed_is_idempotent_on_same_provider_timestamp_key(self):
+        quotes = pd.DataFrame([{
+            "Symbol": "AAPL", "Provider": "Yahoo Finance", "Last": 190.5,
+            "Timestamp UTC": "2026-12-13T09:30:00Z",
+        }])
+        archive_feed_snapshot(quotes, self.db)
+        archive_feed_snapshot(quotes, self.db)
+        stored = read_quotes(["AAPL"], self.db)
+        self.assertEqual(len(stored), 1)
