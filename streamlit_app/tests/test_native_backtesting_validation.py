@@ -77,6 +77,23 @@ class NativeBacktestValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symbols"):
             validate_backtest_request(payload)
 
+    def test_accepts_supported_monte_carlo_controls(self):
+        from streamlit_app.native_backtesting import validate_monte_carlo_request
+        payload = valid_payload()
+        payload.update({"mcMethod": "block_bootstrap", "mcSimulations": 2000,
+                        "mcSeed": 42, "mcBlockSize": 20, "mcRuinLevel": 0.5})
+        validate_monte_carlo_request(payload)
+
+    def test_rejects_invalid_monte_carlo_method_and_bounds(self):
+        from streamlit_app.native_backtesting import validate_monte_carlo_request
+        for field, value in (("mcMethod", "guess"), ("mcSimulations", 99),
+                             ("mcSimulations", 20001), ("mcSeed", True),
+                             ("mcBlockSize", float("inf")), ("mcRuinLevel", 1.0)):
+            payload = valid_payload()
+            payload[field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                validate_monte_carlo_request(payload)
+
     def test_rejects_unhashable_interval_and_fill_timing(self):
         payload = valid_payload()
         payload["interval"] = ["1d"]
