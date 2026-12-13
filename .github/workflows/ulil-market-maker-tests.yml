@@ -46,7 +46,7 @@ jobs:
           assert q["Indicative Bid"] < q["Reservation Price"] < q["Indicative Ask"]
           # Reject malformed trade rows rather than silently dropping them.
           try:
-              parse_trade_tape(StringIO("Timestamp,Symbol,Price,Size\\n2026-01-01,TEST,inf,10\\n"))
+              parse_trade_tape(StringIO("Timestamp,Symbol,Price,Size\n2026-01-01,TEST,inf,10\n"))
               raise AssertionError("non-finite trade price was accepted")
           except ValueError:
               pass
