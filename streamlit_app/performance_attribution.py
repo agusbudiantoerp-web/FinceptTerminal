@@ -169,10 +169,143 @@ def calculate_brinson_fachler(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[s
     return data.sort_values("Total Active Effect", ascending=False), effects
 
 
+
+def build_warehouse_performance_attribution(
+    symbols: list[str],
+    benchmark_symbol: str,
+    interval: str = "1d",
+    start: str | None = None,
+    end: str | None = None,
+    weights: dict[str, float] | None = None,
+    path: str | None = None,
+    min_observations: int = 60,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Build a strict, warehouse-backed portfolio/benchmark NAV and holdings attribution."""
+    from market_data_warehouse import read_bars
+
+    if not isinstance(symbols, (list, tuple)) or not symbols:
+        raise ValueError("Select at least one portfolio instrument.")
+    assets = [str(symbol).strip().upper() for symbol in symbols]
+    benchmark = str(benchmark_symbol).strip().upper()
+    if any(not symbol for symbol in assets) or len(set(assets)) != len(assets):
+        raise ValueError("Portfolio symbols must be non-empty and unique.")
+    if not benchmark or benchmark in assets:
+        raise ValueError("Benchmark must be non-empty and separate from portfolio holdings.")
+    if len(assets) > 40:
+        raise ValueError("At most 40 portfolio instruments can be analyzed.")
+    if isinstance(min_observations, bool) or not isinstance(min_observations, int) or min_observations < 2:
+        raise ValueError("Minimum observations must be an integer of at least 2.")
+
+    if weights is None:
+        allocation = {symbol: 1.0 / len(assets) for symbol in assets}
+    else:
+        if not isinstance(weights, dict) or set(weights) != set(assets):
+            raise ValueError("Weights must contain exactly one entry for every selected portfolio symbol.")
+        if any(isinstance(value, (bool, np.bool_)) for value in weights.values()):
+            raise ValueError("Portfolio weights must be numeric, not boolean.")
+        try:
+            allocation = {symbol: float(weights[symbol]) for symbol in assets}
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Portfolio weights must be numeric.") from exc
+        values = np.asarray(list(allocation.values()), dtype=float)
+        if not np.isfinite(values).all() or (values < 0).any():
+            raise ValueError("Portfolio weights must be finite and nonnegative.")
+        if not np.isclose(values.sum(), 1.0, atol=1e-8):
+            raise ValueError("Portfolio weights must sum to 1.0.")
+
+    bars = read_bars(symbols=assets + [benchmark], interval=interval, path=path, start=start, end=end)
+    if bars.empty:
+        raise ValueError("No matching OHLCV bars found in the Historical Market Data Warehouse.")
+    bars = bars.copy()
+    bars["symbol"] = bars["symbol"].astype(str).str.strip().str.upper()
+    bars["timestamp"] = pd.to_datetime(bars["timestamp"], utc=True, errors="coerce")
+    bars["close"] = pd.to_numeric(bars["close"], errors="coerce")
+    bars = bars.dropna(subset=["timestamp", "close"])
+    if (bars["close"] <= 0).any() or not np.isfinite(bars["close"]).all():
+        raise ValueError("Warehouse close prices must be finite and positive.")
+    close = bars.pivot(index="timestamp", columns="symbol", values="close").sort_index()
+    missing = sorted(set(assets + [benchmark]) - set(close.columns))
+    if missing:
+        raise ValueError("Warehouse data is missing selected instruments: " + ", ".join(missing))
+    # Strict common timestamps: no forward-fill or synthetic prices.
+    close = close[assets + [benchmark]].dropna(how="any")
+    returns = close.pct_change(fill_method=None).dropna(how="any")
+    if len(returns) < min_observations:
+        raise ValueError(
+            f"Only {len(returns)} synchronized return observations are available; "
+            f"at least {min_observations} are required."
+        )
+    weight_series = pd.Series(allocation, dtype=float)
+    portfolio_returns = returns[assets].mul(weight_series, axis="columns").sum(axis=1)
+    benchmark_returns = returns[benchmark]
+    nav = pd.DataFrame({
+        "Portfolio NAV": 100.0 * (1.0 + portfolio_returns).cumprod(),
+        "Benchmark NAV": 100.0 * (1.0 + benchmark_returns).cumprod(),
+    }, index=returns.index)
+    nav.index.name = "Date"
+    nav = nav.reset_index()
+    attribution = returns[assets].rename_axis("Date").stack().rename("Return").reset_index()
+    attribution.columns = ["Date", "Symbol", "Return"]
+    attribution["Weight"] = attribution["Symbol"].map(allocation).astype(float)
+    detail, summary = prepare_holdings_attribution(attribution[["Date", "Symbol", "Weight", "Return"]])
+    return nav, detail, summary
+
 def performance_attribution_page() -> None:
     st.title("PORTFOLIO PERFORMANCE ATTRIBUTION")
     st.caption("NAV performance · benchmark-relative analytics · drawdown · rolling risk · holdings contribution.")
     st.info("Analisis menggunakan file historis yang Anda unggah. Tidak ada NAV, benchmark, return, atau kontribusi aset yang dibuat otomatis.")
+
+    with st.expander("WAREHOUSE-BACKED PORTFOLIO & BENCHMARK ATTRIBUTION", expanded=False):
+        st.caption("Build portfolio and benchmark NAV directly from archived OHLCV. Uses strict common timestamps, static beginning-of-period weights and no forward-fill.")
+        try:
+            from market_data_warehouse import store_inventory
+            inventory, _ = store_inventory()
+            interval_options = sorted(inventory["interval"].dropna().astype(str).unique().tolist()) if not inventory.empty else []
+            selected_interval = st.selectbox("Warehouse bar interval", interval_options or ["1d"], key="perf_wh_interval")
+            interval_inventory = inventory[inventory["interval"].astype(str) == selected_interval] if not inventory.empty else inventory
+            available_symbols = sorted(interval_inventory["symbol"].dropna().astype(str).str.upper().unique().tolist()) if not interval_inventory.empty else []
+            if len(available_symbols) < 2:
+                st.warning("Archive at least two instruments in the Warehouse: one portfolio holding and one separate benchmark.")
+            else:
+                selected_assets = st.multiselect("Portfolio holdings (equal-weight baseline)", available_symbols,
+                                                 default=available_symbols[:min(3, max(1, len(available_symbols)-1))],
+                                                 key="perf_wh_assets")
+                benchmark_options = [symbol for symbol in available_symbols if symbol not in selected_assets]
+                selected_benchmark = st.selectbox("Separate benchmark instrument", benchmark_options or available_symbols,
+                                                  key="perf_wh_benchmark")
+                bounds = interval_inventory[interval_inventory["symbol"].isin(selected_assets + [selected_benchmark])]
+                min_date = pd.to_datetime(bounds["first_seen"], utc=True).min().date() if not bounds.empty else None
+                max_date = pd.to_datetime(bounds["last_seen"], utc=True).max().date() if not bounds.empty else None
+                date_cols = st.columns(2)
+                with date_cols[0]:
+                    warehouse_start = st.date_input("Start date", value=min_date, key="perf_wh_start") if min_date else None
+                with date_cols[1]:
+                    warehouse_end = st.date_input("End date", value=max_date, key="perf_wh_end") if max_date else None
+                if st.button("BUILD WAREHOUSE PERFORMANCE ATTRIBUTION", key="perf_wh_build", disabled=not selected_assets):
+                    try:
+                        nav_wh, detail_wh, summary_wh = build_warehouse_performance_attribution(
+                            selected_assets, selected_benchmark, interval=selected_interval,
+                            start=str(warehouse_start) if warehouse_start else None,
+                            end=str(warehouse_end) if warehouse_end else None,
+                        )
+                        prepared_wh = prepare_nav_series(nav_wh)
+                        metrics_wh = performance_metrics(prepared_wh, 252, risk_free)
+                        st.success(f"Built from {len(prepared_wh)} aligned return observations. Portfolio weights: equal-weight.")
+                        st.dataframe(pd.DataFrame([metrics_wh]), use_container_width=True, hide_index=True)
+                        st.subheader("Warehouse holdings contribution")
+                        st.dataframe(summary_wh, use_container_width=True, hide_index=True)
+                        st.bar_chart(summary_wh.set_index("Symbol")["Contribution %"])
+                        st.download_button("EXPORT WAREHOUSE NAV CSV", nav_wh.to_csv(index=False).encode(),
+                                           "ulil_warehouse_portfolio_nav.csv", "text/csv")
+                        st.download_button("EXPORT WAREHOUSE ATTRIBUTION CSV", detail_wh.to_csv(index=False).encode(),
+                                           "ulil_warehouse_holdings_attribution.csv", "text/csv")
+                        st.download_button("EXPORT WAREHOUSE ATTRIBUTION SUMMARY CSV", summary_wh.to_csv(index=False).encode(),
+                                           "ulil_warehouse_attribution_summary.csv", "text/csv")
+                    except Exception as exc:
+                        st.error(f"Warehouse attribution failed: {exc}")
+        except Exception as exc:
+            st.error(f"Warehouse inventory unavailable: {exc}")
+
     nav_template = pd.DataFrame(columns=["Date", "Portfolio NAV", "Benchmark NAV"])
     st.download_button("DOWNLOAD NAV TEMPLATE", nav_template.to_csv(index=False).encode(),
                        "ulil_portfolio_nav_template.csv", "text/csv")
