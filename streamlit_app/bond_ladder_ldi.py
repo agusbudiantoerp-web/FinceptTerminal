@@ -202,7 +202,7 @@ def analyze_ldi_rate_scenarios(holdings, liabilities, as_of_date, base_rate=0.05
         shock_value = _finite(shock, "Rate shock")
         rate = float(base_rate) + shock_value / 10000.0
         if rate <= -1:
-            raise ValueError("Shocked discount rate must exceed -100%.")
+            raise ValueError("Shocked discount rate must be greater than -100%.")
         asset_pv = _cashflow_pv(assets, as_of, rate)[0]
         liability_pv = _cashflow_pv(liabs, as_of, rate)[0]
         rows.append({
