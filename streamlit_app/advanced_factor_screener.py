@@ -27,6 +27,11 @@ def calculate_factor_scores(
         return frame.copy()
     if frame.columns.has_duplicates:
         raise ValueError("Factor input columns must be unique.")
+    if "Ticker" not in frame.columns:
+        raise ValueError("Factor input requires a Ticker column.")
+    tickers = frame["Ticker"].astype(str).str.strip()
+    if tickers.eq("").any() or tickers.duplicated().any():
+        raise ValueError("Ticker values must be non-empty and unique.")
     data = frame.copy()
     factor_names = ("Momentum", "Value", "Quality", "Low Volatility")
     supplied_weights = weights or {name: 1.0 for name in factor_names}
