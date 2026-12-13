@@ -12,8 +12,6 @@ def normalize_broker_flow(frame: pd.DataFrame) -> pd.DataFrame:
     """Validate and normalize broker-flow CSV data without fabricating unavailable flow."""
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise ValueError("Broker-flow file must be a non-empty DataFrame.")
-    if frame[["Ticker", "Broker"]].isna().any().any():
-        raise ValueError("Ticker and Broker must be populated.")
     data = frame.copy()
     data.columns = [str(c).strip() for c in data.columns]
     if data.columns.has_duplicates:
@@ -21,6 +19,8 @@ def normalize_broker_flow(frame: pd.DataFrame) -> pd.DataFrame:
     missing = [name for name in REQUIRED if name not in data.columns]
     if missing:
         raise ValueError("Missing required columns: " + ", ".join(missing))
+    if data[["Ticker", "Broker"]].isna().any().any():
+        raise ValueError("Ticker and Broker must be populated.")
     for col in ["Buy Value", "Sell Value"]:
         if data[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
             raise ValueError(f"{col} must not contain boolean values.")
