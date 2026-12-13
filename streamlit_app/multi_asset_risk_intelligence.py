@@ -5,13 +5,20 @@ import pandas as pd
 import streamlit as st
 
 def normalize_asset_returns(frame: pd.DataFrame, min_observations: int = 30) -> pd.DataFrame:
-    if frame is None or "Date" not in frame.columns or len(frame.columns) < 2:
+    if not isinstance(frame, pd.DataFrame) or "Date" not in frame.columns or len(frame.columns) < 2:
         raise ValueError("CSV harus berisi Date dan minimal satu kolom return aset.")
+    if (not isinstance(min_observations, (int, np.integer))
+            or isinstance(min_observations, (bool, np.bool_)) or min_observations < 3):
+        raise ValueError("Minimum observations harus berupa integer minimal 3.")
     data = frame.copy()
     assets = [str(c).strip() for c in data.columns if c != "Date"]
     if not assets or len(set(assets)) != len(assets) or any(not x for x in assets):
         raise ValueError("Nama aset harus unik dan tidak boleh kosong.")
-    data.columns = ["Date"] + assets
+    data = data.rename(columns={c: str(c).strip() for c in data.columns})
+    if len(set(data.columns)) != len(data.columns):
+        raise ValueError("Nama kolom setelah normalisasi harus unik.")
+    assets = [c for c in data.columns if c != "Date"]
+    data = data[["Date"] + assets]
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
     if data["Date"].isna().any() or data["Date"].duplicated().any():
         raise ValueError("Tanggal harus valid dan unik.")
@@ -24,11 +31,20 @@ def normalize_asset_returns(frame: pd.DataFrame, min_observations: int = 30) -> 
     return data[["Date"] + assets]
 
 def _validated_weights(assets: list[str], weights: dict[str, float]) -> pd.Series:
-    if set(assets) != set(weights): raise ValueError("Bobot harus tersedia tepat untuk semua aset.")
-    w = pd.Series({k: float(v) for k, v in weights.items()}, dtype=float).reindex(assets)
-    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or w.sum() <= 0:
+    if not isinstance(weights, dict) or set(assets) != set(weights):
+        raise ValueError("Bobot harus tersedia tepat untuk semua aset.")
+    try:
+        w = pd.Series({k: float(v) for k, v in weights.items()}, dtype=float).reindex(assets)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Bobot harus berupa angka finite.") from exc
+    total = float(w.sum())
+    if (not np.isfinite(w.to_numpy()).all() or (w < 0).any()
+            or not np.isfinite(total) or total <= 0):
         raise ValueError("Bobot harus finite, non-negatif, dan total positif.")
-    return w / w.sum()
+    normalized = w / total
+    if not np.isfinite(normalized.to_numpy()).all():
+        raise ValueError("Normalisasi bobot menghasilkan nilai non-finite.")
+    return normalized
 
 def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, float],
                                periods_per_year: int = 252, confidence: float = 0.95,
@@ -36,14 +52,22 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
                                factor_frame: pd.DataFrame | None = None) -> dict:
     data = normalize_asset_returns(returns_frame)
     assets = [c for c in data.columns if c != "Date"]
-    if periods_per_year not in (12, 52, 252, 365): raise ValueError("Periods per year harus 12, 52, 252, atau 365.")
-    if not 0.90 <= float(confidence) <= 0.999: raise ValueError("Confidence VaR harus antara 90% dan 99.9%.")
+    if (not isinstance(periods_per_year, (int, np.integer))
+            or isinstance(periods_per_year, (bool, np.bool_))
+            or periods_per_year not in (12, 52, 252, 365)):
+        raise ValueError("Periods per year harus integer 12, 52, 252, atau 365.")
+    if (isinstance(confidence, (bool, np.bool_))
+            or not np.isscalar(confidence) or not np.isfinite(confidence)
+            or not 0.90 <= float(confidence) <= 0.999):
+        raise ValueError("Confidence VaR harus antara 90% dan 99.9%.")
     w = _validated_weights(assets, weights)
     r = data[assets].astype(float)
     cov = r.cov().to_numpy(dtype=float) * periods_per_year
     wv = w.to_numpy(dtype=float)
+    if not np.isfinite(cov).all():
+        raise ValueError("Covariance matrix menghasilkan nilai non-finite.")
     variance = float(wv @ cov @ wv)
-    if not np.isfinite(variance) or variance <= 0: raise ValueError("Portfolio variance harus positif; periksa variasi return dan bobot.")
+    if not np.isfinite(variance) or variance <= 0: raise ValueError("Portfolio variance harus positif dan finite; periksa variasi return dan bobot.")
     vol = float(np.sqrt(variance))
     marginal = cov @ wv / vol
     component = wv * (cov @ wv) / vol
@@ -60,7 +84,12 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
     param_var = max(0.0, z * daily_vol - daily_mean)
     from math import exp, sqrt, pi
     param_es = max(0.0, (exp(-0.5*z*z)/(alpha*sqrt(2*pi))*daily_vol) - daily_mean)
-    wealth = np.cumprod(1.0 + portfolio_returns)
+    if not np.isfinite(portfolio_returns).all() or (portfolio_returns <= -1).any():
+        raise ValueError("Portfolio returns harus finite dan lebih besar dari -100%.")
+    with np.errstate(over="ignore", invalid="ignore"):
+        wealth = np.cumprod(1.0 + portfolio_returns)
+    if not np.isfinite(wealth).all() or (wealth <= 0).any():
+        raise ValueError("Wealth index overflowed atau menjadi non-positive; periksa skala return.")
     drawdown = wealth / np.maximum.accumulate(wealth) - 1.0
     asset_risk = pd.DataFrame({"Asset": assets, "Weight": wv, "Marginal Contribution to Risk": marginal,
         "Component Risk": component, "Risk Contribution %": pct_component * 100,
@@ -69,6 +98,8 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
     if factor_frame is not None:
         if "Date" not in factor_frame.columns or len(factor_frame.columns) < 2: raise ValueError("Factor CSV harus berisi Date dan minimal satu faktor.")
         ff = factor_frame.copy()
+        if ff["Date"].duplicated().any():
+            raise ValueError("Tanggal faktor harus valid dan unik.")
         ff["Date"] = pd.to_datetime(ff["Date"], errors="coerce", utc=True)
         if ff["Date"].isna().any() or ff["Date"].duplicated().any(): raise ValueError("Tanggal faktor harus valid dan unik.")
         fcols = [c for c in ff.columns if c != "Date"]
@@ -92,9 +123,14 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
             "Annualized Alpha / Factor Beta": np.r_[coef[0]*periods_per_year, coef[1:]]})
         factor_result.attrs["r_squared"] = r2
         factor_result.attrs["residual_volatility"] = float(np.std(resid, ddof=1)*np.sqrt(periods_per_year))
+        if (not np.isfinite(factor_result.to_numpy(dtype=float)).all()
+                or not np.isfinite([r2, factor_result.attrs["residual_volatility"]]).all()):
+            raise ValueError("Factor regression menghasilkan output non-finite.")
     benchmark_result = None
     if benchmark is not None:
-        b = pd.Series(benchmark).copy()
+        if not isinstance(benchmark, pd.Series):
+            raise ValueError("Benchmark harus berupa pandas Series dengan DatetimeIndex.")
+        b = benchmark.copy()
         if not isinstance(b.index, pd.DatetimeIndex): raise ValueError("Benchmark harus berupa Series dengan DatetimeIndex.")
         b.index = pd.to_datetime(b.index, errors="coerce", utc=True)
         b = pd.to_numeric(b, errors="coerce")
@@ -110,6 +146,9 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
         benchmark_result = {"observations": len(paired), "active_return_annualized": float(active.mean()*periods_per_year),
             "tracking_error": te, "information_ratio": float(active.mean()*periods_per_year/te) if te > 0 else np.nan,
             "beta": beta, "correlation": float(paired["Portfolio"].corr(paired["Benchmark"]))}
+        numeric_benchmark = [v for k, v in benchmark_result.items() if k != "observations"]
+        if not np.isfinite(np.asarray(numeric_benchmark, dtype=float)[np.isfinite(numeric_benchmark)]).all():
+            raise ValueError("Benchmark risk metrics menghasilkan nilai non-finite.")
     series = pd.DataFrame({"Date": data["Date"], "Portfolio Return": portfolio_returns, "Wealth Index": wealth, "Drawdown": drawdown})
     return {"weights": w, "asset_risk": asset_risk, "covariance": pd.DataFrame(cov,index=assets,columns=assets),
         "portfolio_volatility": vol, "marginal_var": marginal, "component_risk": component,
