@@ -232,6 +232,7 @@ def institutional_portfolio_optimization_page():
                 cvar_confidence=cvar_confidence,cvar_target_annual_return=cvar_target)
             st.session_state["ulil_institutional_optimizer_result"]=result
             st.session_state["ulil_institutional_optimizer_assets"]=assets
+            st.session_state["ulil_optimizer_source_returns"]=data.copy()
         result=st.session_state.get("ulil_institutional_optimizer_result")
         if result and st.session_state.get("ulil_institutional_optimizer_assets")==assets:
             st.subheader("Strategy comparison — including minimum historical CVaR")
@@ -247,6 +248,15 @@ def institutional_portfolio_optimization_page():
             st.dataframe(cvar_attribution, use_container_width=True, hide_index=True)
             st.caption("Component contributions use each asset's average return on portfolio-tail observations. Their sum reconciles to portfolio historical CVaR; shares may be negative when assets hedge tail losses.")
             st.dataframe(result["allocations"],use_container_width=True,hide_index=True)
+            st.subheader("Portfolio handoff — Risk Cockpit & Backtesting")
+            strategy_name = st.selectbox("Allocation to hand off", list(result["allocations"]["Strategy"]), key="ulil_optimizer_handoff_strategy")
+            selected = result["allocations"].set_index("Strategy").loc[strategy_name, assets].to_dict()
+            from portfolio_optimizer_bridge import optimizer_weights_frame
+            handoff = optimizer_weights_frame(selected, strategy_name)
+            st.session_state["ulil_optimizer_handoff_weights"] = selected
+            st.session_state["ulil_optimizer_handoff_strategy"] = strategy_name
+            st.download_button("EXPORT BACKTEST ALLOCATION CSV", handoff.to_csv(index=False).encode(), "ulil_optimizer_backtest_allocation.csv", "text/csv")
+            st.caption("Allocation ini dapat dibawa sebagai konfigurasi bobot target ke workflow backtest. Historical NAV di Risk Cockpit dihitung dari return historis yang sama dengan bobot tetap; ini bukan simulasi rebalancing atau eksekusi.")
             st.subheader("Efficient frontier")
             if not result["frontier"].empty:
                 st.line_chart(result["frontier"].set_index("Volatility")["Target Return"])
