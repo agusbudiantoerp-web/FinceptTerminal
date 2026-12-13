@@ -97,11 +97,11 @@ def calculate_strategy_attribution(returns: pd.DataFrame, weights, benchmark: st
         np.asarray([portfolio_vol, portfolio_sharpe, portfolio_cagr], dtype=float),
         contribution.select_dtypes(include=[np.number]).to_numpy(dtype=float),
     ]
-    if not all(np.isfinite(values).all() for values in numeric_outputs):
+    if any(np.isinf(values).any() for values in numeric_outputs):
         raise ValueError("Strategy attribution calculations overflowed; review return history and weight scales.")
     for row in rows:
         row_values = [value for value in row.values() if isinstance(value, (int, float, np.integer, np.floating))]
-        if row_values and not np.isfinite(np.asarray(row_values, dtype=float)).all():
+        if row_values and np.isinf(np.asarray(row_values, dtype=float)).any():
             raise ValueError("Strategy-level performance metrics contain non-finite values.")
     daily=pd.DataFrame({"Portfolio Return":port,"Portfolio Equity":portfolio_wealth,"Drawdown":portfolio_dd})
     rolling = pd.DataFrame(index=frame.index)
