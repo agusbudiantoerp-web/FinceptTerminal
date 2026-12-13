@@ -294,6 +294,84 @@ def _native_strategy_catalog():
 
 def native_backtesting_page():
     st.title("NATIVE FINCEPT STRATEGY BACKTESTING")
+    st.caption("Native Fincept strategy engine plus warehouse-backed portfolio allocation research. All simulations are historical and do not send broker orders.")
+    with st.expander("HISTORICAL WAREHOUSE PORTFOLIO BACKTEST", expanded=False):
+        st.caption("Backtest a multi-asset equal-weight allocation directly from archived OHLCV. This is a portfolio allocation simulation, distinct from the native Fincept signal-strategy engine below.")
+        try:
+            from market_data_warehouse import store_inventory
+            from monte_carlo_portfolio import build_monte_carlo_returns_from_warehouse
+            inventory, _ = store_inventory()
+            available = sorted(inventory.loc[inventory["interval"].isin(["1d", "1wk", "1mo"]), "symbol"].astype(str).str.upper().unique())
+            if not available:
+                st.info("Warehouse belum memiliki data OHLCV. Arsipkan data melalui Market Data Hub terlebih dahulu.")
+            else:
+                wh1, wh2 = st.columns([2, 1])
+                with wh1:
+                    wh_symbols = st.multiselect("Portfolio instruments", available, default=available[:min(3, len(available))], max_selections=40, key="native_bt_wh_symbols")
+                with wh2:
+                    wh_interval = st.selectbox("Warehouse interval", ["1d", "1wk", "1mo"], key="native_bt_wh_interval")
+                whd1, whd2 = st.columns(2)
+                with whd1:
+                    wh_start = st.date_input("Warehouse start date", value=date.today() - timedelta(days=365 * 3), key="native_bt_wh_start")
+                with whd2:
+                    wh_end = st.date_input("Warehouse end date (inclusive)", value=date.today() - timedelta(days=1), key="native_bt_wh_end")
+                wh_rebalance = st.selectbox("Rebalancing", ["never", "monthly", "quarterly", "daily"], index=1, key="native_bt_wh_rebalance")
+                wh_cost = float(st.number_input("Transaction cost (bps)", min_value=0.0, max_value=500.0, value=10.0, step=1.0, key="native_bt_wh_cost"))
+                wh_capital = float(st.number_input("Initial portfolio capital", min_value=1000.0, value=100000.0, step=10000.0, key="native_bt_wh_capital"))
+                if st.button("LOAD WAREHOUSE PORTFOLIO DATA", type="primary", key="native_bt_wh_load"):
+                    try:
+                        if not wh_symbols:
+                            raise ValueError("Select at least one instrument.")
+                        if wh_start >= wh_end:
+                            raise ValueError("Start date must be earlier than end date.")
+                        wh_returns = build_monte_carlo_returns_from_warehouse(
+                            wh_symbols, interval=wh_interval, start=wh_start.isoformat(),
+                            end=wh_end.isoformat(), min_observations=60,
+                        )
+                        wh_returns = wh_returns.rename_axis("Date").reset_index()
+                        wh_weights = {symbol: 1.0 / len(wh_symbols) for symbol in wh_symbols}
+                        st.session_state["native_bt_wh_data"] = wh_returns
+                        st.session_state["native_bt_wh_weights"] = wh_weights
+                        st.session_state["native_bt_wh_config"] = (tuple(wh_symbols), wh_interval, wh_start, wh_end)
+                    except Exception as exc:
+                        st.error(f"Warehouse data load failed: {exc}")
+                wh_config = (tuple(wh_symbols), wh_interval, wh_start, wh_end)
+                wh_data = st.session_state.get("native_bt_wh_data")
+                if wh_data is not None and st.session_state.get("native_bt_wh_config") == wh_config:
+                    st.caption(f"Loaded {len(wh_data)} synchronized return observations · equal-weight baseline · no forward-fill.")
+                    if st.button("RUN WAREHOUSE PORTFOLIO BACKTEST", type="primary", key="native_bt_wh_run"):
+                        try:
+                            from portfolio_optimizer_bridge import simulate_optimizer_allocation
+                            result = simulate_optimizer_allocation(
+                                wh_data, st.session_state["native_bt_wh_weights"], wh_capital,
+                                wh_rebalance, wh_cost,
+                            )
+                            st.session_state["native_bt_wh_result"] = result
+                            st.session_state["native_bt_wh_run_config"] = (wh_config, wh_rebalance, wh_cost, wh_capital)
+                        except Exception as exc:
+                            st.error(f"Warehouse portfolio backtest failed: {exc}")
+                    result = st.session_state.get("native_bt_wh_result")
+                    expected = (wh_config, wh_rebalance, wh_cost, wh_capital)
+                    if result is not None and st.session_state.get("native_bt_wh_run_config") == expected:
+                        nav = result["NAV"].astype(float)
+                        daily = result["Portfolio Return"].astype(float)
+                        drawdown = nav / nav.cummax() - 1.0
+                        periods = {"1d": 252, "1wk": 52, "1mo": 12}[wh_interval]
+                        years = max(len(result) / periods, 1.0 / periods)
+                        cagr = float((nav.iloc[-1] / wh_capital) ** (1.0 / years) - 1.0)
+                        vol = float(daily.std(ddof=1) * math.sqrt(periods)) if len(daily) > 1 else 0.0
+                        sharpe = (float(daily.mean()) * periods / vol) if vol > 0 else float("nan")
+                        k1, k2, k3, k4 = st.columns(4)
+                        k1.metric("TOTAL RETURN", f"{nav.iloc[-1] / wh_capital - 1:.2%}")
+                        k2.metric("CAGR (approx.)", f"{cagr:.2%}")
+                        k3.metric("ANNUALIZED VOLATILITY", f"{vol:.2%}")
+                        k4.metric("MAX DRAWDOWN", f"{float(drawdown.min()):.2%}")
+                        st.line_chart(result.set_index("Date")["NAV"])
+                        st.dataframe(result, use_container_width=True, hide_index=True)
+                        st.download_button("EXPORT WAREHOUSE BACKTEST CSV", result.to_csv(index=False).encode(), "ulil_warehouse_portfolio_backtest.csv", "text/csv")
+        except Exception as exc:
+            st.error(f"Warehouse portfolio backtest is unavailable: {exc}")
+    optimizer_returns = st.session_state.get("ulil_optimizer_source_returns")
     st.caption("Runs the repository's original Fincept QCAlgorithm-compatible backtesting engine and registered strategies. Historical simulation only; no broker orders are sent.")
     optimizer_returns = st.session_state.get("ulil_optimizer_source_returns")
     optimizer_weights = st.session_state.get("ulil_optimizer_handoff_weights")
