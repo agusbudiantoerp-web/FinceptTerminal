@@ -7,17 +7,44 @@ import streamlit as st
 
 def data_mapping_page():
     st.title("DATA MAPPING & IMPORT STUDIO")
-    st.caption("Bring your own CSV data, map source fields into a normalized research schema, validate rows, and export the mapped dataset.")
-    upload = st.file_uploader("Upload source CSV", type=["csv"], key="mapping_upload")
-    if upload is None:
-        st.info("Upload a CSV to begin. The source file is processed in the current session and is not written to a permanent server database.")
-        st.code("date,symbol,close,volume\n2026-01-02,BBCA.JK,9000,12500000\n2026-01-05,BBCA.JK,9100,13000000", language="csv")
-        return
-    try:
-        source = pd.read_csv(upload)
-    except Exception as exc:
-        st.error(f"CSV could not be read: {exc}")
-        return
+    st.caption("Map files or native connector results into nine normalized schemas with validation, transformations and revisioned specifications.")
+    handoff_frame = st.session_state.get("mapping_handoff_frame")
+    source_mode = "Upload file"
+    if isinstance(handoff_frame, pd.DataFrame) and not handoff_frame.empty:
+        source_mode = st.radio(
+            "Input source",
+            ["Upload file", "Use latest native connector result"],
+            horizontal=True,
+            key="mapping_input_source",
+        )
+    if source_mode == "Use latest native connector result":
+        source = handoff_frame.copy()
+        st.success(f"Using connector result: {st.session_state.get('mapping_handoff_label', 'Native connector')} · {len(source):,} rows.")
+        if st.button("CLEAR CONNECTOR HANDOFF", key="clear_mapping_handoff"):
+            st.session_state.pop("mapping_handoff_frame", None)
+            st.session_state.pop("mapping_handoff_label", None)
+            st.rerun()
+    else:
+        upload = st.file_uploader("Upload CSV, JSON or Excel workbook", type=["csv", "json", "xlsx"], key="mapping_upload")
+        if upload is None:
+            st.info("Upload a CSV, JSON or XLSX file, or send a tabular result from Native Data Connectors.")
+            st.code("date,symbol,close,volume\n2026-01-02,BBCA.JK,9000,12500000\n2026-01-05,BBCA.JK,9100,13000000", language="csv")
+            return
+        try:
+            suffix = Path(upload.name).suffix.casefold()
+            if suffix == ".csv":
+                source = pd.read_csv(upload)
+            elif suffix == ".json":
+                source = pd.read_json(upload)
+            elif suffix == ".xlsx":
+                workbook = pd.ExcelFile(upload)
+                sheet_name = st.selectbox("Excel worksheet", workbook.sheet_names, key="mapping_excel_sheet")
+                source = pd.read_excel(workbook, sheet_name=sheet_name)
+            else:
+                raise ValueError("Unsupported file format.")
+        except Exception as exc:
+            st.error(f"Source file could not be parsed: {type(exc).__name__}: {exc}")
+            return
     if source.empty or len(source.columns) == 0:
         st.warning("The uploaded CSV contains no data rows or columns.")
         return
