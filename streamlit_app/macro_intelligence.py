@@ -37,6 +37,8 @@ def normalize_observations(payload, country_name: str, indicator_name: str) -> p
     for item in payload[1]:
         if not isinstance(item, dict) or item.get("value") is None:
             continue
+        if isinstance(item.get("value"), bool):
+            continue
         try:
             year, value = int(item["date"]), float(item["value"])
         except (KeyError, TypeError, ValueError):
@@ -72,7 +74,9 @@ def fetch_world_bank_indicator(country_code: str, indicator_code: str, start_yea
 
 
 def load_macro_panel(country_codes, indicator_names, start_year: int, end_year: int) -> pd.DataFrame:
-    if not isinstance(start_year, int) or not isinstance(end_year, int) or not 1800 <= start_year <= end_year <= 2200:
+    if (isinstance(start_year, bool) or isinstance(end_year, bool)
+            or not isinstance(start_year, int) or not isinstance(end_year, int)
+            or not 1800 <= start_year <= end_year <= 2200):
         raise ValueError("Macro observation years must be integers between 1800 and 2200, with start_year <= end_year.")
     unknown_countries = set(country_codes).difference(COUNTRIES.values())
     unknown_indicators = set(indicator_names).difference(INDICATORS)
