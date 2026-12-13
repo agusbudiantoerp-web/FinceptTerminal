@@ -37,8 +37,11 @@ def build_ems_plan(
         raise ValueError("Only active paper parent orders can be planned by EMS.")
     if side not in {"BUY", "SELL"}:
         raise ValueError("Parent order side must be BUY or SELL.")
+    raw_remaining = order.get("Remaining Quantity")
+    if isinstance(raw_remaining, bool):
+        raise ValueError("Parent remaining quantity must be numeric, not boolean.")
     try:
-        remaining = float(order.get("Remaining Quantity"))
+        remaining = float(raw_remaining)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Parent remaining quantity must be numeric.") from exc
     if not math.isfinite(remaining) or remaining <= 0:
