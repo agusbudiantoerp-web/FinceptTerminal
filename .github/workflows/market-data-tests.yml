@@ -164,4 +164,4 @@ jobs:
       - name: Run market data regression tests
         run: |
           python -m unittest discover -s streamlit_app/tests -p "test_*.py" -v
-          python -m pytest tests/test_fx_cash_ledger.py tests/test_fx_cash_reconciliation.py tests/test_institutional_fx_attribution.py tests/test_institutional_fx_valuation.py tests/test_liquidity_redemption.py tests/test_structured_credit_clo.py tests/test_fund_admin_controls.py tests/test_institutional_nav.py tests/test_settlement_custody.py -q
+          PYTHONPATH=streamlit_app python -m pytest tests/test_fx_cash_ledger.py tests/test_fx_cash_reconciliation.py tests/test_institutional_fx_attribution.py tests/test_institutional_fx_valuation.py tests/test_liquidity_redemption.py tests/test_structured_credit_clo.py tests/test_fund_admin_controls.py tests/test_institutional_nav.py tests/test_settlement_custody.py -q
