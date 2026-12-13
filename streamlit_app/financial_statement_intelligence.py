@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ SUPPORTED_STANDARDS = ("LOCAL_GAAP", "IFRS", "US_GAAP")
 
 def validate_ticker(symbol: str) -> str:
     normalized = str(symbol or "").strip().upper()
-    if not normalized or len(normalized) > 32 or not __import__("re").fullmatch(r"[A-Z0-9.^=_-]+", normalized):
+    if not normalized or len(normalized) > 32 or not re.fullmatch(r"[A-Z0-9.^=_-]+", normalized):
         raise ValueError("Ticker tidak valid. Gunakan simbol Yahoo Finance tanpa spasi atau karakter khusus.")
     return normalized
 
