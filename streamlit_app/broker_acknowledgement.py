@@ -99,6 +99,7 @@ def normalize_broker_acknowledgements(
         ack[column] = pd.to_numeric(raw, errors="coerce")
         if raw.notna().any() and ack.loc[raw.notna(), column].isna().any():
             raise ValueError(f"{column} contains non-numeric values.")
+    ack["Cumulative Filled Qty"] = ack["Cumulative Filled Qty"].fillna(0.0)
 
     if (not np.isfinite(ack["Cumulative Filled Qty"].to_numpy(dtype=float)).all()
             or (ack["Cumulative Filled Qty"] < 0).any()):
