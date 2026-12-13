@@ -4,11 +4,13 @@ on:
   push:
     paths:
       - "streamlit_app/credit_portfolio_intelligence.py"
+      - "streamlit_app/credit_portfolio_intelligence_ui.py"
       - "tests/test_credit_portfolio_intelligence.py"
       - ".github/workflows/ulil-credit-portfolio-tests.yml"
   pull_request:
     paths:
       - "streamlit_app/credit_portfolio_intelligence.py"
+      - "streamlit_app/credit_portfolio_intelligence_ui.py"
       - "tests/test_credit_portfolio_intelligence.py"
       - ".github/workflows/ulil-credit-portfolio-tests.yml"
 
