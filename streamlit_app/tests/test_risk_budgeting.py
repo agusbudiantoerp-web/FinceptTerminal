@@ -37,6 +37,27 @@ class RiskBudgetingTests(unittest.TestCase):
         self.assertTrue((weights <= 0.60 + 1e-8).all())
         self.assertAlmostEqual(float(result["achieved_budgets"].sum()), 1.0, places=8)
 
+    def test_ewma_covariance_is_finite_symmetric_and_positive_semidefinite(self):
+        from streamlit_app.risk_budgeting import _estimate_covariance
+        covariance = _estimate_covariance(self.returns, "EWMA", half_life=15)
+        self.assertTrue(np.isfinite(covariance).all())
+        np.testing.assert_allclose(covariance, covariance.T, atol=1e-12)
+        self.assertGreaterEqual(float(np.linalg.eigvalsh(covariance).min()), -1e-10)
+
+    def test_ewma_optimizer_reports_budget_fit_diagnostics(self):
+        result = optimize_risk_budget(self.returns, [0.5, 0.3, 0.2], covariance_method="EWMA", half_life=15)
+        self.assertEqual(result["covariance_method"], "EWMA")
+        self.assertGreaterEqual(result["max_budget_deviation"], 0.0)
+        self.assertGreaterEqual(result["budget_rmse"], 0.0)
+        self.assertAlmostEqual(float(result["achieved_budgets"].sum()), 1.0, places=8)
+
+    def test_covariance_controls_reject_invalid_values(self):
+        from streamlit_app.risk_budgeting import _estimate_covariance
+        with self.assertRaisesRegex(ValueError, "half-life"):
+            _estimate_covariance(self.returns, "EWMA", half_life=0)
+        with self.assertRaisesRegex(ValueError, "estimator"):
+            _estimate_covariance(self.returns, "unknown")
+
     def test_optimizer_rejects_invalid_budget_and_infeasible_bounds(self):
         with self.assertRaisesRegex(ValueError, "positive"):
             optimize_risk_budget(self.returns, [0.5, 0.0, 0.5])
