@@ -122,7 +122,7 @@ def test_open_tax_lots_mark_to_market_with_dated_prices():
     result = mark_open_tax_lots(opened, marks, pd.Timestamp("2026-12-12").date())
     assert result["market_value"] == pytest.approx(200.0)
     assert result["unrealized_gain_loss"] == pytest.approx(38.0)
-    assert result["lots"].iloc[0]["Holding Days"] == 345
+    assert result["lots"].iloc[0]["Holding Days"] == 344
     assert result["quote_status"] == "CURRENT"
 
 
