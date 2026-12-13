@@ -63,3 +63,43 @@ def test_integrated_snapshot_adds_holdings_concentration_and_counterparty_exposu
 def test_integrated_snapshot_rejects_incomplete_performance_metrics():
     with pytest.raises(ValueError, match="missing risk metrics"):
         build_integrated_risk_snapshot({"annualized_volatility": 0.2})
+
+
+def test_warehouse_bars_build_equal_weight_nav_with_synchronized_returns():
+    from institutional_portfolio_risk_cockpit import build_warehouse_risk_history_from_bars
+    dates = pd.bdate_range("2025-01-01", periods=85, tz="UTC")
+    rows = []
+    for i, stamp in enumerate(dates):
+        rows.append({"symbol": "AAA", "timestamp": stamp, "close": 100 * (1.001 ** i)})
+        rows.append({"symbol": "BBB", "timestamp": stamp, "close": 80 * (1.0005 ** i)})
+    history = build_warehouse_risk_history_from_bars(pd.DataFrame(rows), ["AAA", "BBB"], 60)
+    assert list(history.columns) == ["Date", "NAV"]
+    assert len(history) == 84
+    assert history["NAV"].iloc[0] > 100
+    assert history["NAV"].is_monotonic_increasing
+
+
+def test_warehouse_risk_history_rejects_missing_symbols_and_short_history():
+    from institutional_portfolio_risk_cockpit import build_warehouse_risk_history_from_bars
+    dates = pd.date_range("2025-01-01", periods=8, tz="UTC")
+    rows = [{"symbol": symbol, "timestamp": stamp, "close": 100 + i}
+            for symbol in ["AAA", "BBB"] for i, stamp in enumerate(dates)]
+    frame = pd.DataFrame(rows)
+    with pytest.raises(ValueError, match="Missing warehouse history"):
+        build_warehouse_risk_history_from_bars(frame[frame.symbol == "AAA"], ["AAA", "BBB"], 2)
+    with pytest.raises(ValueError, match="synchronized return observations"):
+        build_warehouse_risk_history_from_bars(frame, ["AAA", "BBB"], 60)
+
+
+def test_warehouse_risk_history_rejects_duplicate_and_invalid_prices():
+    from institutional_portfolio_risk_cockpit import build_warehouse_risk_history_from_bars
+    dates = pd.date_range("2025-01-01", periods=5, tz="UTC")
+    rows = [{"symbol": symbol, "timestamp": stamp, "close": 100 + i}
+            for symbol in ["AAA", "BBB"] for i, stamp in enumerate(dates)]
+    frame = pd.DataFrame(rows)
+    duplicate = pd.concat([frame, frame.iloc[[0]]], ignore_index=True)
+    with pytest.raises(ValueError, match="duplicate"):
+        build_warehouse_risk_history_from_bars(duplicate, ["AAA", "BBB"], 2)
+    frame.loc[0, "close"] = float("inf")
+    with pytest.raises(ValueError, match="finite and positive"):
+        build_warehouse_risk_history_from_bars(frame, ["AAA", "BBB"], 2)
