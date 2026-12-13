@@ -14,6 +14,8 @@ def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
     if not required.issubset(frame.columns):
         raise ValueError("Holdings CSV wajib memuat Date, Symbol, Market Value.")
     data = frame.copy()
+    if data[["Date", "Symbol"]].isna().any().any():
+        raise ValueError("Tanggal dan Symbol harus valid serta tidak boleh kosong.")
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
     data["Symbol"] = data["Symbol"].astype(str).str.strip().str.upper()
     if data["Market Value"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
@@ -81,8 +83,18 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
     issuer = aggregate("Issuer")
     top5 = float(snapshot.head(5)["Weight"].sum())
     top10 = float(snapshot.head(10)["Weight"].sum())
-    if not np.isfinite([top5, top10]).all():
-        raise ValueError("Top holdings concentration aggregation overflowed.")
+    group_weight_totals = [float(group["Weight"].sum()) for group in (sector, industry, issuer)]
+    if not np.isfinite([top5, top10, *group_weight_totals]).all():
+        raise ValueError("Top holdings or classification concentration aggregation overflowed.")
+    if not np.isclose(float(snapshot["Weight"].sum()), 1.0, atol=1e-10):
+        raise ValueError("Position weights do not reconcile to 100%.")
+    if any(not np.isclose(value, 1.0, atol=1e-10) for value in group_weight_totals):
+        raise ValueError("Sector, industry and issuer weights must each reconcile to 100%.")
+    if top5 < -1e-12 or top10 < top5 - 1e-12 or top10 > 1.0 + 1e-10:
+        raise ValueError("Top-five and top-ten concentration metrics failed reconciliation.")
+    minimum_hhi = 10000.0 / len(snapshot)
+    if hhi < minimum_hhi - 1e-7 or hhi > 10000.0 + 1e-7:
+        raise ValueError("HHI is outside the mathematically valid range for this portfolio.")
     return {
         "snapshot_date": snapshot_date,
         "currency": currency,
