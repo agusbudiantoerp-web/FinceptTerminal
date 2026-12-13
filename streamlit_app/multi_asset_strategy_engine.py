@@ -84,6 +84,25 @@ def run_multi_asset_strategy(prices: pd.DataFrame, allocations: dict[str,float],
                              lookback: int=20, short_window: int=10,
                              long_window: int=50, rsi_period: int=14,
                              rsi_entry: float=30, rsi_exit: float=55) -> dict:
+    if not isinstance(prices, pd.DataFrame) or prices.empty:
+        raise ValueError("Price input must be a non-empty DataFrame.")
+    if not isinstance(prices.index, pd.DatetimeIndex) or prices.index.hasnans:
+        raise ValueError("Price index must contain valid timestamps.")
+    if prices.index.has_duplicates:
+        raise ValueError("Price timestamps must be unique.")
+    if not isinstance(allocations, dict) or not isinstance(strategies, dict):
+        raise ValueError("Allocations and strategies must be mappings.")
+    if not isinstance(allow_short, (bool, np.bool_)):
+        raise ValueError("Allow-short setting must be boolean.")
+    if (not isinstance(annualization, (int, np.integer))
+            or isinstance(annualization, (bool, np.bool_))
+            or annualization not in (250, 252, 365)):
+        raise ValueError("Annualization must be integer 250, 252, or 365.")
+    if (not np.isfinite([cost_bps, initial_capital]).all()
+            or not 0 <= cost_bps <= 500 or initial_capital <= 0):
+        raise ValueError("Transaction costs must be 0–500 bps and capital must be finite and positive.")
+    if rebalance not in ("Daily","Weekly","Monthly","Quarterly"):
+        raise ValueError("Unsupported rebalance frequency.")
     frame=prices.copy().sort_index()
     frame=frame.apply(pd.to_numeric,errors="coerce").replace([np.inf,-np.inf],np.nan)
     if frame.columns.has_duplicates or len(frame.columns)<2:
@@ -94,23 +113,24 @@ def run_multi_asset_strategy(prices: pd.DataFrame, allocations: dict[str,float],
     if not assets or set(allocations)!=set(assets) or set(strategies)!=set(assets):
         raise ValueError("Every investable asset must have one allocation and one strategy.")
     frame=frame.dropna(subset=assets+([benchmark] if benchmark else [])).copy()
-    if len(frame)<max(60,long_window+5) or (frame[assets]<=0).any().any():
-        raise ValueError("At least 60 aligned observations of positive prices are required.")
+    required=max(60,long_window+5)
+    if len(frame)<required or (frame[assets+([benchmark] if benchmark else [])]<=0).any().any():
+        raise ValueError("At least 60 aligned observations of positive asset and benchmark prices are required.")
     weights=np.array([float(allocations[s]) for s in assets],dtype=float)
-    if not np.isfinite(weights).all() or (weights<0).any() or weights.sum()<=0:
-        raise ValueError("Allocation weights must be finite, nonnegative and sum above zero.")
-    weights=weights/weights.sum()
-    if not np.isfinite(cost_bps) or not 0<=cost_bps<=500:
-        raise ValueError("Transaction costs must be between 0 and 500 bps.")
-    if annualization not in (250,252,365) or initial_capital<=0:
-        raise ValueError("Invalid annualization or initial capital.")
-    if rebalance not in ("Daily","Weekly","Monthly","Quarterly"):
-        raise ValueError("Unsupported rebalance frequency.")
+    weight_total=float(weights.sum())
+    if (not np.isfinite(weights).all() or (weights<0).any()
+            or not np.isfinite(weight_total) or weight_total<=0):
+        raise ValueError("Allocation weights must be finite, nonnegative and have a finite positive total.")
+    weights=weights/weight_total
+    if not np.isfinite(weights).all():
+        raise ValueError("Normalized allocation weights are not finite.")
     signals=pd.DataFrame({s:build_asset_signal(frame[s],strategies[s],lookback,short_window,long_window,
                          rsi_period,rsi_entry,rsi_exit,allow_short) for s in assets},index=frame.index)
     # Lag the signal by one observation: a close cannot trade on that same close.
     desired=signals.shift(1).fillna(0).mul(weights,axis=1)
-    returns=frame[assets].pct_change().fillna(0.0)
+    returns=frame[assets].pct_change(fill_method=None).fillna(0.0)
+    if not np.isfinite(returns.to_numpy(dtype=float)).all() or (returns.to_numpy(dtype=float)<-1).any():
+        raise ValueError("Asset returns must be finite and cannot be below -100%.")
     if rebalance=="Daily":
         rebalance_dates=set(frame.index)
     elif rebalance=="Weekly":
@@ -138,12 +158,18 @@ def run_multi_asset_strategy(prices: pd.DataFrame, allocations: dict[str,float],
                      "Gross Exposure":float(np.abs(holdings).sum()),
                      "Net Exposure":float(holdings.sum()),"Cash Weight":float(1-holdings.sum())})
         denominator=1+gross
+        if not np.isfinite([gross,transaction_cost,net,denominator]).all():
+            raise ValueError("Portfolio return or transaction-cost calculation overflowed.")
         if denominator>1e-12:
             holdings=holdings*(1+daily_asset_returns)/denominator
+            if not np.isfinite(holdings).all():
+                raise ValueError("Drifted portfolio holdings became non-finite.")
         else:
             holdings=np.zeros_like(holdings)
     daily=pd.DataFrame(rows).set_index("Date")
     daily["Equity"]=initial_capital*(1+daily["Portfolio Return"]).cumprod()
+    if not np.isfinite(daily["Equity"].to_numpy(dtype=float)).all() or (daily["Equity"]<=0).any():
+        raise ValueError("Portfolio equity overflowed or became non-positive.")
     daily["Drawdown"]=daily["Equity"]/daily["Equity"].cummax()-1
     r=daily["Portfolio Return"]
     years=len(r)/annualization
@@ -159,7 +185,9 @@ def run_multi_asset_strategy(prices: pd.DataFrame, allocations: dict[str,float],
              "Hit Rate %":float((r>0).mean()*100),"Total Turnover":turnover_total,
              "Total Estimated Costs":float(daily["Transaction Cost"].sum()*initial_capital)}
     if benchmark:
-        br=frame[benchmark].pct_change().fillna(0.0).reindex(r.index)
+        br=frame[benchmark].pct_change(fill_method=None).fillna(0.0).reindex(r.index)
+        if not np.isfinite(br.to_numpy(dtype=float)).all() or (br.to_numpy(dtype=float)<-1).any():
+            raise ValueError("Benchmark returns must be finite and cannot be below -100%.")
         active=r-br
         tracking=float(active.std(ddof=1)*np.sqrt(annualization))
         bvar=float(br.var(ddof=1))
