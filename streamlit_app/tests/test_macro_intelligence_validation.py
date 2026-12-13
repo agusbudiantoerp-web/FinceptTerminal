@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import unittest
 
-from streamlit_app.macro_intelligence import load_macro_panel, normalize_observations
+import pandas as pd
+
+from streamlit_app.macro_intelligence import (
+    build_macro_regime_summary, load_macro_panel, normalize_observations
+)
 
 
 class MacroIntelligenceValidationTests(unittest.TestCase):
@@ -18,6 +22,34 @@ class MacroIntelligenceValidationTests(unittest.TestCase):
         result = normalize_observations(payload, "Indonesia", "GDP growth (%)")
         self.assertEqual(result["Year"].tolist(), [2023])
         self.assertEqual(result["Value"].tolist(), [5.0])
+
+    def test_macro_regime_summary_calculates_change_and_trailing_zscore(self):
+        panel = pd.DataFrame({
+            "Country": ["Indonesia"] * 4,
+            "Country code": ["IDN"] * 4,
+            "Indicator": ["GDP growth (%)"] * 4,
+            "Year": [2021, 2022, 2023, 2024],
+            "Value": [2.0, 3.0, 4.0, 5.0],
+            "Unit": ["%"] * 4,
+        })
+        result = build_macro_regime_summary(panel).iloc[0]
+        self.assertEqual(result["Latest Year"], 2024)
+        self.assertEqual(result["Annual Change"], 1.0)
+        self.assertAlmostEqual(result["Trailing Z-Score"], 1.161895, places=5)
+        self.assertEqual(result["Observations"], 4)
+
+    def test_macro_regime_rejects_duplicate_years_and_boolean_values(self):
+        panel = pd.DataFrame({
+            "Country": ["Indonesia", "Indonesia"],
+            "Indicator": ["Inflation (%)", "Inflation (%)"],
+            "Year": [2023, 2023], "Value": [3.0, 4.0], "Unit": ["%", "%"],
+        })
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            build_macro_regime_summary(panel)
+        panel.loc[1, "Year"] = 2024
+        panel.loc[1, "Value"] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            build_macro_regime_summary(panel)
 
     def test_panel_rejects_reversed_year_range(self):
         with self.assertRaisesRegex(ValueError, "start_year"):
