@@ -21,7 +21,7 @@ def summarize_portfolio_ledger_activity(oms: dict) -> dict:
         "external_contributions": 0.0, "external_withdrawals": 0.0,
         "dividend_income": 0.0, "buy_cash_outflow": 0.0,
         "sell_cash_inflow": 0.0, "unclassified_cash": 0.0,
-        "external_flow_count": 0, "dividend_count": 0,
+        "external_flow_count": 0, "contribution_count": 0, "withdrawal_count": 0, "dividend_count": 0,
         "buy_count": 0, "sell_count": 0,
     }
     for tx in transactions:
@@ -37,8 +37,10 @@ def summarize_portfolio_ledger_activity(oms: dict) -> dict:
         if side == "CASH_ADJUSTMENT":
             if amount > 0:
                 totals["external_contributions"] += amount
+                totals["contribution_count"] += 1
             elif amount < 0:
                 totals["external_withdrawals"] += abs(amount)
+                totals["withdrawal_count"] += 1
             totals["external_flow_count"] += 1
         elif side == "DIVIDEND":
             totals["dividend_income"] += amount
@@ -216,8 +218,8 @@ def unified_multicurrency_portfolio_page():
     st.caption("External contributions/withdrawals, dividend income and trading settlements are reported separately. These figures are audit breakdowns and are not added again to NAV.")
     activity = result["ledger_activity"]
     activity_frame = pd.DataFrame([
-        {"Activity":"Investor contributions","Amount":activity["external_contributions"],"Events":activity["external_flow_count"]},
-        {"Activity":"Investor withdrawals","Amount":activity["external_withdrawals"],"Events":activity["external_flow_count"]},
+        {"Activity":"Investor contributions","Amount":activity["external_contributions"],"Events":activity["contribution_count"]},
+        {"Activity":"Investor withdrawals","Amount":activity["external_withdrawals"],"Events":activity["withdrawal_count"]},
         {"Activity":"Net external flows","Amount":activity["net_external_flow"],"Events":activity["net_external_flow_count"]},
         {"Activity":"Dividend income","Amount":activity["dividend_income"],"Events":activity["dividend_count"]},
         {"Activity":"BUY cash outflow","Amount":activity["buy_cash_outflow"],"Events":activity["buy_count"]},
