@@ -50,10 +50,10 @@ def test_multi_currency_and_instrument_summaries_stay_separate():
     instruments = result["instrument_summary"]
     assert set(instruments["Symbol"]) == {"BBCA.JK", "BBRI.JK"}
     assert instruments["filled_quantity"].sum() == pytest.approx(2000)
-    accounts = result["account_summary"].set_index(["Account", "Currency"])
-    assert accounts.loc[("A", "IDR"), "allocated_notional"] == pytest.approx(5_400_000)
-    assert accounts.loc[("A", "USD"), "allocated_notional"] == pytest.approx(5_400_000)
-    assert accounts.loc[("A", "IDR"), "weighted_average_price"] == pytest.approx(9000)
+    accounts = result["account_summary"].set_index(["Account", "Symbol", "Side", "Currency"])
+    assert accounts.loc[("A", "BBCA.JK", "BUY", "IDR"), "allocated_notional"] == pytest.approx(5_400_000)
+    assert accounts.loc[("A", "BBRI.JK", "BUY", "USD"), "allocated_notional"] == pytest.approx(5_400_000)
+    assert accounts.loc[("A", "BBCA.JK", "BUY", "IDR"), "weighted_average_price"] == pytest.approx(9000)
 
 
 def test_currency_summary_reconciles_commission_to_block_summary():
@@ -131,3 +131,20 @@ def test_rejects_overflowed_allocated_notional():
     instructions["Lot Size"] = [1, 1]
     with pytest.raises(ValueError, match="notional overflowed"):
         allocate_block_fills(fills, instructions)
+
+
+def test_account_weighted_average_price_never_blends_different_instruments():
+    fills, instructions = sample()
+    second_fill = fills.iloc[0].copy()
+    second_fill["Trade Ref"] = "T2"
+    second_fill["Symbol"] = "BBRI.JK"
+    second_fill["Average Price"] = 5000
+    second_instructions = instructions.copy()
+    second_instructions["Trade Ref"] = "T2"
+    fills = pd.concat([fills, second_fill.to_frame().T], ignore_index=True)
+    instructions = pd.concat([instructions, second_instructions], ignore_index=True)
+
+    result = allocate_block_fills(fills, instructions)
+    accounts = result["account_summary"].set_index(["Account", "Symbol", "Side", "Currency"])
+    assert accounts.loc[("A", "BBCA.JK", "BUY", "IDR"), "weighted_average_price"] == pytest.approx(9000)
+    assert accounts.loc[("A", "BBRI.JK", "BUY", "IDR"), "weighted_average_price"] == pytest.approx(5000)
