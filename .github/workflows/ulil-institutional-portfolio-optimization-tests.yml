@@ -3,12 +3,16 @@ on:
   push:
     paths:
       - "streamlit_app/institutional_portfolio_optimization.py"
-      - "tests/test_institutional_portfolio_optimization.py"
+      - "streamlit_app/portfolio_optimization_engine.py"
+      - "streamlit_app/tests/test_institutional_optimizer_costs.py"
+      - "streamlit_app/tests/test_portfolio_optimization_engine.py"
       - ".github/workflows/ulil-institutional-portfolio-optimization-tests.yml"
   pull_request:
     paths:
       - "streamlit_app/institutional_portfolio_optimization.py"
-      - "tests/test_institutional_portfolio_optimization.py"
+      - "streamlit_app/portfolio_optimization_engine.py"
+      - "streamlit_app/tests/test_institutional_optimizer_costs.py"
+      - "streamlit_app/tests/test_portfolio_optimization_engine.py"
       - ".github/workflows/ulil-institutional-portfolio-optimization-tests.yml"
 jobs:
   tests:
@@ -20,4 +24,4 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install numpy pandas scipy pytest streamlit
-      - run: pytest -q tests/test_institutional_portfolio_optimization.py
+      - run: python -m pytest -q streamlit_app/tests/test_institutional_optimizer_costs.py streamlit_app/tests/test_portfolio_optimization_engine.py
