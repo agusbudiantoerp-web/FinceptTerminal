@@ -62,6 +62,33 @@ class MappingSpecStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_spec(bad)
 
+    def test_validates_native_schema_and_advanced_field_rules(self):
+        spec = {
+            "version": 1,
+            "name": "OHLCV Mapping",
+            "target_schema": "OHLCV",
+            "mapping": {
+                "symbol": "ticker", "timestamp": "date", "open": "o",
+                "high": "h", "low": "l", "close": "c", "volume": "v",
+            },
+            "field_types": {"symbol":"string","timestamp":"date","open":"number",
+                            "high":"number","low":"number","close":"number","volume":"number"},
+            "defaults": {"symbol":"IDX"},
+            "date_formats": {"timestamp": None},
+            "transforms": {"symbol": None},
+            "scales": {"close": 0.01},
+            "options": {"decimal":"auto","required_fields":["symbol","timestamp","open","high","low","close","volume"],
+                        "key_fields":["symbol","timestamp"],"duplicate_policy":"flag","drop_invalid_rows":False},
+        }
+        clean = validate_spec(spec)
+        self.assertEqual(clean["target_schema"], "OHLCV")
+        bad = {**spec, "mapping": {**spec["mapping"], "invented": "extra"}}
+        with self.assertRaisesRegex(ValueError, "native target schema"):
+            validate_spec(bad)
+        bad = {**spec, "scales": {"close": float("inf")}}
+        with self.assertRaisesRegex(ValueError, "finite"):
+            validate_spec(bad)
+
     def test_rejects_invalid_schema_and_duplicate_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = MappingSpecStore(Path(tmp) / "mapping.sqlite3")
