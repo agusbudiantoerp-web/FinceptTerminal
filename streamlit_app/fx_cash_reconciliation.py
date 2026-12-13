@@ -8,6 +8,17 @@ from fx_cash_ledger import database_path, list_accounts, account_snapshot
 
 
 def audit_fx_cash_ledger(account_id: str, path=None, tolerance: float = 1e-7):
+    account_id = str(account_id or "").strip().upper()
+    if not account_id:
+        raise ValueError("Account ID wajib diisi.")
+    if isinstance(tolerance, bool):
+        raise ValueError("Tolerance tidak boleh berupa boolean.")
+    try:
+        tolerance = float(tolerance)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Tolerance harus finite dan tidak negatif.") from exc
+    if not pd.notna(tolerance) or tolerance in (float("inf"), float("-inf")) or tolerance < 0:
+        raise ValueError("Tolerance harus finite dan tidak negatif.")
     db_path = path if path is not None else database_path()
     snap = account_snapshot(account_id, db_path)
     with sqlite3.connect(str(db_path)) as conn:
@@ -18,14 +29,34 @@ def audit_fx_cash_ledger(account_id: str, path=None, tolerance: float = 1e-7):
         ).fetchall()]
     balance_map = {r["currency"]: r for r in snap["balances"]}
     journal_totals = {}
+    invalid_rows = []
     for row in journal:
-        cur = row["currency"]
+        cur = str(row.get("currency") or "").strip().upper()
+        try:
+            q_delta = float(row["quantity_delta"])
+            cost_delta = float(row["base_cost_delta"])
+            valid = (bool(cur) and len(cur) == 3 and cur.isalpha()
+                     and pd.notna(q_delta) and pd.notna(cost_delta)
+                     and q_delta not in (float("inf"), float("-inf"))
+                     and cost_delta not in (float("inf"), float("-inf")))
+        except (TypeError, ValueError, OverflowError, KeyError):
+            valid = False
+        if not valid:
+            invalid_rows.append({"type": "INVALID_JOURNAL_ROW",
+                "reference_key": str(row.get("reference_key") or ""),
+                "currency": cur, "detail": "Currency or journal deltas are invalid/non-finite."})
+            continue
         totals = journal_totals.setdefault(cur, {"quantity": 0.0, "base_cost": 0.0})
-        totals["quantity"] += float(row["quantity_delta"])
-        totals["base_cost"] += float(row["base_cost_delta"])
+        totals["quantity"] += q_delta
+        totals["base_cost"] += cost_delta
+        if any(not pd.notna(v) or v in (float("inf"), float("-inf"))
+               for v in totals.values()):
+            invalid_rows.append({"type": "INVALID_JOURNAL_ROW",
+                "reference_key": str(row.get("reference_key") or ""),
+                "currency": cur, "detail": "Aggregated journal totals overflowed."})
     currencies = sorted(set(balance_map) | set(journal_totals))
     balance_rows = []
-    exceptions = []
+    exceptions = list(invalid_rows)
     for cur in currencies:
         actual = balance_map.get(cur, {"quantity": 0.0, "base_cost": 0.0})
         expected = journal_totals.get(cur, {"quantity": 0.0, "base_cost": 0.0})
