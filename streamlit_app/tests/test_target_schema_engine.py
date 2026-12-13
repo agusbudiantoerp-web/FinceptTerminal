@@ -51,7 +51,7 @@ class TargetSchemaEngineTests(unittest.TestCase):
         instruments = validate_schema_output(
             pd.DataFrame({"lotSize":[0.0],"tickSize":[-0.01]}), "INSTRUMENT"
         )
-        self.assertEqual(len(instruments), 2)
+        self.assertEqual(int(instruments["issue"].isin(["lotSize must be positive", "tickSize must be positive"]).sum()), 2)
 
     def test_required_schema_fields_report_missing_mapping(self):
         issues = validate_schema_output(pd.DataFrame({"symbol":["AAA"]}),"OHLCV")
