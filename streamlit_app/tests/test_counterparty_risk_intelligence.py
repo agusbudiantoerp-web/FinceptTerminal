@@ -82,11 +82,7 @@ class CounterpartyRiskTests(unittest.TestCase):
             wrong_way_risk_stress(self.profile, 0.9, 1.0, 0.0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-    def test_rejects_boolean_numeric_inputs_and_duplicate_columns(self):
+def test_rejects_boolean_numeric_inputs_and_duplicate_columns(self):
         trades = self.trades.copy()
         trades.loc[0, "mtm"] = True
         with self.assertRaisesRegex(ValueError, "boolean"):
@@ -120,3 +116,8 @@ if __name__ == "__main__":
         trades["mtm"] = 1e308
         with self.assertRaisesRegex(ValueError, "not finite"):
             calculate_netting_exposure(trades)
+
+
+
+if __name__ == "__main__":
+    unittest.main()
