@@ -11,26 +11,48 @@ OPTIONAL = ["Volatility", "Lot Size"]
 
 
 def validate_orders(frame: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("Orders must be a non-empty DataFrame.")
+    if frame.columns.has_duplicates:
+        raise ValueError("Order columns must be unique.")
     missing = [c for c in REQUIRED if c not in frame.columns]
     if missing:
         raise ValueError("Missing required columns: " + ", ".join(missing))
     d = frame.copy()
+    if d[["Symbol", "Side"]].isna().any().any():
+        raise ValueError("Symbol and Side must be populated.")
     d["Symbol"] = d["Symbol"].astype(str).str.strip().str.upper()
     d["Side"] = d["Side"].astype(str).str.strip().str.upper()
     if d["Symbol"].eq("").any() or not d["Side"].isin(["BUY", "SELL"]).all():
         raise ValueError("Symbol must be populated and Side must be BUY or SELL.")
     for col in ["Quantity", "Reference Price", "ADV"]:
+        if d[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{col} must not contain boolean values.")
         d[col] = pd.to_numeric(d[col], errors="coerce")
     if d[["Quantity", "Reference Price", "ADV"]].isna().any().any():
         raise ValueError("Quantity, Reference Price and ADV must be numeric.")
-    if (d[["Quantity", "Reference Price", "ADV"]] <= 0).any().any():
+    numeric = d[["Quantity", "Reference Price", "ADV"]].to_numpy(dtype=float)
+    if not np.isfinite(numeric).all():
+        raise ValueError("Quantity, Reference Price and ADV must be finite.")
+    if (numeric <= 0).any():
         raise ValueError("Quantity, Reference Price and ADV must be greater than zero.")
+    if not np.isfinite(d["Quantity"].to_numpy(dtype=float) * d["Reference Price"].to_numpy(dtype=float)).all():
+        raise ValueError("Order notional overflowed.")
     if "Volatility" not in d:
         d["Volatility"] = 0.02
-    d["Volatility"] = pd.to_numeric(d["Volatility"], errors="coerce").fillna(0.02).clip(lower=0)
+    if d["Volatility"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Volatility must not contain boolean values.")
+    d["Volatility"] = pd.to_numeric(d["Volatility"], errors="coerce")
+    if d["Volatility"].isna().any() or not np.isfinite(d["Volatility"].to_numpy(dtype=float)).all() or (d["Volatility"] < 0).any():
+        raise ValueError("Volatility must be finite and non-negative.")
     if "Lot Size" not in d:
         d["Lot Size"] = 1
-    d["Lot Size"] = pd.to_numeric(d["Lot Size"], errors="coerce").fillna(1).clip(lower=1).astype(int)
+    if d["Lot Size"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Lot Size must not contain boolean values.")
+    lot_sizes = pd.to_numeric(d["Lot Size"], errors="coerce")
+    if lot_sizes.isna().any() or not np.isfinite(lot_sizes.to_numpy(dtype=float)).all() or (lot_sizes < 1).any() or (lot_sizes % 1 != 0).any():
+        raise ValueError("Lot Size must contain finite positive whole numbers.")
+    d["Lot Size"] = lot_sizes.astype(int)
     d["Quantity"] = d["Quantity"].astype(float)
     return d
 
@@ -53,8 +75,13 @@ def _execution_weights(slices: int, algorithm: str, volume_profile: list[float] 
 def build_execution_schedule(orders: pd.DataFrame, slices: int = 6, participation: float = 0.10,
                              fee_bps: float = 5.0, impact_bps: float = 10.0, algorithm: str = 'TWAP',
                              volume_profile: list[float] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
-    if slices < 1 or not 0 < participation <= 1:
-        raise ValueError('Slices must be >= 1 and participation must be in (0, 1].')
+    if isinstance(slices, (bool, np.bool_)) or not isinstance(slices, (int, np.integer)) or slices < 1 or slices > 100:
+        raise ValueError('Slices must be a whole number from 1 to 100.')
+    if isinstance(participation, (bool, np.bool_)) or not np.isfinite(participation) or not 0 < participation <= 1:
+        raise ValueError('Participation must be finite and in (0, 1].')
+    if any(isinstance(v, (bool, np.bool_)) or not np.isfinite(v) or v < 0 or v > 500
+           for v in (fee_bps, impact_bps)):
+        raise ValueError('Fee and impact assumptions must be finite and between 0 and 500 bps.')
     weights = _execution_weights(slices, algorithm, volume_profile)
     d = validate_orders(orders)
     rows, summaries = [], []
@@ -70,6 +97,8 @@ def build_execution_schedule(orders: pd.DataFrame, slices: int = 6, participatio
             part = child / float(row['ADV']) * 100
             slip = max(0.0, impact_bps * float(row['Volatility']) / 0.02 * np.sqrt(part / 10.0))
             gross = child * float(row['Reference Price'])
+            if not np.isfinite([part, slip, gross, gross * (fee_bps + slip) / 10000]).all():
+                raise ValueError("Execution schedule cost or notional overflowed.")
             rows.append({'Parent ID': f'P{order_id+1:03d}', 'Algorithm': algorithm.upper(), 'Slice': n,
                          'Target Weight %': float(weights[n-1])*100, 'Symbol': row['Symbol'], 'Side': row['Side'],
                          'Child Qty': child, 'Reference Price': float(row['Reference Price']), 'Gross Notional': gross,
