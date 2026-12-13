@@ -36,7 +36,7 @@ def profile_market_data(frame):
 
     if frame is None or frame.empty:
         raise ValueError("Market data file is empty.")
-    data = frame.copy()
+    data = frame.copy().reset_index(drop=True)
     data.columns = [str(column).strip().lower().replace(" ", "_") for column in data.columns]
     if len(set(data.columns)) != len(data.columns):
         raise ValueError("Duplicate columns after header normalization.")
