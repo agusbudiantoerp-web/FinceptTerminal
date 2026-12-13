@@ -102,7 +102,7 @@ def simulate_optimizer_allocation(
     previous_period = None
     rows = []
     for idx, row in enumerate(values):
-        period = dates.iloc[idx].to_period("M")
+        period = dates.iloc[idx].tz_localize(None).to_period("M")
         if rebalance == "daily":
             should_rebalance = idx > 0
         elif rebalance == "monthly":
@@ -113,7 +113,6 @@ def simulate_optimizer_allocation(
             should_rebalance = False
         turnover = float(np.abs(target - weights).sum() / 2.0) if should_rebalance else 0.0
         transaction_cost = turnover * cost_rate
-        net_before_market = nav * (1.0 - transaction_cost)
         if should_rebalance:
             weights = target.copy()
         gross_return = float(weights @ row)
