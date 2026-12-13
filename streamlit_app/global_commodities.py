@@ -35,9 +35,13 @@ def parse_futures_chain(upload) -> pd.DataFrame:
     except Exception as exc:
         raise ValueError(f"Unable to read futures chain CSV: {exc}") from exc
     required = {"Date", "Commodity", "Contract", "Expiry", "Price"}
+    if frame.columns.duplicated().any():
+        raise ValueError("Futures chain contains duplicate columns.")
     missing = required.difference(frame.columns)
     if missing:
         raise ValueError("Missing columns: " + ", ".join(sorted(missing)))
+    if frame["Price"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Futures contract prices must be numeric values, not booleans.")
     frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
     frame["Expiry"] = pd.to_datetime(frame["Expiry"], errors="coerce")
     frame["Price"] = pd.to_numeric(frame["Price"], errors="coerce")
@@ -49,10 +53,19 @@ def parse_futures_chain(upload) -> pd.DataFrame:
         raise ValueError("No valid futures contracts were found.")
     if (frame["Expiry"] < frame["Date"]).any():
         raise ValueError("Contract expiry cannot precede the observation date.")
+    if frame.duplicated(["Date", "Commodity", "Contract"]).any():
+        raise ValueError("Futures chain contains duplicate Date/Commodity/Contract observations.")
+    if not np.isfinite(frame["Price"].to_numpy(dtype=float)).all():
+        raise ValueError("Futures contract prices must be finite.")
     return frame.sort_values(["Commodity", "Date", "Expiry"])
 
 
 def futures_curve_metrics(frame: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame):
+        raise TypeError("Futures observations must be supplied as a DataFrame.")
+    required = {"Date", "Commodity", "Contract", "Expiry", "Price"}
+    if not required.issubset(frame.columns):
+        raise ValueError("Futures observations are missing required contract fields.")
     if frame.empty:
         raise ValueError("No futures observations supplied.")
     latest_date = frame["Date"].max()
@@ -68,7 +81,13 @@ def futures_curve_metrics(frame: pd.DataFrame) -> pd.DataFrame:
             continue
         spread = float(back["Price"] - front["Price"])
         pct = spread / float(front["Price"]) * 100
-        annualized = ((float(back["Price"]) / float(front["Price"])) ** (365.0 / days) - 1) * 100
+        ratio = float(back["Price"]) / float(front["Price"])
+        try:
+            annualized = float(np.expm1(np.log(ratio) * (365.0 / days)) * 100)
+        except (FloatingPointError, OverflowError, ValueError):
+            continue
+        if not np.isfinite([spread, pct, annualized]).all():
+            continue
         rows.append({"Commodity": commodity, "Observation Date": latest_date,
                      "Front Contract": front["Contract"], "Front Expiry": front["Expiry"],
                      "Front Price": float(front["Price"]), "Back Contract": back["Contract"],
@@ -82,12 +101,24 @@ def futures_curve_metrics(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def calculate_calendar_spread(front_price: float, back_price: float, multiplier: float = 1.0) -> dict:
-    if front_price <= 0 or back_price <= 0 or multiplier <= 0:
+    values = (front_price, back_price, multiplier)
+    if any(isinstance(value, (bool, np.bool_)) for value in values):
+        raise ValueError("Prices and contract multiplier must be finite positive numbers.")
+    try:
+        front_price, back_price, multiplier = (float(value) for value in values)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Prices and contract multiplier must be finite positive numbers.")
+    if not np.isfinite([front_price, back_price, multiplier]).all() or front_price <= 0 or back_price <= 0 or multiplier <= 0:
         raise ValueError("Prices and contract multiplier must be positive.")
+    spread = back_price - front_price
+    spread_pct = (back_price / front_price - 1) * 100
+    spread_value = spread * multiplier
+    if not np.isfinite([spread, spread_pct, spread_value]).all():
+        raise ValueError("Calendar spread calculation produced a non-finite result.")
     return {"front_price": front_price, "back_price": back_price,
-            "spread": back_price - front_price,
-            "spread_pct": (back_price / front_price - 1) * 100,
-            "spread_value_per_contract": (back_price - front_price) * multiplier,
+            "spread": spread,
+            "spread_pct": spread_pct,
+            "spread_value_per_contract": spread_value,
             "structure": "Contango" if back_price > front_price else "Backwardation" if back_price < front_price else "Flat"}
 
 
