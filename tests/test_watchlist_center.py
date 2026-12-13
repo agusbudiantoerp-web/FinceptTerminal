@@ -99,5 +99,7 @@ def test_alert_can_be_disabled_and_reenabled(tmp_path):
     assert int(get_price_alerts(db).iloc[0]["Enabled"])==0
     assert evaluate_price_alerts({"BBCA.JK":110},db).empty
     assert set_price_alert_enabled(alert_id,True,db)
+    assert evaluate_price_alerts({"BBCA.JK":110},db).empty  # re-enable resets baseline
+    evaluate_price_alerts({"BBCA.JK":90},db)
     assert len(evaluate_price_alerts({"BBCA.JK":110},db))==1
     assert not set_price_alert_enabled(99999,True,db)
