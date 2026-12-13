@@ -42,3 +42,39 @@ def test_risk_contribution_reconciles_to_portfolio_volatility():
     components = result["contributions"]["Component Volatility Contribution %"].sum()
     assert np.isclose(components, result["portfolio_volatility"] * 100, rtol=1e-6)
     assert np.isclose(result["contributions"]["Weight %"].sum(), 100.0)
+
+
+
+@pytest.mark.parametrize("bad_value", [True, np.bool_(False)])
+def test_risk_budget_rejects_boolean_return_observations(bad_value):
+    returns = sample_returns()
+    returns.iloc[0, 0] = bad_value
+    with pytest.raises(ValueError, match="Boolean"):
+        risk_contribution(returns, [0.4, 0.35, 0.25])
+
+
+def test_risk_budget_rejects_duplicate_observation_index():
+    returns = sample_returns()
+    returns.index = [0] * len(returns)
+    with pytest.raises(ValueError, match="dates must be unique"):
+        optimize_risk_budget(returns, [1, 1, 1])
+
+
+@pytest.mark.parametrize("weights", [[True, 0.5, 0.5], [0.4, False, 0.6]])
+def test_risk_contribution_rejects_boolean_weights(weights):
+    with pytest.raises(ValueError, match="boolean"):
+        risk_contribution(sample_returns(), weights)
+
+
+@pytest.mark.parametrize("budgets", [[True, 1, 1], [1, False, 1]])
+def test_optimizer_rejects_boolean_risk_budgets(budgets):
+    with pytest.raises(ValueError, match="boolean"):
+        optimize_risk_budget(sample_returns(), budgets)
+
+
+def test_optimizer_rejects_boolean_ridge_and_weight_bounds():
+    returns = sample_returns()
+    with pytest.raises(ValueError, match="boolean"):
+        optimize_risk_budget(returns, [1, 1, 1], ridge=True)
+    with pytest.raises(ValueError, match="boolean"):
+        optimize_risk_budget(returns, [1, 1, 1], min_weight=False)
