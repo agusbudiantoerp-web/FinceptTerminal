@@ -12,6 +12,14 @@ import yfinance as yf
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "fincept-qt" / "scripts" / "Analytics" / "financial_analysis_cli.py"
+SUPPORTED_STANDARDS = ("LOCAL_GAAP", "IFRS", "US_GAAP")
+
+
+def validate_ticker(symbol: str) -> str:
+    normalized = str(symbol or "").strip().upper()
+    if not normalized or len(normalized) > 32 or not __import__("re").fullmatch(r"[A-Z0-9.^=_-]+", normalized):
+        raise ValueError("Ticker tidak valid. Gunakan simbol Yahoo Finance tanpa spasi atau karakter khusus.")
+    return normalized
 
 
 def _statement_payload(frame: pd.DataFrame) -> dict:
@@ -69,13 +77,20 @@ def financial_statement_intelligence_page():
                 "analyze_balance", "analyze_cashflow", "analyze_quality",
                 "analyze_assets", "analyze_tax", "analyze_inventory", "build_model"
             ])
+            reporting_standard = st.selectbox(
+                "Accounting standard (verify from issuer filings)",
+                SUPPORTED_STANDARDS, index=0,
+                help="Do not assume every issuer uses US GAAP. Select the standard stated in its official filings."
+            )
         run = st.form_submit_button("FETCH STATEMENTS & RUN NATIVE ANALYSIS", type="primary", use_container_width=True)
     if not run:
         st.info("Enter a ticker and run the original Fincept analysis engine. No synthetic statement data is generated.")
         st.markdown("**Available analysis:** income statement · balance sheet · cash flow · key ratios · earnings quality · Beneish M-score (history-dependent) · asset quality · tax · inventory · three-statement projections.")
         return
-    if not symbol:
-        st.error("Ticker is required.")
+    try:
+        symbol = validate_ticker(symbol)
+    except ValueError as exc:
+        st.error(str(exc))
         return
     try:
         ticker = yf.Ticker(symbol)
@@ -107,7 +122,7 @@ def financial_statement_intelligence_page():
             "industry": info.get("industry") or "Unknown",
             "country": info.get("country") or "Unknown",
             "currency": info.get("financialCurrency") or info.get("currency") or "USD",
-            "reporting_standard": "US_GAAP",
+            "reporting_standard": reporting_standard,
         },
         "financials": financials,
     }
