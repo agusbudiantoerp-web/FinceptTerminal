@@ -97,6 +97,9 @@ def build_execution_schedule(orders: pd.DataFrame, slices: int = 6, participatio
             slice_cap = max(0, int((float(row['ADV']) * participation * slice_weight) / lot) * lot)
             if algorithm.upper() == 'POV':
                 target = remaining
+            elif n == slices:
+                # Allocate any lot-rounding residual in the final interval.
+                target = remaining
             else:
                 target = max(0, int((base * slice_weight) // lot) * lot)
             child = int(min(target, slice_cap, remaining) // lot) * lot
