@@ -4,6 +4,7 @@ on:
     branches: [streamlit-web-terminal]
     paths:
       - "streamlit_app/market_microstructure.py"
+      - "streamlit_app/tests/test_market_microstructure.py"
       - ".github/workflows/ulil-microstructure-tests.yml"
   pull_request:
     branches: [streamlit-web-terminal]
