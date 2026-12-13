@@ -123,17 +123,18 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
         "sector": sector,
         "industry": industry,
         "issuer": issuer,
+        "account": account,
     }
 
 
 def portfolio_concentration_page() -> None:
     st.title("PORTFOLIO CONCENTRATION INTELLIGENCE")
-    st.caption("Position, issuer, sector and industry concentration using actual user-supplied market values. Latest snapshot date is analyzed.")
+    st.caption("Position, issuer, sector, industry and account concentration using actual user-supplied market values. Latest snapshot date is analyzed.")
     template = pd.DataFrame(columns=["Date", "Symbol", "Market Value", "Sector", "Industry", "Issuer", "Account", "Currency"])
     st.download_button("DOWNLOAD HOLDINGS TEMPLATE", template.to_csv(index=False).encode(), "ulil_portfolio_holdings_template.csv", "text/csv")
     upload = st.file_uploader("Upload holdings snapshots CSV", type=["csv"], key="ulil_concentration_holdings")
     if upload is None:
-        st.info("Required: Date, Symbol, Market Value. Sector, Industry, Issuer and Currency are optional classification fields.")
+        st.info("Required: Date, Symbol, Market Value. Sector, Industry, Issuer, Account and Currency are optional classification fields.")
         return
     try:
         holdings_frame = pd.read_csv(upload)
