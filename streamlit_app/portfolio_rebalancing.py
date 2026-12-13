@@ -101,18 +101,90 @@ def calculate_rebalance(holdings: pd.DataFrame, transaction_cost_bps: float = 10
             "summary": summary}
 
 
+
+def build_optimizer_rebalance_input(target_weights: dict, current_values: dict) -> pd.DataFrame:
+    """Join optimizer target weights with user-confirmed current market values."""
+    if not isinstance(target_weights, dict) or not target_weights:
+        raise ValueError("Optimizer target weights must be a non-empty mapping.")
+    if not isinstance(current_values, dict):
+        raise ValueError("Current market values must be supplied as a mapping.")
+    normalized = {}
+    for symbol, weight in target_weights.items():
+        ticker = str(symbol).strip().upper()
+        if not ticker or ticker in normalized:
+            raise ValueError("Optimizer symbols must be non-empty and unique.")
+        if isinstance(weight, (bool, np.bool_)):
+            raise ValueError("Optimizer weights cannot be boolean.")
+        try:
+            numeric_weight = float(weight)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Optimizer weights must be numeric.") from exc
+        if not np.isfinite(numeric_weight) or numeric_weight < 0:
+            raise ValueError("Optimizer weights must be finite and non-negative.")
+        normalized[ticker] = numeric_weight
+    if set(str(k).strip().upper() for k in current_values) != set(normalized):
+        raise ValueError("Current market values must match the optimizer symbols exactly.")
+    rows = []
+    for ticker, weight in normalized.items():
+        raw_value = current_values.get(ticker, current_values.get(next(
+            (key for key in current_values if str(key).strip().upper() == ticker), None
+        )))
+        if isinstance(raw_value, (bool, np.bool_)):
+            raise ValueError("Current market values cannot be boolean.")
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Current market values must be numeric.") from exc
+        if not np.isfinite(value) or value < 0:
+            raise ValueError("Current market values must be finite and non-negative.")
+        rows.append({"Ticker": ticker, "Current Value": value, "Target Weight": weight})
+    frame = pd.DataFrame(rows)
+    if not np.isclose(float(frame["Target Weight"].sum()), 1.0, atol=1e-5):
+        raise ValueError("Optimizer target weights must sum to 100%.")
+    if float(frame["Current Value"].sum()) <= 0:
+        raise ValueError("Current portfolio value must be positive.")
+    return frame
+
 def portfolio_rebalancing_page():
     st.title("PORTFOLIO REBALANCING ENGINE")
     st.caption("Target-weight rebalancing, trade sizing, turnover, estimated transaction costs and explicit cash reserve. Long-only planning model; no broker execution.")
     template = pd.DataFrame({"Ticker":["BBCA.JK","TLKM.JK","ASII.JK","SPY"],
                              "Current Value":[40000000,25000000,20000000,15000000],
                              "Target Weight":[0.35,0.25,0.20,0.20]})
-    st.download_button("DOWNLOAD HOLDINGS TEMPLATE", template.to_csv(index=False).encode(),
+    optimizer_weights = st.session_state.get("ulil_optimizer_handoff_weights")
+    optimizer_strategy = st.session_state.get("ulil_optimizer_handoff_strategy", "Selected optimizer strategy")
+    if isinstance(optimizer_weights, dict) and optimizer_weights:
+        with st.expander("DIRECT HANDOFF FROM INSTITUTIONAL PORTFOLIO OPTIMIZER", expanded=True):
+            st.caption(f"Target allocation source: {optimizer_strategy}. Enter the current market value for each optimizer asset; the target weights are transferred automatically.")
+            current_values = {}
+            symbols = list(optimizer_weights)
+            cols = st.columns(min(3, len(symbols)))
+            for index, symbol in enumerate(symbols):
+                with cols[index % len(cols)]:
+                    current_values[symbol] = st.number_input(
+                        f"{symbol} current value", min_value=0.0, value=0.0,
+                        step=100000.0, key=f"ulil_optimizer_rebalance_value_{symbol}"
+                    )
+            if st.button("LOAD OPTIMIZER TARGET INTO REBALANCER", type="primary", use_container_width=True):
+                try:
+                    st.session_state["ulil_rebalance_optimizer_input"] = build_optimizer_rebalance_input(
+                        optimizer_weights, current_values
+                    )
+                    st.session_state.pop("ulil_rebalance_result", None)
+                    st.success("Optimizer target weights loaded. Review the holdings table and calculate the rebalance.")
+                except (ValueError, TypeError) as exc:
+                    st.error(str(exc))
+    optimizer_frame = st.session_state.get("ulil_rebalance_optimizer_input")
+    default_frame = optimizer_frame.copy() if isinstance(optimizer_frame, pd.DataFrame) else template
+    st.download_button("DOWNLOAD HOLDINGS TEMPLATE", default_frame.to_csv(index=False).encode(),
                        "ulil_rebalancing_template.csv", "text/csv")
-    upload = st.file_uploader("Upload portfolio holdings CSV", type=["csv"], key="ulil_rebalance_csv")
+    upload = st.file_uploader("Upload portfolio holdings CSV (optional; overrides optimizer handoff)", type=["csv"], key="ulil_rebalance_csv")
     if upload is None:
-        st.info("CSV must contain Ticker, Current Value, Target Weight. Target Weight can be decimal (0.25) and must total 1.00.")
-        frame = template
+        if optimizer_frame is not None:
+            st.info("Using the optimizer allocation transferred in this session. Upload a CSV only if you want to override it.")
+        else:
+            st.info("CSV must contain Ticker, Current Value, Target Weight. Target Weight can be decimal (0.25) and must total 1.00.")
+        frame = default_frame
     else:
         try:
             frame = pd.read_csv(upload)
