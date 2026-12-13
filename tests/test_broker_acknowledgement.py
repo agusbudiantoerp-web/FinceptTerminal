@@ -1,7 +1,10 @@
 import pandas as pd
 import pytest
+import sys
+from pathlib import Path
 
-from streamlit_app.broker_acknowledgement import normalize_broker_acknowledgements
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
+from broker_acknowledgement import normalize_broker_acknowledgements
 
 
 def oms():
