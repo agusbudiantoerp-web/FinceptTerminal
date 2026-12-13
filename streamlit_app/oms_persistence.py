@@ -39,6 +39,18 @@ def initialize_database(path: str | Path | None = None) -> None:
                 payload_json TEXT NOT NULL,
                 FOREIGN KEY(order_id) REFERENCES oms_orders(order_id)
             );
+            CREATE TABLE IF NOT EXISTS oms_ems_artifacts (
+                parent_order_id TEXT NOT NULL,
+                artifact_type TEXT NOT NULL,
+                artifact_key TEXT NOT NULL,
+                created_utc TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY(parent_order_id, artifact_type, artifact_key),
+                FOREIGN KEY(parent_order_id) REFERENCES oms_orders(order_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_oms_ems_latest
+                ON oms_ems_artifacts(parent_order_id, artifact_type, created_utc DESC);
+
             CREATE INDEX IF NOT EXISTS idx_oms_events_order
                 ON oms_order_events(order_id, event_id);
             CREATE INDEX IF NOT EXISTS idx_oms_events_timestamp
@@ -135,6 +147,70 @@ def save_order_events_batch(
                VALUES (?, ?, ?, ?)""",
             [(row[0], row[4], row[5], row[6]) for row in prepared],
         )
+
+
+def save_ems_artifact(
+    parent_order_id: str,
+    artifact_type: str,
+    artifact_key: str,
+    payload: dict[str, Any],
+    path: str | Path | None = None,
+) -> bool:
+    """Persist an immutable EMS plan/reconciliation artifact; return False on exact duplicate."""
+    import datetime as dt
+
+    parent_id = str(parent_order_id).strip()
+    kind = str(artifact_type).strip().upper()
+    key = str(artifact_key).strip()
+    if not parent_id or kind not in {"PLAN", "RECONCILIATION"} or not key:
+        raise ValueError("Parent order, supported EMS artifact type and artifact key are required.")
+    if not isinstance(payload, dict):
+        raise ValueError("EMS artifact payload must be a dictionary.")
+    serialized = json.dumps(payload, ensure_ascii=False, allow_nan=False, sort_keys=True)
+    created = dt.datetime.now(dt.timezone.utc).isoformat()
+    initialize_database(path)
+    with _connect(path) as db:
+        exists = db.execute(
+            "SELECT 1 FROM oms_orders WHERE order_id=?", (parent_id,)
+        ).fetchone()
+        if not exists:
+            raise ValueError(f"OMS parent order {parent_id} is not persisted.")
+        cursor = db.execute(
+            """INSERT OR IGNORE INTO oms_ems_artifacts
+               (parent_order_id, artifact_type, artifact_key, created_utc, payload_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (parent_id, kind, key, created, serialized),
+        )
+        return cursor.rowcount == 1
+
+
+def load_latest_ems_artifact(
+    parent_order_id: str,
+    artifact_type: str,
+    path: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Load the newest persisted EMS artifact for one parent order and artifact type."""
+    parent_id = str(parent_order_id).strip()
+    kind = str(artifact_type).strip().upper()
+    if not parent_id or kind not in {"PLAN", "RECONCILIATION"}:
+        raise ValueError("Parent order and supported EMS artifact type are required.")
+    initialize_database(path)
+    with _connect(path) as db:
+        row = db.execute(
+            """SELECT artifact_key, created_utc, payload_json
+               FROM oms_ems_artifacts
+               WHERE parent_order_id=? AND artifact_type=?
+               ORDER BY created_utc DESC, rowid DESC LIMIT 1""",
+            (parent_id, kind),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "artifact_key": row["artifact_key"],
+        "created_utc": row["created_utc"],
+        "payload": json.loads(row["payload_json"]),
+    }
+
 
 def append_event(event: dict[str, Any], path: str | Path | None = None) -> None:
     order_id = str(event.get("Order ID", "")).strip()
