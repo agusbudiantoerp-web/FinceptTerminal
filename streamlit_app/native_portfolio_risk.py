@@ -37,6 +37,49 @@ def _run_engine(script: Path, command: str, payload: dict, timeout: int = 120) -
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
+
+def build_common_close_matrix(price_series: dict[str, pd.Series]) -> pd.DataFrame:
+    """Align valid closes on observed common timestamps without forward filling."""
+    if not isinstance(price_series, dict) or not price_series:
+        raise ValueError("At least one price series is required.")
+    cleaned = {}
+    for symbol, series in price_series.items():
+        if not isinstance(symbol, str) or not symbol.strip() or not isinstance(series, pd.Series):
+            raise ValueError("Price data must map non-empty symbols to pandas Series.")
+        values = pd.to_numeric(series, errors="coerce")
+        values = values.replace([np.inf, -np.inf], np.nan).dropna()
+        values = values[values > 0]
+        values = values[~values.index.duplicated(keep="last")].sort_index()
+        if not values.empty:
+            cleaned[symbol.strip().upper()] = values.astype(float)
+    if not cleaned:
+        raise ValueError("No positive finite closing prices were available.")
+    matrix = pd.concat(cleaned, axis=1, join="inner").sort_index()
+    matrix = matrix.replace([np.inf, -np.inf], np.nan).dropna(how="any")
+    if matrix.empty:
+        raise ValueError("Selected assets have no common observed price timestamps.")
+    if not np.isfinite(matrix.to_numpy(dtype=float)).all() or (matrix <= 0).any().any():
+        raise ValueError("Aligned closing prices must be finite and positive.")
+    return matrix
+
+
+def calculate_aligned_returns(close_matrix: pd.DataFrame) -> pd.DataFrame:
+    """Calculate close-to-close returns on common observed dates only."""
+    if not isinstance(close_matrix, pd.DataFrame) or close_matrix.empty:
+        raise ValueError("A non-empty aligned close matrix is required.")
+    if close_matrix.shape[1] < 1:
+        raise ValueError("At least one asset column is required.")
+    prices = close_matrix.apply(pd.to_numeric, errors="coerce")
+    values = prices.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= 0).any():
+        raise ValueError("Closing prices must be finite and positive.")
+    returns = prices.pct_change(fill_method=None)
+    returns = returns.replace([np.inf, -np.inf], np.nan).dropna(how="any")
+    if not returns.empty and not np.isfinite(returns.to_numpy(dtype=float)).all():
+        raise ValueError("Calculated returns contain non-finite values.")
+    return returns
+
+
 def _prepare_returns(history_fn, symbols: list[str], period: str, benchmark: str):
     prices = {}
     for symbol in symbols:
@@ -47,8 +90,11 @@ def _prepare_returns(history_fn, symbols: list[str], period: str, benchmark: str
                 prices[symbol] = close
     if len(prices) < 1:
         return None, None, "No usable price history was returned for the selected holdings."
-    close_frame = pd.concat(prices, axis=1).sort_index().ffill().dropna(how="any")
-    returns = close_frame.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+    try:
+        close_frame = build_common_close_matrix(prices)
+        returns = calculate_aligned_returns(close_frame)
+    except ValueError as exc:
+        return None, None, str(exc)
     if len(returns) < 30:
         return None, None, f"Only {len(returns)} common daily returns; at least 30 are required."
     market_returns = None
