@@ -117,9 +117,9 @@ class OMSEMSBridgeTests(unittest.TestCase):
     def test_execution_reconciliation_detects_partial_overfill_and_unknown_child(self):
         schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
         fills = pd.DataFrame([
-            {"Child Order ID": schedule.iloc[0]["Child Order ID"], "Fill Qty": 1.0, "Fill Price": 9000.0},
-            {"Child Order ID": schedule.iloc[1]["Child Order ID"], "Fill Qty": 999999.0, "Fill Price": 9100.0},
-            {"Child Order ID": "UNKNOWN-CHILD", "Fill Qty": 2.0, "Fill Price": 9100.0},
+            {"Child Order ID": schedule.iloc[0]["Child Order ID"], "Fill Qty": 1.0, "Fill Price": 9000.0, "Execution ID": "EXEC-PART"},
+            {"Child Order ID": schedule.iloc[1]["Child Order ID"], "Fill Qty": 999999.0, "Fill Price": 9100.0, "Execution ID": "EXEC-OVER"},
+            {"Child Order ID": "UNKNOWN-CHILD", "Fill Qty": 2.0, "Fill Price": 9100.0, "Execution ID": "EXEC-UNKNOWN"},
         ])
         result, report = reconcile_ems_fills(schedule, fills)
         statuses = set(result["Status"])
@@ -169,6 +169,7 @@ class OMSEMSBridgeTests(unittest.TestCase):
         fills = schedule[["Child Order ID", "Filled Qty", "Simulated Fill Price"]].rename(
             columns={"Filled Qty": "Fill Qty", "Simulated Fill Price": "Fill Price"}
         )
+        fills["Execution ID"] = [f"EXEC-{i}" for i in range(len(fills))]
         recon, _ = reconcile_ems_fills(schedule, fills)
         wrong_parent = parent(**{"Order ID": "OTHER"})
         with self.assertRaises(ValueError):
@@ -183,6 +184,7 @@ class OMSEMSBridgeTests(unittest.TestCase):
         fills = schedule[["Child Order ID", "Filled Qty", "Simulated Fill Price"]].rename(
             columns={"Filled Qty": "Fill Qty", "Simulated Fill Price": "Fill Price"}
         )
+        fills["Execution ID"] = [f"EXEC-{i}" for i in range(len(fills))]
         recon, _ = reconcile_ems_fills(schedule, fills)
         original = summarize_parent_fill(recon, parent())
         repeated = summarize_parent_fill(recon.copy(), parent())
@@ -190,7 +192,19 @@ class OMSEMSBridgeTests(unittest.TestCase):
         changed_plan.loc[0, "Planned Price"] = float(changed_plan.loc[0, "Planned Price"]) + 1
         changed = summarize_parent_fill(changed_plan, parent())
         self.assertEqual(original["Reconciliation Key"], repeated["Reconciliation Key"])
+        self.assertEqual(original["Execution Count"], len(schedule))
+        self.assertEqual(len(original["Execution IDs"]), len(schedule))
         self.assertNotEqual(original["Reconciliation Key"], changed["Reconciliation Key"])
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_parent_fill_summary_rejects_execution_report_without_execution_ids(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        fills = schedule[["Child Order ID", "Filled Qty", "Simulated Fill Price"]].rename(
+            columns={"Filled Qty": "Fill Qty", "Simulated Fill Price": "Fill Price"}
+        )
+        recon, _ = reconcile_ems_fills(schedule, fills)
+        with self.assertRaisesRegex(ValueError, "Execution IDs"):
+            summarize_parent_fill(recon, parent())
