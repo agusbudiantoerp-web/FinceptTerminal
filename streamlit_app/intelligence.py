@@ -196,7 +196,10 @@ def ai_research_desk_page():
         st.markdown(st.session_state["ai_research_report"])
         st.download_button("DOWNLOAD RESEARCH MEMO", st.session_state["ai_research_report"].encode("utf-8"),
                            file_name=f"{symbol.lower()}_ai_research_memo.md", mime="text/markdown")
-    st.caption("Price/fundamental fields are provider-reported and may be delayed, missing or incondef ai_agents_page():
+    st.caption("Price/fundamental fields are provider-reported and may be delayed, missing or inconsistent. AI output is analytical synthesis, not verified research or an investment recommendation.")
+
+
+def ai_agents_page():
     st.title("AI AGENTS WORKSPACE")
     st.caption("Role-based research agents · Sequential execution · Checkpointed runs · Human review required")
     roles = {
