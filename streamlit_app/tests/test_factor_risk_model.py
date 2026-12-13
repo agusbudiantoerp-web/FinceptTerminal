@@ -36,6 +36,18 @@ class FactorRiskModelTests(unittest.TestCase):
         self.assertTrue(np.isfinite(result["betas"]["Beta Std Error"]).all())
         self.assertTrue((result["betas"]["Beta Std Error"] >= 0).all())
 
+    def test_beta_confidence_intervals_are_centered_and_ordered(self):
+        result = calculate_factor_decomposition(self.assets, self.factors, hac_lags=5)
+        betas = result["betas"]
+        self.assertTrue((betas["Approx. 95% CI Lower"] <= betas["Beta"]).all())
+        self.assertTrue((betas["Approx. 95% CI Upper"] >= betas["Beta"]).all())
+        np.testing.assert_allclose(
+            betas["Approx. 95% CI Upper"] - betas["Beta"],
+            1.96 * betas["Beta Std Error"],
+            rtol=1e-10, atol=1e-12,
+        )
+        self.assertTrue((betas["CI Method"] == "Normal approximation").all())
+
     def test_hac_lags_zero_is_valid(self):
         result = calculate_factor_decomposition(self.assets, self.factors, hac_lags=0)
         self.assertTrue(np.isfinite(result["betas"]["Beta t-stat"]).all())
