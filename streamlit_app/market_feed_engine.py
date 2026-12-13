@@ -22,6 +22,8 @@ def normalize_quote(symbol: str, provider: str, payload: dict[str, Any], timesta
     normalized_symbol = str(symbol).strip().upper()
     if not normalized_symbol or len(normalized_symbol) > 40 or any(ch.isspace() for ch in normalized_symbol):
         raise ValueError("Quote symbol must be non-empty, at most 40 characters, and contain no spaces.")
+    if not isinstance(provider, str) or not provider.strip():
+        raise ValueError("Quote provider name must be non-empty.")
     try:
         last = float(payload.get("last", payload.get("price", np.nan)))
         change = float(payload.get("change", 0.0))
@@ -70,7 +72,7 @@ def validate_quote_frame(frame: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for _, row in frame.iterrows():
         symbol = str(row[symbol_col]).strip().upper()
-        if not symbol or symbol == "NAN":
+        if not symbol or symbol in {"NAN", "NONE", "<NA>"}:
             continue
         payload = {"last": row[price_col], "change": row.get(lower.get("change", ""), 0),
                    "change_pct": row.get(lower.get("change %", lower.get("change_pct", "")), 0),
@@ -127,8 +129,10 @@ def fetch_with_failover(symbol: str, adapters: list[Any], now: datetime | None =
     for adapter in adapters:
         try:
             quote = normalize_quote(symbol, adapter.name, adapter.fetch(symbol), timestamp=now)
-            attempts.append({"Provider": adapter.name, "Status": "SUCCESS", "Message": "Quote validated"})
-            quote["Message"] = "Primary/fallback provider returned a valid quote"
+            if quote["Status"] in {"STALE", "FUTURE_TIMESTAMP"}:
+                raise ValueError(f"Provider quote rejected due to freshness status: {quote['Status']}")
+            attempts.append({"Provider": adapter.name, "Status": "SUCCESS", "Message": "Fresh quote validated"})
+            quote["Message"] = "Primary/fallback provider returned a fresh, valid quote"
             return quote, attempts
         except Exception as exc:
             attempts.append({"Provider": adapter.name, "Status": "FAILED", "Message": f"{type(exc).__name__}: {str(exc)[:160]}"})
@@ -143,8 +147,12 @@ def compare_provider_quotes(
     max_timestamp_skew_seconds: int = 900,
 ) -> tuple[pd.DataFrame, list[dict[str, str]]]:
     """Collect every provider response and compare price/time dispersion for one symbol."""
-    if price_tolerance_bps < 0 or max_timestamp_skew_seconds < 0:
-        raise ValueError("Comparison tolerances must be non-negative.")
+    if (not np.isscalar(price_tolerance_bps) or not np.isfinite(price_tolerance_bps)
+            or price_tolerance_bps < 0
+            or not isinstance(max_timestamp_skew_seconds, (int, np.integer))
+            or isinstance(max_timestamp_skew_seconds, (bool, np.bool_))
+            or max_timestamp_skew_seconds < 0):
+        raise ValueError("Comparison tolerances must be finite non-negative values; timestamp skew must be an integer.")
     reference_time = now or datetime.now(timezone.utc)
     rows: list[dict[str, Any]] = []
     audit: list[dict[str, str]] = []
@@ -174,6 +182,8 @@ def compare_provider_quotes(
             flags.append("TIMESTAMP_SKEW")
         if row["Status"] == "STALE":
             flags.append("STALE")
+        if row["Status"] == "FUTURE_TIMESTAMP":
+            flags.append("FUTURE_TIMESTAMP")
         return "|".join(flags) if flags else "WITHIN_TOLERANCE"
     frame["Consensus Status"] = frame.apply(quality, axis=1)
     return frame, audit
