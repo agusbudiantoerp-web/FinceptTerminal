@@ -47,6 +47,26 @@ class MultiAssetRiskIntelligenceTests(unittest.TestCase):
         self.assertGreaterEqual(result["factor"].attrs["r_squared"], 0.0)
         self.assertTrue(np.isfinite(result["factor"]["Regression Coefficient"]).all())
 
+    def test_rejects_boolean_asset_returns(self):
+        bad = self.returns.copy()
+        bad["AAA"] = bad["AAA"].astype(object)
+        bad.loc[0, "AAA"] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            calculate_multi_asset_risk(bad, self.weights)
+
+    def test_rejects_boolean_weights(self):
+        bad_weights = dict(self.weights)
+        bad_weights["AAA"] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            calculate_multi_asset_risk(self.returns, bad_weights)
+
+    def test_rejects_boolean_factor_returns(self):
+        factors = pd.DataFrame({"Date": self.dates, "MARKET": np.linspace(-0.01, 0.01, len(self.dates))})
+        factors["MARKET"] = factors["MARKET"].astype(object)
+        factors.loc[0, "MARKET"] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            calculate_multi_asset_risk(self.returns, self.weights, factor_frame=factors)
+
     def test_rejects_collinear_factor_inputs(self):
         base = np.linspace(-0.01, 0.01, len(self.dates))
         factors = pd.DataFrame({"Date": self.dates, "F1": base, "F2": base * 2})
