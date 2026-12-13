@@ -49,7 +49,7 @@ def test_portfolio_backtest_supports_buy_hold_and_monthly_rebalance():
     data = pd.DataFrame({
         "Date": ["2026-02-02", "2026-01-02", "2026-01-30", "2026-02-03"],
         "AAA": [0.10, 0.10, 0.00, -0.05],
-        "BBB": [0.00, 0.00, 0.10, 0.10],
+        "BBB": [0.00, 0.00, 0.20, 0.10],
     })
     weights = {"AAA": 0.5, "BBB": 0.5}
     buy_hold = simulate_optimizer_allocation(data, weights, rebalance="never", transaction_cost_bps=0)
