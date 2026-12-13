@@ -103,6 +103,34 @@ class NativeBacktestValidationTests(unittest.TestCase):
         }
         validate_optimization_request(payload)
 
+    def test_accepts_native_optimized_walk_forward_request(self):
+        from streamlit_app.native_backtesting import validate_native_walk_forward_request
+        payload = {
+            "optimizeMethod": "grid", "optimizeObjective": "sharpe",
+            "maxIterations": 100, "seed": 7, "holdoutFraction": 0,
+            "paramRanges": {"fastPeriod": {"min": 5, "max": 30, "step": 5}},
+            "wfSplits": 5, "wfTrainRatio": 0.7, "wfMode": "rolling",
+            "purgeBars": 5, "embargoBars": 10,
+        }
+        validate_native_walk_forward_request(payload)
+
+    def test_rejects_invalid_native_walk_forward_controls(self):
+        from streamlit_app.native_backtesting import validate_native_walk_forward_request
+        base = {
+            "optimizeMethod": "grid", "optimizeObjective": "sharpe",
+            "maxIterations": 100, "seed": 7, "holdoutFraction": 0,
+            "paramRanges": {"fastPeriod": {"min": 5, "max": 30, "step": 5}},
+            "wfSplits": 5, "wfTrainRatio": 0.7, "wfMode": "rolling",
+            "purgeBars": 0, "embargoBars": 0,
+        }
+        for field, value in (("wfSplits", 1), ("wfSplits", 21), ("wfTrainRatio", 0.4),
+                             ("wfTrainRatio", float("nan")), ("wfMode", "random"),
+                             ("purgeBars", -1), ("embargoBars", True)):
+            payload = dict(base)
+            payload[field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                validate_native_walk_forward_request(payload)
+
     def test_rejects_invalid_native_optimization_controls(self):
         from streamlit_app.native_backtesting import validate_optimization_request
         base = {
