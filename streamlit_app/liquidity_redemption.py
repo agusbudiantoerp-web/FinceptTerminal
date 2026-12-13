@@ -17,13 +17,18 @@ def analyze_liquidity(
     horizon_days: int = 5,
 ) -> pd.DataFrame:
     """Estimate liquidation capacity from user-supplied holdings and liquidity inputs."""
+    if not isinstance(holdings, pd.DataFrame) or holdings.columns.has_duplicates:
+        raise ValueError('Holdings must be a DataFrame with unique columns.')
     missing = [c for c in REQUIRED if c not in holdings.columns]
     if missing:
         raise ValueError("Kolom wajib tidak tersedia: " + ", ".join(missing))
-    p = float(participation_rate)
-    vf = float(stressed_volume_factor)
-    sm = float(spread_multiplier)
-    impact = float(impact_coefficient_bps)
+    raw = (participation_rate, stressed_volume_factor, spread_multiplier, impact_coefficient_bps)
+    if any(isinstance(x, (bool, np.bool_)) for x in raw):
+        raise ValueError('Liquidity assumptions must be numeric, not boolean.')
+    try:
+        p, vf, sm, impact = map(float, raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError('Liquidity assumptions must be numeric.') from exc
     if isinstance(horizon_days, (bool, np.bool_)) or not isinstance(horizon_days, (int, np.integer)):
         raise ValueError("Horizon harus berupa bilangan bulat.")
     horizon = int(horizon_days)
@@ -40,7 +45,10 @@ def analyze_liquidity(
     df = holdings[REQUIRED].copy()
     df["Symbol"] = df["Symbol"].astype(str).str.strip().str.upper()
     df["Asset Class"] = df["Asset Class"].astype(str).str.strip()
-    for col in ["Market Value", "Average Daily Value", "Spread bps"]:
+    numeric_cols = ["Market Value", "Average Daily Value", "Spread bps"]
+    if df[numeric_cols].map(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
+        raise ValueError("Holding numeric fields must not contain boolean values.")
+    for col in numeric_cols:
         df[col] = pd.to_numeric(df[col], errors="coerce")
     if df.empty or df["Symbol"].eq("").any() or df["Asset Class"].eq("").any():
         raise ValueError("Holdings tidak boleh kosong dan Symbol/Asset Class wajib diisi.")
@@ -51,12 +59,17 @@ def analyze_liquidity(
         raise ValueError("Market Value dan ADV harus positif; spread tidak boleh negatif; semua nilai finite.")
     if df["Symbol"].duplicated().any():
         raise ValueError("Symbol harus unik; gabungkan posisi duplikat terlebih dahulu.")
-    df["Daily Liquidation Capacity"] = df["Average Daily Value"] * p * vf
-    df["Estimated Liquidation Days"] = df["Market Value"] / df["Daily Liquidation Capacity"]
-    df["Capacity Within Horizon"] = np.minimum(df["Market Value"], df["Daily Liquidation Capacity"] * horizon)
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        df["Daily Liquidation Capacity"] = df["Average Daily Value"] * p * vf
+        df["Estimated Liquidation Days"] = df["Market Value"] / df["Daily Liquidation Capacity"]
+        df["Capacity Within Horizon"] = np.minimum(df["Market Value"], df["Daily Liquidation Capacity"] * horizon)
     participation = np.minimum(p, 1.0)
     df["Estimated Cost bps"] = (df["Spread bps"] * sm / 2.0) + impact * np.sqrt(participation)
-    df["Estimated Full Liquidation Cost"] = df["Market Value"] * df["Estimated Cost bps"] / 10000.0
+    with np.errstate(over="ignore", invalid="ignore"):
+        df["Estimated Full Liquidation Cost"] = df["Market Value"] * df["Estimated Cost bps"] / 10000.0
+    derived = ["Daily Liquidation Capacity", "Estimated Liquidation Days", "Capacity Within Horizon", "Estimated Cost bps", "Estimated Full Liquidation Cost"]
+    if not np.isfinite(df[derived].to_numpy(dtype=float)).all():
+        raise ValueError("Liquidity calculations overflowed; review holding values and assumptions.")
     df["Liquidity Bucket"] = pd.cut(
         df["Estimated Liquidation Days"],
         bins=[0, 1, 3, 7, 30, np.inf],
