@@ -15,9 +15,9 @@ except ImportError:  # Streamlit adds streamlit_app/ directly to sys.path.
 
 
 try:
-    from .oms_ems_bridge import build_ems_plan
+    from .oms_ems_bridge import build_ems_plan, apply_pretrade_gate
 except ImportError:
-    from oms_ems_bridge import build_ems_plan
+    from oms_ems_bridge import build_ems_plan, apply_pretrade_gate
 
 
 ACTIVE = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
@@ -362,10 +362,30 @@ def order_management_page() -> None:
         ems_participation = ems_b.number_input("POV / participation cap (%)", min_value=0.1, max_value=100.0, value=10.0, step=0.5, key=f"oms_ems_part_{order.get('Order ID')}")
         ems_spread = ems_c.number_input("Half-spread assumption (bps)", min_value=0.0, max_value=500.0, value=2.0, step=0.5, key=f"oms_ems_spread_{order.get('Order ID')}")
         ems_impact = st.number_input("Impact coefficient (bps)", min_value=0.0, max_value=1000.0, value=5.0, step=0.5, key=f"oms_ems_impact_{order.get('Order ID')}")
+        st.markdown("**Pre-trade risk gate (optional input; required for an APPROVED result)**")
+        ems_holdings_file = st.file_uploader("Upload current holdings CSV (Symbol, Quantity, Market Price)", type=["csv"], key=f"oms_ems_holdings_{order.get('Order ID')}")
+        risk_a, risk_b, risk_c = st.columns(3)
+        risk_cash = risk_a.number_input("Available cash", min_value=0.0, value=100000000.0, key=f"oms_ems_cash_{order.get('Order ID')}")
+        risk_order_limit = risk_b.number_input("Max child notional", min_value=0.0, value=25000000.0, key=f"oms_ems_order_limit_{order.get('Order ID')}")
+        risk_gross_limit = risk_c.number_input("Max gross exposure", min_value=0.0, value=500000000.0, key=f"oms_ems_gross_limit_{order.get('Order ID')}")
+        risk_d, risk_e = st.columns(2)
+        risk_concentration = risk_d.slider("Max symbol concentration (%)", min_value=1, max_value=100, value=25, key=f"oms_ems_concentration_{order.get('Order ID')}")
+        risk_adv = risk_e.slider("Max ADV participation (%)", min_value=1, max_value=100, value=10, key=f"oms_ems_adv_{order.get('Order ID')}")
         if ems_file is not None and st.button("BUILD PAPER EXECUTION PLAN", type="primary", key=f"oms_ems_build_{order.get('Order ID')}"):
             try:
                 market_bars = pd.read_csv(ems_file)
                 schedule, ems_summary = build_ems_plan(order, market_bars, algorithm=ems_algorithm, participation=float(ems_participation) / 100.0, half_spread_bps=float(ems_spread), impact_bps=float(ems_impact))
+                if ems_holdings_file is not None:
+                    holdings = pd.read_csv(ems_holdings_file)
+                    schedule, risk_report = apply_pretrade_gate(
+                        schedule, holdings, cash_available=float(risk_cash),
+                        max_order_notional=float(risk_order_limit), max_gross_exposure=float(risk_gross_limit),
+                        max_symbol_concentration_pct=float(risk_concentration),
+                        max_adv_participation_pct=float(risk_adv),
+                    )
+                    ems_summary["Pre-Trade Risk"] = risk_report
+                else:
+                    ems_summary["Pre-Trade Risk"] = {"Gate Status": "NOT RUN", "Reason": "Upload holdings to evaluate child orders."}
                 st.session_state["ulil_oms_ems_plan"] = {"parent_order_id": order.get("Order ID"), "schedule": schedule.to_dict("records"), "summary": ems_summary}
                 st.success(f"Created {len(schedule)} simulated child-order slices. Broker routing: DISABLED.")
             except (ValueError, TypeError, KeyError) as exc:
@@ -381,6 +401,15 @@ def order_management_page() -> None:
         metrics[1].metric("Planned", f"{summary.get('Filled Qty', 0):,.4g}")
         metrics[2].metric("Unfilled", f"{summary.get('Unfilled Qty', 0):,.4g}")
         metrics[3].metric("Estimated shortfall", f"{summary.get('Implementation Shortfall (bps)', 0):,.2f} bps")
+        risk_report = summary.get("Pre-Trade Risk", {"Gate Status": "NOT RUN"})
+        gate_status = risk_report.get("Gate Status", "NOT RUN")
+        st.metric("Pre-trade risk gate", gate_status)
+        if gate_status == "BLOCKED":
+            st.error(f"Risk gate rejected {risk_report.get('Rejected', 0)} child orders. Do not treat this plan as approved.")
+        elif gate_status == "PASS":
+            st.success(f"Risk gate approved {risk_report.get('Approved', 0)} child orders under the uploaded holdings and configured limits.")
+        else:
+            st.warning("Pre-trade risk was not run. This schedule is not approved.")
         plan_frame = pd.DataFrame(saved_plan.get("schedule", []))
         st.dataframe(plan_frame, use_container_width=True, hide_index=True)
         st.download_button("EXPORT EMS CHILD-ORDER PLAN CSV", plan_frame.to_csv(index=False).encode("utf-8"), f"{order.get('Order ID')}_ems_child_plan.csv", "text/csv")
