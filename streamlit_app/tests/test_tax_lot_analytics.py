@@ -37,6 +37,7 @@ class TaxLotAnalyticsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "boolean"):
             calculate_tax_lots(bad)
         bad = self.transactions.copy()
+        bad["price"] = bad["price"].astype(object)
         bad.loc[0, "price"] = float("inf")
         with self.assertRaisesRegex(ValueError, "tidak valid"):
             calculate_tax_lots(bad)
