@@ -46,3 +46,17 @@ def test_factor_model_rejects_returns_at_or_below_minus_100_percent():
     assets.iloc[0, 0] = -1.0
     with pytest.raises(ValueError, match="greater than -100%"):
         calculate_factor_decomposition(assets, factors)
+
+
+@pytest.mark.parametrize("lags", [True, np.bool_(True), -1, 2.5])
+def test_factor_model_rejects_invalid_hac_lags(lags):
+    assets, factors = make_returns()
+    with pytest.raises(ValueError, match="HAC lags"):
+        calculate_factor_decomposition(assets, factors, hac_lags=lags)
+
+
+def test_factor_model_supports_newey_west_hac_covariance():
+    assets, factors = make_returns()
+    result = calculate_factor_decomposition(assets, factors, hac_lags=5)
+    assert np.isfinite(result["betas"]["Beta Std Error"]).all()
+    assert (result["betas"]["Beta Std Error"] >= 0).all()
