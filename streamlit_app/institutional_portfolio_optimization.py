@@ -93,8 +93,15 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
     min_w=opt["weights"][opt["minimum_volatility_index"]]
     maxs_w=opt["weights"][opt["maximum_sharpe_index"]]
     def port_metrics(w):
-        ret=float(w@mu); vol=float(np.sqrt(max(w@cov@w,0)))
-        return ret,vol,(ret-risk_free_rate)/vol if vol>0 else np.nan
+        gross_return=float(w@mu)
+        one_way_turnover=float(np.abs(np.asarray(w,dtype=float)-opt["current_weights"]).sum()/2)
+        estimated_cost=one_way_turnover*transaction_cost_bps/10000
+        net_return=gross_return-estimated_cost
+        vol=float(np.sqrt(max(float(w@cov@w),0)))
+        if not np.isfinite([gross_return,one_way_turnover,estimated_cost,net_return,vol]).all():
+            raise ValueError("Strategy metrics overflowed; check return and cost assumptions.")
+        sharpe=(net_return-risk_free_rate)/vol if vol>0 else np.nan
+        return gross_return,net_return,vol,sharpe,one_way_turnover,estimated_cost
     # Long-only global minimum-variance risk-parity allocation via equal Euler contributions.
     def risk_parity_objective(w):
         vol=np.sqrt(max(float(w@cov@w),1e-16))
@@ -125,13 +132,19 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
                        {"type":"eq","fun":lambda w,t=target:float(w@mu-t)}],
           options={"maxiter":1500,"ftol":1e-11})
         if res.success:
-            ret,vol,sh=port_metrics(res.x)
-            frontier.append({"Target Return":ret,"Volatility":vol,"Sharpe":sh,**{f"Weight {a}":float(x) for a,x in zip(assets,res.x)}})
+            ret,net_ret,vol,sh,turnover,estimated_cost=port_metrics(res.x)
+            frontier.append({"Target Gross Return":ret,"Estimated Net Return":net_ret,
+                "Volatility":vol,"Net Sharpe":sh,"One-way Turnover":turnover,
+                "Estimated Transaction Cost":estimated_cost,
+                **{f"Weight {a}":float(x) for a,x in zip(assets,res.x)}})
     strategies={"Minimum Volatility":min_w,"Maximum Sharpe":maxs_w,"Risk Parity":rp.x}
     rows=[]
     for name,w in strategies.items():
-        ret,vol,sh=port_metrics(w)
-        rows.append({"Strategy":name,"Expected Return":ret,"Volatility":vol,"Sharpe":sh,
+        gross_ret,net_ret,vol,sh,turnover,estimated_cost=port_metrics(w)
+        rows.append({"Strategy":name,"Gross Expected Return":gross_ret,
+                     "Expected Return (Net of Est. Cost)":net_ret,"Volatility":vol,
+                     "Net Sharpe":sh,"One-way Turnover":turnover,
+                     "Estimated Transaction Cost":estimated_cost,
                      **{a:float(x) for a,x in zip(assets,w)}})
     allocations=pd.DataFrame(rows)
     current=None
