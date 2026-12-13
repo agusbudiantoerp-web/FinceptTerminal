@@ -22,10 +22,18 @@ def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(3
                      train_days: int = 252, test_days: int = 63, step_days: int = 63,
                      cost_bps: float = 10.0, benchmark_prices: pd.Series | None = None) -> dict:
     """Rolling walk-forward moving-average selection; each test fold uses frozen train-selected parameters."""
-    close = pd.to_numeric(prices, errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
-    close = close.sort_index()
+    if not isinstance(prices, pd.Series) or prices.empty or prices.index.has_duplicates:
+        raise ValueError("Prices must be a non-empty Series with unique dates.")
+    if prices.map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Price observations must not be boolean.")
+    converted = pd.to_numeric(prices, errors="coerce")
+    if converted.isna().any() or not np.isfinite(converted.to_numpy(dtype=float)).all():
+        raise ValueError("Price observations must all be valid and finite; rows are not silently dropped.")
+    close = converted.sort_index()
     if len(close) < 120 or not np.isfinite(close.to_numpy()).all() or (close <= 0).any():
         raise ValueError("Provide at least 120 valid, positive daily closing prices.")
+    if any(isinstance(x, (bool, np.bool_)) or not float(x).is_integer() for x in list(short_windows) + list(long_windows)):
+        raise ValueError("Moving-average candidates must be whole numbers, not booleans.")
     shorts = sorted(set(int(x) for x in short_windows))
     longs = sorted(set(int(x) for x in long_windows))
     if not shorts or not longs or min(shorts) < 2 or min(longs) < 3:
@@ -33,13 +41,21 @@ def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(3
     candidates = [(s,l) for s,l in itertools.product(shorts,longs) if s < l]
     if not candidates:
         raise ValueError("At least one short window must be smaller than a long window.")
+    if any(isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, np.integer)) for x in (train_days, test_days, step_days)):
+        raise ValueError("Training, test and step horizons must be whole-number days.")
     if train_days < max(longs)+30 or test_days < 20 or step_days < 1:
         raise ValueError("Training window must exceed the longest moving average by 30 days; test window >=20 days.")
-    if not np.isfinite(cost_bps) or not 0 <= cost_bps <= 500:
+    if isinstance(cost_bps, (bool, np.bool_)) or not np.isfinite(cost_bps) or not 0 <= cost_bps <= 500:
         raise ValueError("Transaction cost must be between 0 and 500 bps.")
     benchmark = None
     if benchmark_prices is not None:
-        benchmark = pd.to_numeric(benchmark_prices, errors="coerce").replace([np.inf,-np.inf],np.nan)
+        if not isinstance(benchmark_prices, pd.Series) or benchmark_prices.empty or benchmark_prices.index.has_duplicates:
+            raise ValueError("Benchmark must be a non-empty Series with unique dates.")
+        if benchmark_prices.map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError("Benchmark prices must not be boolean.")
+        benchmark = pd.to_numeric(benchmark_prices, errors="coerce")
+        if benchmark.isna().any() or not np.isfinite(benchmark.to_numpy(dtype=float)).all():
+            raise ValueError("Benchmark observations must all be valid and finite.")
         benchmark = benchmark.sort_index().reindex(close.index).ffill()
         if benchmark.isna().any() or (benchmark <= 0).any() or not np.isfinite(benchmark.to_numpy()).all():
             raise ValueError("Benchmark must contain valid positive prices across the full test history.")
@@ -61,7 +77,11 @@ def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(3
             strategy=_strategy_returns(history,short,long,cost_bps).iloc[-len(train):]
             vol=float(strategy.std(ddof=1)*np.sqrt(252)) if len(strategy)>1 else 0.0
             sharpe=float(strategy.mean()*252/vol) if vol>1e-12 else -np.inf
+            if not np.isfinite(strategy.to_numpy(dtype=float)).all() or (strategy <= -1).any():
+                raise ValueError("Training strategy returns are non-finite or imply a total capital loss.")
             equity=(1+strategy).cumprod()
+            if not np.isfinite(equity.to_numpy(dtype=float)).all():
+                raise ValueError("Training equity curve overflowed.")
             cagr=float(equity.iloc[-1]**(252/max(len(strategy),1))-1) if len(strategy)>0 and equity.iloc[-1]>0 else -1.0
             scores.append((sharpe,cagr,short,long))
         best=max(scores,key=lambda x:(x[0],x[1]))
@@ -71,7 +91,11 @@ def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(3
         test_strategy=_strategy_returns(test_history,chosen_short,chosen_long,cost_bps).iloc[-len(test):]
         test_strategy.index=test.index
         out_of_sample.append(test_strategy)
+        if not np.isfinite(test_strategy.to_numpy(dtype=float)).all() or (test_strategy <= -1).any():
+            raise ValueError("Out-of-sample returns are non-finite or imply a total capital loss.")
         test_equity=(1+test_strategy).cumprod()
+        if not np.isfinite(test_equity.to_numpy(dtype=float)).all():
+            raise ValueError("Out-of-sample equity curve overflowed.")
         test_vol=float(test_strategy.std(ddof=1)*np.sqrt(252)) if len(test_strategy)>1 else 0.0
         folds.append({"Fold":fold_no,"Train Start":train.index[0],"Train End":train.index[-1],
                       "Test Start":test.index[0],"Test End":test.index[-1],
@@ -86,7 +110,11 @@ def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(3
         raise ValueError("Not enough data to form an out-of-sample test fold.")
     stitched=pd.concat(out_of_sample).sort_index()
     stitched=stitched[~stitched.index.duplicated(keep="first")]
+    if not np.isfinite(stitched.to_numpy(dtype=float)).all() or (stitched <= -1).any():
+        raise ValueError("Stitched out-of-sample returns are invalid.")
     equity=(1+stitched).cumprod()
+    if not np.isfinite(equity.to_numpy(dtype=float)).all():
+        raise ValueError("Stitched out-of-sample equity curve overflowed.")
     drawdown=equity/equity.cummax()-1
     total=float(equity.iloc[-1]-1)
     cagr=float(equity.iloc[-1]**(252/max(len(stitched),1))-1) if equity.iloc[-1]>0 else -1.0
