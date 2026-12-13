@@ -224,6 +224,35 @@ def normalize_uploaded_history(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
     }])
     return data.reset_index(drop=True), diagnostics
 
+
+def archive_market_history_to_warehouse(
+    bars: pd.DataFrame, interval: str = "1d", path: str | None = None,
+    provider: str = "Yahoo Finance",
+) -> dict[str, int]:
+    """Persist normalized Market Data Hub OHLCV directly into the shared warehouse."""
+    if bars is None or bars.empty:
+        raise ValueError("There are no market bars to archive.")
+    required = {"Date", "Symbol", "Open", "High", "Low", "Close"}
+    missing = required - set(bars.columns)
+    if missing:
+        raise ValueError("Market history is missing columns: " + ", ".join(sorted(missing)))
+    try:
+        from .market_data_warehouse import normalize_ohlcv, ingest_bars
+    except ImportError:
+        from market_data_warehouse import normalize_ohlcv, ingest_bars
+    frames = []
+    for symbol, group in bars.groupby("Symbol", sort=True):
+        source = group.rename(columns={"Date": "timestamp"})
+        clean = normalize_ohlcv(source, str(symbol), interval, provider)
+        frames.append(clean)
+    if not frames:
+        raise ValueError("No valid instrument histories are available to archive.")
+    normalized = pd.concat(frames, ignore_index=True)
+    inserted = ingest_bars(normalized, path=path)
+    return {"instruments": int(normalized["symbol"].nunique()),
+            "bars_validated": int(len(normalized)), "rows_inserted_or_updated": int(inserted)}
+
+
 def _symbols(raw: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(part.strip().upper() for part in str(raw).replace("\n", ",").split(",") if part.strip()))[:30]
 
@@ -320,6 +349,20 @@ def market_data_hub_page() -> None:
             st.download_button("EXPORT CROSS-ASSET RISK (CSV)", risk_frame.to_csv(index=False).encode("utf-8"),
                                "ulil_cross_asset_risk.csv", "text/csv")
     st.caption(f"Risk statistics use observed close-to-close returns, {risk_annualization} observations/year for the selected bar interval and observed sample drawdowns. Uploaded CSV is assumed daily (252 observations/year). Different exchange holidays, currencies and trading hours are not normalized.")
+    st.subheader("Warehouse integration")
+    st.caption("Archive the validated OHLCV dataset directly into the shared Historical Market Data Warehouse. Existing symbol/interval/timestamp keys are updated idempotently.")
+    if st.button("ARCHIVE VALIDATED HISTORY TO WAREHOUSE", type="primary", key="mdh_archive_warehouse"):
+        try:
+            archive_interval = interval if source_mode == "Yahoo Finance" else st.selectbox(
+                "Uploaded CSV bar interval", ["1d", "1wk", "1mo"], key="mdh_archive_interval"
+            )
+            result = archive_market_history_to_warehouse(bars, archive_interval)
+            st.success(
+                f"Archived {result['bars_validated']:,} validated bars across "
+                f"{result['instruments']} instruments; {result['rows_inserted_or_updated']:,} rows inserted or updated."
+            )
+        except Exception as exc:
+            st.error(f"Warehouse archive failed: {type(exc).__name__}: {exc}")
     st.subheader("Historical bars")
     selected = st.selectbox("Inspect instrument", sorted(bars["Symbol"].unique()), key="mdh_selected")
     selected_bars = bars[bars["Symbol"] == selected].sort_values("Date", ascending=False)
