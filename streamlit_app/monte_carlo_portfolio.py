@@ -13,23 +13,55 @@ def simulate_portfolio_paths(returns: pd.DataFrame, weights, initial_value: floa
     """Simulate correlated daily portfolio paths from aligned historical asset returns."""
     if not isinstance(returns, pd.DataFrame) or returns.shape[1] < 1:
         raise ValueError("Provide a daily return DataFrame with at least one asset.")
-    frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
-    if len(frame) < 60 or frame.columns.has_duplicates:
-        raise ValueError("At least 60 complete daily observations and unique asset columns are required.")
+    if returns.columns.has_duplicates or any(not str(c).strip() for c in returns.columns):
+        raise ValueError("Asset columns must be unique and non-empty.")
+    if returns.index.has_duplicates or returns.index.hasnans:
+        raise ValueError("Return observations must have unique, non-missing dates or index values.")
+    if returns.apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Boolean values are not valid asset returns.")
+    frame = returns.apply(pd.to_numeric, errors="coerce")
     values = frame.to_numpy(dtype=float)
+    if len(frame) < 60:
+        raise ValueError("At least 60 complete daily observations and unique asset columns are required.")
     if not np.isfinite(values).all() or (values <= -1).any():
-        raise ValueError("Daily simple returns must be finite and greater than -100%.")
-    w = np.asarray(weights, dtype=float).reshape(-1)
-    if w.shape != (frame.shape[1],) or not np.isfinite(w).all() or (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Daily simple returns must be finite, complete, and greater than -100%.")
+    try:
+        raw_weights = np.asarray(weights)
+        if raw_weights.dtype == object and any(isinstance(x, (bool, np.bool_)) for x in raw_weights.reshape(-1)):
+            raise ValueError("Weights must be numeric, not boolean.")
+        if np.issubdtype(raw_weights.dtype, np.bool_):
+            raise ValueError("Weights must be numeric, not boolean.")
+        w = np.asarray(weights, dtype=float).reshape(-1)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Weights must be finite numeric values matching the assets.") from exc
+    if w.shape != (frame.shape[1],) or not np.isfinite(w).all() or (w < 0).any():
         raise ValueError("Weights must be finite, nonnegative, and match the assets.")
-    w = w / w.sum()
+    weight_scale = float(np.max(w)) if len(w) else 0.0
+    if weight_scale <= 0:
+        raise ValueError("Weights must have a positive total.")
+    scaled_weights = w / weight_scale
+    weight_total = float(scaled_weights.sum())
+    if not np.isfinite(weight_total) or weight_total <= 0:
+        raise ValueError("Weights must have a finite positive total.")
+    w = scaled_weights / weight_total
+    if isinstance(initial_value, (bool, np.bool_)):
+        raise ValueError("Initial investment must be numeric, not boolean.")
+    try:
+        initial_value = float(initial_value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Initial investment must be positive and finite.") from exc
     if not np.isfinite(initial_value) or initial_value <= 0:
         raise ValueError("Initial investment must be positive and finite.")
-    if not isinstance(horizon_days, (int, np.integer)) or not 5 <= horizon_days <= 365:
-        raise ValueError("Horizon must be between 5 and 365 trading days.")
-    if not isinstance(paths, (int, np.integer)) or not 1_000 <= paths <= 20_000:
-        raise ValueError("Number of paths must be between 1,000 and 20,000.")
-    rng = np.random.default_rng(seed)
+    if (not isinstance(horizon_days, (int, np.integer)) or isinstance(horizon_days, (bool, np.bool_))
+            or not 5 <= horizon_days <= 365):
+        raise ValueError("Horizon must be an integer between 5 and 365 trading days.")
+    if (not isinstance(paths, (int, np.integer)) or isinstance(paths, (bool, np.bool_))
+            or not 1_000 <= paths <= 20_000):
+        raise ValueError("Number of paths must be an integer between 1,000 and 20,000.")
+    if (not isinstance(seed, (int, np.integer)) or isinstance(seed, (bool, np.bool_))
+            or not 0 <= seed <= 2_147_483_647):
+        raise ValueError("Seed must be an integer between 0 and 2,147,483,647.")
+    rng = np.random.default_rng(int(seed))
     if method == "Historical Bootstrap":
         sampled_indices = rng.integers(0, len(values), size=(paths, horizon_days))
         sampled = values[sampled_indices]
@@ -44,11 +76,14 @@ def simulate_portfolio_paths(returns: pd.DataFrame, weights, initial_value: floa
         sampled = np.maximum(sampled, -0.999999)
     else:
         raise ValueError("Method must be Historical Bootstrap or Multivariate Normal.")
-    portfolio_returns = np.einsum("phn,n->ph", sampled, w)
-    growth = np.maximum(1.0 + portfolio_returns, 1e-12)
-    wealth = np.empty((paths, horizon_days + 1), dtype=float)
-    wealth[:, 0] = initial_value
-    wealth[:, 1:] = initial_value * np.cumprod(growth, axis=1)
+    with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+        portfolio_returns = np.einsum("phn,n->ph", sampled, w)
+        growth = np.maximum(1.0 + portfolio_returns, 1e-12)
+        wealth = np.empty((paths, horizon_days + 1), dtype=float)
+        wealth[:, 0] = initial_value
+        wealth[:, 1:] = initial_value * np.cumprod(growth, axis=1)
+    if not np.isfinite(portfolio_returns).all() or not np.isfinite(wealth).all():
+        raise ValueError("Simulated portfolio wealth overflowed; reduce the investment, horizon, or return scale.")
     terminal = wealth[:, -1]
     total_returns = terminal / initial_value - 1.0
     running_peak = np.maximum.accumulate(wealth, axis=1)
