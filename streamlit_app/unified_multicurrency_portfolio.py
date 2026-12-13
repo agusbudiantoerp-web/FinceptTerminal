@@ -14,12 +14,26 @@ from institutional_fx_valuation import build_multicurrency_valuation
 def build_unified_multicurrency_view(oms: dict, fx: dict, fx_rates: pd.DataFrame,
                                      as_of: date, max_age_days: int = 3,
                                      tolerance: float = 0.01) -> dict:
-    base = str(oms["account"]["currency"]).upper()
-    fx_base = str(fx["account"]["base_currency"]).upper()
+    if not isinstance(oms, dict) or not isinstance(fx, dict) or not isinstance(oms.get("account"), dict) or not isinstance(fx.get("account"), dict):
+        raise ValueError("OMS and FX account snapshots must be valid dictionaries.")
+    if not isinstance(as_of, date):
+        raise ValueError("Valuation date must be a date.")
+    base = str(oms["account"]["currency"]).strip().upper()
+    fx_base = str(fx["account"]["base_currency"]).strip().upper()
     if base != fx_base:
         raise ValueError(f"Base currency berbeda: OMS {base}, FX ledger {fx_base}.")
-    if max_age_days < 0 or tolerance < 0:
-        raise ValueError("Batas usia data dan toleransi tidak boleh negatif.")
+    if isinstance(max_age_days, bool) or not isinstance(max_age_days, int) or max_age_days < 0:
+        raise ValueError("Maximum FX age must be a non-negative whole number.")
+    if isinstance(tolerance, bool):
+        raise ValueError("Cash reconciliation tolerance must be finite and non-negative.")
+    try:
+        tolerance = float(tolerance)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Cash reconciliation tolerance must be finite and non-negative.") from exc
+    if not pd.notna(tolerance) or not __import__("math").isfinite(tolerance) or tolerance < 0:
+        raise ValueError("Cash reconciliation tolerance must be finite and non-negative.")
+    if not isinstance(fx_rates, pd.DataFrame) or fx_rates.columns.has_duplicates:
+        raise ValueError("FX rates must be a DataFrame with unique column names.")
     required = {"Currency", "Rate to Base", "Valuation Date"}
     if not required.issubset(fx_rates.columns):
         raise ValueError("FX CSV wajib memiliki Currency, Rate to Base, Valuation Date.")
@@ -29,8 +43,8 @@ def build_unified_multicurrency_view(oms: dict, fx: dict, fx_rates: pd.DataFrame
     parsed = pd.to_datetime(rates["Valuation Date"], errors="coerce", utc=True)
     if rates["Currency"].eq("").any() or rates["Currency"].duplicated().any():
         raise ValueError("Currency FX kosong atau duplikat.")
-    if rates["Rate to Base"].isna().any() or (rates["Rate to Base"] <= 0).any():
-        raise ValueError("FX rate harus numerik dan positif.")
+    if rates["Rate to Base"].isna().any() or not __import__("numpy").isfinite(rates["Rate to Base"].to_numpy(dtype=float)).all() or (rates["Rate to Base"] <= 0).any():
+        raise ValueError("FX rate harus finite, numerik dan positif.")
     if parsed.isna().any() or (parsed.dt.date > as_of).any():
         raise ValueError("Tanggal FX tidak valid atau setelah tanggal valuasi.")
     rates["Valuation Date"] = parsed.dt.date.astype(str)
@@ -41,19 +55,33 @@ def build_unified_multicurrency_view(oms: dict, fx: dict, fx_rates: pd.DataFrame
         raise ValueError(f"FX rate base currency {base} wajib tersedia.")
     if abs(float(rate_map[base]["Rate to Base"]) - 1.0) > 1e-9:
         raise ValueError(f"FX rate base currency {base} harus 1.0.")
+    if not isinstance(fx.get("balances"), list):
+        raise ValueError("FX account balances must be a list.")
     rows = []
     missing = []
     for row in fx["balances"]:
-        cur = row["currency"]
+        if not isinstance(row, dict) or not {"currency", "quantity", "average_cost_to_base", "base_cost"}.issubset(row):
+            raise ValueError("Each FX balance requires currency, quantity, average_cost_to_base and base_cost.")
+        cur = str(row["currency"]).strip().upper()
         if cur not in rate_map:
             missing.append(cur)
             continue
+        try:
+            quantity, average_cost, carrying_cost = float(row["quantity"]), float(row["average_cost_to_base"]), float(row["base_cost"])
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"FX balance values must be numeric for {cur}.") from exc
+        if not pd.Series([quantity, average_cost, carrying_cost]).map(__import__("math").isfinite).all():
+            raise ValueError(f"FX balance values must be finite for {cur}.")
         rate = float(rate_map[cur]["Rate to Base"])
-        rows.append({"Currency": cur, "Quantity": float(row["quantity"]),
-            "Average Cost (Base)": float(row["average_cost_to_base"]),
-            "Carrying Cost (Base)": float(row["base_cost"]),
-            "FX Rate to Base": rate, "Market Value (Base)": float(row["quantity"]) * rate,
-            "Unrealized FX vs Carrying Cost (Base)": float(row["quantity"]) * rate - float(row["base_cost"]),
+        market_value = quantity * rate
+        unrealized = market_value - carrying_cost
+        if not __import__("math").isfinite(market_value) or not __import__("math").isfinite(unrealized):
+            raise ValueError(f"FX valuation overflowed for {cur}.")
+        rows.append({"Currency": cur, "Quantity": quantity,
+            "Average Cost (Base)": average_cost,
+            "Carrying Cost (Base)": carrying_cost,
+            "FX Rate to Base": rate, "Market Value (Base)": market_value,
+            "Unrealized FX vs Carrying Cost (Base)": unrealized,
             "FX Date": rate_map[cur]["Valuation Date"], "FX Age (Days)": rate_map[cur]["Age (Days)"],
             "FX Status": rate_map[cur]["Status"]})
     if missing:
@@ -61,10 +89,15 @@ def build_unified_multicurrency_view(oms: dict, fx: dict, fx_rates: pd.DataFrame
     cash_frame = pd.DataFrame(rows)
     fx_cash_value = float(cash_frame["Market Value (Base)"].sum()) if not cash_frame.empty else 0.0
     fx_carrying_cost = float(cash_frame["Carrying Cost (Base)"].sum()) if not cash_frame.empty else 0.0
-    oms_cash = float(oms["cash"])
-    base_cash_row = next((r for r in fx["balances"] if r["currency"] == base), None)
+    try:
+        oms_cash = float(oms["cash"])
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("OMS cash must be numeric and finite.") from exc
+    base_cash_row = next((r for r in fx["balances"] if str(r["currency"]).strip().upper() == base), None)
     fx_base_cash = float(base_cash_row["quantity"]) if base_cash_row else 0.0
     difference = oms_cash - fx_base_cash
+    if not all(__import__("math").isfinite(x) for x in (oms_cash, fx_base_cash, difference, fx_cash_value, fx_carrying_cost)):
+        raise ValueError("Unified cash totals overflowed or contain non-finite values.")
     reconciliation = "MATCHED" if abs(difference) <= tolerance else "CASH_MISMATCH"
     return {"base_currency": base, "oms_cash": oms_cash, "fx_base_cash": fx_base_cash,
         "cash_difference": difference, "cash_reconciliation": reconciliation,
