@@ -50,9 +50,6 @@ class MultiAssetStrategyExpansionTests(unittest.TestCase):
             build_asset_signal(self.prices["AAA"], "Unknown Model", long_window=30)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
     def test_rejects_boolean_annualization_and_nonfinite_capital(self):
         with self.assertRaisesRegex(ValueError, "Annualization"):
@@ -92,3 +89,7 @@ if __name__ == "__main__":
                 invalid, {"AAA": 50, "BBB": 50},
                 {"AAA": "Momentum", "BBB": "Momentum"}, benchmark="SPY",
             )
+
+
+if __name__ == "__main__":
+    unittest.main()
