@@ -10,7 +10,9 @@ POSITION_FIELDS = ["Account", "Custodian", "Symbol", "Currency", "Quantity", "Ma
 
 
 def _normalize(frame: pd.DataFrame, required: list[str], label: str) -> pd.DataFrame:
-    if frame is None or not set(required).issubset(frame.columns):
+    if not isinstance(frame, pd.DataFrame) or frame.columns.has_duplicates:
+        raise ValueError(f"{label} must be a DataFrame with unique columns.")
+    if not set(required).issubset(frame.columns):
         raise ValueError(f"{label} wajib memiliki kolom: {', '.join(required)}.")
     data = frame[required].copy()
     for col in ["Trade Ref", "Account", "Symbol", "Side", "Currency"]:
@@ -18,9 +20,11 @@ def _normalize(frame: pd.DataFrame, required: list[str], label: str) -> pd.DataF
             data[col] = data[col].astype(str).str.strip().str.upper()
     if "Settle Date" in data:
         data["Settle Date"] = pd.to_datetime(data["Settle Date"], errors="coerce").dt.normalize()
-    for col in ["Quantity", "Price", "Net Amount", "Market Value"]:
-        if col in data:
-            data[col] = pd.to_numeric(data[col], errors="coerce")
+    numeric_cols = [c for c in ["Quantity", "Price", "Net Amount", "Market Value"] if c in data]
+    if numeric_cols and data[numeric_cols].map(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
+        raise ValueError(f"{label}: numeric fields must not contain boolean values.")
+    for col in numeric_cols:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
     if data.isna().any().any():
         raise ValueError(f"{label}: terdapat nilai kosong atau format tanggal/angka tidak valid.")
     identity = [c for c in ["Trade Ref", "Account", "Symbol", "Side", "Currency", "Custodian", "Settlement Status"] if c in data]
@@ -48,6 +52,8 @@ def reconcile_settlements(internal: pd.DataFrame, custodian: pd.DataFrame,
     right = _normalize(custodian, CUSTODY_FIELDS, "Custodian settlement file")
     if left["Trade Ref"].duplicated().any() or right["Trade Ref"].duplicated().any():
         raise ValueError("Trade Ref harus unik pada masing-masing file.")
+    if isinstance(quantity_tolerance, (bool, np.bool_)) or isinstance(amount_tolerance, (bool, np.bool_)):
+        raise ValueError("Tolerances must be numeric, not boolean.")
     try:
         quantity_tolerance = float(quantity_tolerance)
         amount_tolerance = float(amount_tolerance)
@@ -97,6 +103,8 @@ def reconcile_custody_positions(internal: pd.DataFrame, statement: pd.DataFrame,
     left = _normalize(internal, POSITION_FIELDS, "Internal custody ledger")
     right = _normalize(statement, POSITION_FIELDS, "Custody statement")
     keys = ["Account", "Custodian", "Symbol", "Currency"]
+    if isinstance(quantity_tolerance, (bool, np.bool_)) or isinstance(value_tolerance, (bool, np.bool_)):
+        raise ValueError("Tolerances must be numeric, not boolean.")
     try:
         quantity_tolerance = float(quantity_tolerance)
         value_tolerance = float(value_tolerance)
