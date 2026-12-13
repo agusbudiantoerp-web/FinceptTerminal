@@ -12,6 +12,8 @@ on:
   pull_request:
     paths:
       - "streamlit_app/institutional_portfolio_optimization.py"
+      - "streamlit_app/market_data_warehouse.py"
+      - "tests/test_optimizer_warehouse_bridge.py"
       - "streamlit_app/portfolio_optimization_engine.py"
       - "streamlit_app/tests/test_institutional_optimizer_costs.py"
       - "streamlit_app/tests/test_portfolio_optimization_engine.py"
@@ -25,7 +27,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
-      - run: python -m pip install numpy pandas scipy pytest streamlit
+      - run: python -m pip install numpy pandas scipy pytest streamlit yfinance
       - name: Run optimizer regression tests
         env:
           PYTHONPATH: streamlit_app
