@@ -429,7 +429,7 @@ def order_management_page() -> None:
         st.markdown("**EMS execution report reconciliation**")
         st.caption("Import broker/execution reports to compare actual fills with planned child orders. This does not amend OMS status or post fills to the portfolio ledger.")
         execution_report_file = st.file_uploader(
-            "Upload execution fills CSV (Child Order ID, Fill Qty, Fill Price; optional Execution ID)",
+            "Upload incremental execution fills CSV (Child Order ID, Fill Qty, Fill Price, Execution ID)",
             type=["csv"], key=f"oms_ems_fills_{order.get('Order ID')}",
         )
         if execution_report_file is not None and st.button(
