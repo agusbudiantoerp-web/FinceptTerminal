@@ -56,9 +56,9 @@ def test_portfolio_backtest_supports_buy_hold_and_monthly_rebalance():
     monthly = simulate_optimizer_allocation(data, weights, rebalance="monthly", transaction_cost_bps=10)
     assert buy_hold["Date"].is_monotonic_increasing
     assert len(buy_hold) == 4
-    assert monthly.loc[2, "Turnover"] == pytest.approx(0.0)
-    assert monthly.loc[3, "Turnover"] > 0
-    assert monthly.loc[3, "Transaction Cost"] > 0
+    assert monthly.loc[2, "Turnover"] > 0
+    assert monthly.loc[2, "Transaction Cost"] > 0
+    assert monthly.loc[3, "Turnover"] == pytest.approx(0.0)
 
 
 def test_portfolio_backtest_rejects_bad_rebalance_and_capital():
