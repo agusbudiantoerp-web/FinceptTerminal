@@ -20,6 +20,8 @@ def normalize_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
     if isinstance(data.columns, pd.MultiIndex):
         data.columns = data.columns.get_level_values(0)
     data.columns = [str(column).strip().title() for column in data.columns]
+    if len(set(data.columns)) != len(data.columns):
+        raise ValueError(f"{symbol}: provider returned duplicate normalized columns.")
     required = {"Open", "High", "Low", "Close"}
     if not required.issubset(data.columns):
         raise ValueError(f"{symbol}: provider response lacks required OHLC columns.")
@@ -38,7 +40,10 @@ def normalize_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
     data = data.loc[~invalid_ohlc].copy()
     if data.empty:
         raise ValueError(f"{symbol}: no valid positive and internally consistent OHLCV rows.")
-    data.index = pd.to_datetime(data.index, utc=True).tz_convert(None)
+    data.index = pd.to_datetime(data.index, errors="coerce", utc=True)
+    if data.index.isna().any():
+        raise ValueError(f"{symbol}: provider returned invalid timestamps.")
+    data.index = data.index.tz_convert(None)
     data.index.name = "Date"
     data = data[~data.index.duplicated(keep="last")].sort_index()
     data["Symbol"] = str(symbol).strip().upper()
@@ -99,15 +104,22 @@ def normalize_performance(close_matrix: pd.DataFrame) -> pd.DataFrame:
     """Rebase each asset at its own first observed close; never backfill pre-inception prices."""
     if close_matrix is None or close_matrix.empty:
         return pd.DataFrame()
+    if not isinstance(close_matrix, pd.DataFrame):
+        raise ValueError("Close matrix must be a pandas DataFrame.")
     close = close_matrix.apply(pd.to_numeric, errors="coerce")
     close = close.replace([np.inf, -np.inf], np.nan).where(lambda frame: frame > 0)
     first_valid = close.apply(lambda column: column.dropna().iloc[0] if column.notna().any() else np.nan)
-    return close.divide(first_valid).multiply(100)
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        normalized = close.divide(first_valid).multiply(100)
+    if np.isinf(normalized.to_numpy(dtype=float)).any():
+        raise ValueError("Normalized performance overflowed; check price scales.")
+    return normalized
 
 
 def calculate_cross_asset_risk(close_matrix: pd.DataFrame, annualization: int = 252) -> pd.DataFrame:
     """Calculate per-asset risk from observed close-to-close returns, without filling missing bars."""
-    if annualization <= 0:
+    if (not isinstance(annualization, (int, np.integer))
+            or isinstance(annualization, (bool, np.bool_)) or annualization <= 0):
         raise ValueError("Annualization must be a positive integer.")
     if close_matrix is None or close_matrix.empty:
         return pd.DataFrame(columns=[
@@ -117,12 +129,17 @@ def calculate_cross_asset_risk(close_matrix: pd.DataFrame, annualization: int = 
     close = close_matrix.apply(pd.to_numeric, errors="coerce")
     close = close.replace([np.inf, -np.inf], np.nan).where(lambda frame: frame > 0)
     returns = close.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
+    if not np.isfinite(returns.to_numpy(dtype=float)[np.isfinite(returns.to_numpy(dtype=float))]).all():
+        raise ValueError("Close-to-close returns contain non-finite values.")
     rows = []
     for symbol in returns.columns:
         series = returns[symbol].dropna()
         if len(series) < 2:
             continue
-        wealth = (1.0 + series).cumprod()
+        with np.errstate(over="ignore", invalid="ignore"):
+            wealth = (1.0 + series).cumprod()
+        if not np.isfinite(wealth.to_numpy(dtype=float)).all() or (wealth <= 0).any():
+            raise ValueError(f"{symbol}: cumulative wealth overflowed; inspect the price history.")
         running_peak = np.maximum.accumulate(np.r_[1.0, wealth.to_numpy()])[1:]
         drawdown = wealth.to_numpy() / running_peak - 1.0
         rows.append({
@@ -144,6 +161,8 @@ def normalize_uploaded_history(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
         raise ValueError("Uploaded CSV is empty.")
     data = frame.copy()
     data.columns = [str(column).strip().lower().replace(" ", "_") for column in data.columns]
+    if len(set(data.columns)) != len(data.columns):
+        raise ValueError("CSV has duplicate columns after header normalization.")
     aliases = {"datetime": "date", "timestamp": "date", "ticker": "symbol"}
     data = data.rename(columns={key: value for key, value in aliases.items() if key in data.columns})
     if "symbol" not in data.columns:
@@ -153,14 +172,15 @@ def normalize_uploaded_history(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
     if missing:
         raise ValueError("CSV is missing required columns: " + ", ".join(missing))
     data["Date"] = pd.to_datetime(data["date"], errors="coerce", utc=True).dt.tz_convert(None)
-    data["Symbol"] = data["symbol"].astype(str).str.strip().str.upper()
+    data["Symbol"] = data["symbol"].astype("string").str.strip().str.upper()
+    data["Symbol"] = data["Symbol"].replace({"": pd.NA, "NAN": pd.NA, "NONE": pd.NA, "<NA>": pd.NA})
     for column in ["open", "high", "low", "close", "adj_close", "volume"]:
         if column in data.columns:
             data[column] = pd.to_numeric(data[column], errors="coerce")
     for column in ["Open", "High", "Low", "Close"]:
         data[column] = data[column.lower()]
     invalid = (
-        data["Date"].isna() | data["Symbol"].eq("") |
+        data["Date"].isna() | data["Symbol"].isna() | data["Symbol"].eq("") |
         data[["Open", "High", "Low", "Close"]].isna().any(axis=1) |
         (data[["Open", "High", "Low", "Close"]] <= 0).any(axis=1) |
         (data["High"] < data[["Open", "Low", "Close"]].max(axis=1)) |
@@ -173,7 +193,15 @@ def normalize_uploaded_history(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
     if data.empty:
         raise ValueError("No valid OHLCV rows remain after date, price and OHLC checks.")
     data["Volume"] = data["volume"] if "volume" in data.columns else np.nan
-    data["Adj Close"] = data["adj_close"] if "adj_close" in data.columns else data["Close"]
+    if "adj_close" in data.columns:
+        invalid_adj = data["adj_close"].notna() & ((data["adj_close"] <= 0) | ~np.isfinite(data["adj_close"]))
+        if invalid_adj.any():
+            data = data.loc[~invalid_adj].copy()
+        data["Adj Close"] = data["adj_close"]
+    else:
+        data["Adj Close"] = data["Close"]
+    if data.empty:
+        raise ValueError("No valid OHLCV rows remain after adjusted-close checks.")
     data = data[["Date", "Symbol", "Open", "High", "Low", "Close", "Adj Close", "Volume"]]
     duplicates = int(data.duplicated(["Date", "Symbol"], keep="last").sum())
     data = data.drop_duplicates(["Date", "Symbol"], keep="last").sort_values(["Date", "Symbol"])
