@@ -50,6 +50,26 @@ def validate_spec(spec: dict[str, Any]) -> dict[str, Any]:
     allowed_types = {"string", "number", "integer", "boolean", "date", "period", "json"}
     if any(value not in allowed_types for value in types.values()):
         raise ValueError("Mapping spec contains an unsupported field type.")
+    target_schema = spec.get("target_schema")
+    if target_schema is not None:
+        from target_schema_engine import get_schema
+        schema = get_schema(target_schema)
+        schema_fields = {field.name for field in schema.fields}
+        if set(mapping) - schema_fields:
+            raise ValueError("Mapping fields must belong to the selected native target schema.")
+    for key in ("defaults", "date_formats", "transforms", "scales"):
+        values = spec.get(key, {})
+        if not isinstance(values, dict) or set(values) - set(mapping):
+            raise ValueError(f"{key} must reference mapped target fields only.")
+    allowed_transforms = {"upper", "lower", "trim", "abs", "abs_value"}
+    if any(value not in allowed_transforms for value in spec.get("transforms", {}).values()):
+        raise ValueError("Mapping spec contains an unsupported field transform.")
+    for value in spec.get("date_formats", {}).values():
+        if not isinstance(value, str) or len(value) > 80:
+            raise ValueError("Date formats must be strings of at most 80 characters.")
+    for value in spec.get("scales", {}).values():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not __import__("math").isfinite(value):
+            raise ValueError("Numeric scales must be finite numbers.")
     options = spec.get("options", {})
     if not isinstance(options, dict):
         raise ValueError("Mapping options must be an object.")
