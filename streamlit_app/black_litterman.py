@@ -108,7 +108,7 @@ def build_black_litterman_returns_from_warehouse(
         raise ValueError("Warehouse symbols must be a list of at least two instruments.")
     normalized = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
     if not 2 <= len(normalized) <= 40:
-        raise ValueError("Select between 2 and 40 warehouse instruments.")
+        raise ValueError("Select at least two and at most 40 warehouse instruments.")
     if interval not in {"1d", "1wk", "1mo"}:
         raise ValueError("Black-Litterman warehouse interval must be 1d, 1wk or 1mo.")
     if isinstance(min_observations, bool) or not isinstance(min_observations, int) or min_observations < 2:
