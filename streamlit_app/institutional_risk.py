@@ -35,6 +35,8 @@ def _validated_return_frame(returns: pd.DataFrame, minimum: int = 30) -> pd.Data
 def _normalized_weights(columns: list[str], weights: dict[str, float]) -> pd.Series:
     if not isinstance(weights, dict) or set(columns) != set(weights):
         raise ValueError("Weights must be supplied for exactly the return columns.")
+    if any(isinstance(v, (bool, np.bool_)) for v in weights.values()):
+        raise ValueError("Weights cannot contain boolean values.")
     try:
         values = pd.Series({str(k): float(v) for k, v in weights.items()}, dtype=float).reindex(columns)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -57,7 +59,13 @@ def calculate_portfolio_risk(
     annualization: int = 252,
 ) -> dict:
     """Historical and Gaussian VaR/CVaR plus Euler component parametric VaR."""
-    if isinstance(confidence, (bool, np.bool_)) or not np.isscalar(confidence) or not np.isfinite(confidence) or not 0.90 <= float(confidence) <= 0.99:
+    if isinstance(confidence, (bool, np.bool_)) or not np.isscalar(confidence):
+        raise ValueError("Confidence must be between 90% and 99%.")
+    try:
+        confidence_value = float(confidence)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Confidence must be between 90% and 99%.") from exc
+    if not np.isfinite(confidence_value) or not 0.90 <= confidence_value <= 0.99:
         raise ValueError("Confidence must be between 90% and 99%.")
     if isinstance(annualization, (bool, np.bool_)) or not isinstance(annualization, int) or annualization < 1:
         raise ValueError("Annualization must be a positive integer.")
@@ -69,8 +77,8 @@ def calculate_portfolio_risk(
         raise ValueError("Portfolio returns overflowed; check the input scale.")
     if not np.isfinite(float(portfolio.std(ddof=1))) or portfolio.std(ddof=1) <= 0:
         raise ValueError("Portfolio return volatility must be positive.")
-    alpha = 1.0 - float(confidence)
-    z = NormalDist().inv_cdf(float(confidence))
+    alpha = 1.0 - confidence_value
+    z = NormalDist().inv_cdf(confidence_value)
     q = float(portfolio.quantile(alpha, interpolation="linear"))
     hist_var = max(0.0, -q)
     tail = portfolio[portfolio <= q]
@@ -128,14 +136,20 @@ def backtest_historical_var(
     """One-step-ahead rolling historical VaR backtest with Kupiec POF diagnostic."""
     if isinstance(window, (bool, np.bool_)) or not isinstance(window, int) or window < 30:
         raise ValueError("Backtest window must be an integer of at least 30 observations.")
-    if isinstance(confidence, (bool, np.bool_)) or not np.isscalar(confidence) or not np.isfinite(confidence) or not 0.90 <= float(confidence) <= 0.99:
+    if isinstance(confidence, (bool, np.bool_)) or not np.isscalar(confidence):
+        raise ValueError("Confidence must be between 90% and 99%.")
+    try:
+        confidence_value = float(confidence)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Confidence must be between 90% and 99%.") from exc
+    if not np.isfinite(confidence_value) or not 0.90 <= confidence_value <= 0.99:
         raise ValueError("Confidence must be between 90% and 99%.")
     frame = _validated_return_frame(returns, minimum=window + 1)
     w = _normalized_weights(list(frame.columns), weights)
     portfolio = frame.mul(w, axis=1).sum(axis=1).reset_index(drop=True)
     if not np.isfinite(portfolio.to_numpy()).all():
         raise ValueError("Portfolio returns overflowed; check the input scale.")
-    alpha = 1.0 - float(confidence)
+    alpha = 1.0 - confidence_value
     forecasts, realized, dates = [], [], []
     for i in range(window, len(portfolio)):
         history = portfolio.iloc[i-window:i]
