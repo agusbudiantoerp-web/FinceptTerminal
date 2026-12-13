@@ -10,7 +10,7 @@ import streamlit as st
 def _newey_west_covariance(design: np.ndarray, residuals: np.ndarray, max_lags: int) -> np.ndarray:
     """Newey-West HAC covariance for OLS coefficients with Bartlett weights."""
     n, k = design.shape
-    if not isinstance(max_lags, (int, np.integer)) or isinstance(max_lags, bool) or max_lags < 0 or max_lags >= n:
+    if not isinstance(max_lags, (int, np.integer)) or isinstance(max_lags, (bool, np.bool_)) or max_lags < 0 or max_lags >= n:
         raise ValueError("HAC lags must be an integer from 0 to observations minus one.")
     scores = design * residuals[:, None]
     if not np.isfinite(scores).all():
@@ -38,7 +38,7 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
     """OLS factor model with covariance-based systematic/idiosyncratic risk attribution."""
     if not isinstance(asset_returns, pd.DataFrame) or not isinstance(factor_returns, pd.DataFrame):
         raise ValueError("Asset and factor returns must be DataFrames.")
-    if hac_lags is not None and (not isinstance(hac_lags, (int, np.integer)) or isinstance(hac_lags, bool) or hac_lags < 0):
+    if hac_lags is not None and (not isinstance(hac_lags, (int, np.integer)) or isinstance(hac_lags, (bool, np.bool_)) or hac_lags < 0):
         raise ValueError("HAC lags must be a non-negative integer or None.")
     if asset_returns.empty or factor_returns.empty or asset_returns.shape[1] < 1 or factor_returns.shape[1] < 1:
         raise ValueError("Select at least one asset and one factor.")
