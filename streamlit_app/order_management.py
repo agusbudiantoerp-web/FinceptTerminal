@@ -193,6 +193,72 @@ def amend_order(order: dict, new_quantity: float | None = None,
     return row,event
 
 
+def audit_order_history(orders: list[dict], events: list[dict]) -> pd.DataFrame:
+    """Reconcile persisted order snapshots against their append-only lifecycle events."""
+    if not isinstance(orders, list) or not isinstance(events, list):
+        raise ValueError("OMS audit inputs must be lists of dictionaries.")
+    if any(not isinstance(item, dict) for item in orders + events):
+        raise ValueError("OMS audit records must be dictionaries.")
+    order_ids = [str(item.get("Order ID", "")).strip() for item in orders]
+    duplicate_ids = {value for value in order_ids if value and order_ids.count(value) > 1}
+    known_ids = {value for value in order_ids if value}
+    rows = []
+    for order in orders:
+        order_id = str(order.get("Order ID", "")).strip()
+        related = [item for item in events if str(item.get("Order ID", "")).strip() == order_id]
+        issues = []
+        if not order_id:
+            issues.append("MISSING_ORDER_ID")
+        if order_id in duplicate_ids:
+            issues.append("DUPLICATE_ORDER_ID")
+        if not related:
+            issues.append("MISSING_AUDIT_EVENTS")
+        else:
+            if str(related[0].get("Action", "")).upper() != "CREATE":
+                issues.append("MISSING_CREATE_EVENT")
+            for previous, current in zip(related, related[1:]):
+                if current.get("Previous Status") != previous.get("New Status"):
+                    issues.append("STATUS_CHAIN_BREAK")
+                    break
+            last = related[-1]
+            if last.get("New Status") != order.get("Status"):
+                issues.append("SNAPSHOT_STATUS_MISMATCH")
+            try:
+                event_remaining = float(last.get("Remaining Quantity"))
+                snapshot_remaining = float(order.get("Remaining Quantity"))
+                if not math.isfinite(event_remaining) or not math.isfinite(snapshot_remaining):
+                    raise ValueError
+                if not math.isclose(event_remaining, snapshot_remaining, rel_tol=1e-9, abs_tol=1e-8):
+                    issues.append("REMAINING_QUANTITY_MISMATCH")
+            except (TypeError, ValueError, OverflowError):
+                issues.append("INVALID_REMAINING_QUANTITY")
+        rows.append({
+            "Order ID": order_id,
+            "Symbol": order.get("Symbol", ""),
+            "Snapshot Status": order.get("Status", ""),
+            "Last Event Status": related[-1].get("New Status") if related else None,
+            "Event Count": len(related),
+            "Integrity": "PASS" if not issues else "CHECK",
+            "Issues": "|".join(dict.fromkeys(issues)),
+        })
+    for event in events:
+        event_order_id = str(event.get("Order ID", "")).strip()
+        if event_order_id not in known_ids:
+            rows.append({
+                "Order ID": event_order_id,
+                "Symbol": "",
+                "Snapshot Status": None,
+                "Last Event Status": event.get("New Status"),
+                "Event Count": sum(str(item.get("Order ID", "")).strip() == event_order_id for item in events),
+                "Integrity": "CHECK",
+                "Issues": "ORPHAN_EVENT_WITHOUT_ORDER",
+            })
+    return pd.DataFrame(rows, columns=[
+        "Order ID", "Symbol", "Snapshot Status", "Last Event Status",
+        "Event Count", "Integrity", "Issues",
+    ])
+
+
 def order_management_page() -> None:
     if not st.session_state.get("ulil_oms_persistence_loaded"):
         stored_orders, stored_events = load_state()
@@ -316,6 +382,30 @@ def order_management_page() -> None:
     if not events.empty:
         st.dataframe(events, use_container_width=True, hide_index=True)
         st.download_button("EXPORT ORDER AUDIT CSV", events.to_csv(index=False).encode(), "ulil_order_audit.csv", "text/csv")
+    st.subheader("OMS lifecycle integrity reconciliation")
+    try:
+        integrity = audit_order_history(
+            st.session_state.get("ulil_oms_orders", []),
+            st.session_state.get("ulil_oms_events", []),
+        )
+        if not integrity.empty:
+            passed = int(integrity["Integrity"].eq("PASS").sum())
+            flagged = int(integrity["Integrity"].eq("CHECK").sum())
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Orders audited", len(integrity))
+            m2.metric("Integrity PASS", passed)
+            m3.metric("Needs review", flagged)
+            st.dataframe(integrity, use_container_width=True, hide_index=True)
+            st.download_button(
+                "EXPORT OMS INTEGRITY REPORT",
+                integrity.to_csv(index=False).encode(),
+                "ulil_oms_integrity_report.csv",
+                "text/csv",
+            )
+        else:
+            st.caption("No OMS order records are available for integrity reconciliation.")
+    except (TypeError, ValueError) as exc:
+        st.error(f"OMS integrity audit could not run: {exc}")
     st.download_button("EXPORT ORDER BLOTTER CSV", frame.to_csv(index=False).encode(), "ulil_order_management.csv", "text/csv")
     st.caption(f"OMS database: {database_path()} · SQLite persistence with append-only event records. On Streamlit Cloud, durable storage requires a persistent mounted volume and ULIL_OMS_DB path.")
     st.caption("Paper lifecycle only: fills are manually simulated at entered prices and posted to the selected paper account. No exchange acknowledgement, broker routing, queue position or real-money execution.")
