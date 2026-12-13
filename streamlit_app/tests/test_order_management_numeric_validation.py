@@ -43,5 +43,28 @@ class OrderManagementNumericValidationTests(unittest.TestCase):
         self.assertEqual(event["Action"], "PARTIAL_FILL")
 
 
+    def test_create_rejects_boolean_order_inputs(self):
+        with self.assertRaisesRegex(ValueError, "not boolean"):
+            create_order("AAA", "BUY", "MARKET", True, 100)
+        with self.assertRaisesRegex(ValueError, "not boolean"):
+            create_order("AAA", "BUY", "LIMIT", 1, 100, limit_price=True)
+
+    def test_fill_rejects_boolean_and_overflowed_cumulative_notional(self):
+        order = create_order("AAA", "BUY", "MARKET", 10, 100)
+        with self.assertRaisesRegex(ValueError, "not boolean"):
+            transition_order(order, "PARTIAL_FILL", True, 100)
+        large = create_order("AAA", "BUY", "MARKET", 1e308, 1e-308)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            transition_order(large, "FILL", 1e308, 1e308)
+
+    def test_amend_rejects_boolean_and_overflowed_notional(self):
+        order = create_order("AAA", "BUY", "LIMIT", 10, 100, limit_price=99)
+        with self.assertRaisesRegex(ValueError, "not boolean"):
+            amend_order(order, new_quantity=True)
+        large = create_order("AAA", "BUY", "MARKET", 1e308, 1e-308)
+        with self.assertRaisesRegex(ValueError, "notional"):
+            amend_order(large, new_quantity=1e308)
+
+
 if __name__ == "__main__":
     unittest.main()
