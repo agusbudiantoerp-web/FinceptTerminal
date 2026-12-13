@@ -190,16 +190,16 @@ def institutional_portfolio_risk_cockpit_page() -> None:
             concentration = integrated["concentration"]
             st.markdown("**Holdings concentration**")
             a, b, c, d = st.columns(4)
-            a.metric("HHI", f"{concentration["hhi"]:.0f}")
-            b.metric("Effective holdings", f"{concentration["effective_holdings"]:.2f}")
-            c.metric("Top 5 weight", f"{concentration["top5_weight"]:.1%}")
-            d.metric("Sector HHI", f"{concentration["sector_hhi"]:.0f}")
+            a.metric("HHI", f'{concentration["hhi"]:.0f}')
+            b.metric("Effective holdings", f'{concentration["effective_holdings"]:.2f}')
+            c.metric("Top 5 weight", f'{concentration["top5_weight"]:.1%}')
+            d.metric("Sector HHI", f'{concentration["sector_hhi"]:.0f}')
             st.dataframe(concentration["holdings"].head(20), use_container_width=True, hide_index=True)
         if "counterparty_summary" in integrated:
             st.markdown("**Counterparty exposure**")
             st.dataframe(integrated["counterparty_summary"], use_container_width=True, hide_index=True)
-            st.metric("Aggregate current exposure", f"{integrated["counterparty_summary"]["current_exposure"].sum():,.2f}")
-            st.metric("Aggregate PFE proxy", f"{integrated["counterparty_summary"]["pfe_proxy"].sum():,.2f}")
+            st.metric("Aggregate current exposure", f'{integrated["counterparty_summary"]["current_exposure"].sum():,.2f}')
+            st.metric("Aggregate PFE proxy", f'{integrated["counterparty_summary"]["pfe_proxy"].sum():,.2f}')
         if "xva_summary" in integrated:
             st.markdown("**XVA / wrong-way stress**")
             st.json(integrated["xva_summary"])
