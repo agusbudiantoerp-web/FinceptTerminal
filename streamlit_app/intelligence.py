@@ -14,7 +14,8 @@ import requests
 import streamlit as st
 import yfinance as yf
 
-from agent_workflow import (create_agent_run, record_agent_result, run_fingerprint, next_pending_agent,\n                            export_agent_run, restore_agent_run)
+from agent_workflow import (create_agent_run, record_agent_result, run_fingerprint, next_pending_agent,
+                            export_agent_run, restore_agent_run)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
