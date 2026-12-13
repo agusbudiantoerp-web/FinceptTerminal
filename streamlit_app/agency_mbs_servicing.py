@@ -81,8 +81,7 @@ def run_servicing(tape: pd.DataFrame, months: int=60, cpr: float=6.0, default_an
         prepay=max(0,p-scheduled)*smm
         p=max(0,p-scheduled-prepay-perf_default)
         b30,b60,b90=next30,next60,next90
-        # Remove defaulted 90+ amount from the delinquency balance already rolled.
-        b90=max(0,b90-todefault)
+        # The 90+ default transition was already removed in next90 above.
         gross_collections=interest+scheduled+prepay+recoveries
         servicing_fee=opening*servicing_bps/10000/12
         # Advances are a separate receivable, capped against opening pool; never counted as borrower collections.
