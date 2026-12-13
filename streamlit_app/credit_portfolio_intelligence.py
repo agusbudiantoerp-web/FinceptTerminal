@@ -16,7 +16,7 @@ def validate_credit_exposures(exposures):
     if missing:
         raise ValueError("Credit exposure data missing: " + ", ".join(sorted(missing)))
     numeric = ["ead", "pd", "lgd", "spread_bps", "spread_duration"]
-    if frame[numeric].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+    if frame[numeric].apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
         raise ValueError("Credit numeric fields must not contain boolean values.")
     frame[numeric] = frame[numeric].apply(pd.to_numeric, errors="coerce")
     if frame[numeric].isna().any().any() or not np.isfinite(frame[numeric].to_numpy(dtype=float)).all():
@@ -140,7 +140,7 @@ def analyze_rating_migrations(migrations):
         raise ValueError("Migration data must be non-empty with unique columns.")
     if not required.issubset(frame.columns):
         raise ValueError("Migration data requires from_rating, to_rating and count.")
-    if frame[["count"]].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+    if frame[["count"]].apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
         raise ValueError("Migration counts must be numeric, not boolean.")
     frame["count"] = pd.to_numeric(frame["count"], errors="coerce")
     if frame["count"].isna().any() or not np.isfinite(frame["count"]).all() or (frame["count"] < 0).any():

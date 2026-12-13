@@ -20,7 +20,7 @@ def _numeric(frame, columns, label):
     frame = frame.copy()
     if frame.columns.has_duplicates:
         raise ValueError(f"{label} columns must be unique.")
-    if frame[columns].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+    if frame[columns].apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
         raise ValueError(f"{label} numeric inputs must not contain boolean values.")
     frame[columns] = frame[columns].apply(pd.to_numeric, errors="coerce")
     values = frame[columns].to_numpy(dtype=float)

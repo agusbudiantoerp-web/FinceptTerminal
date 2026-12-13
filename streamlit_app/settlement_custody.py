@@ -21,7 +21,7 @@ def _normalize(frame: pd.DataFrame, required: list[str], label: str) -> pd.DataF
     if "Settle Date" in data:
         data["Settle Date"] = pd.to_datetime(data["Settle Date"], errors="coerce").dt.normalize()
     numeric_cols = [c for c in ["Quantity", "Price", "Net Amount", "Market Value"] if c in data]
-    if numeric_cols and data[numeric_cols].map(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
+    if numeric_cols and data[numeric_cols].apply(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
         raise ValueError(f"{label}: numeric fields must not contain boolean values.")
     for col in numeric_cols:
         data[col] = pd.to_numeric(data[col], errors="coerce")

@@ -46,7 +46,7 @@ def analyze_liquidity(
     df["Symbol"] = df["Symbol"].astype(str).str.strip().str.upper()
     df["Asset Class"] = df["Asset Class"].astype(str).str.strip()
     numeric_cols = ["Market Value", "Average Daily Value", "Spread bps"]
-    if df[numeric_cols].map(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
+    if df[numeric_cols].apply(lambda col: col.map(lambda x: isinstance(x, (bool, np.bool_)))).any().any():
         raise ValueError("Holding numeric fields must not contain boolean values.")
     for col in numeric_cols:
         df[col] = pd.to_numeric(df[col], errors="coerce")

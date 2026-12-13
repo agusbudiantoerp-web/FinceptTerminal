@@ -96,7 +96,7 @@ def _validate_curve(curve):
     if not required.issubset(frame.columns):
         raise ValueError("Curve requires tenor_years and zero_rate columns.")
     raw = frame[["tenor_years", "zero_rate"]]
-    if raw.map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+    if raw.apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
         raise ValueError("Curve values must be numeric, not boolean.")
     frame = raw.apply(pd.to_numeric, errors="coerce")
     if frame.isna().any().any() or not np.isfinite(frame.to_numpy()).all():
@@ -152,7 +152,7 @@ def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=
     if not required.issubset(frame.columns):
         raise ValueError("Bond data missing required columns: " + ", ".join(sorted(required - set(frame.columns))))
     numeric_columns = ["coupon_rate", "maturity_years", "face_value", "ytm", "frequency", "market_value"]
-    if frame[numeric_columns].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+    if frame[numeric_columns].apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
         raise ValueError("Bond numeric fields must not contain boolean values.")
     for col in ["coupon_rate", "maturity_years", "face_value", "ytm", "market_value"]:
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
