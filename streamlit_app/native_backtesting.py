@@ -339,13 +339,21 @@ def native_backtesting_page():
                     walk_results = []
                     diagnostic_parts = []
                     for index, (train_start, train_end, test_start, test_end) in enumerate(windows, start=1):
+                        train_payload = dict(payload)
+                        train_payload["startDate"] = train_start.isoformat()
+                        train_payload["endDate"] = train_end.isoformat()
+                        train_result, train_diagnostics = _native_backtest_call(
+                            "run_backtest", train_payload, timeout=600
+                        )
                         wf_payload = dict(payload)
                         wf_payload["startDate"] = test_start.isoformat()
                         wf_payload["endDate"] = test_end.isoformat()
                         wf_result, wf_diagnostics = _native_backtest_call(
                             "run_backtest", wf_payload, timeout=600
                         )
+                        train_data = train_result.get("data") or {}
                         wf_data = wf_result.get("data") or {}
+                        train_stats = train_data.get("statistics") or {}
                         wf_stats = wf_data.get("statistics") or {}
                         walk_results.append({
                             "window": index,
@@ -353,19 +361,20 @@ def native_backtesting_page():
                             "training_end_exclusive": train_end.isoformat(),
                             "test_start": test_start.isoformat(),
                             "test_end_exclusive": test_end.isoformat(),
-                            "statistics": wf_stats,
+                            "training_statistics": train_stats,
+                            "test_statistics": wf_stats,
                         })
                         walk_rows.append({
                             "Window": index,
                             "Training": f"{train_start} → {train_end}",
                             "Test": f"{test_start} → {test_end}",
-                            "Total return": wf_stats.get("totalReturn"),
-                            "CAGR": wf_stats.get("cagr"),
-                            "Sharpe": wf_stats.get("sharpeRatio"),
-                            "Max drawdown": wf_stats.get("maxDrawdown"),
-                            "Volatility": wf_stats.get("volatility"),
+                            "Train return": train_stats.get("totalReturn"),
+                            "Test return": wf_stats.get("totalReturn"),
+                            "Test CAGR": wf_stats.get("cagr"),
+                            "Test Sharpe": wf_stats.get("sharpeRatio"),
+                            "Test max drawdown": wf_stats.get("maxDrawdown"),
                         })
-                        diagnostic_parts.append(wf_diagnostics or "")
+                        diagnostic_parts.extend([train_diagnostics or "", wf_diagnostics or ""])
                         result = wf_result
                     walk_forward_data = {"windows": walk_results}
                     diagnostics = "\\n--- WALK-FORWARD WINDOW ---\\n".join(diagnostic_parts)
