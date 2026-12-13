@@ -129,5 +129,34 @@ class MarketMicrostructureInputTests(unittest.TestCase):
             parse_orderbook(csv)
 
 
+    def test_orderbook_parser_adds_notional_depth_and_quote_diagnostics(self):
+        csv = io.StringIO(
+            "Timestamp,Symbol,BidPrice,BidSize,AskPrice,AskSize\\n"
+            "2026-01-01T09:00:00,AAA,99,100,101,50\\n"
+            "2026-01-01T09:00:01,AAA,100,200,102,50\\n"
+        )
+        result = parse_orderbook(csv)
+        first = result.iloc[0]
+        self.assertEqual(first["Bid Notional"], 9900)
+        self.assertEqual(first["Ask Notional"], 5050)
+        self.assertAlmostEqual(first["Depth Imbalance"], (9900 - 5050) / (9900 + 5050))
+        self.assertEqual(result.iloc[1]["Spread Percentile"], 100)
+        self.assertGreater(result.iloc[1]["Mid Return (bps)"], 0)
+
+    def test_microstructure_metrics_rejects_boolean_and_inconsistent_ohlcv(self):
+        boolean = pd.DataFrame([{
+            "Date": "2026-01-01", "Open": True, "High": 105,
+            "Low": 98, "Close": 103, "Volume": 1000,
+        }])
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            microstructure_metrics(boolean)
+        inconsistent = pd.DataFrame([{
+            "Date": "2026-01-01", "Open": 100, "High": 99,
+            "Low": 98, "Close": 103, "Volume": 1000,
+        }])
+        with self.assertRaisesRegex(ValueError, "high/low"):
+            microstructure_metrics(inconsistent)
+
+
 if __name__ == "__main__":
     unittest.main()
