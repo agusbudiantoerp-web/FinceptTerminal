@@ -26,8 +26,8 @@ def sample():
 
 def test_normalizes_broker_flow_and_keeps_missing_foreign_data_unknown():
     data = normalize_broker_flow(sample())
-    assert data.iloc[0]["Ticker"] == "BBCA.JK"
-    assert data.iloc[0]["Net Value"] == 600
+    yp = data.loc[(data["Ticker"] == "BBCA.JK") & (data["Broker"] == "YP")].iloc[0]
+    assert yp["Net Value"] == 600
     assert pd.isna(data.iloc[2]["Foreign Net Value"])
     summary = summarize_broker_flow(data, "Ticker")
     bbca = summary.loc[summary["Ticker"] == "BBCA.JK"].iloc[0]
