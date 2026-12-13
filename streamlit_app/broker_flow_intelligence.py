@@ -48,7 +48,11 @@ def normalize_broker_flow(frame: pd.DataFrame) -> pd.DataFrame:
     foreign_values = data[["Foreign Buy Value", "Foreign Sell Value"]].to_numpy(dtype=float)
     if np.isinf(foreign_values).any():
         raise ValueError("Foreign buy and sell values must be finite when supplied.")
-    if (data[["Foreign Buy Value", "Foreign Sell Value"]].dropna() < 0).any().any():
+    foreign_pair = data[["Foreign Buy Value", "Foreign Sell Value"]]
+    one_sided_foreign = foreign_pair.notna().any(axis=1) & ~foreign_pair.notna().all(axis=1)
+    if one_sided_foreign.any():
+        raise ValueError("Foreign buy and sell values must be supplied together for each record.")
+    if (foreign_pair.dropna() < 0).any().any():
         raise ValueError("Foreign buy and sell values cannot be negative.")
     data["Net Value"] = data["Buy Value"] - data["Sell Value"]
     data["Foreign Net Value"] = data["Foreign Buy Value"] - data["Foreign Sell Value"]
