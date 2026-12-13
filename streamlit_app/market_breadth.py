@@ -78,33 +78,49 @@ def market_breadth_page(history_fn):
 
     if st.button("CALCULATE MARKET BREADTH", type="primary", key="run_market_breadth"):
         rows = []
+        diagnostics = []
         progress = st.progress(0.0, text="Loading cross-sectional price history…")
         for i, symbol in enumerate(symbols):
             try:
                 data = history_fn(symbol, period)
                 if data is None or data.empty or "Close" not in data:
-                    progress.progress((i + 1) / len(symbols), text=f"{symbol} · no data")
-                    continue
-                row = calculate_breadth_row(data["Close"], symbol)
-                if row is not None:
-                    rows.append(row)
-            except Exception:
-                pass
+                    diagnostics.append({"Ticker": symbol, "Status": "NO DATA", "Observations": 0, "Message": "Provider returned no usable Close history"})
+                else:
+                    row = calculate_breadth_row(data["Close"], symbol)
+                    if row is None:
+                        diagnostics.append({"Ticker": symbol, "Status": "INSUFFICIENT", "Observations": 0, "Message": "Fewer than two valid positive closes"})
+                    else:
+                        rows.append(row)
+                        diagnostics.append({"Ticker": symbol, "Status": "OK", "Observations": row["Observations"], "Message": "Price history normalized"})
+            except Exception as exc:
+                diagnostics.append({"Ticker": symbol, "Status": "ERROR", "Observations": 0, "Message": f"{type(exc).__name__}: {str(exc)[:180]}"})
             progress.progress((i + 1) / len(symbols), text=f"Processed {symbol} · {i + 1}/{len(symbols)}")
         progress.empty()
         frame = pd.DataFrame(rows)
         st.session_state["market_breadth_results"] = frame
+        st.session_state["market_breadth_diagnostics"] = pd.DataFrame(diagnostics)
         try:
             bdata = history_fn(benchmark, period)
             bclose = pd.to_numeric(bdata["Close"], errors="coerce").dropna() if bdata is not None and not bdata.empty and "Close" in bdata else pd.Series(dtype=float)
             st.session_state["market_breadth_benchmark_return"] = trailing_period_return(bclose, 64)
-        except Exception:
+            st.session_state["market_breadth_benchmark_status"] = "OK" if np.isfinite(st.session_state["market_breadth_benchmark_return"]) else "INSUFFICIENT HISTORY"
+        except Exception as exc:
             st.session_state["market_breadth_benchmark_return"] = np.nan
+            st.session_state["market_breadth_benchmark_status"] = f"{type(exc).__name__}: {str(exc)[:180]}"
 
     frame = st.session_state.get("market_breadth_results", pd.DataFrame())
     if frame.empty:
         st.info("Tekan CALCULATE MARKET BREADTH untuk memproses universe yang dipilih.")
         return
+
+    diagnostics = st.session_state.get("market_breadth_diagnostics", pd.DataFrame())
+    if not diagnostics.empty:
+        failed = int((diagnostics["Status"] != "OK").sum())
+        st.caption(f"Universe processing: {len(diagnostics) - failed} successful · {failed} unavailable/invalid · {len(diagnostics)} requested")
+        with st.expander("Ticker-level data diagnostics", expanded=failed > 0):
+            st.dataframe(diagnostics, use_container_width=True, hide_index=True)
+    benchmark_status = st.session_state.get("market_breadth_benchmark_status", "UNKNOWN")
+    st.caption(f"Benchmark data status · {benchmark}: {benchmark_status}")
 
     valid = frame.dropna(subset=["Daily Return %"]).copy()
     advances = int((valid["Daily Return %"] > 0).sum())
