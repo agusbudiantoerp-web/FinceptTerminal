@@ -52,3 +52,31 @@ def test_stale_marks_are_flagged():
     result = build_fx_attribution(frame, date(2026, 12, 12), max_age_days=3)
     assert result["summary"]["stale_price_count"] == 1
     assert result["summary"]["stale_fx_count"] == 0
+
+
+@pytest.mark.parametrize("column", [
+    "Quantity", "Cost per Unit (Local)", "Current Price (Local)",
+    "Acquisition FX to Base", "Current FX to Base",
+])
+def test_boolean_numeric_inputs_are_rejected(column):
+    frame = sample()
+    frame[column] = True
+    with pytest.raises(ValueError, match="boolean"):
+        build_fx_attribution(frame, date(2026, 12, 12))
+
+
+def test_rejects_invalid_dataframe_and_age_arguments():
+    with pytest.raises(ValueError, match="DataFrame"):
+        build_fx_attribution(None, date(2026, 12, 12))
+    with pytest.raises(ValueError, match="integer"):
+        build_fx_attribution(sample(), date(2026, 12, 12), True)
+    with pytest.raises(ValueError, match="date"):
+        build_fx_attribution(sample(), "2026-12-12")
+
+
+def test_arithmetic_overflow_is_rejected():
+    frame = sample()
+    frame["Quantity"] = 1e308
+    frame["Cost per Unit (Local)"] = 1e308
+    with pytest.raises(ValueError, match="overflow|non-finite"):
+        build_fx_attribution(frame, date(2026, 12, 12))
