@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from scipy.optimize import minimize, linprog
-from portfolio_optimization_engine import optimize_long_only
+from portfolio_optimization_engine import optimize_long_only, optimize_historical_cvar
 
 def clean_returns(frame: pd.DataFrame, min_obs: int = 60) -> pd.DataFrame:
     if not isinstance(frame, pd.DataFrame) or "Date" not in frame.columns or len(frame.columns) < 3:
@@ -46,7 +46,7 @@ def _bounds(n,min_weight,max_weight):
 def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: int=252,
         risk_free_rate: float=0.03, min_weight: float=0.0, max_weight: float=0.35,
         shrinkage: float=0.10, frontier_points: int=15, candidates: int=4000,
-        current_weights: dict|None=None, transaction_cost_bps: float=10.0) -> dict:
+        current_weights: dict|None=None, transaction_cost_bps: float=10.0,\n        cvar_confidence: float=0.95, cvar_target_annual_return: float|None=None) -> dict:
     data=clean_returns(returns)
     assets=[c for c in data.columns if c!="Date"]
     n=len(assets); bounds=_bounds(n,min_weight,max_weight)
@@ -117,7 +117,12 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
         if not np.isfinite([gross_return,one_way_turnover,estimated_cost,net_return,vol]).all():
             raise ValueError("Strategy metrics overflowed; check return and cost assumptions.")
         sharpe=(net_return-risk_free_rate)/vol if vol>0 else np.nan
-        return gross_return,net_return,vol,sharpe,one_way_turnover,estimated_cost
+        portfolio_returns = r.to_numpy(dtype=float) @ np.asarray(w, dtype=float)
+        losses = -portfolio_returns
+        var_threshold = float(np.quantile(losses, cvar_confidence, method="linear"))
+        tail_losses = losses[losses >= var_threshold]
+        historical_cvar = float(tail_losses.mean()) if len(tail_losses) else var_threshold
+        return gross_return,net_return,vol,sharpe,one_way_turnover,estimated_cost,historical_cvar
     # Long-only global minimum-variance risk-parity allocation via equal Euler contributions.
     def risk_parity_objective(w):
         vol=np.sqrt(max(float(w@cov@w),1e-16))
@@ -135,6 +140,11 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
         constraints=[{"type":"eq","fun":lambda w:float(w.sum()-1)}],
         options={"maxiter":2000,"ftol":1e-12})
     if not rp.success: raise RuntimeError("Risk parity optimizer failed: "+rp.message)
+    cvar_result = optimize_historical_cvar(
+        r.to_numpy(dtype=float), min_weight=min_weight, max_weight=max_weight,
+        confidence=cvar_confidence, target_annual_return=cvar_target_annual_return,
+        periods_per_year=periods_per_year,
+    )
     # Find feasible minimum/maximum expected returns under weight bounds.
     lp_min=linprog(mu,A_eq=np.ones((1,n)),b_eq=[1],bounds=bounds,method="highs")
     lp_max=linprog(-mu,A_eq=np.ones((1,n)),b_eq=[1],bounds=bounds,method="highs")
@@ -148,15 +158,15 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
                        {"type":"eq","fun":lambda w,t=target:float(w@mu-t)}],
           options={"maxiter":1500,"ftol":1e-11})
         if res.success:
-            ret,net_ret,vol,sh,turnover,estimated_cost=port_metrics(res.x)
+            ret,net_ret,vol,sh,turnover,estimated_cost,historical_cvar=port_metrics(res.x)
             frontier.append({"Target Return":ret,"Target Gross Return":ret,"Estimated Net Return":net_ret,
                 "Volatility":vol,"Net Sharpe":sh,"One-way Turnover":turnover,
                 "Estimated Transaction Cost":estimated_cost,
                 **{f"Weight {a}":float(x) for a,x in zip(assets,res.x)}})
-    strategies={"Minimum Volatility":min_w,"Maximum Sharpe":maxs_w,"Risk Parity":rp.x}
+    strategies={"Minimum Volatility":min_w,"Maximum Sharpe":maxs_w,"Risk Parity":rp.x,"Minimum CVaR":cvar_result["weights"]}
     rows=[]
     for name,w in strategies.items():
-        gross_ret,net_ret,vol,sh,turnover,estimated_cost=port_metrics(w)
+        gross_ret,net_ret,vol,sh,turnover,estimated_cost,historical_cvar=port_metrics(w)
         rows.append({"Strategy":name,"Gross Expected Return":gross_ret,
                      "Expected Return (Net of Est. Cost)":net_ret,"Volatility":vol,
                      "Net Sharpe":sh,"One-way Turnover":turnover,
@@ -179,11 +189,11 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
     return {"assets":assets,"observations":len(data),"annualized_expected_returns":pd.DataFrame({"Asset":assets,"Expected Return":mu}),
        "covariance":pd.DataFrame(cov,index=assets,columns=assets),"allocations":allocations,
        "frontier":frontier_frame,"min_vol_weights":min_w,"max_sharpe_weights":maxs_w,"risk_parity_weights":rp.x,
-       "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage}
+       "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage,\n       "cvar":cvar_result}
 
 def institutional_portfolio_optimization_page():
     st.title("INSTITUTIONAL PORTFOLIO OPTIMIZATION & ALLOCATION INTELLIGENCE")
-    st.caption("Mean-variance allocation, constrained efficient frontier, maximum Sharpe, minimum volatility, risk parity and optional rebalance cost estimate. Research and planning only.")
+    st.caption("Mean-variance allocation, constrained efficient frontier, maximum Sharpe, minimum volatility, risk parity, historical CVaR optimization and optional rebalance cost estimate. Research and planning only.")
     template=pd.DataFrame({"Date":pd.date_range("2025-01-01",periods=80,freq="B"),
         "BBCA.JK":np.sin(np.arange(80)/5)*.008,"TLKM.JK":np.cos(np.arange(80)/7)*.007,
         "SPY":np.sin(np.arange(80)/9)*.006,"GLD":np.cos(np.arange(80)/11)*.004})
@@ -202,18 +212,25 @@ def institutional_portfolio_optimization_page():
         shrink=e.slider("Covariance shrinkage",0.0,1.0,.10,.05,key="ulil_optimizer_shrink")
         nfront=f.slider("Efficient frontier points",5,40,15,key="ulil_optimizer_frontier")
         costs=g.number_input("Estimated transaction cost (bps)",min_value=0.0,max_value=5000.0,value=10.0,step=1.0,key="ulil_optimizer_cost")
+        h,i=st.columns(2)
+        cvar_confidence=h.selectbox("Historical CVaR confidence", [0.90,0.95,0.975,0.99], index=1,
+            format_func=lambda x:f"{x:.1%}",key="ulil_optimizer_cvar_confidence")
+        cvar_target=i.number_input("Minimum annual return for CVaR strategy (%)",min_value=-100.0,
+            max_value=500.0,value=0.0,step=0.5,key="ulil_optimizer_cvar_target")/100
         with st.expander("Optional current portfolio weights for rebalance analysis"):
             current={}
             for i,asset in enumerate(assets):
                 current[asset]=st.number_input(f"{asset} current weight %",min_value=0.0,max_value=100.0,value=100.0/len(assets),step=1.0,key=f"ulil_optimizer_current_{asset}")/100
             use_current=st.checkbox("Include current-to-optimized rebalance analysis",key="ulil_optimizer_use_current")
         if st.button("OPTIMIZE PORTFOLIO & BUILD EFFICIENT FRONTIER",type="primary",use_container_width=True):
-            result=optimize_institutional_portfolio(data,freq[1],rf,minw,maxw,shrink,nfront,4000,current if use_current else None,costs)
+            result=optimize_institutional_portfolio(
+                data,freq[1],rf,minw,maxw,shrink,nfront,4000,current if use_current else None,costs,
+                cvar_confidence=cvar_confidence,cvar_target_annual_return=cvar_target)
             st.session_state["ulil_institutional_optimizer_result"]=result
             st.session_state["ulil_institutional_optimizer_assets"]=assets
         result=st.session_state.get("ulil_institutional_optimizer_result")
         if result and st.session_state.get("ulil_institutional_optimizer_assets")==assets:
-            st.subheader("Strategy comparison")
+            st.subheader("Strategy comparison — including minimum historical CVaR")\n            st.metric("Minimum CVaR strategy", f'{result["cvar"]["cvar"]:.3%} per observation', help="Empirical expected shortfall of the optimized portfolio at the selected confidence level; period units match the input returns.")\n            st.caption(f'CVaR confidence: {result["cvar"]["confidence"]:.1%} · target annual return: {result["cvar"]["target_annual_return"] if result["cvar"]["target_annual_return"] is not None else "not constrained"}')
             st.dataframe(result["allocations"],use_container_width=True,hide_index=True)
             st.subheader("Efficient frontier")
             if not result["frontier"].empty:
@@ -235,5 +252,5 @@ def institutional_portfolio_optimization_page():
             st.download_button("EXPORT EFFICIENT FRONTIER",result["frontier"].to_csv(index=False).encode(),"ulil_efficient_frontier.csv","text/csv")
     except (ValueError,KeyError,TypeError,RuntimeError,pd.errors.ParserError) as exc:
         st.error(str(exc))
-    st.caption("Expected returns use annualized historical arithmetic means; covariance uses sample covariance with diagonal shrinkage. Optimizer is long-only and fully invested. Frontier is numerical SLSQP optimization. Risk parity targets equal Euler volatility contribution. Rebalance estimate assumes frictionless target sizing plus flat user-entered cost; excludes tax, liquidity, FX, market impact, lots, cash and broker routing.")
+    st.caption("Expected returns use annualized historical arithmetic means; covariance uses sample covariance with diagonal shrinkage. Optimizer is long-only and fully invested. Frontier is numerical SLSQP optimization. Risk parity targets equal Euler volatility contribution. Minimum CVaR uses the Rockafellar-Uryasev linear program on historical per-observation losses and an optional annualized expected-return floor. Rebalance estimate assumes frictionless target sizing plus flat user-entered cost; excludes tax, liquidity, FX, market impact, lots, cash and broker routing.")
 
