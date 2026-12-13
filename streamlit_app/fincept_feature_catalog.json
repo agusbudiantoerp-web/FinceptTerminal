@@ -233,7 +233,7 @@
     {
       "name": "Report Builder",
       "category": "Tools",
-      "scope": "PDF/HTML reports from terminal data",
+      "scope": "Evidence-linked report generator from user-uploaded CSV with dataset profile, missingness, numeric descriptive statistics, optional grouped summaries and analyst commentary; exports Markdown, HTML and PDF plus source CSV; PDF includes a bounded first-100-row preview, full source remains available as CSV; no native terminal database connector or automated external evidence verification.",
       "status": "partial"
     },
     {
