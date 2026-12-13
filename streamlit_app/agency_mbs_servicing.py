@@ -9,18 +9,25 @@ REQUIRED = ["loan_id", "upb", "rate", "remaining_months"]
 def validate_tape(tape: pd.DataFrame) -> pd.DataFrame:
     missing=[c for c in REQUIRED if c not in tape.columns]
     if missing: raise ValueError("Missing columns: "+", ".join(missing))
+    if not isinstance(tape, pd.DataFrame): raise ValueError("Mortgage tape must be a pandas DataFrame.")
+    if tape.columns.duplicated().any(): raise ValueError("Mortgage tape contains duplicate columns.")
     d=tape.copy()
-    for c in ["upb","rate","remaining_months"]:
-        d[c]=pd.to_numeric(d[c],errors="coerce")
-    if d[REQUIRED].isna().any().any(): raise ValueError("Required loan fields must be numeric and nonblank.")
-    if (d.upb<=0).any() or (d.rate<0).any() or (d.remaining_months<1).any(): raise ValueError("UPB must be positive; rate non-negative; term at least one month.")
-    if d.loan_id.astype(str).str.strip().eq("").any() or d.loan_id.astype(str).duplicated().any(): raise ValueError("Loan IDs must be nonblank and unique.")
+    if d.empty: raise ValueError("Mortgage tape cannot be empty.")
+    if d.loan_id.isna().any() or d.loan_id.astype(str).str.strip().eq("").any() or d.loan_id.astype(str).duplicated().any(): raise ValueError("Loan IDs must be nonblank and unique.")
     for c in ["age_months","dq30_pct","dq60_pct","dq90_pct","escrow_balance"]:
         if c not in d: d[c]=0.0
-        d[c]=pd.to_numeric(d[c],errors="coerce").fillna(0.0)
+    numeric=["upb","rate","remaining_months","age_months","dq30_pct","dq60_pct","dq90_pct","escrow_balance"]
+    for c in numeric:
+        if d[c].map(lambda x: isinstance(x,(bool,np.bool_))).any(): raise ValueError(f"{c} cannot contain boolean values.")
+        d[c]=pd.to_numeric(d[c],errors="coerce")
+        if d[c].isna().any() or not np.isfinite(d[c].to_numpy(dtype=float)).all(): raise ValueError(f"{c} must contain finite numeric values.")
+    if (d.upb<=0).any() or (d.rate<0).any() or (d.remaining_months<1).any(): raise ValueError("UPB must be positive; rate non-negative; term at least one month.")
+    for c in ["remaining_months","age_months"]:
+        if ((d[c] % 1) != 0).any(): raise ValueError(f"{c} must contain whole months.")
     if ((d[["dq30_pct","dq60_pct","dq90_pct"]] < 0) | (d[["dq30_pct","dq60_pct","dq90_pct"]] > 100)).any().any(): raise ValueError("Delinquency percentages must be 0–100.")
     if (d[["dq30_pct","dq60_pct","dq90_pct"]].sum(axis=1)>100.000001).any(): raise ValueError("Delinquency buckets cannot exceed 100% of loan UPB.")
-    if (d.escrow_balance<0).any(): raise ValueError("Escrow balance cannot be negative.")
+    if (d.escrow_balance<0).any() or (d.age_months<0).any(): raise ValueError("Escrow balance and loan age cannot be negative.")
+    if not np.isfinite(float(d.upb.sum())) or not np.isfinite(float(d.escrow_balance.sum())): raise ValueError("Mortgage tape aggregates overflow.")
     return d
 
 def run_servicing(tape: pd.DataFrame, months: int=60, cpr: float=6.0, default_annual: float=1.0,
@@ -30,8 +37,9 @@ def run_servicing(tape: pd.DataFrame, months: int=60, cpr: float=6.0, default_an
                   advance_limit_pct: float=2.0, advance_recovery_pct: float=75.0):
     d=validate_tape(tape)
     vals=[months,cpr,default_annual,recovery_pct,cure_30,roll_30_60,roll_60_90,roll_90_default,servicing_bps,escrow_disbursement_monthly_pct,advance_limit_pct,advance_recovery_pct]
+    if any(isinstance(x,(bool,np.bool_)) for x in vals): raise ValueError("Boolean assumptions are not permitted.")
     if not all(np.isfinite(float(x)) for x in vals): raise ValueError("All assumptions must be finite.")
-    if not 1<=months<=600: raise ValueError("Projection horizon must be 1–600 months.")
+    if int(months)!=months or not 1<=months<=600: raise ValueError("Projection horizon must be a whole number from 1–600 months.")
     if not 0<=cpr<=100 or not 0<=default_annual<=100 or not 0<=recovery_pct<=100: raise ValueError("CPR, default and recovery must be 0–100.")
     if any(not 0<=x<=100 for x in [cure_30,roll_30_60,roll_60_90,roll_90_default,advance_recovery_pct]): raise ValueError("Transition and advance recovery assumptions must be 0–100.")
     if servicing_bps<0 or escrow_disbursement_monthly_pct<0 or advance_limit_pct<0: raise ValueError("Fees and limits cannot be negative.")
@@ -97,6 +105,8 @@ def run_servicing(tape: pd.DataFrame, months: int=60, cpr: float=6.0, default_an
           "escrow_disbursement":escrow_out,"escrow_closing":escrow,"ending_upb":ending,
           "cumulative_credit_loss":cumulative_loss})
     cf=pd.DataFrame(rows)
+    numeric=cf.select_dtypes(include=[np.number]).to_numpy(dtype=float)
+    if not np.isfinite(numeric).all(): raise ValueError("Servicing projection produced non-finite values; review pool size and assumptions.")
     summary={"opening_upb":upb,"ending_upb":float(cf.ending_upb.iloc[-1]),"total_defaults":float(cf.defaults.sum()),
       "total_recoveries":float(cf.recoveries.sum()),"total_credit_loss":float(cf.credit_loss.sum()),
       "total_servicing_fees":float(cf.servicing_fee.sum()),"total_investor_interest":float(cf.investor_interest_remittance.sum()),
