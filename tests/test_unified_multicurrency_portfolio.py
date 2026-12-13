@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from unified_multicurrency_portfolio import build_unified_multicurrency_view
+from unified_multicurrency_portfolio import build_unified_multicurrency_view, summarize_portfolio_ledger_activity
 
 
 def sample(oms_cash=1000.0, fx_base=1000.0):
@@ -16,6 +16,32 @@ def sample(oms_cash=1000.0, fx_base=1000.0):
     ])
     return oms, fx, rates
 
+
+
+def test_ledger_activity_separates_external_flows_dividends_and_trades():
+    oms = {"transactions": [
+        {"side":"CASH_ADJUSTMENT","cash_delta":1000.0},
+        {"side":"CASH_ADJUSTMENT","cash_delta":-250.0},
+        {"side":"DIVIDEND","cash_delta":75.0},
+        {"side":"BUY","cash_delta":-500.0},
+        {"side":"SELL","cash_delta":300.0},
+        {"side":"UNKNOWN","cash_delta":5.0},
+    ]}
+    result = summarize_portfolio_ledger_activity(oms)
+    assert result["external_contributions"] == 1000.0
+    assert result["external_withdrawals"] == 250.0
+    assert result["net_external_flow"] == 750.0
+    assert result["dividend_income"] == 75.0
+    assert result["buy_cash_outflow"] == 500.0
+    assert result["sell_cash_inflow"] == 300.0
+    assert result["unclassified_cash"] == 5.0
+
+
+def test_ledger_activity_rejects_invalid_or_nonfinite_transactions():
+    with pytest.raises(ValueError, match="must be a list"):
+        summarize_portfolio_ledger_activity({"transactions": None})
+    with pytest.raises(ValueError, match="must be finite"):
+        summarize_portfolio_ledger_activity({"transactions":[{"side":"DIVIDEND","cash_delta":float("inf")}]})
 
 def test_cash_reconciliation_and_multicurrency_valuation():
     oms, fx, rates = sample()
