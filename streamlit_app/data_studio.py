@@ -92,9 +92,127 @@ def data_mapping_page():
     st.caption("This tool performs structural checks only. It does not verify the truth, provenance, accounting definitions, corporate-action adjustments, or market-data entitlements of uploaded values.")
 
 
+def build_research_report(
+    frame: pd.DataFrame,
+    title: str,
+    commentary: str = "",
+    metric_col: str | None = None,
+    dimension: str | None = None,
+    source_name: str = "uploaded dataset",
+) -> dict[str, bytes | str]:
+    """Build consistent Markdown, HTML and PDF research outputs from a supplied dataset."""
+    from datetime import datetime, timezone
+    from html import escape
+    from io import BytesIO
+
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("A non-empty DataFrame is required to build a report.")
+    if not frame.columns.is_unique:
+        raise ValueError("Dataset columns must be unique before report generation.")
+    clean_title = str(title or "").strip()
+    if not clean_title or len(clean_title) > 180:
+        raise ValueError("Report title must contain 1–180 characters.")
+    commentary = str(commentary or "").strip()
+    source_name = str(source_name or "uploaded dataset").strip()[:240]
+    if metric_col not in (None, "—") and metric_col not in frame.columns:
+        raise ValueError("Selected numeric metric does not exist in the dataset.")
+    if dimension not in (None, "—") and dimension not in frame.columns:
+        raise ValueError("Selected grouping field does not exist in the dataset.")
+
+    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    missing_cells = int(frame.isna().sum().sum())
+    numeric_summary = pd.DataFrame()
+    group_summary = pd.DataFrame()
+    if metric_col not in (None, "—"):
+        values = pd.to_numeric(frame[metric_col], errors="coerce")
+        finite_values = values.where(values.map(lambda value: pd.notna(value) and __import__("math").isfinite(float(value))))
+        if finite_values.notna().any():
+            numeric_summary = finite_values.describe().rename("Value").to_frame()
+        if dimension not in (None, "—", metric_col):
+            grouped = pd.DataFrame({
+                "Group": frame[dimension].astype("string").fillna("(missing)"),
+                "Value": finite_values,
+            }).dropna(subset=["Value"])
+            group_summary = (grouped.groupby("Group", as_index=False)["Value"].agg(["count", "mean", "min", "max"])
+                             .reset_index().sort_values("mean", ascending=False).head(30))
+
+    fields = [str(column) for column in frame.columns]
+    markdown = [
+        f"# {clean_title}", "", f"Generated: {generated}", f"Source file: {source_name}",
+        f"Rows: {len(frame):,} · Columns: {len(frame.columns)} · Missing cells: {missing_cells:,}",
+        "", "## Analyst commentary", commentary or "No analyst commentary supplied.",
+        "", "## Dataset fields", ", ".join(fields), "", "## Numeric summary",
+        numeric_summary.to_csv() if not numeric_summary.empty else "No valid numeric metric selected.",
+        "", "## Group summary",
+        group_summary.to_csv(index=False) if not group_summary.empty else "No grouping summary selected.",
+        "", "## Data limitations",
+        "This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.",
+    ]
+    markdown_text = "\\n".join(markdown)
+
+    preview_html = frame.head(100).to_html(index=False, border=0, escape=True, classes="data-table")
+    numeric_html = numeric_summary.to_html(escape=True, border=0) if not numeric_summary.empty else "<p>No valid numeric metric selected.</p>"
+    group_html = group_summary.to_html(index=False, escape=True, border=0) if not group_summary.empty else "<p>No grouping summary selected.</p>"
+    html_text = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(clean_title)}</title><style>body{{font:15px/1.55 Arial,sans-serif;max-width:1100px;margin:40px auto;padding:0 24px;color:#172033}}h1,h2{{color:#10243a}}.meta{{color:#536273}}table{{border-collapse:collapse;width:100%;font-size:13px;margin:16px 0}}th,td{{border:1px solid #d9e0e8;padding:7px;text-align:left}}th{{background:#eef3f8}}.note{{white-space:pre-wrap;background:#f6f8fa;padding:14px;border-left:3px solid #64748b}}.limit{{color:#596579;font-size:13px}}</style></head><body><h1>{escape(clean_title)}</h1><p class="meta">Generated {escape(generated)} · Source: {escape(source_name)}</p><p>{len(frame):,} rows · {len(frame.columns)} columns · {missing_cells:,} missing cells</p><h2>Analyst commentary</h2><div class="note">{escape(commentary or 'No analyst commentary supplied.')}</div><h2>Numeric summary</h2>{numeric_html}<h2>Group summary</h2>{group_html}<h2>Dataset preview (first 100 rows)</h2>{preview_html}<h2>Data limitations</h2><p class="limit">This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.</p></body></html>"""
+
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_LEFT
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, LongTable
+    from xml.sax.saxutils import escape as xml_escape
+
+    pdf_buffer = BytesIO()
+    doc = SimpleDocTemplate(pdf_buffer, pagesize=landscape(A4), rightMargin=14*mm, leftMargin=14*mm,
+                            topMargin=14*mm, bottomMargin=14*mm, title=clean_title, author="ULIL Terminal")
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="SmallCell", parent=styles["BodyText"], fontSize=7, leading=9, alignment=TA_LEFT))
+    story = [Paragraph(xml_escape(clean_title), styles["Title"]),
+             Paragraph(f"Generated {xml_escape(generated)} · Source: {xml_escape(source_name)}", styles["Italic"]),
+             Paragraph(f"{len(frame):,} rows · {len(frame.columns)} columns · {missing_cells:,} missing cells", styles["BodyText"]),
+             Spacer(1, 8), Paragraph("Analyst commentary", styles["Heading2"]),
+             Paragraph(xml_escape(commentary or "No analyst commentary supplied.").replace("\\n", "<br/>"), styles["BodyText"]),
+             Spacer(1, 8), Paragraph("Numeric summary", styles["Heading2"])]
+    if not numeric_summary.empty:
+        data = [["Statistic", "Value"]] + [[str(index), f"{float(row['Value']):,.6g}"] for index, row in numeric_summary.iterrows()]
+        story.append(Table(data, hAlign="LEFT", style=TableStyle([
+            ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#e8eef5")),
+            ("GRID", (0,0), (-1,-1), 0.4, colors.HexColor("#aab6c4")),
+            ("PADDING", (0,0), (-1,-1), 5),
+        ])))
+    else:
+        story.append(Paragraph("No valid numeric metric selected.", styles["BodyText"]))
+    if not group_summary.empty:
+        story.extend([Spacer(1, 8), Paragraph("Group summary", styles["Heading2"])])
+        data = [[str(column) for column in group_summary.columns]]
+        data.extend([[xml_escape(str(value)) for value in row] for row in group_summary.itertuples(index=False, name=None)])
+        story.append(LongTable(data, repeatRows=1, style=TableStyle([
+            ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#e8eef5")),
+            ("GRID", (0,0), (-1,-1), 0.35, colors.HexColor("#aab6c4")),
+            ("FONTSIZE", (0,0), (-1,-1), 7), ("PADDING", (0,0), (-1,-1), 4),
+        ])))
+    story.extend([Spacer(1, 8), Paragraph("Dataset preview · first 100 rows", styles["Heading2"])])
+    sample = frame.head(100).copy().astype("string").fillna("")
+    headers = [Paragraph(xml_escape(str(column)), styles["SmallCell"]) for column in sample.columns]
+    rows = [[Paragraph(xml_escape(str(value))[:500], styles["SmallCell"]) for value in row]
+            for row in sample.itertuples(index=False, name=None)]
+    if headers:
+        story.append(LongTable([headers] + rows, repeatRows=1, style=TableStyle([
+            ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#e8eef5")),
+            ("GRID", (0,0), (-1,-1), 0.25, colors.HexColor("#b7c1cc")),
+            ("VALIGN", (0,0), (-1,-1), "TOP"), ("FONTSIZE", (0,0), (-1,-1), 6),
+            ("PADDING", (0,0), (-1,-1), 3),
+        ])))
+    story.extend([Spacer(1, 10), Paragraph("Data limitations", styles["Heading2"]),
+                  Paragraph("This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.", styles["BodyText"])])
+    doc.build(story)
+    return {"markdown": markdown_text, "html": html_text, "pdf": pdf_buffer.getvalue()}
+
+
 def report_builder_page():
     st.title("RESEARCH REPORT BUILDER")
-    st.caption("Create a compact, evidence-linked report from a CSV dataset you provide. No external data or unsupported claims are added.")
+    st.caption("Build Markdown, HTML and PDF research reports from an uploaded dataset. No external data or unsupported claims are added.")
     upload = st.file_uploader("Upload report dataset (CSV)", type=["csv"], key="report_builder_upload")
     if upload is None:
         st.info("Upload a dataset to build a report.")
@@ -110,12 +228,11 @@ def report_builder_page():
     title = st.text_input("Report title", "Market / Portfolio Research Note", key="report_title")
     description = st.text_area("Analyst commentary", "", height=100, key="report_commentary")
     numeric = frame.select_dtypes(include="number").columns.tolist()
-    date_cols = [c for c in frame.columns if any(t in str(c).lower() for t in ["date", "time", "period"])]
     a, b = st.columns(2)
     with a:
         metric_col = st.selectbox("Numeric field for analysis", ["—"] + numeric, key="report_metric")
     with b:
-        dimension = st.selectbox("Grouping / category field", ["—"] + [str(c) for c in frame.columns], key="report_dimension")
+        dimension = st.selectbox("Grouping / category field", ["—"] + [str(col) for col in frame.columns], key="report_dimension")
     st.subheader("Dataset profile")
     c1, c2, c3 = st.columns(3)
     c1.metric("Rows", f"{len(frame):,}")
@@ -124,34 +241,30 @@ def report_builder_page():
     st.dataframe(frame.head(25), use_container_width=True, hide_index=True)
     if metric_col != "—":
         series = pd.to_numeric(frame[metric_col], errors="coerce")
-        a, b, c, d = st.columns(4)
-        a.metric("Mean", f"{series.mean():,.4g}" if series.notna().any() else "—")
-        b.metric("Median", f"{series.median():,.4g}" if series.notna().any() else "—")
-        c.metric("Minimum", f"{series.min():,.4g}" if series.notna().any() else "—")
-        d.metric("Maximum", f"{series.max():,.4g}" if series.notna().any() else "—")
-        if dimension != "—" and dimension != metric_col:
-            grouped = pd.DataFrame({"Group": frame[dimension].astype(str), "Value": series}).dropna().groupby("Group", as_index=False)["Value"].mean().sort_values("Value", ascending=False).head(30)
-            fig = px.bar(grouped, x="Group", y="Value", title=f"Average {metric_col} by {dimension}")
-            fig.update_layout(template="plotly_dark", height=380)
-            st.plotly_chart(fig, use_container_width=True)
-    st.subheader("Analyst note")
-    st.write(description or "No analyst commentary supplied.")
-    report = [
-        f"# {title}",
-        "",
-        f"Generated from uploaded dataset: **{upload.name}**",
-        f"Rows: {len(frame):,} · Columns: {len(frame.columns)} · Missing cells: {int(frame.isna().sum().sum()):,}",
-        "",
-        "## Analyst commentary",
-        description or "No analyst commentary supplied.",
-        "",
-        "## Dataset fields",
-        ", ".join(map(str, frame.columns)),
-        "",
-        "## Numeric summary",
-        "\\n```csv\\n" + frame.describe(include="all").transpose().to_csv() + "```" if not frame.empty else "No data.",
-        "",
-        "## Data limitations",
-        "This report summarizes only the uploaded dataset. No external validation, source verification, or investment recommendation is provided.",
-    ]
-    st.download_button("EXPORT RESEARCH NOTE (MARKDOWN)", "\n".join(report).encode("utf-8"), "ulil_research_report.md", "text/markdown")
+        finite = series.where(series.map(lambda value: pd.notna(value) and __import__("math").isfinite(float(value))))
+        if finite.notna().any():
+            a, b, c, d = st.columns(4)
+            a.metric("Mean", f"{finite.mean():,.4g}")
+            b.metric("Median", f"{finite.median():,.4g}")
+            c.metric("Minimum", f"{finite.min():,.4g}")
+            d.metric("Maximum", f"{finite.max():,.4g}")
+            if dimension != "—" and dimension != metric_col:
+                grouped = pd.DataFrame({"Group": frame[dimension].astype("string").fillna("(missing)"), "Value": finite}).dropna(subset=["Value"])
+                grouped = grouped.groupby("Group", as_index=False)["Value"].mean().sort_values("Value", ascending=False).head(30)
+                fig = px.bar(grouped, x="Group", y="Value", title=f"Average {metric_col} by {dimension}")
+                fig.update_layout(template="plotly_dark", height=380)
+                st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.warning("The selected numeric field contains no finite numeric observations.")
+    try:
+        artifacts = build_research_report(frame, title, description, metric_col, dimension, upload.name)
+    except (ValueError, TypeError, ImportError) as exc:
+        st.error(f"Report generation failed: {exc}")
+        return
+    st.subheader("Export research report")
+    x, y, z = st.columns(3)
+    x.download_button("EXPORT MARKDOWN", artifacts["markdown"].encode("utf-8"), "ulil_research_report.md", "text/markdown")
+    y.download_button("EXPORT HTML", artifacts["html"].encode("utf-8"), "ulil_research_report.html", "text/html")
+    z.download_button("EXPORT PDF", artifacts["pdf"], "ulil_research_report.pdf", "application/pdf")
+    st.download_button("EXPORT SOURCE DATA CSV", frame.to_csv(index=False).encode("utf-8"), "ulil_research_source_data.csv", "text/csv")
+    st.caption("Reports contain only supplied data and analyst commentary. The PDF preview includes up to 100 source rows; download the CSV for the full dataset. No external validation or investment recommendation is provided.")
