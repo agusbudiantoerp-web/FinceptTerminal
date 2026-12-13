@@ -260,7 +260,7 @@ def reconcile_ems_fills(schedule: pd.DataFrame, fills: pd.DataFrame,
         "Price Variance": int(status_counts.get("PRICE_VARIANCE", 0)),
         "Overfilled": int(status_counts.get("OVERFILLED", 0)),
         "Unknown Child IDs": len(unknown),
-        "Gate Status": "PASS" if not any(status_counts.get(k, 0) for k in ("OVERFILLED", "UNKNOWN_CHILD")) else "EXCEPTION",
+        "Gate Status": ("MATCHED" if result["Status"].eq("FILLED").all() else ("EXCEPTION" if any(status_counts.get(k, 0) for k in ("OVERFILLED", "UNKNOWN_CHILD", "PRICE_VARIANCE")) else "INCOMPLETE")),
         "Broker Routed": False,
     }
     return result, report
