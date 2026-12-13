@@ -55,6 +55,22 @@ def credit_spread_snapshot(history: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values("Latest (%)", ascending=False)
 
 
+
+def credit_history_long_frame(history: pd.DataFrame) -> pd.DataFrame:
+    """Convert date-indexed credit history to a stable Date/Spread/value long table."""
+    clean = parse_credit_history(history)
+    wide = clean.copy()
+    wide.index = pd.DatetimeIndex(wide.index, name="Date")
+    long = wide.reset_index().melt(
+        id_vars=["Date"], var_name="Spread", value_name="Spread (%)"
+    )
+    long["Spread (%)"] = pd.to_numeric(long["Spread (%)"], errors="coerce")
+    long = long.dropna(subset=["Date", "Spread (%)"])
+    if long.empty:
+        raise ValueError("No valid observations are available for the credit spread chart.")
+    return long.sort_values(["Date", "Spread"]).reset_index(drop=True)
+
+
 def parse_sovereign_yields(upload) -> pd.DataFrame:
     try:
         frame = pd.read_csv(upload)
@@ -160,9 +176,7 @@ def global_bond_market_page() -> None:
             for col, (_, row) in zip(cols, snap.head(4).iterrows()):
                 with col:
                     col.metric(row["Spread"], f'{row["Latest (%)"]:.2f}%', f'{row["1D Change (bps)"]:+.1f} bps' if pd.notna(row["1D Change (bps)"]) else None)
-            long = history.reset_index().rename(columns={history.index.name or "index": "Date"}).melt(id_vars=history.index.name or "index", var_name="Spread", value_name="Spread (%)")
-            date_key = history.index.name or "index"
-            long = long.rename(columns={date_key: "Date"})
+            long = credit_history_long_frame(history)
             fig = px.line(long, x="Date", y="Spread (%)", color="Spread", title="US corporate credit spread indicators", template="plotly_dark")
             fig.update_layout(height=430)
             st.plotly_chart(fig, use_container_width=True)
