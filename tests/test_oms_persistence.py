@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from streamlit_app.oms_persistence import append_event, load_state, save_order, save_order_event
+from streamlit_app.oms_persistence import append_event, load_state, save_order, save_order_event, save_order_events_batch
 from streamlit_app.order_management import audit_order_history, create_order, transition_order
 
 
@@ -112,3 +112,62 @@ def test_order_history_audit_flags_snapshot_mismatch_and_orphan_event():
     assert report.loc["ULIL-1", "Integrity"] == "CHECK"
     assert "SNAPSHOT_STATUS_MISMATCH" in report.loc["ULIL-1", "Issues"]
     assert report.loc["ULIL-ORPHAN", "Issues"] == "ORPHAN_EVENT_WITHOUT_ORDER"
+
+
+def test_batch_save_persists_all_parent_orders_and_events_atomically(tmp_path):
+    db = tmp_path / "oms.sqlite3"
+    pairs = []
+    for symbol in ("BBCA.JK", "TLKM.JK"):
+        order = create_order(symbol, "BUY", "MARKET", 10, 100)
+        event = {
+            "Order ID": order["Order ID"], "Timestamp UTC": order["Created UTC"],
+            "Action": "CREATE", "Previous Status": None,
+            "New Status": order["Status"], "Remaining Quantity": order["Remaining Quantity"],
+            "Source": "PRETRADE_APPROVED_HANDOFF",
+        }
+        pairs.append((order, event))
+    save_order_events_batch(pairs, db)
+    orders, events = load_state(db)
+    assert {row["Symbol"] for row in orders} == {"BBCA.JK", "TLKM.JK"}
+    assert len(events) == 2
+    assert all(row["Action"] == "CREATE" for row in events)
+
+
+def test_batch_save_rolls_back_every_order_if_any_audit_insert_fails(tmp_path):
+    db = tmp_path / "oms.sqlite3"
+    pairs = []
+    for symbol in ("BBCA.JK", "TLKM.JK"):
+        order = create_order(symbol, "BUY", "MARKET", 10, 100)
+        event = {
+            "Order ID": order["Order ID"], "Timestamp UTC": order["Created UTC"],
+            "Action": "CREATE", "New Status": order["Status"],
+        }
+        pairs.append((order, event))
+    with sqlite3.connect(db) as connection:
+        connection.execute("""
+            CREATE TRIGGER reject_second_batch_event
+            BEFORE INSERT ON oms_order_events
+            WHEN NEW.order_id = '""" + pairs[1][0]["Order ID"] + """'
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated second audit failure');
+            END;
+        """)
+    with pytest.raises(sqlite3.IntegrityError, match="simulated second audit failure"):
+        save_order_events_batch(pairs, db)
+    orders, events = load_state(db)
+    assert orders == []
+    assert events == []
+
+
+def test_batch_save_rejects_duplicate_or_mismatched_order_ids(tmp_path):
+    db = tmp_path / "oms.sqlite3"
+    order = create_order("BBCA.JK", "BUY", "MARKET", 1, 100)
+    event = {"Order ID": order["Order ID"], "Timestamp UTC": "t1", "Action": "CREATE"}
+    with pytest.raises(ValueError, match="duplicate Order IDs"):
+        save_order_events_batch([(order, event), (order, event)], db)
+    bad_event = {**event, "Order ID": "OTHER"}
+    with pytest.raises(ValueError, match="same non-empty Order ID"):
+        save_order_events_batch([(order, bad_event)], db)
+    orders, events = load_state(db)
+    assert orders == []
+    assert events == []
