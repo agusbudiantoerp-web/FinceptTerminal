@@ -9,7 +9,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from market_microstructure import microstructure_metrics, parse_ohlcv, parse_orderbook
+from market_microstructure import liquidity_stress, microstructure_metrics, parse_ohlcv, parse_orderbook
 
 
 class MarketMicrostructureInputTests(unittest.TestCase):
@@ -156,6 +156,24 @@ class MarketMicrostructureInputTests(unittest.TestCase):
         }])
         with self.assertRaisesRegex(ValueError, "high/low"):
             microstructure_metrics(inconsistent)
+
+
+    def test_liquidity_stress_rejects_boolean_assumptions(self):
+        bars = pd.DataFrame([{"Close": 100.0, "Volume": 1000.0}])
+        with self.assertRaisesRegex(ValueError, "finite numeric"):
+            liquidity_stress(None, bars, True, 1.0, 8.0)
+
+    def test_liquidity_stress_uses_validated_depth_notional(self):
+        bars = pd.DataFrame([
+            {"Close": 100.0, "Volume": 1000.0},
+            {"Close": 101.0, "Volume": 1200.0},
+        ])
+        book = pd.DataFrame([{
+            "Spread (bps)": 10.0, "Top Depth": 150.0, "Depth Notional": 15000.0,
+        }])
+        result = liquidity_stress(book, bars, 10000.0, 1.0, 8.0)
+        self.assertEqual(result.loc[0, "Top Depth Notional"], 15000.0)
+        self.assertTrue((result["Total Cost Estimate (bps)"].diff().dropna() > 0).all())
 
 
 if __name__ == "__main__":
