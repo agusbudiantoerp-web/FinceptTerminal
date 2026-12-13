@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from streamlit_app.pretrade_risk import build_rebalance_pretrade_orders, evaluate_pretrade, validate_orders
+from streamlit_app.pretrade_risk import build_oms_paper_order_handoff, build_rebalance_pretrade_orders, evaluate_pretrade, validate_orders
 
 
 def holdings():
@@ -165,3 +165,42 @@ def test_rebalancing_handoff_rejects_boolean_and_overflow_values():
     ])}
     with pytest.raises(ValueError, match="boolean"):
         build_rebalance_pretrade_orders(rebalance, {"AAA": 100})
+
+
+def test_oms_handoff_accepts_only_fully_approved_rows():
+    decisions = pd.DataFrame([
+        {"Symbol": "bbca.jk", "Side": "BUY", "Quantity": 10.0, "Reference Price": 9000.0,
+         "Decision": "APPROVE", "Warnings": "", "Reasons": ""},
+        {"Symbol": "tlkm.jk", "Side": "SELL", "Quantity": 20.0, "Reference Price": 3000.0,
+         "Decision": "APPROVE", "Warnings": "", "Reasons": ""},
+    ])
+    result = build_oms_paper_order_handoff(decisions)
+    assert list(result["Symbol"]) == ["BBCA.JK", "TLKM.JK"]
+    assert list(result["Side"]) == ["BUY", "SELL"]
+    assert result["Quantity"].sum() == 30.0
+
+
+def test_oms_handoff_blocks_warnings_rejections_and_mixed_decisions():
+    base = pd.DataFrame([
+        {"Symbol": "BBCA.JK", "Side": "BUY", "Quantity": 10.0, "Reference Price": 9000.0,
+         "Decision": "APPROVE", "Warnings": "", "Reasons": ""},
+    ])
+    for column, value in [("Warnings", "ADV_NOT_PROVIDED"), ("Reasons", "ORDER_LIMIT"), ("Decision", "WARNING")]:
+        bad = base.copy()
+        bad.loc[0, column] = value
+        with pytest.raises(ValueError):
+            build_oms_paper_order_handoff(bad)
+
+
+def test_oms_handoff_rejects_duplicate_symbols_and_invalid_numeric_values():
+    base = pd.DataFrame([
+        {"Symbol": "BBCA.JK", "Side": "BUY", "Quantity": 10.0, "Reference Price": 9000.0,
+         "Decision": "APPROVE", "Warnings": "", "Reasons": ""},
+    ])
+    duplicate = pd.concat([base, base], ignore_index=True)
+    with pytest.raises(ValueError, match="duplicate"):
+        build_oms_paper_order_handoff(duplicate)
+    bad = base.copy()
+    bad.loc[0, "Quantity"] = float("inf")
+    with pytest.raises(ValueError, match="finite"):
+        build_oms_paper_order_handoff(bad)
