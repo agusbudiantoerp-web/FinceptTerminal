@@ -67,6 +67,7 @@ def test_mortgage_tape_rejects_duplicate_columns_and_boolean_numeric():
     with pytest.raises(ValueError, match="duplicate"):
         validate_mortgage_pool(d)
     d = sample_mortgage_pool()
+    d["balance"] = d["balance"].astype(object)
     d.loc[0, "balance"] = True
     with pytest.raises(ValueError, match="booleans"):
         validate_mortgage_pool(d)
@@ -87,6 +88,7 @@ def test_projection_rejects_boolean_and_nonfinite_assumptions():
 
 def test_projection_rejects_fractional_loan_term_and_overflowing_balance():
     d = sample_mortgage_pool()
+    d["remaining_term_months"] = d["remaining_term_months"].astype(object)
     d.loc[0, "remaining_term_months"] = 12.5
     with pytest.raises(ValueError, match="whole number"):
         validate_mortgage_pool(d)

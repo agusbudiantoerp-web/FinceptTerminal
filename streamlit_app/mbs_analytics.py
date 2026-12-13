@@ -45,7 +45,7 @@ def _finite_frame(frame: pd.DataFrame, columns: list[str], name: str) -> None:
         if values.isna().any() or not np.isfinite(values.to_numpy(dtype=float)).all():
             raise ValueError(f"{name} column {column} must contain finite numeric values.")
         if frame[column].map(lambda x: isinstance(x, (bool, np.bool_))).any():
-            raise ValueError(f"{name} column {column} cannot contain booleans.")
+            raise ValueError(f"{name} column {column} must contain finite numeric values; booleans are not numeric.")
 
 
 def sample_mortgage_pool() -> pd.DataFrame:
@@ -235,8 +235,12 @@ def build_mbs_tranches(pool: pd.DataFrame, tranches: pd.DataFrame,
             total = float(increments.sum())
             if total > 0:
                 summary.loc[summary.tranche == name, "WAL_years"] = float((subset.month * increments).sum() / total / 12)
-    numeric = summary.select_dtypes(include=[np.number]).to_numpy(dtype=float)
-    if numeric.size and not np.isfinite(numeric).all():
+    numeric_columns = [column for column in summary.select_dtypes(include=[np.number]).columns
+                       if column != "WAL_years"]
+    numeric = summary[numeric_columns].to_numpy(dtype=float)
+    wal_values = summary["WAL_years"].dropna().to_numpy(dtype=float)
+    if ((numeric.size and not np.isfinite(numeric).all())
+            or (wal_values.size and not np.isfinite(wal_values).all())):
         raise ValueError("MBS tranche summary contains non-finite outputs.")
     return detail, summary
 
