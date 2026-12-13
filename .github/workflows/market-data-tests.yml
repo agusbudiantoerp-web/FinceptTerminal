@@ -5,6 +5,8 @@ on:
     branches:
       - streamlit-web-terminal
     paths:
+      - "streamlit_app/treasury_cash_forecast.py"
+      - "tests/test_treasury_cash_forecast.py"
       - "streamlit_app/fx_cash_reconciliation.py"
       - "tests/test_fx_cash_reconciliation.py"
       - "streamlit_app/institutional_fx_attribution.py"
@@ -66,6 +68,8 @@ on:
       - ".github/workflows/market-data-tests.yml"
   pull_request:
     paths:
+      - "streamlit_app/treasury_cash_forecast.py"
+      - "tests/test_treasury_cash_forecast.py"
       - "streamlit_app/fx_cash_reconciliation.py"
       - "tests/test_fx_cash_reconciliation.py"
       - "streamlit_app/institutional_fx_attribution.py"
