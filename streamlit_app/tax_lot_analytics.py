@@ -187,6 +187,85 @@ def translate_tax_lot_analytics_to_base(
     }
 
 
+
+def mark_open_tax_lots(
+    open_lots: pd.DataFrame,
+    market_prices: pd.DataFrame,
+    as_of,
+    max_quote_age_days: int = 3,
+) -> dict:
+    """Mark remaining tax lots to explicit dated prices; reject missing or stale marks."""
+    from datetime import date
+    if isinstance(max_quote_age_days, bool) or not isinstance(max_quote_age_days, int) or max_quote_age_days < 0:
+        raise ValueError("Maximum quote age must be a non-negative whole number.")
+    valuation_date = pd.Timestamp(as_of).date()
+    if not isinstance(valuation_date, date):
+        raise ValueError("Valuation date must be a date.")
+    if not isinstance(open_lots, pd.DataFrame) or open_lots.columns.has_duplicates:
+        raise ValueError("Open tax lots must be a DataFrame with unique columns.")
+    required_lots = {"Symbol", "Acquired UTC", "Remaining Quantity", "Unit Cost Basis", "Remaining Cost Basis"}
+    if not required_lots.issubset(open_lots.columns):
+        raise ValueError("Open tax lots are missing required columns.")
+    if not isinstance(market_prices, pd.DataFrame) or market_prices.columns.has_duplicates:
+        raise ValueError("Market prices must be a DataFrame with unique columns.")
+    required_prices = {"Symbol", "Price", "Valuation Date"}
+    if not required_prices.issubset(market_prices.columns):
+        raise ValueError("Market prices require Symbol, Price and Valuation Date.")
+    marks = market_prices[list(required_prices)].copy()
+    marks["Symbol"] = marks["Symbol"].astype(str).str.strip().str.upper()
+    marks["Price"] = pd.to_numeric(marks["Price"], errors="coerce")
+    parsed = pd.to_datetime(marks["Valuation Date"], errors="coerce", utc=True)
+    if marks["Symbol"].eq("").any() or marks["Symbol"].duplicated().any():
+        raise ValueError("Market-price symbols must be non-empty and unique.")
+    prices = marks["Price"].to_numpy(dtype=float)
+    if not marks["Price"].notna().all() or not np.isfinite(prices).all() or (prices <= 0).any():
+        raise ValueError("Market prices must be finite and positive.")
+    if parsed.isna().any() or (parsed.dt.date > valuation_date).any():
+        raise ValueError("Market-price date is invalid or after valuation date.")
+    marks["Quote Date"] = parsed.dt.date
+    marks["Quote Age (Days)"] = [(valuation_date - d).days for d in marks["Quote Date"]]
+    mark_map = marks.set_index("Symbol").to_dict("index")
+    out = open_lots.copy()
+    if out.empty:
+        for col in ["Market Price", "Market Value", "Unrealized Gain/Loss", "Unrealized Return (%)", "Holding Days", "Quote Age (Days)"]:
+            out[col] = pd.Series(dtype=float)
+        return {"lots": out, "market_value": 0.0, "unrealized_gain_loss": 0.0, "quote_status": "CURRENT"}
+    out["Symbol"] = out["Symbol"].astype(str).str.strip().str.upper()
+    if out["Symbol"].eq("").any():
+        raise ValueError("Open tax-lot symbols must be non-empty.")
+    acquired = pd.to_datetime(out["Acquired UTC"], utc=True, errors="coerce")
+    if acquired.isna().any() or (acquired.dt.date > valuation_date).any():
+        raise ValueError("Open tax-lot acquisition date is invalid or after valuation date.")
+    for col in ["Remaining Quantity", "Unit Cost Basis", "Remaining Cost Basis"]:
+        numeric = pd.to_numeric(out[col], errors="coerce")
+        values = numeric.to_numpy(dtype=float)
+        if numeric.isna().any() or not np.isfinite(values).all() or (values < 0).any():
+            raise ValueError(f"Open tax-lot {col} must be finite and non-negative.")
+        out[col] = numeric
+    missing = sorted(set(out["Symbol"]) - set(mark_map))
+    if missing:
+        raise ValueError("Missing market-price marks for: " + ", ".join(missing))
+    selected = out["Symbol"].map(mark_map)
+    ages = selected.map(lambda item: int(item["Quote Age (Days)"]))
+    if (ages > max_quote_age_days).any():
+        stale = sorted(set(out.loc[ages > max_quote_age_days, "Symbol"]))
+        raise ValueError("Stale market-price marks for: " + ", ".join(stale))
+    out["Market Price"] = selected.map(lambda item: float(item["Price"]))
+    out["Quote Age (Days)"] = ages
+    out["Market Value"] = out["Remaining Quantity"] * out["Market Price"]
+    out["Unrealized Gain/Loss"] = out["Market Value"] - out["Remaining Cost Basis"]
+    denominator = out["Remaining Cost Basis"].replace(0, np.nan)
+    out["Unrealized Return (%)"] = (out["Unrealized Gain/Loss"] / denominator) * 100.0
+    out["Holding Days"] = [(valuation_date - d.date()).days for d in acquired]
+    calculated = out[["Market Value", "Unrealized Gain/Loss"]].to_numpy(dtype=float)
+    if not np.isfinite(calculated).all():
+        raise ValueError("Open tax-lot market valuation overflowed.")
+    market_value = float(out["Market Value"].sum())
+    unrealized = float(out["Unrealized Gain/Loss"].sum())
+    if not np.isfinite([market_value, unrealized]).all():
+        raise ValueError("Open tax-lot aggregate valuation overflowed.")
+    return {"lots": out, "market_value": market_value, "unrealized_gain_loss": unrealized, "quote_status": "CURRENT"}
+
 def ledger_trade_transactions(snapshot: dict) -> pd.DataFrame:
     """Select only executed BUY/SELL fills from a portfolio ledger snapshot."""
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("transactions"), list):
@@ -247,6 +326,23 @@ def tax_lot_page() -> None:
         st.dataframe(open_lots, use_container_width=True, hide_index=True)
         st.download_button("EXPORT OPEN LOTS CSV", open_lots.to_csv(index=False).encode("utf-8"),
                            "ulil_open_tax_lots.csv", "text/csv")
+        st.subheader("Open-lot market valuation")
+        st.caption("Upload explicit dated market prices. CSV columns: Symbol, Price, Valuation Date. No automatic or inferred marks.")
+        quote_file = st.file_uploader("Upload market-price marks CSV", type=["csv"], key="ulil_tax_lot_market_marks")
+        if quote_file is not None:
+            valuation_date = st.date_input("Market valuation date", value=date.today(), max_value=date.today(), key="ulil_tax_lot_market_date")
+            quote_age = st.number_input("Maximum quote age (days)", min_value=0, max_value=90, value=3, key="ulil_tax_lot_quote_age")
+            try:
+                marked = mark_open_tax_lots(open_lots, pd.read_csv(quote_file), valuation_date, int(quote_age))
+                metrics = st.columns(3)
+                metrics[0].metric("OPEN LOT MARKET VALUE", f'{marked["market_value"]:,.2f}')
+                metrics[1].metric("UNREALIZED GAIN / LOSS", f'{marked["unrealized_gain_loss"]:,.2f}')
+                metrics[2].metric("QUOTE CONTROL", marked["quote_status"])
+                st.dataframe(marked["lots"], use_container_width=True, hide_index=True)
+                st.download_button("EXPORT MARKED OPEN LOTS CSV", marked["lots"].to_csv(index=False).encode("utf-8"),
+                                   "ulil_tax_lots_marked_to_market.csv", "text/csv")
+            except (ValueError, KeyError, TypeError) as exc:
+                st.error(str(exc))
     else:
         st.success("Seluruh lot telah ditutup.")
     st.subheader("Base-currency tax-lot translation")
