@@ -75,3 +75,58 @@ def build_ems_plan(
         "Broker Routed": False,
     })
     return schedule, summary
+
+
+def apply_pretrade_gate(
+    schedule: pd.DataFrame,
+    holdings: pd.DataFrame,
+    *,
+    cash_available: float,
+    max_order_notional: float,
+    max_gross_exposure: float,
+    max_symbol_concentration_pct: float = 25.0,
+    max_adv_participation_pct: float = 10.0,
+    restricted_symbols: list[str] | None = None,
+    allowed_symbols: list[str] | None = None,
+) -> tuple[pd.DataFrame, dict]:
+    """Run sequential institutional policy checks over every proposed EMS child.
+
+    Rejected children do not reserve cash or portfolio exposure for subsequent
+    checks. The function is an approval simulation, never a broker instruction.
+    """
+    if not isinstance(schedule, pd.DataFrame) or schedule.empty:
+        raise ValueError("A non-empty EMS child schedule is required.")
+    if not schedule.columns.is_unique:
+        raise ValueError("EMS schedule columns must be unique.")
+    required = {"Parent Symbol", "Side", "Filled Qty", "Simulated Fill Price", "Bar Volume"}
+    missing = required.difference(schedule.columns)
+    if missing:
+        raise ValueError("EMS schedule missing columns: " + ", ".join(sorted(missing)))
+    children = pd.DataFrame({
+        "Symbol": schedule["Parent Symbol"],
+        "Side": schedule["Side"],
+        "Quantity": schedule["Filled Qty"],
+        "Reference Price": schedule["Simulated Fill Price"],
+        "ADV": schedule["Bar Volume"],
+    })
+    try:
+        from .pretrade_risk import evaluate_pretrade
+    except ImportError:
+        from pretrade_risk import evaluate_pretrade
+    decisions, report = evaluate_pretrade(
+        holdings, children, cash_available=cash_available,
+        max_order_notional=max_order_notional,
+        max_gross_exposure=max_gross_exposure,
+        max_symbol_concentration_pct=max_symbol_concentration_pct,
+        max_adv_participation_pct=max_adv_participation_pct,
+        restricted_symbols=restricted_symbols,
+        allowed_symbols=allowed_symbols,
+    )
+    result = schedule.reset_index(drop=True).copy()
+    for column in ("Decision", "Reasons", "Warnings", "Projected Gross Exposure",
+                   "Projected Symbol Concentration %", "Projected Available Cash"):
+        result[f"Risk {column}"] = decisions[column].to_numpy()
+    report = dict(report)
+    report["Gate Status"] = "PASS" if report["Rejected"] == 0 else "BLOCKED"
+    report["Broker Routed"] = False
+    return result, report
