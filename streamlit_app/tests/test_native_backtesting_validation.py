@@ -94,6 +94,39 @@ class NativeBacktestValidationTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 validate_monte_carlo_request(payload)
 
+    def test_accepts_native_optimization_request(self):
+        from streamlit_app.native_backtesting import validate_optimization_request
+        payload = {
+            "optimizeMethod": "random", "optimizeObjective": "sharpe",
+            "maxIterations": 250, "seed": 17, "holdoutFraction": 0.2,
+            "paramRanges": {"fastPeriod": {"min": 5, "max": 30, "step": 5}},
+        }
+        validate_optimization_request(payload)
+
+    def test_rejects_invalid_native_optimization_controls(self):
+        from streamlit_app.native_backtesting import validate_optimization_request
+        base = {
+            "optimizeMethod": "grid", "optimizeObjective": "sharpe",
+            "maxIterations": 100, "seed": 7, "holdoutFraction": 0.2,
+            "paramRanges": {"fastPeriod": {"min": 5, "max": 30, "step": 5}},
+        }
+        cases = [
+            {"optimizeMethod": "genetic"},
+            {"optimizeObjective": "future_returns"},
+            {"maxIterations": 0},
+            {"seed": True},
+            {"holdoutFraction": 0.9},
+            {"paramRanges": {}},
+            {"paramRanges": {"fastPeriod": {"min": 30, "max": 5, "step": 1}}},
+            {"paramRanges": {"fastPeriod": {"min": 1, "max": 10, "step": 0}}},
+            {"paramRanges": {"fastPeriod": {"min": 1, "max": float("inf"), "step": 1}}},
+        ]
+        for update in cases:
+            payload = dict(base)
+            payload.update(update)
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                validate_optimization_request(payload)
+
     def test_rejects_unhashable_interval_and_fill_timing(self):
         payload = valid_payload()
         payload["interval"] = ["1d"]
