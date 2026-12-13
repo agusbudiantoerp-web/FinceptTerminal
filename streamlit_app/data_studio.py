@@ -39,6 +39,54 @@ def data_mapping_page():
     suggestions = {}
     for target, aliases in schema.items():
         suggestions[target] = next((lower[a] for a in aliases if a in lower), None)
+    # Apply a selected saved mapping before rendering widgets so Streamlit state is set safely.
+    pending_spec = st.session_state.pop("_mapping_spec_load_pending", None)
+    if pending_spec:
+        saved = pending_spec.get("spec", {})
+        for target, source_col in saved.get("mapping", {}).items():
+            if source_col in source.columns:
+                st.session_state[f"map_{target}"] = source_col
+        for target, kind in saved.get("field_types", {}).items():
+            st.session_state[f"map_type_{target}"] = kind
+        options_saved = saved.get("options", {})
+        st.session_state["mapping_required_fields"] = options_saved.get("required_fields", [])
+        st.session_state["mapping_key_fields"] = options_saved.get("key_fields", [])
+        st.session_state["mapping_decimal_mode"] = options_saved.get("decimal", "auto")
+        st.session_state["mapping_duplicate_policy"] = options_saved.get("duplicate_policy", "flag")
+        st.session_state["mapping_drop_invalid"] = options_saved.get("drop_invalid_rows", False)
+        st.session_state["mapping_spec_id"] = pending_spec.get("mapping_id")
+        st.session_state["mapping_spec_name"] = saved.get("name", "")
+    st.subheader("Saved mapping specifications")
+    try:
+        from mapping_spec_store import MappingSpecStore
+        spec_store = MappingSpecStore()
+        saved_specs = spec_store.list_specs()
+    except Exception as exc:
+        spec_store = None
+        saved_specs = []
+        st.warning(f"Saved mapping store is unavailable: {type(exc).__name__}")
+    if saved_specs and spec_store is not None:
+        saved_labels = {
+            f"{item['name']} · r{item['current_revision']} · {item['updated_at']}": item["mapping_id"]
+            for item in saved_specs
+        }
+        selected_saved_label = st.selectbox(
+            "Available saved mappings", list(saved_labels), key="mapping_saved_selection"
+        )
+        selected_mapping_id = saved_labels[selected_saved_label]
+        revision_rows = spec_store.revisions(selected_mapping_id)
+        revision_options = [int(item["revision"]) for item in revision_rows]
+        selected_revision = st.selectbox(
+            "Revision history", revision_options, index=0, key="mapping_saved_revision"
+        )
+        if st.button("LOAD SELECTED MAPPING SPEC", key="load_mapping_spec"):
+            selected_spec = spec_store.get(selected_mapping_id, revision=selected_revision)
+            if selected_spec:
+                st.session_state["_mapping_spec_load_pending"] = selected_spec
+                st.rerun()
+        st.caption(f"{len(saved_specs)} saved specification(s); each save creates an immutable revision.")
+    else:
+        st.info("No saved mapping specifications yet. Save a mapping below to reuse its field rules and validation settings.")
     st.subheader("Field mapping")
     mapping = {}
     options = ["— Not mapped —"] + [str(c) for c in source.columns]
@@ -119,6 +167,41 @@ def data_mapping_page():
         "EXPORT MAPPED CSV", mapped.to_csv(index=False).encode("utf-8"),
         "ulil_mapped_dataset.csv", "text/csv", disabled=mapped.empty,
     )
+    st.subheader("Save reusable mapping specification")
+    spec_name = st.text_input(
+        "Mapping specification name",
+        value=st.session_state.get("mapping_spec_name", "New Data Mapping"),
+        key="mapping_spec_name",
+        max_chars=120,
+    )
+    if st.button("SAVE MAPPING SPECIFICATION + NEW REVISION", key="save_mapping_spec", disabled=not bool(mapping)):
+        spec_payload = {
+            "version": 1,
+            "name": spec_name,
+            "mapping": mapping,
+            "field_types": field_types,
+            "options": {
+                "decimal": decimal_mode,
+                "required_fields": required_fields,
+                "key_fields": key_fields,
+                "duplicate_policy": duplicate_policy,
+                "drop_invalid_rows": drop_invalid,
+            },
+        }
+        try:
+            saved = spec_store.save(
+                spec_payload, mapping_id=st.session_state.get("mapping_spec_id")
+            ) if spec_store is not None else None
+            if saved:
+                st.session_state["mapping_spec_id"] = saved["mapping_id"]
+                st.session_state["mapping_spec_name"] = saved["name"]
+                st.success(f"Saved {saved['name']} · revision {saved['revision']}.")
+                st.rerun()
+            else:
+                st.error("Mapping specification store is unavailable.")
+        except (ValueError, TypeError, OSError) as exc:
+            st.error(f"Could not save mapping specification: {exc}")
+    st.caption("Specifications store field rules and options only. API keys, passwords, tokens and authorization headers are rejected and are never saved. On hosted ephemeral filesystems, configure ULIL_DATA_MAPPING_DB to a persistent disk path to retain saved mappings across restarts.")
     st.caption("The engine supports explicit string, numeric, integer, boolean, date/time, period and JSON casts; configurable decimal conventions; required-field checks; per-cell diagnostics; and duplicate-key flag/keep/drop policies. It does not independently verify source provenance, accounting definitions, corporate actions or market-data entitlements.")
 
 
