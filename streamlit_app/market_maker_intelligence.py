@@ -163,10 +163,28 @@ def flow_summary(trades: pd.DataFrame) -> dict:
 def simulate_book_sweep(depth: pd.DataFrame, side: str, quantity: float, mid_price: float) -> tuple[pd.DataFrame, dict]:
     """Walk displayed L2 levels to estimate a hypothetical market-order sweep."""
     side = str(side).upper()
-    if side not in {"BUY", "SELL"} or quantity <= 0 or mid_price <= 0:
-        raise ValueError("Side, quantity and mid price must be valid and positive.")
+    if side not in {"BUY", "SELL"}:
+        raise ValueError("Sweep side must be BUY or SELL.")
+    if isinstance(quantity, (bool, np.bool_)) or isinstance(mid_price, (bool, np.bool_)):
+        raise ValueError("Sweep quantity and mid price cannot be boolean.")
+    try:
+        quantity, mid_price = float(quantity), float(mid_price)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Sweep quantity and mid price must be finite positive numbers.") from exc
+    if not np.isfinite([quantity, mid_price]).all() or quantity <= 0 or mid_price <= 0:
+        raise ValueError("Sweep quantity and mid price must be finite positive numbers.")
+    required = {"Side", "Level", "Price", "Size"}
+    if not isinstance(depth, pd.DataFrame) or not depth.columns.is_unique or not required.issubset(depth.columns):
+        raise ValueError("Depth input must be a dataframe with unique Side, Level, Price and Size columns.")
     levels = depth[depth["Side"].eq("Ask" if side == "BUY" else "Bid")].copy()
-    levels = levels.dropna(subset=["Price", "Size"])
+    levels = levels.dropna(subset=["Price", "Size", "Level"])
+    if not levels.empty:
+        numeric = levels[["Price", "Size", "Level"]].apply(pd.to_numeric, errors="coerce")
+        if numeric.isna().any().any() or not np.isfinite(numeric.to_numpy(dtype=float)).all():
+            raise ValueError("Sweep depth levels must contain finite numeric prices, sizes and level identifiers.")
+        if (numeric[["Price", "Size"]] <= 0).any().any() or (numeric["Level"] < 1).any():
+            raise ValueError("Sweep depth prices, sizes and level identifiers must be positive.")
+        levels[["Price", "Size", "Level"]] = numeric
     levels = levels[(levels["Price"] > 0) & (levels["Size"] > 0)]
     levels = levels.sort_values("Price", ascending=(side == "BUY"))
     remaining = float(quantity)
@@ -186,6 +204,8 @@ def simulate_book_sweep(depth: pd.DataFrame, side: str, quantity: float, mid_pri
     result = pd.DataFrame(fills, columns=["Side", "Level", "Price", "Displayed Size", "Simulated Fill", "Notional"])
     filled = float(result["Simulated Fill"].sum()) if not result.empty else 0.0
     notional = float(result["Notional"].sum()) if not result.empty else 0.0
+    if not np.isfinite([remaining, filled, notional]).all():
+        raise ValueError("Book sweep quantity or notional calculation overflowed.")
     avg_price = notional / filled if filled else np.nan
     signed = 1.0 if side == "BUY" else -1.0
     summary = {
