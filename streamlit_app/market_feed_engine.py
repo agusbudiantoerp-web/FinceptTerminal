@@ -42,7 +42,7 @@ def normalize_quote(symbol: str, provider: str, payload: dict[str, Any], timesta
         raise ValueError("Quote price must be finite and positive.")
     if not np.isfinite(change) or not np.isfinite(change_pct):
         raise ValueError("Quote change and change percentage must be finite.")
-    if not np.isnan(volume) and (not np.isfinite(volume) or volume < 0 or not float(volume).is_integer()):
+    if not np.isnan(volume) and (not np.isfinite(volume) or volume < 0):
         raise ValueError("Quote volume must be finite and non-negative when supplied.")
     stamp = payload.get("timestamp") or now
     try:
