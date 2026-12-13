@@ -213,12 +213,20 @@ def native_data_connectors_page():
             frame = pd.DataFrame(payload)
             st.dataframe(frame, use_container_width=True, hide_index=True)
             st.download_button("EXPORT CONNECTOR RESULT CSV", frame.to_csv(index=False).encode(), "native_connector_result.csv", "text/csv")
+            if st.button("SEND RESULT TO DATA MAPPING", key="send_connector_result_to_mapping"):
+                st.session_state["mapping_handoff_frame"] = frame.copy()
+                st.session_state["mapping_handoff_label"] = f"{connector.get('title', connector.get('name'))} · {command_name}"
+                st.success("Connector result is ready in Data Mapping Studio. Open the Data Mapping menu and select the connector result input.")
         elif isinstance(payload, dict):
             rows = payload.get("data") or payload.get("results") or payload.get("rows")
             if isinstance(rows, list) and rows and all(isinstance(x, dict) for x in rows):
                 frame = pd.DataFrame(rows)
                 st.dataframe(frame, use_container_width=True, hide_index=True)
                 st.download_button("EXPORT CONNECTOR RESULT CSV", frame.to_csv(index=False).encode(), "native_connector_result.csv", "text/csv")
+            if st.button("SEND RESULT TO DATA MAPPING", key="send_connector_result_to_mapping"):
+                st.session_state["mapping_handoff_frame"] = frame.copy()
+                st.session_state["mapping_handoff_label"] = f"{connector.get('title', connector.get('name'))} · {command_name}"
+                st.success("Connector result is ready in Data Mapping Studio. Open the Data Mapping menu and select the connector result input.")
             else:
                 st.json(payload)
         else:
