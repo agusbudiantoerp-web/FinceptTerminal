@@ -48,7 +48,7 @@ class DerivativesQuantEngineTests(unittest.TestCase):
 
     def test_bond_rejects_excessive_schedule(self):
         with self.assertRaisesRegex(ValueError, "1,200"):
-            _bond_price_duration(1000, 0.05, 0.04, 100, 12)
+            _bond_price_duration(1000, 0.05, 0.04, 601, 2)
 
     def test_bond_rejects_yield_below_period_floor(self):
         with self.assertRaisesRegex(ValueError, "greater than -100%"):
