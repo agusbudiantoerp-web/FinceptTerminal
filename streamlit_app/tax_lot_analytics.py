@@ -399,6 +399,7 @@ def tax_lot_page() -> None:
         st.dataframe(by_symbol, use_container_width=True, hide_index=True)
     else:
         st.info("Belum ada SELL yang dapat dimatching.")
+    marked_open_lots = None
     st.subheader("Remaining open lots")
     if not open_lots.empty:
         st.dataframe(open_lots, use_container_width=True, hide_index=True)
@@ -412,6 +413,7 @@ def tax_lot_page() -> None:
             quote_age = st.number_input("Maximum quote age (days)", min_value=0, max_value=90, value=3, key="ulil_tax_lot_quote_age")
             try:
                 marked = mark_open_tax_lots(open_lots, pd.read_csv(quote_file), valuation_date, int(quote_age))
+                marked_open_lots = marked["lots"]
                 metrics = st.columns(3)
                 metrics[0].metric("OPEN LOT MARKET VALUE", f'{marked["market_value"]:,.2f}')
                 metrics[1].metric("UNREALIZED GAIN / LOSS", f'{marked["unrealized_gain_loss"]:,.2f}')
@@ -432,7 +434,7 @@ def tax_lot_page() -> None:
             from dividend_income import list_events as list_dividend_events
         dividend_events = list_dividend_events(selected)
         pnl_summary = build_portfolio_pnl_income_summary(
-            realized, None, dividend_events, selected, snap["account"]["currency"]
+            realized, marked_open_lots, dividend_events, selected, snap["account"]["currency"]
         )
         st.caption("Realized P&L, dividend cash income and expected income are separated by currency. Unrealized P&L appears after dated market-price marks are supplied above.")
         st.dataframe(pnl_summary, use_container_width=True, hide_index=True)
