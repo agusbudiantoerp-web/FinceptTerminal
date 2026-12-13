@@ -109,8 +109,10 @@ def normalize_event_register(frame: pd.DataFrame) -> pd.DataFrame:
     ).reset_index(drop=True)
 
 def estimate_event_impact(event: dict[str, Any], shares: float) -> dict[str, float | str]:
+    if isinstance(shares, bool):
+        raise ValueError("Jumlah saham harus finite dan tidak negatif.")
     shares = float(shares)
-    if isinstance(shares, bool) or not math.isfinite(shares) or shares < 0:
+    if not math.isfinite(shares) or shares < 0:
         raise ValueError("Jumlah saham harus finite dan tidak negatif.")
     kind = str(event.get("event_type", "")).upper()
     if kind not in EVENT_TYPES:
