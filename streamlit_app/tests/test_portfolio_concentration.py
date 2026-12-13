@@ -92,10 +92,6 @@ class PortfolioConcentrationTests(unittest.TestCase):
             calculate_concentration(frame)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_rejects_null_symbol_instead_of_stringifying_nan(self):
         bad = self.holdings.copy()
         bad.loc[0, "Symbol"] = None
@@ -127,3 +123,7 @@ if __name__ == "__main__":
         frame["Currency"] = ["idr", "IDR", "Idr", "idr"] * 2
         result = calculate_concentration(frame)
         self.assertEqual(result["currency"], "IDR")
+
+
+if __name__ == "__main__":
+    unittest.main()
