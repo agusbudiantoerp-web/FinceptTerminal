@@ -272,6 +272,34 @@ def pretrade_risk_page() -> None:
         {"Symbol": "BBCA.JK", "Side": "BUY", "Quantity": 100, "Reference Price": 9500, "ADV": 250000},
         {"Symbol": "TLKM.JK", "Side": "SELL", "Quantity": 100, "Reference Price": 3000, "ADV": 180000},
     ])
+    rebalance_result = st.session_state.get("ulil_rebalance_result")
+    if isinstance(rebalance_result, dict) and isinstance(rebalance_result.get("trades"), pd.DataFrame):
+        active_trades = rebalance_result["trades"]
+        active_trades = active_trades[active_trades["Action"].isin(["BUY", "SELL"])]
+        if not active_trades.empty:
+            with st.expander("REBALANCING → PRE-TRADE RISK HANDOFF", expanded=True):
+                st.caption("Notional dikonversi menjadi quantity setelah Anda mengisi reference price. ADV opsional; jika kosong, risk gate memberi warning.")
+                handoff_prices, handoff_adv = {}, {}
+                handoff_cols = st.columns(min(3, len(active_trades)))
+                for idx, trade in active_trades.reset_index(drop=True).iterrows():
+                    symbol = str(trade["Ticker"]).strip().upper()
+                    with handoff_cols[idx % len(handoff_cols)]:
+                        handoff_prices[symbol] = st.number_input(
+                            f"{symbol} reference price", min_value=0.0, value=0.0,
+                            key=f"ulil_pretrade_ref_{symbol}")
+                        handoff_adv[symbol] = st.number_input(
+                            f"{symbol} ADV (optional; 0 = not supplied)", min_value=0.0, value=0.0,
+                            key=f"ulil_pretrade_adv_{symbol}")
+                if st.button("TRANSFER REBALANCING ORDERS TO PRE-TRADE", type="primary"):
+                    try:
+                        supplied_adv = {k: v for k, v in handoff_adv.items() if v > 0}
+                        st.session_state["ulil_pretrade_handoff_orders"] = build_rebalance_pretrade_orders(
+                            rebalance_result, handoff_prices, supplied_adv)
+                        st.session_state.pop("ulil_pretrade_last_report", None)
+                        st.session_state.pop("ulil_pretrade_last_summary", None)
+                        st.success("Orders transferred. Review converted quantities and run the risk gate.")
+                    except (ValueError, TypeError) as exc:
+                        st.error(str(exc))
     c1, c2 = st.columns(2)
     with c1:
         st.download_button("HOLDINGS CSV TEMPLATE", hold_template.to_csv(index=False).encode(), "ulil_risk_holdings_template.csv", "text/csv")
@@ -281,7 +309,9 @@ def pretrade_risk_page() -> None:
         orders_file = st.file_uploader("Upload proposed orders CSV", type=["csv"], key="pretrade_orders")
     try:
         holdings = pd.read_csv(holdings_file) if holdings_file else hold_template
-        orders = pd.read_csv(orders_file) if orders_file else order_template
+        handoff_orders = st.session_state.get("ulil_pretrade_handoff_orders")
+        orders = (pd.read_csv(orders_file) if orders_file else
+                  handoff_orders.copy() if isinstance(handoff_orders, pd.DataFrame) else order_template)
     except Exception as exc:
         st.error(f"CSV tidak dapat dibaca: {exc}")
         return
