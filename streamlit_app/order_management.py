@@ -494,6 +494,7 @@ def order_management_page() -> None:
                         posting = post_fill(
                             order.get("Account ID", "PAPER-DEFAULT"), updated_order, fill_event,
                             idempotency_key=f"EMS:{order.get('Order ID')}:{parent_fill['Reconciliation Key']}",
+                            execution_ids=parent_fill["Execution IDs"],
                         )
                         if posting.get("status") == "duplicate":
                             st.warning("This exact EMS reconciliation was already posted. OMS lifecycle was not advanced again.")
