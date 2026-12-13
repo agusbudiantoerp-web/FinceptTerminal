@@ -56,7 +56,7 @@ def test_invalid_prices_and_unknown_strategy_are_rejected():
 
 def test_backtest_rejects_boolean_prices_and_duplicate_dates():
     series = prices()
-    boolean_prices = series.copy()
+    boolean_prices = series.astype(object).copy()
     boolean_prices.iloc[0] = True
     with pytest.raises(ValueError, match="boolean"):
         build_strategy_backtest(boolean_prices)
