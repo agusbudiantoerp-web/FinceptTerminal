@@ -333,6 +333,39 @@ def build_warehouse_quality_report(frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=columns)
 
 
+
+def build_synchronized_returns(frame: pd.DataFrame, alignment: str = "strict",
+                               min_observations: int = 3) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build cross-asset returns without silently manufacturing prices or returns."""
+    if alignment not in {"strict", "forward_fill"}:
+        raise ValueError("Alignment must be strict or forward_fill.")
+    if isinstance(min_observations, bool) or not isinstance(min_observations, int) or min_observations < 2:
+        raise ValueError("Minimum observations must be an integer of at least 2.")
+    if not isinstance(frame, pd.DataFrame) or frame.empty or not set(BAR_COLUMNS).issubset(frame.columns):
+        raise ValueError("Synchronized return input must contain normalized OHLCV columns.")
+    data = frame[["symbol", "interval", "timestamp", "close"]].copy()
+    data["symbol"] = data["symbol"].astype("string").str.strip().str.upper()
+    data["timestamp"] = pd.to_datetime(data["timestamp"], utc=True, errors="coerce")
+    data["close"] = pd.to_numeric(data["close"], errors="coerce")
+    if (data["symbol"].isna().any() or data["symbol"].eq("").any()
+            or data["timestamp"].isna().any()
+            or not np.isfinite(data["close"].to_numpy(dtype=float)).all()
+            or data["close"].le(0).any()):
+        raise ValueError("Symbols, timestamps and finite positive close prices are required.")
+    if data["interval"].nunique(dropna=False) != 1:
+        raise ValueError("All synchronized instruments must use the same interval.")
+    if data.duplicated(["symbol", "timestamp"]).any():
+        raise ValueError("Duplicate symbol/timestamp bars cannot be synchronized.")
+    if data["symbol"].nunique() < 2:
+        raise ValueError("At least two instruments are required.")
+    closes = data.pivot(index="timestamp", columns="symbol", values="close").sort_index()
+    closes = closes.dropna(how="any") if alignment == "strict" else closes.ffill().dropna(how="any")
+    returns = closes.pct_change(fill_method=None).dropna(how="any")
+    if len(returns) < min_observations:
+        raise ValueError(f"Only {len(returns)} synchronized return observations; at least {min_observations} are required.")
+    return closes, returns
+
+
 def warehouse_integrity_check(path: str | None = None) -> dict[str, str]:
     with connect_store(path) as conn:
         quick = str(conn.execute("PRAGMA quick_check").fetchone()[0])
@@ -419,18 +452,29 @@ def warehouse_page() -> None:
             intervals = sorted(bars[bars.symbol.isin(selected)]["interval"].unique()) if selected else []
             if selected and intervals:
                 interval = st.selectbox("Synchronization interval", intervals)
+                alignment_label = st.radio(
+                    "Calendar alignment",
+                    ["Strict common timestamps (no fill)", "Forward-fill (diagnostic only)"],
+                    horizontal=True,
+                    help="Strict mode excludes timestamps not present for every selected instrument. Forward-fill can create zero returns on closed-market dates.",
+                )
+                alignment = "strict" if alignment_label.startswith("Strict") else "forward_fill"
                 data = read_bars(selected, interval)
                 if not data.empty:
-                    pivot = data.pivot_table(index="timestamp", columns="symbol", values="close", aggfunc="last").sort_index()
-                    aligned = pivot.ffill().dropna(how="all")
-                    returns = aligned.pct_change(fill_method=None)
-                    st.metric("Synchronized observations", len(aligned))
-                    st.subheader("Cross-asset return correlation")
-                    st.dataframe(returns.corr(min_periods=3), use_container_width=True)
-                    st.subheader("Normalized performance (base 100)")
-                    normalized = aligned.divide(aligned.ffill().bfill().iloc[0]).multiply(100)
-                    st.line_chart(normalized, use_container_width=True)
-                    st.caption("Forward-fill aligns asynchronous bar timestamps; correlation uses pairwise valid observations. Different exchange calendars and currencies are not FX-adjusted.")
+                    try:
+                        aligned, returns = build_synchronized_returns(data, alignment=alignment, min_observations=3)
+                        st.metric("Synchronized return observations", len(returns))
+                        st.subheader("Cross-asset return correlation")
+                        st.dataframe(returns.corr(min_periods=3), use_container_width=True)
+                        st.subheader("Normalized performance (base 100)")
+                        normalized = aligned.divide(aligned.iloc[0]).multiply(100)
+                        st.line_chart(normalized, use_container_width=True)
+                        if alignment == "strict":
+                            st.caption("Strict common timestamps only; no missing prices are filled. Different currencies are not FX-adjusted.")
+                        else:
+                            st.warning("Forward-fill is diagnostic only and may create artificial zero returns across non-overlapping market sessions.")
+                    except ValueError as exc:
+                        st.warning(str(exc))
 
     with tab_quality:
         st.subheader("Warehouse integrity checks")
