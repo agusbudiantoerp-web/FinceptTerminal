@@ -49,6 +49,17 @@ class BreadthRowTests(unittest.TestCase):
         self.assertEqual(row["Observations"], 2)
         self.assertIsNone(calculate_breadth_row(pd.Series([np.nan, 0.0]), "EMPTY"))
 
+    def test_short_history_does_not_claim_52_week_high_or_low(self):
+        row = calculate_breadth_row(pd.Series(np.linspace(100.0, 150.0, 120)), "SHORT")
+        self.assertTrue(np.isnan(row["Distance to 52W High %"]))
+        self.assertTrue(np.isnan(row["Distance to 52W Low %"]))
+
+    def test_full_trading_year_calculates_52_week_high_and_low(self):
+        prices = pd.Series(np.linspace(100.0, 150.0, 252))
+        row = calculate_breadth_row(prices, "FULL")
+        self.assertAlmostEqual(row["Distance to 52W High %"], 0.0)
+        self.assertGreater(row["Distance to 52W Low %"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
