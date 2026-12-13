@@ -15,6 +15,15 @@ import streamlit as st
 from urllib.parse import urlsplit
 
 
+def _secret(name: str) -> str:
+    """Read deployment secrets without exposing their values in diagnostics."""
+    try:
+        value = st.secrets.get(name, "")
+    except Exception:
+        value = os.getenv(name, "")
+    return str(value or "").strip()
+
+
 @dataclass
 class ConnectionResult:
     provider: str
@@ -64,15 +73,15 @@ class AlpacaAdapter(BrokerAdapter):
         self.timeout = timeout
 
     def check(self) -> ConnectionResult:
-        key = os.getenv("ALPACA_API_KEY", "").strip()
-        secret = os.getenv("ALPACA_SECRET_KEY", "").strip()
+        key = _secret("ALPACA_API_KEY")
+        secret = _secret("ALPACA_SECRET_KEY")
         if not key or not secret:
             return ConnectionResult(self.provider, "NOT CONFIGURED",
                                     "Set ALPACA_API_KEY and ALPACA_SECRET_KEY in deployment secrets.",
                                     self.mode, self.capabilities)
         try:
             base = _alpaca_paper_endpoint(
-                os.getenv("ALPACA_BASE_URL", "https://paper-api.alpaca.markets")
+                _secret("ALPACA_BASE_URL") or "https://paper-api.alpaca.markets"
             )
         except ValueError as exc:
             return ConnectionResult(self.provider, "BLOCKED", str(exc),
@@ -147,11 +156,25 @@ class IBKRAdapter(BrokerAdapter):
                                     self.mode, self.capabilities)
         try:
             response = self.session.get(base + "/v1/api/iserver/auth/status",
-                                        timeout=self.timeout, verify=False)
+                                        timeout=self.timeout, verify=False,
+                                        allow_redirects=False)
+            if 300 <= response.status_code < 400:
+                return ConnectionResult(self.provider, "BLOCKED",
+                                        "Unexpected gateway redirect blocked; no redirected request was followed.",
+                                        self.mode, self.capabilities)
             if response.status_code == 200:
-                payload = response.json()
-                authenticated = bool(payload.get("authenticated"))
-                connected = bool(payload.get("connected"))
+                try:
+                    payload = response.json()
+                except (ValueError, TypeError):
+                    return ConnectionResult(self.provider, "ERROR",
+                                            "Gateway returned an invalid session-status payload.",
+                                            self.mode, self.capabilities)
+                if not isinstance(payload, dict):
+                    return ConnectionResult(self.provider, "ERROR",
+                                            "Gateway returned an unexpected session-status structure.",
+                                            self.mode, self.capabilities)
+                authenticated = payload.get("authenticated") is True
+                connected = payload.get("connected") is True
                 state = "AUTHENTICATED" if authenticated and connected else "SESSION NOT READY"
                 return ConnectionResult(self.provider, state,
                                         "Gateway responded. Confirm session state in IBKR Client Portal.",
@@ -177,7 +200,11 @@ class BinancePublicAdapter(BrokerAdapter):
     def check(self) -> ConnectionResult:
         try:
             response = self.session.get("https://api.binance.com/api/v3/ping",
-                                        timeout=self.timeout)
+                                        timeout=self.timeout, allow_redirects=False)
+            if 300 <= response.status_code < 400:
+                return ConnectionResult(self.provider, "BLOCKED",
+                                        "Unexpected public endpoint redirect blocked.",
+                                        self.mode, self.capabilities)
             if response.status_code == 200:
                 return ConnectionResult(self.provider, "CONNECTED",
                                         "Public market-data endpoint responded successfully.",
