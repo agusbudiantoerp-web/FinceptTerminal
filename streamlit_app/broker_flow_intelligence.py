@@ -12,11 +12,18 @@ def normalize_broker_flow(frame: pd.DataFrame) -> pd.DataFrame:
     """Validate and normalize broker-flow CSV data without fabricating unavailable flow."""
     if frame is None or frame.empty:
         raise ValueError("Broker-flow file is empty.")
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("Broker-flow file must be a non-empty DataFrame.")
     data = frame.copy()
     data.columns = [str(c).strip() for c in data.columns]
+    if data.columns.has_duplicates:
+        raise ValueError("Broker-flow columns must be unique after trimming.")
     missing = [name for name in REQUIRED if name not in data.columns]
     if missing:
         raise ValueError("Missing required columns: " + ", ".join(missing))
+    for col in ["Buy Value", "Sell Value"]:
+        if data[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{col} must not contain boolean values.")
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce")
     data["Ticker"] = data["Ticker"].astype(str).str.strip().str.upper()
     data["Broker"] = data["Broker"].astype(str).str.strip().str.upper()
@@ -27,15 +34,25 @@ def normalize_broker_flow(frame: pd.DataFrame) -> pd.DataFrame:
     if "Foreign Sell Value" not in data:
         data["Foreign Sell Value"] = np.nan
     for col in ["Foreign Buy Value", "Foreign Sell Value"]:
+        if data[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{col} must not contain boolean values.")
         data[col] = pd.to_numeric(data[col], errors="coerce")
     if data[["Date", "Ticker", "Broker", "Buy Value", "Sell Value"]].isna().any().any():
         raise ValueError("Date, Ticker, Broker, Buy Value and Sell Value must be valid and non-empty.")
     if (data[["Buy Value", "Sell Value"]] < 0).any().any():
         raise ValueError("Buy and sell values cannot be negative.")
+    if not np.isfinite(data[["Buy Value", "Sell Value"]].to_numpy(dtype=float)).all():
+        raise ValueError("Buy and sell values must be finite.")
+    foreign_values = data[["Foreign Buy Value", "Foreign Sell Value"]].to_numpy(dtype=float)
+    if np.isinf(foreign_values).any():
+        raise ValueError("Foreign buy and sell values must be finite when supplied.")
     if (data[["Foreign Buy Value", "Foreign Sell Value"]].dropna() < 0).any().any():
         raise ValueError("Foreign buy and sell values cannot be negative.")
     data["Net Value"] = data["Buy Value"] - data["Sell Value"]
     data["Foreign Net Value"] = data["Foreign Buy Value"] - data["Foreign Sell Value"]
+    derived = data[["Net Value", "Foreign Net Value"]].to_numpy(dtype=float)
+    if not np.isfinite(derived[:, 0]).all() or np.isinf(derived[:, 1]).any():
+        raise ValueError("Broker-flow net value calculation overflowed.")
     data["Date"] = data["Date"].dt.normalize()
     return data.sort_values(["Date", "Ticker", "Broker"]).reset_index(drop=True)
 
@@ -43,6 +60,16 @@ def normalize_broker_flow(frame: pd.DataFrame) -> pd.DataFrame:
 def summarize_broker_flow(data: pd.DataFrame, group: str) -> pd.DataFrame:
     if group not in {"Ticker", "Broker", "Date"}:
         raise ValueError("Unsupported broker-flow grouping.")
+    required = {group, "Buy Value", "Sell Value", "Net Value",
+                "Foreign Buy Value", "Foreign Sell Value", "Foreign Net Value"}
+    if not isinstance(data, pd.DataFrame) or data.empty or data.columns.has_duplicates:
+        raise ValueError("Broker-flow summary requires a non-empty DataFrame with unique columns.")
+    if not required.issubset(data.columns):
+        raise ValueError("Broker-flow summary is missing required normalized fields.")
+    numeric = ["Buy Value", "Sell Value", "Net Value", "Foreign Buy Value",
+               "Foreign Sell Value", "Foreign Net Value"]
+    if data[numeric].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+        raise ValueError("Broker-flow summary numeric fields must not be boolean.")
     result = data.groupby(group, dropna=False).agg(
         Buy_Value=("Buy Value", "sum"),
         Sell_Value=("Sell Value", "sum"),
@@ -52,6 +79,10 @@ def summarize_broker_flow(data: pd.DataFrame, group: str) -> pd.DataFrame:
         Foreign_Net_Value=("Foreign Net Value", "sum"),
         Records=("Net Value", "size"),
     ).reset_index()
+    aggregate_values = result[["Buy_Value", "Sell_Value", "Net_Value", "Foreign_Buy_Value",
+                               "Foreign_Sell_Value", "Foreign_Net_Value"]].to_numpy(dtype=float)
+    if not np.isfinite(aggregate_values[:, :3]).all() or np.isinf(aggregate_values[:, 3:]).any():
+        raise ValueError("Broker-flow aggregation overflowed.")
     return result.sort_values("Net_Value", ascending=False).reset_index(drop=True)
 
 
