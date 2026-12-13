@@ -293,6 +293,7 @@ def market_data_hub_page() -> None:
     st.subheader("Cross-asset risk & correlation")
     close_matrix = build_close_matrix(bars)
     returns = close_matrix.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna(how="all")
+    risk_annualization = annualization_for_interval(interval) if source_mode == "Yahoo Finance" else 252
     if not returns.empty:
         min_obs = min(20, max(5, len(returns)))
         eligible = returns.count()
@@ -300,14 +301,13 @@ def market_data_hub_page() -> None:
         if len(selected_assets) >= 2:
             corr = returns[selected_assets].corr(min_periods=min_obs)
             corr_fig = px.imshow(corr, text_auto=".2f", zmin=-1, zmax=1, color_continuous_scale="RdBu_r",
-                                 title=f"Daily return correlation · minimum {min_obs} common observations")
+                                 title=f"Bar return correlation · minimum {min_obs} common observations")
             corr_fig.update_layout(template="plotly_dark", height=max(420, 55 * len(selected_assets)))
             st.plotly_chart(corr_fig, use_container_width=True)
             st.download_button("EXPORT CORRELATION MATRIX (CSV)", corr.to_csv().encode("utf-8"),
                                "ulil_market_correlation.csv", "text/csv")
         else:
             st.info(f"At least two instruments need {min_obs} overlapping daily returns for correlation analysis.")
-        risk_annualization = annualization_for_interval(interval) if source_mode == "Yahoo Finance" else 252
         risk_frame = calculate_cross_asset_risk(close_matrix, annualization=risk_annualization)
         if not risk_frame.empty:
             risk_frame = risk_frame.sort_values("Annualized volatility %", ascending=False)
