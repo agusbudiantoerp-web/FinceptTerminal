@@ -8,6 +8,26 @@ PROPERTY_COLUMNS = ["loan_id", "property_type", "balance", "coupon", "term_month
                     "recovery_rate", "maturity_default_rate"]
 
 
+def _validate_frame(frame: pd.DataFrame, required: list[str], label: str) -> None:
+    if not isinstance(frame, pd.DataFrame): raise ValueError(f"{label} must be a pandas DataFrame.")
+    if not frame.columns.is_unique: raise ValueError(f"{label} contains duplicate column names.")
+    missing=[c for c in required if c not in frame.columns]
+    if missing: raise ValueError(f"{label} is missing columns: {', '.join(missing)}")
+
+
+def _numeric(frame: pd.DataFrame, columns: list[str], label: str, *, non_negative: bool=False) -> None:
+    for c in columns:
+        if frame[c].map(lambda v: isinstance(v,(bool,np.bool_))).any(): raise ValueError(f"{label} field {c} cannot contain booleans.")
+        values=pd.to_numeric(frame[c],errors="coerce")
+        if values.isna().any() or not np.isfinite(values.to_numpy(dtype=float)).all(): raise ValueError(f"{label} field {c} must be finite numeric values.")
+        if non_negative and (values<0).any(): raise ValueError(f"{label} field {c} must be non-negative.")
+        frame[c]=values
+
+
+def _finite(values, label: str) -> None:
+    if not np.isfinite(np.asarray(values,dtype=float)).all(): raise ValueError(f"{label} calculation overflowed or produced non-finite values.")
+
+
 def sample_cmbs_loans() -> pd.DataFrame:
     return pd.DataFrame([
         ["CMBS-001", "Multifamily", 18_000_000, .0675, 120, 360, 25_000_000, 1_850_000, .012, .72, .08],
@@ -19,14 +39,11 @@ def sample_cmbs_loans() -> pd.DataFrame:
 
 
 def validate_cmbs_loans(loans: pd.DataFrame) -> pd.DataFrame:
-    missing = [c for c in PROPERTY_COLUMNS if c not in loans.columns]
-    if missing:
-        raise ValueError("Missing property loan columns: " + ", ".join(missing))
+    _validate_frame(loans, PROPERTY_COLUMNS, "CMBS loan tape")
     d = loans[PROPERTY_COLUMNS].copy()
     d["loan_id"] = d.loan_id.astype(str).str.strip()
     d["property_type"] = d.property_type.astype(str).str.strip()
-    for c in PROPERTY_COLUMNS[2:]:
-        d[c] = pd.to_numeric(d[c], errors="coerce")
+    _numeric(d, PROPERTY_COLUMNS[2:], "CMBS loan tape", non_negative=True)
     if d.empty or d.loan_id.eq("").any() or d.loan_id.duplicated().any() or d.property_type.eq("").any():
         raise ValueError("Loan IDs must be unique and property types non-empty.")
     if not np.isfinite(d[PROPERTY_COLUMNS[2:]].to_numpy(dtype=float)).all():
@@ -38,8 +55,10 @@ def validate_cmbs_loans(loans: pd.DataFrame) -> pd.DataFrame:
     for c in ["annual_default_rate", "recovery_rate", "maturity_default_rate"]:
         if not d[c].between(0, 1).all():
             raise ValueError(f"{c} must be between zero and one.")
+    if (d.term_months % 1 != 0).any() or (d.amortization_months % 1 != 0).any(): raise ValueError("Loan term and amortization must be whole months.")
     d["term_months"] = d.term_months.astype(int)
     d["amortization_months"] = d.amortization_months.astype(int)
+    if (d.term_months > d.amortization_months).any(): raise ValueError("Loan term cannot exceed amortization period.")
     monthly_rate = d.coupon.to_numpy(dtype=float) / 12
     scheduled_payment = np.array([b*r/(1-(1+r)**(-n)) if r else b/n
         for b,r,n in zip(d.balance.to_numpy(dtype=float), monthly_rate, d.amortization_months.to_numpy(dtype=int))])
@@ -47,6 +66,7 @@ def validate_cmbs_loans(loans: pd.DataFrame) -> pd.DataFrame:
     d["DSCR"] = np.where(d.annual_debt_service > 0,
         d.annual_noi / d.annual_debt_service, np.inf)
     d["LTV"] = d.balance / d.property_value
+    _finite(d[["annual_debt_service","DSCR","LTV"]].to_numpy(dtype=float), "CMBS underwriting metrics")
     return d
 
 
@@ -56,12 +76,12 @@ def project_cmbs_pool(loans: pd.DataFrame, months: int = 120, cpr: float = .02,
                       default_multiplier: float = 1.0, recovery_haircut: float = 0.0,
                       defeasance_share: float = 0.0) -> pd.DataFrame:
     d = validate_cmbs_loans(loans)
-    if not 1 <= int(months) <= 600 or not 0 <= cpr <= .95:
-        raise ValueError("Projection horizon or CPR is invalid.")
-    if dscr_floor <= 0 or ltv_ceiling <= 0 or noi_stress < 0 or property_value_stress <= 0:
-        raise ValueError("DSCR/LTV thresholds and collateral stresses must be positive.")
-    if default_multiplier < 0 or not 0 <= recovery_haircut <= 1 or not 0 <= defeasance_share <= 1:
-        raise ValueError("Invalid credit stress, recovery haircut or defeasance share.")
+    if isinstance(months,(bool,np.bool_)) or not isinstance(months,(int,np.integer)) or not 1 <= months <= 600: raise ValueError("Projection horizon must be a whole number from 1 to 600 months.")
+    assumptions=[cpr,dscr_floor,ltv_ceiling,noi_stress,property_value_stress,default_multiplier,recovery_haircut,defeasance_share]
+    if any(isinstance(v,(bool,np.bool_)) for v in assumptions) or not np.isfinite(assumptions).all(): raise ValueError("CMBS assumptions must be finite numeric values, not booleans.")
+    if not 0 <= cpr <= .95: raise ValueError("CPR must be between zero and 95%.")
+    if dscr_floor <= 0 or ltv_ceiling <= 0 or noi_stress < 0 or property_value_stress <= 0: raise ValueError("DSCR/LTV thresholds and collateral stresses must be positive.")
+    if default_multiplier < 0 or not 0 <= recovery_haircut <= 1 or not 0 <= defeasance_share <= 1: raise ValueError("Invalid credit stress, recovery haircut or defeasance share.")
     balances = d.balance.to_numpy(dtype=float).copy()
     monthly_rate = d.coupon.to_numpy(dtype=float) / 12
     amort = d.amortization_months.to_numpy(dtype=int)
@@ -76,6 +96,7 @@ def project_cmbs_pool(loans: pd.DataFrame, months: int = 120, cpr: float = .02,
     rows = []
     for month in range(1, int(months)+1):
         opening = float(balances.sum())
+        _finite([opening], "CMBS opening pool balance")
         if opening <= 1e-8:
             break
         interest = scheduled = prepay = defaults = recovery = balloon_due = defeasance = 0.0
@@ -111,6 +132,7 @@ def project_cmbs_pool(loans: pd.DataFrame, months: int = 120, cpr: float = .02,
             recovery += recovery_i
             defeasance += defeasance_i
             balances[i] = max(0.0, after_sched-default_i-prepay_i)
+        _finite([interest,scheduled,prepay,defaults,recovery,balloon_due,defeasance,float(balances.sum())], "CMBS monthly cashflows")
         rows.append({"month": month, "opening_balance": opening, "interest": interest,
             "scheduled_principal": scheduled, "prepayment": prepay, "defaults": defaults,
             "recoveries": recovery, "balloon_maturities": balloon_due,
@@ -118,19 +140,20 @@ def project_cmbs_pool(loans: pd.DataFrame, months: int = 120, cpr: float = .02,
             "net_credit_loss": max(0.0, defaults-recovery),
             "closing_balance": float(balances.sum()),
             "gross_cashflow": interest+scheduled+prepay+recovery})
-    return pd.DataFrame(rows)
+    result=pd.DataFrame(rows)
+    if not result.empty: _finite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float), "CMBS pool projection")
+    return result
 
 
 def run_cmbs_tranche_waterfall(pool: pd.DataFrame, tranches: pd.DataFrame,
                                servicing_fee_bps: float = 35.0) -> tuple[pd.DataFrame, pd.DataFrame]:
     required = ["tranche", "seniority", "initial_balance", "coupon"]
-    missing = [c for c in required if c not in tranches.columns]
-    if missing:
-        raise ValueError("Missing tranche fields: " + ", ".join(missing))
+    _validate_frame(tranches, required, "CMBS tranche stack")
+    _validate_frame(pool, ["month","opening_balance","interest","total_principal","net_credit_loss"], "CMBS pool cashflows")
+    if pool.empty: raise ValueError("CMBS pool cashflows cannot be empty.")
     t = tranches[required].copy()
     t["tranche"] = t.tranche.astype(str).str.strip()
-    for c in required[1:]:
-        t[c] = pd.to_numeric(t[c], errors="coerce")
+    _numeric(t, required[1:], "CMBS tranche stack", non_negative=True)
     if t.empty or t.tranche.eq("").any() or t.tranche.duplicated().any():
         raise ValueError("Tranche names must be unique and non-empty.")
     if not np.isfinite(t[required[1:]].to_numpy(dtype=float)).all():
@@ -138,16 +161,18 @@ def run_cmbs_tranche_waterfall(pool: pd.DataFrame, tranches: pd.DataFrame,
     if (t.initial_balance <= 0).any() or (t.coupon < 0).any() or t.seniority.duplicated().any():
         raise ValueError("Tranche balances/coupons must be valid and seniority unique.")
     t = t.sort_values("seniority").reset_index(drop=True)
+    if not np.isfinite(float(t.initial_balance.sum())): raise ValueError("CMBS tranche balance aggregation overflowed.")
     if t.initial_balance.sum() > float(pool.opening_balance.iloc[0])+1e-6:
         raise ValueError("Tranche liabilities cannot exceed initial pool balance.")
-    if servicing_fee_bps < 0:
-        raise ValueError("Servicing fee cannot be negative.")
+    if isinstance(servicing_fee_bps,(bool,np.bool_)) or not np.isfinite(float(servicing_fee_bps)) or servicing_fee_bps < 0: raise ValueError("Servicing fee must be finite and non-negative.")
+    p=pool.copy(); _numeric(p, ["month","opening_balance","interest","total_principal","net_credit_loss"], "CMBS pool cashflows", non_negative=True)
+    if (p.month % 1 != 0).any() or p.month.duplicated().any(): raise ValueError("CMBS cashflow months must be unique whole numbers.")
     balances = t.initial_balance.to_numpy(dtype=float).copy()
     principal_total = np.zeros(len(t))
     interest_total = np.zeros(len(t))
     loss_total = np.zeros(len(t))
     rows = []
-    for _, p in pool.iterrows():
+    for _, p in p.sort_values("month").iterrows():
         opening = balances.copy()
         interest_available = max(0.0, p.interest - p.opening_balance*servicing_fee_bps/10000/12)
         principal_available = float(p.total_principal)
@@ -176,6 +201,7 @@ def run_cmbs_tranche_waterfall(pool: pd.DataFrame, tranches: pd.DataFrame,
                 "principal_paid": principal_paid[i], "loss_allocated": loss_alloc[i],
                 "ending_balance": balances[i]})
     detail = pd.DataFrame(rows)
+    _finite(detail.select_dtypes(include=[np.number]).to_numpy(dtype=float), "CMBS tranche waterfall")
     summary = pd.DataFrame({"tranche": t.tranche, "initial_balance": t.initial_balance,
         "principal_paid": principal_total, "interest_paid": interest_total,
         "loss_allocated": loss_total, "ending_balance": balances})
@@ -185,6 +211,7 @@ def run_cmbs_tranche_waterfall(pool: pd.DataFrame, tranches: pd.DataFrame,
         total = float(q.principal_paid.sum())
         if total > 0:
             summary.loc[summary.tranche == name, "WAL_years"] = float((q.month*q.principal_paid).sum()/total/12)
+    _finite(summary.select_dtypes(include=[np.number]).to_numpy(dtype=float), "CMBS tranche summary")
     return detail, summary
 
 
@@ -197,5 +224,6 @@ def cmbs_maturity_ladder(loans: pd.DataFrame) -> pd.DataFrame:
     debt_service = d.assign(debt_service=d.annual_debt_service).groupby("term_months").debt_service.sum().to_numpy()
     out["weighted_DSCR"] = np.divide(out.annual_noi, debt_service,
         out=np.full(len(out), np.inf, dtype=float), where=debt_service>0)
+    _finite(out[["balance","annual_noi","property_value","weighted_LTV","weighted_DSCR"]].to_numpy(dtype=float), "CMBS maturity ladder")
     out["maturity_year"] = np.ceil(out.term_months/12).astype(int)
     return out.sort_values("term_months")
