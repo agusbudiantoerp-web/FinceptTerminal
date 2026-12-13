@@ -18,7 +18,7 @@ def test_duration_convexity_and_dv01_positive():
     assert r["price"] > 0
     assert r["modified_duration"] > 0
     assert r["convexity"] > 0
-    assert r["dv01_per_100_face"] > 0
+    assert r["dv01_per_face" > 0
 
 
 def test_portfolio_aggregation_and_key_rate_dv01():
@@ -84,3 +84,24 @@ def test_bond_stress_rejects_boolean_shocks_and_detects_overflow():
     huge = pd.DataFrame({"tenor_years":[1,5], "zero_rate":[-0.99,-0.99]})
     with pytest.raises(ValueError):
         curve_price(1e308, 0.05, 5, 2, huge)
+
+
+def test_coupon_frequency_requires_whole_supported_integer():
+    from fixed_income_portfolio_intelligence import bond_cashflows
+    with pytest.raises(ValueError, match="whole number"):
+        bond_cashflows(1000, 0.05, 5, 2.0)
+    with pytest.raises(ValueError, match="whole number"):
+        bond_cashflows(1000, 0.05, 5, True)
+
+def test_stress_rejects_invalid_holding_schema_before_repricing():
+    curve = pd.DataFrame({"tenor_years":[1,5,10], "zero_rate":[0.03,0.035,0.04]})
+    with pytest.raises(ValueError, match="missing required columns"):
+        stress_curve_portfolio([{"bond_id":"A","face_value":1000}], curve)
+
+def test_curve_rejects_non_dataframe_and_duplicate_columns():
+    from fixed_income_portfolio_intelligence import _validate_curve
+    with pytest.raises(ValueError, match="DataFrame"):
+        _validate_curve({"tenor_years":[1,5],"zero_rate":[0.03,0.04]})
+    duplicate = pd.DataFrame([[1,0.03,0.04],[5,0.04,0.05]], columns=["tenor_years","zero_rate","zero_rate"])
+    with pytest.raises(ValueError, match="unique"):
+        _validate_curve(duplicate)
