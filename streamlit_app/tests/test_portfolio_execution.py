@@ -43,7 +43,7 @@ class PortfolioExecutionScheduleTests(unittest.TestCase):
     def test_twap_schedule_reconciles_parent_and_child_quantities(self):
         summary, schedule = build_execution_schedule(orders(), slices=4, participation=0.1,
                                                       algorithm="TWAP")
-        self.assertEqual(summary.loc[0, "Scheduled Qty"], 100000)
+        self.assertEqual(summary.loc[0, "Scheduled Qty"], 1000)
         self.assertEqual(summary.loc[0, "Unscheduled Qty"], 0)
         self.assertEqual(schedule["Child Qty"].sum(), 1000)
         self.assertTrue((schedule["Participation %"] <= 2.500001).all())
@@ -62,7 +62,7 @@ class PortfolioExecutionScheduleTests(unittest.TestCase):
         summary, schedule = build_execution_schedule(orders(quantity=100000), slices=4, participation=0.1,
                                                       algorithm="POV", volume_profile=[1, 2, 3, 4])
         self.assertEqual(schedule["Child Qty"].tolist(), [10000, 20000, 30000, 40000])
-        self.assertEqual(summary.loc[0, "Scheduled Qty"], 1000)
+        self.assertEqual(summary.loc[0, "Scheduled Qty"], 100000)
         self.assertEqual(summary.loc[0, "Unscheduled Qty"], 0)
         self.assertTrue((schedule["Participation %"] <= 10.000001).all())
 
