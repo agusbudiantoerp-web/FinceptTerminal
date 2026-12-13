@@ -1,0 +1,30 @@
+name: ULIL Native Target Schema Tests
+
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/target_schema_engine.py"
+      - "streamlit_app/tests/test_target_schema_engine.py"
+      - ".github/workflows/ulil-target-schema-tests.yml"
+      - "streamlit_app/data_studio.py"
+  pull_request:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/target_schema_engine.py"
+      - "streamlit_app/tests/test_target_schema_engine.py"
+      - ".github/workflows/ulil-target-schema-tests.yml"
+      - "streamlit_app/data_studio.py"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: pip install pandas pytest
+      - run: python -m compileall -q streamlit_app
+      - run: python -m pytest -q streamlit_app/tests/test_target_schema_engine.py streamlit_app/tests/test_data_mapping_engine.py streamlit_app/tests/test_mapping_spec_store.py
