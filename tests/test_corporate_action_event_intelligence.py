@@ -69,3 +69,17 @@ def test_rejects_invalid_numeric_text_and_missing_event_terms():
 def test_rejects_invalid_source_url():
     with pytest.raises(ValueError, match="HTTP"):
         normalize_event_register(pd.DataFrame([row(source_url="javascript:alert(1)")]))
+
+
+def test_impact_rejects_boolean_and_overflowing_share_quantities():
+    with pytest.raises(ValueError, match="finite"):
+        estimate_event_impact(row(), True)
+    with pytest.raises(ValueError, match="rentang numerik"):
+        estimate_event_impact(row(event_type="DIVIDEND", cash_per_share=1e308), 1e308)
+
+
+def test_impact_rejects_boolean_event_terms():
+    event = row()
+    event["cash_per_share"] = True
+    with pytest.raises(ValueError, match="angka finite"):
+        estimate_event_impact(event, 100)
