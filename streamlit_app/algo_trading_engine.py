@@ -167,7 +167,7 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
     # Apply a daily loss circuit breaker to subsequent sessions after a breach.
     equity = float(initial_capital)
     halted = False
-    equity_values, net_returns, costs = [], [], []
+    equity_values, net_returns, costs, breaker_states = [], [], [], []
     day_costs = turnover * cost_rate
     for i in range(len(data)):
         if halted:
@@ -184,6 +184,7 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
         equity_values.append(equity)
         net_returns.append(daily)
         costs.append(day_cost)
+        breaker_states.append(halted)
     result = data.copy()
     result["Signal"] = raw
     result["Target Weight"] = target
@@ -193,7 +194,7 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
     result["Net Return"] = net_returns
     result["Equity"] = equity_values
     result["Drawdown"] = result["Equity"] / result["Equity"].cummax() - 1
-    result["Circuit Breaker"] = halted
+    result["Circuit Breaker"] = breaker_states
     changes = target.diff().fillna(target)
     order_rows = []
     for i, change in changes.items():
