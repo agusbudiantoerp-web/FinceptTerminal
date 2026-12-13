@@ -76,6 +76,16 @@ class PortfolioExecutionScheduleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "boolean"):
             build_execution_schedule(bad)
 
+    def test_rejects_portfolio_level_notional_overflow(self):
+        large = pd.DataFrame([
+            {"Symbol": "AAA", "Side": "BUY", "Quantity": 1e308,
+             "Reference Price": 1.0, "ADV": 1e308, "Lot Size": 1},
+            {"Symbol": "BBB", "Side": "BUY", "Quantity": 1e308,
+             "Reference Price": 1.0, "ADV": 1e308, "Lot Size": 1},
+        ])
+        with self.assertRaisesRegex(ValueError, "notional aggregation overflowed"):
+            build_execution_schedule(large, slices=1, participation=0.1, algorithm="TWAP")
+
 
 if __name__ == "__main__":
     unittest.main()
