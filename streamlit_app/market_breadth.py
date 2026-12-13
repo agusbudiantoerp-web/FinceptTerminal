@@ -109,10 +109,6 @@ def market_breadth_page(history_fn):
             st.session_state["market_breadth_benchmark_status"] = f"{type(exc).__name__}: {str(exc)[:180]}"
 
     frame = st.session_state.get("market_breadth_results", pd.DataFrame())
-    if frame.empty:
-        st.info("Tekan CALCULATE MARKET BREADTH untuk memproses universe yang dipilih.")
-        return
-
     diagnostics = st.session_state.get("market_breadth_diagnostics", pd.DataFrame())
     if not diagnostics.empty:
         failed = int((diagnostics["Status"] != "OK").sum())
@@ -121,6 +117,9 @@ def market_breadth_page(history_fn):
             st.dataframe(diagnostics, use_container_width=True, hide_index=True)
     benchmark_status = st.session_state.get("market_breadth_benchmark_status", "UNKNOWN")
     st.caption(f"Benchmark data status · {benchmark}: {benchmark_status}")
+    if frame.empty:
+        st.error("Tidak ada ticker dengan data harga valid. Periksa diagnosa per ticker di atas.")
+        return
 
     valid = frame.dropna(subset=["Daily Return %"]).copy()
     advances = int((valid["Daily Return %"] > 0).sum())
