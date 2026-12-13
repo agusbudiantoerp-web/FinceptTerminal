@@ -14,6 +14,8 @@ OPTIONAL_COLUMNS = ["Bid", "Ask", "Volume"]
 
 
 def _column_map(frame: pd.DataFrame) -> dict[str, str]:
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("Tabular input must be a pandas DataFrame.")
     keys = [str(col).strip().lower().replace("_", " ") for col in frame.columns]
     if len(keys) != len(set(keys)):
         raise ValueError("Duplicate columns after normalization are not allowed.")
@@ -81,6 +83,8 @@ def normalize_provider_quotes(frame: pd.DataFrame) -> pd.DataFrame:
     out = out[valid].copy()
     if out.empty:
         raise ValueError("No valid quote rows. Check identifiers, finite positive prices, timestamps and market depth.")
+    if out.duplicated(["Symbol", "Provider", "Timestamp"]).any():
+        raise ValueError("Duplicate symbol/provider/timestamp quote observations are not allowed.")
     return out.sort_values(["Symbol", "Timestamp", "Provider"]).reset_index(drop=True)
 
 
@@ -146,6 +150,8 @@ def build_session_calendar(
         raise ValueError("Start and end dates must be date values.")
     if end_date < start_date:
         raise ValueError("End date must be on or after start date.")
+    if not isinstance(calendar_name, str) or not calendar_name.strip():
+        raise ValueError("Calendar name must be a non-empty string.")
     if (end_date - start_date).days > 3660:
         raise ValueError("Calendar range cannot exceed 10 years.")
     if (not isinstance(weekdays, tuple) or not weekdays
@@ -171,10 +177,13 @@ def build_session_calendar(
         if date_col is None:
             raise ValueError("Holiday file requires a Date column.")
         desc_col = next((cols[k] for k in ("description", "holiday", "name") if k in cols), None)
-        for _, row in holidays.iterrows():
-            parsed = pd.to_datetime(row[date_col], errors="coerce")
-            if pd.notna(parsed):
-                holiday_map[parsed.date()] = str(row[desc_col]).strip() if desc_col and pd.notna(row[desc_col]) else "Holiday"
+        parsed_dates = pd.to_datetime(holidays[date_col], errors="coerce")
+        if parsed_dates.isna().any():
+            raise ValueError("Every holiday row must contain a valid date.")
+        if parsed_dates.dt.date.duplicated().any():
+            raise ValueError("Holiday dates must be unique.")
+        for (_, row), parsed in zip(holidays.iterrows(), parsed_dates):
+            holiday_map[parsed.date()] = str(row[desc_col]).strip() if desc_col and pd.notna(row[desc_col]) else "Holiday"
     rows = []
     current = start_date
     while current <= end_date:
