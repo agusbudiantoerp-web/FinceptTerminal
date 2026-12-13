@@ -287,7 +287,7 @@ def paper_blotter_page() -> None:
     if frame.empty:
         st.info("No paper orders have been recorded yet.")
         return
-    st.caption(f"{len(frame)} simulated order(s) · persistent local SQLite ledger · no broker execution")
+    st.caption(f"{len(frame)} simulated order(s) · SQLite paper ledger · no broker execution. Hosted filesystems may be ephemeral; set ULIL_PAPER_TRADING_DB to a persistent-disk path to retain orders across restarts.")
     st.dataframe(frame, use_container_width=True, hide_index=True)
     st.download_button("EXPORT PAPER BLOTTER CSV", frame.to_csv(index=False).encode("utf-8"),
                        "ulil_paper_trading_blotter.csv", "text/csv")
