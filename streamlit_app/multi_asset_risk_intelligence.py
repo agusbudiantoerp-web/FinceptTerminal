@@ -105,7 +105,7 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
         if "Date" not in factor_frame.columns or len(factor_frame.columns) < 2: raise ValueError("Factor CSV harus berisi Date dan minimal satu faktor.")
         ff = factor_frame.copy()
         if ff.columns.has_duplicates:
-            raise ValueError("Nama kolom faktor tidak boleh duplikat.")
+            raise ValueError("Nama kolom faktor harus unique dan tidak boleh duplikat.")
         if ff.drop(columns=["Date"]).apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
             raise ValueError("Return faktor tidak boleh berisi nilai boolean.")
         if ff["Date"].duplicated().any():
