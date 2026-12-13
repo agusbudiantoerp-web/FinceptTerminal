@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
-from tax_lot_analytics import calculate_tax_lots, ledger_trade_transactions
+from tax_lot_analytics import calculate_tax_lots, ledger_trade_transactions, translate_tax_lot_analytics_to_base
 
 
 def sample():
@@ -77,3 +77,51 @@ def test_ledger_trade_bridge_excludes_dividend_and_cash_movements():
 def test_ledger_trade_bridge_rejects_invalid_snapshot():
     with pytest.raises(ValueError, match="snapshot"):
         ledger_trade_transactions({})
+
+
+def test_tax_lots_translate_to_base_currency_with_explicit_current_fx():
+    realized, opened = calculate_tax_lots(sample(), "FIFO")
+    rates = pd.DataFrame([
+        {"Currency":"IDR","Rate to Base":1.0,"Valuation Date":"2026-12-12"},
+        {"Currency":"USD","Rate to Base":15000.0,"Valuation Date":"2026-12-12"},
+    ])
+    result = translate_tax_lot_analytics_to_base(
+        realized, opened, "USD", "IDR", rates, pd.Timestamp("2026-12-12").date()
+    )
+    assert result["fx_rate_to_base"] == 15000.0
+    assert result["realized_gain_loss_base"] == pytest.approx(198.0 * 15000.0)
+    assert result["open_cost_basis_base"] == pytest.approx(8.0 * 20.0 * 15000.0)
+    assert result["fx_status"] == "CURRENT"
+
+
+def test_tax_lot_fx_rejects_missing_stale_future_and_non_unit_base_marks():
+    realized, opened = calculate_tax_lots(sample(), "FIFO")
+    rates = pd.DataFrame([
+        {"Currency":"IDR","Rate to Base":1.0,"Valuation Date":"2026-12-12"},
+        {"Currency":"USD","Rate to Base":15000.0,"Valuation Date":"2026-12-01"},
+    ])
+    args = (realized, opened, "USD", "IDR")
+    with pytest.raises(ValueError, match="stale"):
+        translate_tax_lot_analytics_to_base(*args, rates, pd.Timestamp("2026-12-12").date(), max_age_days=3)
+    with pytest.raises(ValueError, match="missing"):
+        translate_tax_lot_analytics_to_base(*args, rates[rates["Currency"] == "IDR"], pd.Timestamp("2026-12-12").date())
+    rates.loc[rates["Currency"] == "USD", "Valuation Date"] = "2026-12-13"
+    with pytest.raises(ValueError, match="after valuation"):
+        translate_tax_lot_analytics_to_base(*args, rates, pd.Timestamp("2026-12-12").date())
+    rates.loc[rates["Currency"] == "USD", "Valuation Date"] = "2026-12-12"
+    rates.loc[rates["Currency"] == "IDR", "Rate to Base"] = 2.0
+    with pytest.raises(ValueError, match="equal to 1.0"):
+        translate_tax_lot_analytics_to_base(*args, rates, pd.Timestamp("2026-12-12").date())
+
+
+def test_tax_lot_fx_rejects_nonfinite_and_boolean_age():
+    realized, opened = calculate_tax_lots(sample(), "FIFO")
+    rates = pd.DataFrame([
+        {"Currency":"IDR","Rate to Base":1.0,"Valuation Date":"2026-12-12"},
+        {"Currency":"USD","Rate to Base":float("inf"),"Valuation Date":"2026-12-12"},
+    ])
+    with pytest.raises(ValueError, match="finite"):
+        translate_tax_lot_analytics_to_base(realized, opened, "USD", "IDR", rates, pd.Timestamp("2026-12-12").date())
+    rates.loc[rates["Currency"] == "USD", "Rate to Base"] = 15000.0
+    with pytest.raises(ValueError, match="whole number"):
+        translate_tax_lot_analytics_to_base(realized, opened, "USD", "IDR", rates, pd.Timestamp("2026-12-12").date(), True)
