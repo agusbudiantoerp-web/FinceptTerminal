@@ -86,7 +86,8 @@ def _metrics(prices: pd.DataFrame) -> pd.DataFrame:
         period_return = (last / first - 1) * 100
         volatility = float(returns.std() * np.sqrt(252) * 100) if len(returns) > 1 else np.nan
         drawdown = float((series / series.cummax() - 1).min() * 100)
-        if not np.isfinite(period_return) or (np.isfinite(volatility) and not np.isfinite(volatility)) or not np.isfinite(drawdown):
+        if (not np.isfinite([period_return, drawdown]).all()
+                or (len(returns) > 1 and not np.isfinite(volatility))):
             continue
         rows.append({"Ticker": ticker, "Last": last,
                      "Period return (%)": period_return,
