@@ -6,6 +6,10 @@ on:
       - streamlit-web-terminal
     paths:
       - "streamlit_app/treasury_cash_forecast.py"
+      - "streamlit_app/liquidity_redemption.py"
+      - "tests/test_liquidity_redemption.py"
+      - "streamlit_app/structured_credit_clo.py"
+      - "tests/test_structured_credit_clo.py"
       - "tests/test_treasury_cash_forecast.py"
       - "streamlit_app/fx_cash_reconciliation.py"
       - "tests/test_fx_cash_reconciliation.py"
@@ -69,6 +73,10 @@ on:
   pull_request:
     paths:
       - "streamlit_app/treasury_cash_forecast.py"
+      - "streamlit_app/liquidity_redemption.py"
+      - "tests/test_liquidity_redemption.py"
+      - "streamlit_app/structured_credit_clo.py"
+      - "tests/test_structured_credit_clo.py"
       - "tests/test_treasury_cash_forecast.py"
       - "streamlit_app/fx_cash_reconciliation.py"
       - "tests/test_fx_cash_reconciliation.py"
@@ -142,4 +150,4 @@ jobs:
       - name: Run market data regression tests
         run: |
           python -m unittest discover -s streamlit_app/tests -p "test_*.py" -v
-          python -m pytest tests/test_fx_cash_ledger.py tests/test_fx_cash_reconciliation.py tests/test_institutional_fx_attribution.py tests/test_institutional_fx_valuation.py -q
+          python -m pytest tests/test_fx_cash_ledger.py tests/test_fx_cash_reconciliation.py tests/test_institutional_fx_attribution.py tests/test_institutional_fx_valuation.py tests/test_liquidity_redemption.py tests/test_structured_credit_clo.py -q
