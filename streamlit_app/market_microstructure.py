@@ -96,9 +96,12 @@ def parse_orderbook(upload) -> pd.DataFrame:
         frame["Bid Notional"] = frame["BidPrice"] * frame["BidSize"]
         frame["Ask Notional"] = frame["AskPrice"] * frame["AskSize"]
         frame["Depth Notional"] = frame["Bid Notional"] / 2 + frame["Ask Notional"] / 2
+    depth_scale = np.maximum(frame["Bid Notional"], frame["Ask Notional"])
+    bid_scaled = np.divide(frame["Bid Notional"], depth_scale, out=np.zeros(len(frame)), where=depth_scale > 0)
+    ask_scaled = np.divide(frame["Ask Notional"], depth_scale, out=np.zeros(len(frame)), where=depth_scale > 0)
     frame["Depth Imbalance"] = np.where(
-        frame["Depth Notional"] > 0,
-        (frame["Bid Notional"] - frame["Ask Notional"]) / (frame["Bid Notional"] + frame["Ask Notional"]),
+        depth_scale > 0,
+        (bid_scaled - ask_scaled) / (bid_scaled + ask_scaled),
         np.nan,
     )
     frame = frame.sort_values(["Symbol", "Timestamp"]).reset_index(drop=True)
@@ -331,12 +334,14 @@ def market_microstructure_page():
                 st.warning("Order book tidak tersedia. Unggah snapshot bid/ask untuk spread, top depth, microprice dan imbalance aktual.")
             else:
                 latest = book.iloc[-1]
-                a, b, c, d = st.columns(4)
+                a, b, c, d, e = st.columns(5)
                 a.metric("BID–ASK SPREAD", f"{latest['Spread']:,.5f}")
                 b.metric("RELATIVE SPREAD", f"{latest['Spread (bps)']:.2f} bps")
                 c.metric("TOP DEPTH", f"{latest['Top Depth']:,.2f}")
-                d.metric("ORDER FLOW IMBALANCE", f"{latest['Top Imbalance']:.3f}" if np.isfinite(latest["Top Imbalance"]) else "—")
+                d.metric("TOP SIZE IMBALANCE", f"{latest['Top Imbalance']:.3f}" if np.isfinite(latest["Top Imbalance"]) else "—")
+                e.metric("NOTIONAL DEPTH IMBALANCE", f"{latest['Depth Imbalance']:.3f}" if np.isfinite(latest["Depth Imbalance"]) else "—")
                 st.metric("MICROPRICE", f"{latest['Microprice']:,.5f}", f"Mid {latest['MidPrice']:,.5f}")
+                st.caption(f"Bid notional {latest['Bid Notional']:,.2f} · Ask notional {latest['Ask Notional']:,.2f} · Quote mid move {latest['Mid Return (bps)']:.2f} bps · Spread percentile {latest['Spread Percentile']:.1f}%")
                 fig = go.Figure()
                 fig.add_trace(go.Scatter(x=book["Timestamp"], y=book["Spread (bps)"], name="Spread (bps)"))
                 fig.add_trace(go.Scatter(x=book["Timestamp"], y=book["Top Imbalance"], name="Top imbalance", yaxis="y2"))
