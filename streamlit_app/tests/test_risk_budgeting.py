@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from streamlit_app.risk_budgeting import optimize_risk_budget, risk_contribution
+from streamlit_app.risk_budgeting import (\n    optimize_risk_budget, risk_contribution, cvar_risk_contribution, optimize_cvar_risk_budget,\n)
 
 
 class RiskBudgetingTests(unittest.TestCase):
@@ -50,6 +50,33 @@ class RiskBudgetingTests(unittest.TestCase):
         self.assertGreaterEqual(result["max_budget_deviation"], 0.0)
         self.assertGreaterEqual(result["budget_rmse"], 0.0)
         self.assertAlmostEqual(float(result["achieved_budgets"].sum()), 1.0, places=8)
+
+    def test_cvar_contributions_reconcile_to_historical_expected_shortfall(self):
+        report = cvar_risk_contribution(self.returns, [0.4, 0.35, 0.25], confidence=0.90)
+        self.assertGreater(report["cvar"], 0.0)
+        self.assertAlmostEqual(float(report["component_cvar"].sum()), report["cvar"], places=10)
+        self.assertAlmostEqual(float(report["risk_shares"].sum()), 1.0, places=10)
+        self.assertGreater(report["tail_observations"], 0)
+
+    def test_cvar_risk_budget_optimizer_respects_constraints_and_budget(self):
+        result = optimize_cvar_risk_budget(
+            self.returns, [0.5, 0.3, 0.2], confidence=0.90,
+            min_weight=0.10, max_weight=0.60,
+        )
+        weights = result["weights"]
+        self.assertAlmostEqual(float(weights.sum()), 1.0, places=7)
+        self.assertTrue((weights >= 0.10 - 1e-7).all())
+        self.assertTrue((weights <= 0.60 + 1e-7).all())
+        self.assertAlmostEqual(float(result["achieved_budgets"].sum()), 1.0, places=7)
+        self.assertGreaterEqual(result["max_budget_deviation"], 0.0)
+
+    def test_cvar_risk_budget_rejects_invalid_confidence_and_bounds(self):
+        with self.assertRaisesRegex(ValueError, "confidence"):
+            cvar_risk_contribution(self.returns, [0.4, 0.35, 0.25], confidence=1.0)
+        with self.assertRaisesRegex(ValueError, "infeasible"):
+            optimize_cvar_risk_budget(
+                self.returns, [1, 1, 1], min_weight=0.5, max_weight=0.8,
+            )
 
     def test_covariance_controls_reject_invalid_values(self):
         from streamlit_app.risk_budgeting import _estimate_covariance
