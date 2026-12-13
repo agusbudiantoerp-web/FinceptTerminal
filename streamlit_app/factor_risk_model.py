@@ -135,9 +135,13 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
             "Idiosyncratic Variance Share %": residual_var/total_var*100 if total_var>0 else np.nan,
         })
         for position, (name, beta, component) in enumerate(zip(x_frame.columns, factor_beta, factor_component)):
+            beta_se = float(beta_standard_errors[position])
             betas.append({"Asset":asset,"Factor":name,"Beta":float(beta),
-                          "Beta Std Error":float(beta_standard_errors[position]),
-                          "Beta t-stat":float(beta_t_statistics[position])})
+                          "Beta Std Error":beta_se,
+                          "Beta t-stat":float(beta_t_statistics[position]),
+                          "Approx. 95% CI Lower":float(beta - 1.96 * beta_se),
+                          "Approx. 95% CI Upper":float(beta + 1.96 * beta_se),
+                          "CI Method":"Normal approximation"})
             contributions.append({"Asset":asset,"Factor":name,
                                   "Systematic Variance Contribution %":float(component/systematic_var*100) if systematic_var>0 else np.nan})
     outputs = (pd.DataFrame(rows), pd.DataFrame(betas), pd.DataFrame(contributions))
@@ -192,7 +196,8 @@ def factor_risk_model_page():
             st.subheader("Systematic vs idiosyncratic risk")
             st.dataframe(result["summary"],use_container_width=True,hide_index=True)
             st.subheader("Factor exposures (OLS beta)")
-            st.dataframe(result["betas"].pivot(index="Asset",columns="Factor",values="Beta").reset_index(),use_container_width=True,hide_index=True)
+            st.dataframe(result["betas"],use_container_width=True,hide_index=True)
+            st.caption("Approximate 95% beta confidence intervals use Beta ± 1.96 × standard error. HAC standard errors are robust estimates; intervals are asymptotic normal approximations, not exact small-sample t intervals.")
             st.subheader("Factor contribution to systematic variance")
             st.dataframe(result["factor_contributions"],use_container_width=True,hide_index=True)
             fig=px.bar(result["summary"],x="Asset",y=["Systematic Volatility %","Idiosyncratic Volatility %"],barmode="stack",title="Annualized risk decomposition")
