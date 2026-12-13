@@ -196,10 +196,6 @@ class OMSEMSBridgeTests(unittest.TestCase):
         self.assertEqual(len(original["Execution IDs"]), len(schedule))
         self.assertNotEqual(original["Reconciliation Key"], changed["Reconciliation Key"])
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_parent_fill_summary_rejects_execution_report_without_execution_ids(self):
         schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
         fills = schedule[["Child Order ID", "Filled Qty", "Simulated Fill Price"]].rename(
@@ -208,3 +204,7 @@ if __name__ == "__main__":
         recon, _ = reconcile_ems_fills(schedule, fills)
         with self.assertRaisesRegex(ValueError, "Execution IDs"):
             summarize_parent_fill(recon, parent())
+
+
+if __name__ == "__main__":
+    unittest.main()
