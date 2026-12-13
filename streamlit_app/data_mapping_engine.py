@@ -172,6 +172,10 @@ def apply_mapping(
             try:
                 casted = _cast(raw, kind, decimal=decimal, date_format=date_formats.get(target),
                                transform=transforms.get(target), scale=scales.get(target, 1.0))
+                if casted is None and target in defaults and defaults[target] is not None:
+                    casted = _cast(defaults[target], kind, decimal=decimal,
+                                   date_format=date_formats.get(target), transform=transforms.get(target),
+                                   scale=scales.get(target, 1.0))
                 if casted is None and target in required:
                     raise ValueError("required value is empty")
                 if casted is None:
