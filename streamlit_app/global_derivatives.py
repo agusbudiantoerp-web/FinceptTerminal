@@ -12,15 +12,39 @@ def _cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
+def _validate_option_inputs(spot: float, strike: float, dte: float, rate: float, vol: float, kind: str) -> tuple[float, float, float, float, float]:
+    try:
+        values = tuple(float(x) for x in (spot, strike, dte, rate, vol))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Option inputs must be finite numeric values.") from None
+    if not all(math.isfinite(x) for x in values):
+        raise ValueError("Option inputs must be finite numeric values.")
+    spot, strike, dte, rate, vol = values
+    if not 0 < spot <= 1e15 or not 0 < strike <= 1e15:
+        raise ValueError("Spot and strike must be positive and no greater than 1e15.")
+    if not 0 < dte <= 36500:
+        raise ValueError("DTE must be between 0 and 36,500 days.")
+    if not -5 <= rate <= 5:
+        raise ValueError("Risk-free rate must be between -500% and 500%.")
+    if not 0 < vol <= 5:
+        raise ValueError("Volatility must be greater than 0 and no more than 500%.")
+    if kind not in {"Call", "Put"}:
+        raise ValueError("Option type must be Call or Put.")
+    return spot, strike, dte, rate, vol
+
+
 def bs_price(spot: float, strike: float, dte: float, rate: float, vol: float, kind: str) -> float:
-    if min(spot, strike, vol) <= 0 or dte <= 0:
-        raise ValueError("Spot, strike, volatility and DTE must be positive.")
+    spot, strike, dte, rate, vol = _validate_option_inputs(spot, strike, dte, rate, vol, kind)
     t = dte / 365.0
     root = math.sqrt(t)
-    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * t) / (vol * root)
+    d1 = (math.log(spot) - math.log(strike) + (rate + 0.5 * vol * vol) * t) / (vol * root)
     d2 = d1 - vol * root
-    call = spot * _cdf(d1) - strike * math.exp(-rate * t) * _cdf(d2)
-    return call if kind == "Call" else call - spot + strike * math.exp(-rate * t)
+    discount = math.exp(-rate * t)
+    call = spot * _cdf(d1) - strike * discount * _cdf(d2)
+    value = call if kind == "Call" else call - spot + strike * discount
+    if not math.isfinite(value) or value < -1e-8:
+        raise ValueError("Option model produced a non-finite or invalid price.")
+    return max(0.0, value)
 
 
 def implied_volatility(price: float, spot: float, strike: float, dte: float, rate: float, kind: str) -> float:
@@ -46,21 +70,26 @@ def implied_volatility(price: float, spot: float, strike: float, dte: float, rat
 
 
 def bs_greeks(spot: float, strike: float, dte: float, rate: float, vol: float, kind: str) -> dict:
+    spot, strike, dte, rate, vol = _validate_option_inputs(spot, strike, dte, rate, vol, kind)
     t = dte / 365.0
     root = math.sqrt(t)
-    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * t) / (vol * root)
+    d1 = (math.log(spot) - math.log(strike) + (rate + 0.5 * vol * vol) * t) / (vol * root)
     d2 = d1 - vol * root
     pdf = math.exp(-0.5 * d1 * d1) / math.sqrt(2 * math.pi)
     delta = _cdf(d1) if kind == "Call" else _cdf(d1) - 1
     gamma = pdf / (spot * vol * root)
     vega = spot * pdf * root / 100
+    discount = math.exp(-rate * t)
     if kind == "Call":
-        theta = -(spot * pdf * vol / (2 * root) + rate * strike * math.exp(-rate * t) * _cdf(d2)) / 365
-        rho = strike * t * math.exp(-rate * t) * _cdf(d2) / 100
+        theta = -(spot * pdf * vol / (2 * root) + rate * strike * discount * _cdf(d2)) / 365
+        rho = strike * t * discount * _cdf(d2) / 100
     else:
-        theta = -(spot * pdf * vol / (2 * root) - rate * strike * math.exp(-rate * t) * _cdf(-d2)) / 365
-        rho = -strike * t * math.exp(-rate * t) * _cdf(-d2) / 100
-    return {"Delta": delta, "Gamma": gamma, "Vega / 1 vol pt": vega, "Theta / day": theta, "Rho / 1%": rho}
+        theta = -(spot * pdf * vol / (2 * root) - rate * strike * discount * _cdf(-d2)) / 365
+        rho = -strike * t * discount * _cdf(-d2) / 100
+    result = {"Delta": delta, "Gamma": gamma, "Vega / 1 vol pt": vega, "Theta / day": theta, "Rho / 1%": rho}
+    if not all(math.isfinite(value) for value in result.values()):
+        raise ValueError("Option Greeks produced non-finite values.")
+    return result
 
 
 def parse_derivatives_chain(upload, spot: float, rate: float = 0.04) -> pd.DataFrame:
