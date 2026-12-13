@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import json
+import math
 from pathlib import Path
 import sqlite3
 from datetime import datetime, timezone
@@ -131,6 +132,8 @@ def post_cash_movement(account_id: str, reference_key: str, currency: str,
             return {"status": "duplicate", "reference_key": reference_key}
         balance = _balance(conn, account_id, currency)
         base_value = amount * rate
+        if not math.isfinite(base_value):
+            raise ValueError("Base value overflow; periksa nominal dan kurs FX.")
         if direction == "DEPOSIT":
             q_delta, cost_delta, realized = amount, base_value, 0.0
         else:

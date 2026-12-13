@@ -93,6 +93,7 @@ def test_projection_rejects_fractional_loan_term_and_overflowing_balance():
     with pytest.raises(ValueError, match="whole number"):
         validate_mortgage_pool(d)
     d = sample_mortgage_pool()
+    d["balance"] = d["balance"].astype(object)
     d.loc[:, "balance"] = 1e308
     with pytest.raises(ValueError, match="overflow"):
         validate_mortgage_pool(d)
