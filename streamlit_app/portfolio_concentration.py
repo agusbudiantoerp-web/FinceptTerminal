@@ -162,3 +162,31 @@ def portfolio_concentration_page() -> None:
     })
     st.download_button("EXPORT CONCENTRATION ANALYSIS CSV", result["holdings"].to_csv(index=False).encode(), "ulil_portfolio_concentration.csv", "text/csv")
     st.caption("HHI is calculated from normalized market-value weights. Effective holdings equals 1 / sum(weight²). Results depend on issuer and sector classifications supplied by the user; derivatives look-through, fund-of-funds transparency and FX conversion are not inferred.")
+
+
+def calculate_concentration_history(frame: pd.DataFrame) -> pd.DataFrame:
+    """Calculate reconciled concentration metrics independently for every dated snapshot."""
+    data = normalize_holdings(frame)
+    rows = []
+    for snapshot_date, group in data.groupby("Date", sort=True):
+        metrics = calculate_concentration(group)
+        rows.append({
+            "Snapshot Date": snapshot_date,
+            "Currency": metrics["currency"],
+            "Total Market Value": metrics["total_market_value"],
+            "Holdings": metrics["holdings_count"],
+            "HHI": metrics["hhi"],
+            "Effective Holdings": metrics["effective_holdings"],
+            "Top 1 %": metrics["top1_weight"] * 100,
+            "Top 3 %": metrics["top3_weight"] * 100,
+            "Top 5 %": metrics["top5_weight"] * 100,
+            "Top 10 %": metrics["top10_weight"] * 100,
+            "Sector HHI": metrics["sector_hhi"],
+            "Industry HHI": metrics["industry_hhi"],
+            "Issuer HHI": metrics["issuer_hhi"],
+        })
+    history = pd.DataFrame(rows).sort_values("Snapshot Date").reset_index(drop=True)
+    numeric = history.select_dtypes(include=[np.number]).to_numpy(dtype=float)
+    if not np.isfinite(numeric).all():
+        raise ValueError("Concentration history contains non-finite metrics.")
+    return history
