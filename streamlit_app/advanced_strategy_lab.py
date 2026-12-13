@@ -19,14 +19,20 @@ def build_strategy_backtest(prices: pd.Series, strategy: str="Momentum",
                             rsi_period: int=14, rsi_entry: float=30, rsi_exit: float=55,
                             allow_short: bool=False, cost_bps: float=10,
                             annualization: int=252) -> dict:
+    if not isinstance(prices, pd.Series) or prices.empty or prices.index.has_duplicates:
+        raise ValueError("Prices must be a non-empty Series with unique dates.")
+    if prices.map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Price observations must not be boolean.")
     close=pd.to_numeric(prices,errors="coerce").replace([np.inf,-np.inf],np.nan).dropna().sort_index()
     if len(close)<max(60,long_window+5) or (close<=0).any() or not np.isfinite(close.to_numpy()).all():
         raise ValueError("At least 60 valid positive daily closing prices are required.")
+    if any(isinstance(v, (bool, np.bool_)) for v in (lookback, short_window, long_window, rsi_period, annualization)):
+        raise ValueError("Strategy windows and annualization must be whole-number inputs.")
     if not 2<=lookback<=252 or not 2<=short_window<long_window<=252:
         raise ValueError("Invalid momentum or moving-average windows.")
     if not 2<=rsi_period<=100 or not 1<=rsi_entry<rsi_exit<=99:
         raise ValueError("Invalid RSI period or thresholds.")
-    if not np.isfinite(cost_bps) or not 0<=cost_bps<=500:
+    if isinstance(cost_bps, (bool, np.bool_)) or not np.isfinite(cost_bps) or not 0<=cost_bps<=500:
         raise ValueError("Transaction costs must be between 0 and 500 bps.")
     if annualization not in (250,252,365):
         raise ValueError("Annualization must be 250, 252 or 365.")
@@ -55,8 +61,14 @@ def build_strategy_backtest(prices: pd.Series, strategy: str="Momentum",
     turnover=position.diff().abs().fillna(position.abs())
     costs=turnover*cost_bps/10000
     strategy_returns=position*asset_returns-costs
+    if not np.isfinite(strategy_returns.to_numpy(dtype=float)).all() or (strategy_returns <= -1).any():
+        raise ValueError("Strategy returns are non-finite or imply a total capital loss.")
+    if not np.isfinite(asset_returns.to_numpy(dtype=float)).all() or (asset_returns <= -1).any():
+        raise ValueError("Asset returns are non-finite or imply a total capital loss.")
     equity=(1+strategy_returns).cumprod()
     benchmark_equity=(1+asset_returns).cumprod()
+    if not np.isfinite(equity.to_numpy(dtype=float)).all() or not np.isfinite(benchmark_equity.to_numpy(dtype=float)).all():
+        raise ValueError("Backtest equity curve overflowed.")
     drawdown=equity/equity.cummax()-1
     vol=float(strategy_returns.std(ddof=1)*np.sqrt(annualization))
     sharpe=float(strategy_returns.mean()*annualization/vol) if vol>1e-12 else np.nan
@@ -69,7 +81,12 @@ def build_strategy_backtest(prices: pd.Series, strategy: str="Momentum",
                         "Position":position,"Turnover":turnover,"Estimated Cost":costs,
                         "Strategy Return":strategy_returns,"Strategy Equity":equity,
                         "Buy & Hold Equity":benchmark_equity,"Drawdown":drawdown})
-    return {"daily":daily,"trades":trade_log,"total_return":float(equity.iloc[-1]-1),
+    total_return=float(equity.iloc[-1]-1)
+    if not np.isfinite([total_return, cagr, vol, float(drawdown.min()),
+                        float((strategy_returns>0).mean()), float((position!=0).mean()),
+                        float(turnover.sum()), float(costs.sum())]).all():
+        raise ValueError("Backtest performance metrics overflowed.")
+    return {"daily":daily,"trades":trade_log,"total_return":total_return,
             "cagr":cagr,"volatility":vol,"sharpe":sharpe,
             "max_drawdown":float(drawdown.min()),"hit_rate":float((strategy_returns>0).mean()),
             "exposure":float((position!=0).mean()),"turnover":float(turnover.sum()),
