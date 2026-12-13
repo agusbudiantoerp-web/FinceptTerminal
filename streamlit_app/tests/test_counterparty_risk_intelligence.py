@@ -105,6 +105,14 @@ class CounterpartyRiskTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unique columns"):
             calculate_netting_exposure(duplicate)
 
+
+    def test_rejects_fractional_exposure_profile_year(self):
+        profile = self.profile.copy()
+        profile.loc[0, "year"] = 1.5
+        with self.assertRaisesRegex(ValueError, "whole number"):
+            calculate_xva(profile)
+
+
     def test_rejects_xva_and_netting_aggregation_overflow(self):
         profile = self.profile.copy()
         profile["ee"] = 1e308
