@@ -139,13 +139,18 @@ def feature_coverage_page() -> None:
     complete = int(counts.get("complete", 0))
     partial = int(counts.get("partial", 0))
     missing = int(counts.get("missing", 0))
+    mapped = complete + partial
+    mapped_pct = mapped / total * 100 if total else 0.0
+    completion_pct = complete / total * 100 if total else 0.0
     a, b, c, d, e = st.columns(5)
     a.metric("UPSTREAM COMPONENTS", total)
-    b.metric("COMPLETE", complete)
-    c.metric("PARTIAL", partial)
+    b.metric("REGISTERED + ROUTED", mapped)
+    c.metric("PARTIAL WORKFLOWS", partial)
     d.metric("NOT REGISTERED / ROUTED", missing)
-    e.metric("MAPPED COVERAGE", f"{(complete + partial) / total * 100:.1f}%" if total else "0.0%")
-    st.caption("Mapped coverage means a catalogue capability has both a local implementation record and a web route. It does not mean the upstream desktop workflow is fully replicated.")
+    e.metric("MAPPING COVERAGE", f"{mapped_pct:.1f}%")
+    st.metric("CATALOGUE COMPLETION (NOT END-TO-END CERTIFICATION)", f"{completion_pct:.1f}%",
+              help="Share of upstream components explicitly marked complete in the local parity register. A mapped route is not proof of full feature parity.")
+    st.caption("Important distinction: mapping coverage measures menu/module registration only. Catalogue completion is a conservative status label, not an independently measured runtime score. Each workflow still requires end-to-end validation against the native Fincept desktop behavior.")
     category_summary = (
         frame.assign(mapped=frame["ulil_status"].isin(["complete", "partial"]))
         .groupby("category", dropna=False)
