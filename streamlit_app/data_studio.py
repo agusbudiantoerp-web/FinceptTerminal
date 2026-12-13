@@ -51,45 +51,75 @@ def data_mapping_page():
     selected_sources = list(mapping.values())
     if len(selected_sources) != len(set(selected_sources)):
         st.warning("One source column is mapped to multiple targets. Confirm this is intentional before exporting.")
-    mapped = pd.DataFrame(index=source.index)
-    for target, source_col in mapping.items():
-        mapped[target] = source[source_col]
-    st.subheader("Validation rules")
-    issues = []
-    if "Date / Timestamp" in mapped:
-        parsed = pd.to_datetime(mapped["Date / Timestamp"], errors="coerce", utc=True)
-        bad = int(parsed.isna().sum())
-        if bad:
-            issues.append(f"{bad} rows have invalid or missing dates.")
-        mapped["Date / Timestamp"] = parsed
-    for field in ["Open", "High", "Low", "Close / Value", "Volume"]:
-        if field in mapped:
-            original_nonempty = mapped[field].notna().sum()
-            numeric = pd.to_numeric(mapped[field], errors="coerce")
-            bad = int((mapped[field].notna() & numeric.isna()).sum())
-            if bad:
-                issues.append(f"{field}: {bad} non-numeric values.")
-            mapped[field] = numeric
-    if all(x in mapped for x in ["High", "Low"]):
-        invalid_range = int((mapped["High"] < mapped["Low"]).fillna(False).sum())
-        if invalid_range:
-            issues.append(f"{invalid_range} rows have High below Low.")
-    duplicate_rows = int(mapped.duplicated().sum()) if not mapped.empty else 0
-    if duplicate_rows:
-        issues.append(f"{duplicate_rows} duplicate mapped rows.")
+    st.subheader("Target field types and transformation")
+    type_options = ["string", "number", "integer", "boolean", "date", "period", "json"]
+    field_types = {}
+    for target in mapping:
+        default_type = (
+            "date" if target == "Date / Timestamp" else
+            "number" if target in {"Open", "High", "Low", "Close / Value", "Volume"} else
+            "string"
+        )
+        type_idx = type_options.index(default_type)
+        field_types[target] = st.selectbox(
+            f"Type · {target}", type_options, index=type_idx, key=f"map_type_{target}"
+        )
+    required_fields = st.multiselect(
+        "Required target fields", list(mapping), default=[
+            field for field in ["Date / Timestamp", "Instrument / Entity", "Close / Value"]
+            if field in mapping
+        ], key="mapping_required_fields",
+    )
+    key_fields = st.multiselect(
+        "Duplicate-detection key fields", list(mapping),
+        default=[field for field in ["Date / Timestamp", "Instrument / Entity"] if field in mapping],
+        key="mapping_key_fields",
+    )
     c1, c2, c3 = st.columns(3)
-    c1.metric("Mapped fields", len(mapping))
-    c2.metric("Rows", len(mapped))
-    c3.metric("Duplicate rows", duplicate_rows)
-    if issues:
-        for issue in issues:
-            st.warning(issue)
+    with c1:
+        decimal_mode = st.selectbox("Number convention", ["auto", "dot", "comma"], key="mapping_decimal_mode")
+    with c2:
+        duplicate_policy = st.selectbox("Duplicate policy", ["flag", "keep", "drop"], key="mapping_duplicate_policy")
+    with c3:
+        drop_invalid = st.checkbox("Exclude rows with invalid cells", value=False, key="mapping_drop_invalid")
+    try:
+        from data_mapping_engine import apply_mapping
+        result = apply_mapping(
+            source, mapping, field_types=field_types, required_fields=required_fields,
+            decimal=decimal_mode, key_fields=key_fields, duplicate_policy=duplicate_policy,
+            drop_invalid_rows=drop_invalid,
+        )
+    except (ValueError, TypeError) as exc:
+        st.error(f"Mapping specification is invalid: {exc}")
+        return
+    mapped = result["data"]
+    stats = result["field_stats"]
+    issues_frame = result["issues"]
+    st.subheader("Mapping quality and diagnostics")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Input rows", f"{result['rows_in']:,}")
+    c2.metric("Output rows", f"{result['rows_out']:,}")
+    c3.metric("Invalid rows", f"{result['invalid_rows']:,}")
+    c4.metric("Error cells", f"{result['error_cells']:,}")
+    c5.metric("Duplicate keys", f"{result['duplicate_rows']:,}")
+    if issues_frame.empty:
+        st.success("No mapping or duplicate-key issues detected.")
     else:
-        st.success("No basic type/range/duplicate issues detected in the mapped fields.")
+        st.warning(f"{len(issues_frame):,} mapping diagnostics require review.")
+        st.dataframe(issues_frame.head(500), use_container_width=True, hide_index=True)
+        st.download_button(
+            "EXPORT MAPPING DIAGNOSTICS CSV", issues_frame.to_csv(index=False).encode("utf-8"),
+            "ulil_mapping_diagnostics.csv", "text/csv",
+        )
+    st.subheader("Per-field conversion statistics")
+    st.dataframe(stats, use_container_width=True, hide_index=True)
     st.subheader("Mapped data preview")
     st.dataframe(mapped.head(50), use_container_width=True, hide_index=True)
-    st.download_button("EXPORT MAPPED CSV", mapped.to_csv(index=False).encode("utf-8"), "ulil_mapped_dataset.csv", "text/csv", disabled=mapped.empty)
-    st.caption("This tool performs structural checks only. It does not verify the truth, provenance, accounting definitions, corporate-action adjustments, or market-data entitlements of uploaded values.")
+    st.download_button(
+        "EXPORT MAPPED CSV", mapped.to_csv(index=False).encode("utf-8"),
+        "ulil_mapped_dataset.csv", "text/csv", disabled=mapped.empty,
+    )
+    st.caption("The engine supports explicit string, numeric, integer, boolean, date/time, period and JSON casts; configurable decimal conventions; required-field checks; per-cell diagnostics; and duplicate-key flag/keep/drop policies. It does not independently verify source provenance, accounting definitions, corporate actions or market-data entitlements.")
 
 
 def build_research_report(
