@@ -137,12 +137,22 @@ def institutional_portfolio_risk_cockpit_page() -> None:
         pd.DataFrame(columns=["Date", "NAV", "Benchmark NAV", "Risk Free Rate"]).to_csv(index=False).encode(),
         "ulil_nav_risk_history_template.csv", "text/csv")
     upload = st.file_uploader("Upload NAV history CSV", type=["csv"], key="ulil_risk_cockpit_history")
-    if upload is None:
-        st.info("Format: Date, NAV; optional Benchmark NAV and annual Risk Free Rate (decimal, e.g. 0.05).")
+    optimizer_returns = st.session_state.get("ulil_optimizer_source_returns")
+    optimizer_weights = st.session_state.get("ulil_optimizer_handoff_weights")
+    optimizer_strategy = st.session_state.get("ulil_optimizer_handoff_strategy", "Optimizer allocation")
+    generated_from_optimizer = upload is None and optimizer_returns is not None and optimizer_weights is not None
+    if upload is None and not generated_from_optimizer:
+        st.info("Upload Date,NAV CSV atau jalankan Institutional Portfolio Optimization terlebih dahulu untuk mengirim bobot dan return historis secara langsung.")
         return
     periods = st.selectbox("Return frequency / annualization", [("Daily", 252), ("Weekly", 52), ("Monthly", 12), ("Calendar daily", 365)], format_func=lambda x: x[0])
     try:
-        result = calculate_performance_risk(pd.read_csv(upload), periods[1])
+        if generated_from_optimizer:
+            from portfolio_optimizer_bridge import build_weighted_portfolio_history
+            nav_history = build_weighted_portfolio_history(optimizer_returns, optimizer_weights)
+            result = calculate_performance_risk(nav_history, periods[1])
+            st.success(f"Risk Cockpit menerima {optimizer_strategy} dari optimizer ({len(optimizer_weights)} aset).")
+        else:
+            result = calculate_performance_risk(pd.read_csv(upload), periods[1])
     except (ValueError, KeyError, pd.errors.ParserError) as exc:
         st.error(str(exc))
         return
