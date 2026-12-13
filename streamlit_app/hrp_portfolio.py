@@ -11,9 +11,15 @@ from scipy.spatial.distance import squareform
 def _clean_returns(returns: pd.DataFrame) -> pd.DataFrame:
     if not isinstance(returns, pd.DataFrame) or returns.shape[1] < 2:
         raise ValueError("Provide at least two asset return columns.")
-    frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
-    if frame.columns.has_duplicates or len(frame.columns) < 2:
+    if returns.columns.has_duplicates or len(returns.columns) < 2:
         raise ValueError("Asset names must be unique and include at least two assets.")
+    if any(not str(column).strip() for column in returns.columns):
+        raise ValueError("Asset names must be non-empty.")
+    if returns.index.has_duplicates:
+        raise ValueError("Return observation index must be unique.")
+    if returns.apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Asset returns cannot contain boolean values.")
+    frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if len(frame) < 60:
         raise ValueError("At least 60 complete daily observations are required.")
     if (frame <= -1).any().any():
@@ -30,14 +36,25 @@ def hierarchical_risk_parity(returns: pd.DataFrame, linkage_method: str = "singl
     n = frame.shape[1]
     if linkage_method not in {"single", "complete", "average", "ward"}:
         raise ValueError("Unsupported linkage method.")
+    if isinstance(max_weight, (bool, np.bool_)):
+        raise ValueError("Maximum weight must be numeric, not boolean.")
+    if isinstance(ridge, (bool, np.bool_)):
+        raise ValueError("Covariance regularization ridge must be numeric, not boolean.")
+    try:
+        max_weight, ridge = float(max_weight), float(ridge)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Maximum weight and covariance ridge must be numeric.") from exc
     if not np.isfinite(max_weight) or max_weight <= 0 or max_weight > 1:
         raise ValueError("Maximum weight must be in (0, 1].")
     if not np.isfinite(ridge) or ridge < 0:
         raise ValueError("Covariance regularization ridge must be finite and non-negative.")
     if n * max_weight < 1.0 - 1e-12:
         raise ValueError("Maximum weight is infeasible for this number of assets.")
-    cov = frame.cov().to_numpy(dtype=float) + np.eye(n) * float(ridge)
-    corr = frame.corr().clip(-1, 1).fillna(0).to_numpy(dtype=float)
+    with np.errstate(over="ignore", invalid="ignore"):
+        cov = frame.cov().to_numpy(dtype=float) + np.eye(n) * ridge
+        corr = frame.corr().clip(-1, 1).fillna(0).to_numpy(dtype=float)
+    if not np.isfinite(cov).all() or not np.isfinite(corr).all():
+        raise ValueError("Return covariance or correlation contains non-finite values; rescale the input returns.")
     distance = np.sqrt(np.maximum((1.0 - corr) / 2.0, 0.0))
     np.fill_diagonal(distance, 0.0)
     condensed = squareform(distance, checks=True)
@@ -88,7 +105,10 @@ def hierarchical_risk_parity(returns: pd.DataFrame, linkage_method: str = "singl
         raw = w / w.sum()
         capped = True
 
-    portfolio_var = float(raw @ cov @ raw)
+    with np.errstate(over="ignore", invalid="ignore"):
+        portfolio_var = float(raw @ cov @ raw)
+    if not np.isfinite(portfolio_var) or portfolio_var < -1e-12:
+        raise ValueError("Portfolio variance is non-finite or invalid.")
     sigma = float(np.sqrt(max(portfolio_var, 0.0)))
     component = raw * (cov @ raw) / max(sigma, 1e-16)
     table = pd.DataFrame({
