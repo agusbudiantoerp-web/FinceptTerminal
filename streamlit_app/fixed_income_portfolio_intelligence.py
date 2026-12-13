@@ -21,9 +21,10 @@ def bond_cashflows(face_value, coupon_rate, maturity_years, frequency=2):
     face = _finite(face_value, "Face value")
     coupon = _finite(coupon_rate, "Coupon rate")
     maturity = _finite(maturity_years, "Maturity")
-    if (face <= 0 or coupon < 0 or maturity <= 0 or maturity > 200
-            or isinstance(frequency, bool) or frequency not in (1, 2, 4, 12)):
-        raise ValueError("Face must be positive; maturity must be in (0, 200] years; coupon non-negative; frequency in 1/2/4/12.")
+    if isinstance(frequency, (bool, np.bool_)) or not isinstance(frequency, (int, np.integer)) or frequency not in (1, 2, 4, 12):
+        raise ValueError("Coupon frequency must be a whole number in 1, 2, 4 or 12.")
+    if face <= 0 or coupon < 0 or maturity <= 0 or maturity > 200:
+        raise ValueError("Face must be positive; maturity must be in (0, 200] years; coupon non-negative.")
     period = 1.0 / frequency
     times = np.arange(period, maturity + 1e-10, period, dtype=float)
     if len(times) == 0 or maturity - times[-1] > 1e-8:
@@ -86,13 +87,15 @@ def bond_risk(face_value, coupon_rate, maturity_years, ytm, frequency=2):
 
 
 def _validate_curve(curve):
-    frame = pd.DataFrame(curve).copy()
+    if not isinstance(curve, pd.DataFrame) or curve.empty:
+        raise ValueError("Curve must be a non-empty DataFrame.")
+    frame = curve.copy()
     if frame.columns.has_duplicates:
         raise ValueError("Curve columns must be unique.")
     required = {"tenor_years", "zero_rate"}
     if not required.issubset(frame.columns):
         raise ValueError("Curve requires tenor_years and zero_rate columns.")
-    raw = frame[list(required)]
+    raw = frame[["tenor_years", "zero_rate"]]
     if raw.map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
         raise ValueError("Curve values must be numeric, not boolean.")
     frame = raw.apply(pd.to_numeric, errors="coerce")
@@ -223,6 +226,8 @@ def stress_curve_portfolio(bonds, curve, parallel_bps=100.0, spread_widening_bps
     frame = pd.DataFrame(bonds).copy()
     if frame.empty or frame.columns.has_duplicates:
         raise ValueError("Bond universe must be non-empty with unique columns.")
+    # Reuse the complete holding validation before any curve repricing.
+    frame, _, _ = analyze_bond_universe(frame)
     base_curve = _validate_curve(curve)
     rows = []
     for row in frame.to_dict("records"):
