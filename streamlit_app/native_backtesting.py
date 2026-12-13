@@ -295,6 +295,47 @@ def _native_strategy_catalog():
 def native_backtesting_page():
     st.title("NATIVE FINCEPT STRATEGY BACKTESTING")
     st.caption("Runs the repository's original Fincept QCAlgorithm-compatible backtesting engine and registered strategies. Historical simulation only; no broker orders are sent.")
+    optimizer_returns = st.session_state.get("ulil_optimizer_source_returns")
+    optimizer_weights = st.session_state.get("ulil_optimizer_handoff_weights")
+    if optimizer_returns is not None and optimizer_weights is not None:
+        with st.expander("OPTIMIZER PORTFOLIO BACKTEST — run optimized allocation on historical returns", expanded=True):
+            strategy_label = st.session_state.get("ulil_optimizer_handoff_strategy", "Optimizer allocation")
+            st.info(f"Allocation source: {strategy_label} · {len(optimizer_weights)} assets · {len(optimizer_returns)} observations")
+            st.dataframe(pd.DataFrame({"Symbol": list(optimizer_weights), "Target Weight": list(optimizer_weights.values())}), use_container_width=True, hide_index=True)
+            rb1, rb2, rb3 = st.columns(3)
+            with rb1:
+                portfolio_capital = float(st.number_input("Portfolio initial capital", min_value=1000.0, value=100000.0, step=10000.0, key="ulil_optimizer_bt_capital"))
+            with rb2:
+                portfolio_rebalance = st.selectbox("Rebalancing policy", ["never", "monthly", "quarterly", "daily"], index=1, format_func=lambda x: {"never":"Buy & hold / no rebalance","monthly":"Monthly","quarterly":"Quarterly","daily":"Every observation"}[x], key="ulil_optimizer_bt_rebalance")
+            with rb3:
+                portfolio_cost_bps = float(st.number_input("Transaction cost (bps)", min_value=0.0, max_value=500.0, value=10.0, step=1.0, key="ulil_optimizer_bt_cost"))
+            st.caption("Simulation menggunakan return aset historis yang sama dari optimizer, bobot target, drift bobot antar-rebalance, dan biaya transaksi berdasarkan turnover. Ini backtest alokasi portofolio; bukan backtest strategi sinyal/stock-picking native.")
+            if st.button("RUN OPTIMIZER PORTFOLIO BACKTEST", type="primary", key="ulil_optimizer_bt_run"):
+                try:
+                    from portfolio_optimizer_bridge import simulate_optimizer_allocation
+                    bt_result = simulate_optimizer_allocation(optimizer_returns, optimizer_weights, portfolio_capital, portfolio_rebalance, portfolio_cost_bps)
+                    st.session_state["ulil_optimizer_backtest_result"] = bt_result
+                    st.session_state["ulil_optimizer_backtest_config"] = {"strategy": strategy_label, "rebalance": portfolio_rebalance, "capital": portfolio_capital, "cost_bps": portfolio_cost_bps}
+                except Exception as exc:
+                    st.error(f"Portfolio backtest failed: {exc}")
+            bt_result = st.session_state.get("ulil_optimizer_backtest_result")
+            if bt_result is not None:
+                config = st.session_state.get("ulil_optimizer_backtest_config", {})
+                series = bt_result["Portfolio Return"].astype(float)
+                periods = st.selectbox("Annualization periods", [252, 52, 12, 365], index=0, key="ulil_optimizer_bt_periods")
+                volatility = float(series.std(ddof=1) * math.sqrt(periods)) if len(series) > 1 else 0.0
+                risk_free = float(st.number_input("Annual risk-free rate (%)", value=0.0, step=0.25, key="ulil_optimizer_bt_rf")) / 100
+                sharpe = ((float(series.mean()) * periods - risk_free) / volatility) if volatility > 0 else float("nan")
+                drawdown = bt_result["NAV"] / bt_result["NAV"].cummax() - 1.0
+                total_return = float(bt_result["NAV"].iloc[-1] / config.get("capital", portfolio_capital) - 1.0)
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("TOTAL RETURN", f"{total_return:.2%}")
+                m2.metric("ANNUALIZED VOLATILITY", f"{volatility:.2%}")
+                m3.metric("MAX DRAWDOWN", f"{float(drawdown.min()):.2%}")
+                m4.metric("SHARPE RATIO", f"{sharpe:.2f}" if math.isfinite(sharpe) else "N/A")
+                st.line_chart(bt_result.set_index("Date")["NAV"])
+                st.dataframe(bt_result, use_container_width=True, hide_index=True)
+                st.download_button("EXPORT OPTIMIZER PORTFOLIO BACKTEST CSV", bt_result.to_csv(index=False).encode(), "ulil_optimizer_portfolio_backtest.csv", "text/csv")
     try:
         strategies = _native_strategy_catalog()
     except Exception as exc:
