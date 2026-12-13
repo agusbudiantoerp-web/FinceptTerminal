@@ -57,8 +57,15 @@ def normalize_provider_quotes(frame: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError("Missing required quote columns: " + ", ".join(missing))
     for field in ("last", "bid", "ask", "volume"):
-        if field in selected and frame[selected[field]].map(lambda value: isinstance(value, (bool, np.bool_))).any():
-            raise ValueError(f"{field.title()} values cannot be boolean.")
+        if field in selected:
+            raw = frame[selected[field]]
+            if raw.map(lambda value: isinstance(value, (bool, np.bool_))).any():
+                raise ValueError(f"{field.title()} values cannot be boolean.")
+            parsed = pd.to_numeric(raw, errors="coerce")
+            supplied = raw.notna() & raw.astype(str).str.strip().ne("")
+            invalid = supplied & (parsed.isna() | ~np.isfinite(parsed))
+            if invalid.any():
+                raise ValueError(f"{field.title()} contains non-numeric or non-finite supplied values.")
     out = pd.DataFrame({
         "Symbol": frame[selected["symbol"]].astype(str).str.strip().str.upper(),
         "Provider": frame[selected["provider"]].astype(str).str.strip(),
@@ -80,6 +87,8 @@ def normalize_provider_quotes(frame: pd.DataFrame) -> pd.DataFrame:
     valid &= out["Bid"].isna() | (np.isfinite(out["Bid"]) & out["Bid"].gt(0))
     valid &= out["Ask"].isna() | (np.isfinite(out["Ask"]) & out["Ask"].gt(0))
     valid &= ~(out["Bid"].notna() & out["Ask"].notna() & out["Ask"].lt(out["Bid"]))
+    if not valid.all():
+        raise ValueError("One or more quote rows are invalid. Check identifiers, finite positive prices, timestamps, nonnegative volume and non-crossed bid/ask.")
     out = out[valid].copy()
     if out.empty:
         raise ValueError("No valid quote rows. Check identifiers, finite positive prices, timestamps and market depth.")
