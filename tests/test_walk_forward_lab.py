@@ -53,3 +53,28 @@ def test_invalid_prices_and_incompatible_windows_are_rejected():
         run_walk_forward(prices.iloc[:50], [5], [20], 120, 30, 30)
     with pytest.raises(ValueError):
         run_walk_forward(prices, [30], [20], 120, 30, 30)
+
+
+def test_walk_forward_rejects_invalid_rows_boolean_values_and_duplicate_dates():
+    prices = sample_prices()
+    invalid = prices.copy()
+    invalid.iloc[0] = np.nan
+    with pytest.raises(ValueError, match="valid and finite"):
+        run_walk_forward(invalid, [5], [20], 120, 30, 30)
+    boolean_prices = prices.astype(object).copy()
+    boolean_prices.iloc[0] = True
+    with pytest.raises(ValueError, match="boolean"):
+        run_walk_forward(boolean_prices, [5], [20], 120, 30, 30)
+    duplicate = pd.Series(prices.to_numpy(), index=[prices.index[0]] * len(prices))
+    with pytest.raises(ValueError, match="unique dates"):
+        run_walk_forward(duplicate, [5], [20], 120, 30, 30)
+
+
+def test_walk_forward_rejects_boolean_configuration_and_bad_benchmark():
+    prices = sample_prices()
+    with pytest.raises(ValueError, match="whole-number"):
+        run_walk_forward(prices, [True], [20], 120, 30, 30)
+    bad_benchmark = sample_prices(seed=19)
+    bad_benchmark.iloc[0] = np.inf
+    with pytest.raises(ValueError, match="valid and finite"):
+        run_walk_forward(prices, [5], [20], 120, 30, 30, benchmark_prices=bad_benchmark)
