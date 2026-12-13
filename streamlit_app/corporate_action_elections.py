@@ -26,7 +26,7 @@ def calculate_rights_entitlement(
     if not all(math.isfinite(x) for x in (eligible, ratio, price)):
         raise ValueError("Eligible shares, rights ratio, dan subscription price harus finite.")
     if eligible < 0 or ratio <= 0 or price < 0:
-        raise ValueError("Eligible shares tidak boleh negatif; rights ratio harus positif; harga tidak boleh negatif.")
+        raise ValueError("Eligible shares tidak boleh negatif; rasio rights harus positif; harga tidak boleh negatif.")
     if fractional_policy not in {"FLOOR", "EXACT"}:
         raise ValueError("Fractional policy hanya FLOOR atau EXACT.")
     raw = eligible * ratio
