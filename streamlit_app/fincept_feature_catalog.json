@@ -455,7 +455,7 @@
     {
       "name": "Order Management & Trade Lifecycle",
       "category": "Trading & Execution",
-      "scope": "Persistent paper OMS with market/limit/stop/stop-limit order tickets, DAY/GTC/IOC/FOK time-in-force, validated partial/full fills, cancel/reject/expire/trigger transitions, amend/replace of active orders with remaining-quantity and price validation, append-only lifecycle audit, CSV blotter export and paper-ledger fill posting; simulated only, no live broker routing",
+      "scope": "Persistent paper OMS with market/limit/stop/stop-limit order tickets, DAY/GTC/IOC/FOK time-in-force, validated partial/full fills, cancel/reject/expire/trigger transitions, amend/replace of active orders with remaining-quantity and price validation, append-only lifecycle audit, CSV blotter export and paper-ledger fill posting; simulated only, no live broker routing; accepts approved pre-trade parent-order handoff with selected paper account and append-only CREATE events; paper only",
       "status": "partial"
     },
     {
@@ -503,7 +503,7 @@
     {
       "name": "Pre-Trade Risk Controls & Compliance Gate",
       "category": "Trading, Risk & Compliance",
-      "scope": "Sequential pre-trade paper-order policy checks for order notional, cash reservation, gross exposure, symbol concentration, position sufficiency, ADV participation, restricted-symbol and optional allowlist rules; decision ledger and CSV audit; local policy only, no broker or exchange approval; direct portfolio-rebalancing handoff converts signed trade notionals to order quantities only with user-entered reference prices, accepts optional ADV, validates symbol/action reconciliation and feeds the sequential pre-trade policy gate; no broker routing",
+      "scope": "Sequential pre-trade paper-order policy checks for order notional, cash reservation, gross exposure, symbol concentration, position sufficiency, ADV participation, restricted-symbol and optional allowlist rules; decision ledger and CSV audit; local policy only, no broker or exchange approval; direct portfolio-rebalancing handoff converts signed trade notionals to order quantities only with user-entered reference prices, accepts optional ADV, validates symbol/action reconciliation and feeds the sequential pre-trade policy gate; no broker routing; fully approved decision rows with zero warnings/rejections can be converted into paper OMS parent orders under a selected paper account, with per-session batch idempotency and CREATE audit events; handoff remains locked for WARNING/REJECT rows",
       "status": "partial"
     },
     {
