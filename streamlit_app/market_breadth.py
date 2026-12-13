@@ -18,6 +18,42 @@ def trailing_period_return(close: pd.Series, observations: int = 64) -> float:
     return float((end / start - 1.0) * 100.0)
 
 
+def calculate_breadth_row(close: pd.Series, symbol: str) -> dict | None:
+    """Build one cross-sectional breadth row without treating unavailable history as bearish."""
+    values = pd.to_numeric(close, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    values = values[values > 0]
+    if len(values) < 2:
+        return None
+    returns = values.pct_change().dropna()
+    delta = values.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+    rs = gain / loss.replace(0, np.nan)
+    rsi = 100 - 100 / (1 + rs)
+    # Handle one-sided and flat price paths explicitly rather than reporting NaN RSI.
+    rsi = rsi.mask((loss == 0) & (gain > 0), 100.0)
+    rsi = rsi.mask((gain == 0) & (loss > 0), 0.0)
+    rsi = rsi.mask((gain == 0) & (loss == 0), 50.0)
+    last = float(values.iloc[-1])
+    result = {
+        "Ticker": str(symbol).strip().upper(),
+        "Last": last,
+        "Daily Return %": float(returns.iloc[-1] * 100),
+        "1M Return %": trailing_period_return(values, 22),
+        "3M Return %": trailing_period_return(values, 64),
+        "RSI 14": float(rsi.iloc[-1]) if pd.notna(rsi.iloc[-1]) else np.nan,
+        "Above MA20": bool(last > values.rolling(20).mean().iloc[-1]) if len(values) >= 20 else np.nan,
+        "Above MA50": bool(last > values.rolling(50).mean().iloc[-1]) if len(values) >= 50 else np.nan,
+        "Above MA200": bool(last > values.rolling(200).mean().iloc[-1]) if len(values) >= 200 else np.nan,
+        "Observations": int(len(values)),
+    }
+    trailing = values.tail(252)
+    high52, low52 = float(trailing.max()), float(trailing.min())
+    result["Distance to 52W High %"] = (last / high52 - 1) * 100 if high52 > 0 else np.nan
+    result["Distance to 52W Low %"] = (last / low52 - 1) * 100 if low52 > 0 else np.nan
+    return result
+
+
 def market_breadth_page(history_fn):
     st.title("MARKET BREADTH & RELATIVE STRENGTH")
     st.caption("Cross-sectional market internals from provider-supplied daily prices. Results depend on ticker coverage and are not official exchange breadth statistics.")
@@ -49,34 +85,9 @@ def market_breadth_page(history_fn):
                 if data is None or data.empty or "Close" not in data:
                     progress.progress((i + 1) / len(symbols), text=f"{symbol} · no data")
                     continue
-                close = pd.to_numeric(data["Close"], errors="coerce").dropna()
-                if len(close) < 2:
-                    continue
-                returns = close.pct_change().dropna()
-                ma20 = close.rolling(20).mean()
-                ma50 = close.rolling(50).mean()
-                ma200 = close.rolling(200).mean()
-                high52 = close.tail(252).max()
-                low52 = close.tail(252).min()
-                delta = close.diff()
-                gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
-                loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
-                rs = gain / loss.replace(0, np.nan)
-                rsi = 100 - 100 / (1 + rs)
-                rows.append({
-                    "Ticker": symbol,
-                    "Last": float(close.iloc[-1]),
-                    "Daily Return %": float(returns.iloc[-1] * 100),
-                    "1M Return %": trailing_period_return(close, 22),
-                    "3M Return %": trailing_period_return(close, 64),
-                    "RSI 14": float(rsi.iloc[-1]) if pd.notna(rsi.iloc[-1]) else np.nan,
-                    "Above MA20": bool(close.iloc[-1] > ma20.iloc[-1]) if pd.notna(ma20.iloc[-1]) else False,
-                    "Above MA50": bool(close.iloc[-1] > ma50.iloc[-1]) if pd.notna(ma50.iloc[-1]) else False,
-                    "Above MA200": bool(close.iloc[-1] > ma200.iloc[-1]) if pd.notna(ma200.iloc[-1]) else False,
-                    "Distance to 52W High %": float((close.iloc[-1] / high52 - 1) * 100) if high52 else np.nan,
-                    "Distance to 52W Low %": float((close.iloc[-1] / low52 - 1) * 100) if low52 else np.nan,
-                    "Observations": len(close),
-                })
+                row = calculate_breadth_row(data["Close"], symbol)
+                if row is not None:
+                    rows.append(row)
             except Exception:
                 pass
             progress.progress((i + 1) / len(symbols), text=f"Processed {symbol} · {i + 1}/{len(symbols)}")
