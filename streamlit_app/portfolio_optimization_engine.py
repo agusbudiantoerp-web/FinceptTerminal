@@ -261,14 +261,24 @@ def optimize_historical_cvar(
         raise RuntimeError("Historical CVaR optimizer returned infeasible portfolio weights.")
     losses = -(matrix @ weights)
     var = float(np.quantile(losses, confidence, method="linear"))
-    tail = losses[losses >= var]
+    tail_mask = losses >= var
+    tail = losses[tail_mask]
     cvar = float(tail.mean()) if len(tail) else var
-    if not np.isfinite([var, cvar, result.fun]).all():
+    tail_asset_returns = matrix[tail_mask].mean(axis=0) if tail_mask.any() else matrix.mean(axis=0)
+    component_cvar = -weights * tail_asset_returns
+    risk_contribution_pct = (
+        component_cvar / cvar * 100.0 if abs(cvar) > 1e-12
+        else np.full(n_assets, np.nan, dtype=float)
+    )
+    if not np.isfinite([var, cvar, result.fun]).all() or not np.isfinite(component_cvar).all():
         raise ValueError("Historical CVaR results are non-finite.")
     return {
         "weights": weights,
         "var": var,
         "cvar": cvar,
+        "component_cvar": component_cvar,
+        "risk_contribution_pct": risk_contribution_pct,
+        "tail_observations": int(tail_mask.sum()),
         "objective_cvar": float(result.fun),
         "confidence": float(confidence),
         "target_annual_return": target_annual_return,
