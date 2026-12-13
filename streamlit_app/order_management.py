@@ -15,9 +15,9 @@ except ImportError:  # Streamlit adds streamlit_app/ directly to sys.path.
 
 
 try:
-    from .oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills
+    from .oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills, summarize_parent_fill
 except ImportError:
-    from oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills
+    from oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills, summarize_parent_fill
 
 
 ACTIVE = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
@@ -448,6 +448,45 @@ def order_management_page() -> None:
                 f"{order.get('Order ID')}_ems_execution_reconciliation.csv",
                 "text/csv",
             )
+            try:
+                parent_fill = summarize_parent_fill(recon_frame, order)
+                risk_status = summary.get("Pre-Trade Risk", {}).get("Gate Status", "NOT RUN")
+                if risk_status != "PASS":
+                    st.warning("Portfolio posting is disabled because the pre-trade risk gate did not PASS.")
+                else:
+                    st.markdown("**Controlled paper portfolio posting**")
+                    st.caption("This action posts the reconciled aggregate fill to the selected paper account and updates the OMS parent lifecycle. It is idempotent for the same reconciliation report.")
+                    st.write({
+                        "Fill Quantity": parent_fill["Fill Quantity"],
+                        "Weighted Average Price": parent_fill["Fill Price"],
+                        "Remaining After Fill": parent_fill["Remaining After Fill"],
+                    })
+                    if st.button(
+                        "POST RECONCILED FILLS TO PAPER LEDGER",
+                        type="primary",
+                        key=f"oms_ems_post_{order.get('Order ID')}_{parent_fill['Reconciliation Key']}",
+                    ):
+                        action_name = "FILL" if parent_fill["Remaining After Fill"] <= 1e-9 else "PARTIAL_FILL"
+                        updated_order, fill_event = transition_order(
+                            order, action_name, parent_fill["Fill Quantity"], parent_fill["Fill Price"]
+                        )
+                        fill_event["Source"] = "EMS_EXECUTION_RECONCILIATION"
+                        fill_event["EMS Reconciliation Key"] = parent_fill["Reconciliation Key"]
+                        fill_event["EMS Child Order IDs"] = ",".join(
+                            recon_frame.loc[recon_frame["Actual Filled Qty"].gt(0), "Child Order ID"].astype(str).tolist()
+                        )
+                        posting = post_fill(
+                            order.get("Account ID", "PAPER-DEFAULT"), updated_order, fill_event,
+                            idempotency_key=f"EMS:{order.get('Order ID')}:{parent_fill['Reconciliation Key']}",
+                        )
+                        save_order_event(updated_order, fill_event)
+                        existing[selected] = updated_order
+                        st.session_state["ulil_oms_orders"] = existing
+                        st.session_state.setdefault("ulil_oms_events", []).append(fill_event)
+                        st.success(f"Paper ledger posting: {posting.get('status')} · OMS: {updated_order['Status']}")
+                        st.rerun()
+            except (ValueError, TypeError, KeyError) as exc:
+                st.warning(f"Paper ledger posting is unavailable: {exc}")
     status = order.get("Status")
     if status not in TERMINAL:
         action_options = ["CANCEL", "REJECT"]
