@@ -105,6 +105,23 @@ def calculate_tax_lots(transactions: pd.DataFrame, method: str = "FIFO") -> tupl
     return realized, open_positions
 
 
+
+def ledger_trade_transactions(snapshot: dict) -> pd.DataFrame:
+    """Select only executed BUY/SELL fills from a portfolio ledger snapshot."""
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("transactions"), list):
+        raise ValueError("Portfolio ledger snapshot tidak valid.")
+    rows = []
+    for tx in snapshot["transactions"]:
+        if not isinstance(tx, dict):
+            raise ValueError("Portfolio ledger transaction tidak valid.")
+        side = str(tx.get("side", "")).strip().upper()
+        if side not in {"BUY", "SELL"}:
+            continue
+        rows.append({key: tx.get(key) for key in
+                     ("transaction_id", "timestamp_utc", "symbol", "side", "quantity", "price", "fees")})
+    return pd.DataFrame(rows, columns=["transaction_id", *REQUIRED])
+
+
 def tax_lot_page() -> None:
     try:
         from .portfolio_ledger import account_snapshot, list_accounts
@@ -117,7 +134,7 @@ def tax_lot_page() -> None:
         format_func=lambda x: next((f'{a["account_id"]} · {a["account_name"]} · {a["currency"]}' for a in accounts if a["account_id"] == x), x))
     method = st.selectbox("Cost-basis matching method", ["FIFO", "LIFO", "HIFO"])
     snap = account_snapshot(selected)
-    tx = pd.DataFrame(snap["transactions"])
+    tx = ledger_trade_transactions(snap)
     if tx.empty:
         st.info("Belum ada transaksi BUY/SELL pada akun ini.")
         return
