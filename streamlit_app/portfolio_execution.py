@@ -120,7 +120,16 @@ def build_execution_schedule(orders: pd.DataFrame, slices: int = 6, participatio
                           'Scheduled Notional': scheduled*float(row['Reference Price']), 'Completion %': scheduled/qty*100,
                           'Algorithm': algorithm.upper()})
     schedule, summary = pd.DataFrame(rows), pd.DataFrame(summaries)
-    if not schedule.empty: schedule['Cumulative Child Qty'] = schedule.groupby('Parent ID')['Child Qty'].cumsum()
+    if not summary.empty:
+        totals = summary[["Parent Notional", "Scheduled Notional"]].to_numpy(dtype=float)
+        with np.errstate(over="ignore", invalid="ignore"):
+            aggregate_totals = totals.sum(axis=0)
+        if not np.isfinite(totals).all() or not np.isfinite(aggregate_totals).all():
+            raise ValueError("Portfolio execution notional aggregation overflowed.")
+    if not schedule.empty:
+        schedule['Cumulative Child Qty'] = schedule.groupby('Parent ID')['Child Qty'].cumsum()
+        if not np.isfinite(schedule[["Gross Notional", "Est. Cost", "Cumulative Child Qty"]].to_numpy(dtype=float)).all():
+            raise ValueError("Portfolio child-order aggregation overflowed.")
     return summary, schedule
 
 def portfolio_execution_page():
