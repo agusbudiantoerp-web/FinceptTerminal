@@ -80,6 +80,34 @@ class ProviderReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite"):
             reconcile_quotes(self.quotes(), price_tolerance_bps=float("nan"))
 
+    def test_rejects_boolean_tolerances(self):
+        with self.assertRaisesRegex(ValueError, "not boolean"):
+            reconcile_quotes(self.quotes(), price_tolerance_bps=True)
+        with self.assertRaisesRegex(ValueError, "not boolean"):
+            reconcile_quotes(self.quotes(), max_timestamp_skew_seconds=True)
+
+    def test_normalization_rejects_duplicate_normalized_columns(self):
+        frame = self.quotes()
+        frame[" last "] = frame["Last"]
+        with self.assertRaisesRegex(ValueError, "Duplicate columns"):
+            normalize_provider_quotes(frame)
+
+    def test_normalization_rejects_boolean_price_fields(self):
+        frame = self.quotes()
+        frame["Last"] = [True, 101.0]
+        with self.assertRaisesRegex(ValueError, "cannot be boolean"):
+            normalize_provider_quotes(frame)
+
+    def test_reconciliation_flags_future_provider_timestamps(self):
+        frame = self.quotes()
+        frame.loc[0, "Timestamp"] = "2026-01-01T12:01:00Z"
+        result = reconcile_quotes(
+            frame,
+            as_of=datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc),
+        )
+        self.assertTrue(result["Quality"].str.contains("FUTURE_TIMESTAMP").any())
+        self.assertTrue((result["Age (sec)"] >= 0).all())
+
 
 if __name__ == "__main__":
     unittest.main()
