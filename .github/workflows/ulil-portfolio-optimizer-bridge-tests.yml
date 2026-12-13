@@ -6,6 +6,7 @@ on:
       - "tests/test_portfolio_optimizer_bridge.py"
       - "streamlit_app/institutional_portfolio_optimization.py"
       - "streamlit_app/institutional_portfolio_risk_cockpit.py"
+      - "streamlit_app/native_backtesting.py"
       - ".github/workflows/ulil-portfolio-optimizer-bridge-tests.yml"
   pull_request:
     paths:
