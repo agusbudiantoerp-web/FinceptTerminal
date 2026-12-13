@@ -23,6 +23,8 @@ class ResearchReportBuilderTests(unittest.TestCase):
             self.frame, "Quarterly Research", "Reviewed by analyst", "Return", "Symbol", "sample.csv"
         )
         self.assertIn("# Quarterly Research", artifacts["markdown"])
+        self.assertIn("\nGenerated: ", artifacts["markdown"])
+        self.assertNotIn("\\nGenerated: ", artifacts["markdown"])
         self.assertIn("Reviewed by analyst", artifacts["markdown"])
         self.assertIn("Quarterly Research", artifacts["html"])
         self.assertIn("AAA", artifacts["html"])
