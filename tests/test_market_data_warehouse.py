@@ -84,3 +84,30 @@ class MarketDataWarehouseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_normalize_rejects_duplicate_normalized_columns_and_boolean_prices(self):
+        duplicate = pd.DataFrame([["2026-01-01", 10, 12, 9, 11, 100, 12]],
+                                 columns=["Date", "Open", "High", "Low", "Close", "Volume", " open "])
+        with self.assertRaisesRegex(ValueError, "unique"):
+            normalize_ohlcv(duplicate, "AAPL", "1d")
+        boolean = self.sample()
+        boolean.loc[0, "Open"] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            normalize_ohlcv(boolean, "AAPL", "1d")
+
+    def test_ingest_rejects_boolean_values_and_invalid_timestamps(self):
+        clean = normalize_ohlcv(self.sample(), "AAPL", "1d")
+        clean.loc[0, "close"] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            ingest_bars(clean, self.db)
+        clean = normalize_ohlcv(self.sample(), "AAPL", "1d")
+        clean.loc[0, "timestamp"] = "not-a-date"
+        with self.assertRaisesRegex(ValueError, "timestamps"):
+            ingest_bars(clean, self.db)
+
+    def test_quote_archive_rejects_boolean_price_and_invalid_timestamp(self):
+        boolean_price = pd.DataFrame([{"Symbol":"AAPL","Timestamp UTC":"2026-01-01T00:00:00Z","Last":True,"Provider":"Mock"}])
+        self.assertEqual(ingest_quotes(boolean_price, self.db), 0)
+        invalid_date = pd.DataFrame([{"Symbol":"AAPL","Timestamp UTC":"bad-date","Last":10,"Provider":"Mock"}])
+        self.assertEqual(ingest_quotes(invalid_date, self.db), 0)
