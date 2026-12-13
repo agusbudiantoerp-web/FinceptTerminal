@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 
 from streamlit_app.excel_workbench import (
-    _safe_sheet_name, _profile_frame, _build_pivot, _merge_sheets, _export_workbook
+    _safe_sheet_name, _profile_frame, _build_pivot, _merge_sheets, _export_workbook, _calculate_formula_column
 )
 
 
@@ -47,3 +47,25 @@ def test_merge_sheets_tracks_join_origin():
 def test_workbook_export_creates_xlsx_bytes():
     payload = _export_workbook({"Holdings": pd.DataFrame({"Ticker": ["BBCA"]})})
     assert payload[:2] == b"PK"
+
+
+def test_safe_formula_engine_supports_vectorized_financial_calculations():
+    frame = pd.DataFrame({"Close": [10.0, 20.0, 30.0], "Volume": [2, 3, 4]})
+    result = _calculate_formula_column(frame, "Close * Volume + 5", "Notional")
+    assert result["Notional"].tolist() == [25.0, 65.0, 125.0]
+    rounded = _calculate_formula_column(result, "round(sqrt(Notional), 2)", "Root")
+    assert rounded["Root"].tolist() == [5.0, 8.06, 11.18]
+
+
+def test_formula_engine_rejects_code_injection_and_unknown_fields():
+    frame = pd.DataFrame({"Close": [10.0]})
+    with pytest.raises(ValueError, match="Unsupported formula expression"):
+        _calculate_formula_column(frame, "__import__('os').system('whoami')", "Bad")
+    with pytest.raises(ValueError, match="Unknown formula field"):
+        _calculate_formula_column(frame, "Missing * 2", "Bad")
+
+
+def test_formula_engine_rejects_non_finite_division_results():
+    frame = pd.DataFrame({"Numerator": [10.0], "Denominator": [0.0]})
+    with pytest.raises(ValueError, match="infinite values"):
+        _calculate_formula_column(frame, "Numerator / Denominator", "Ratio")
