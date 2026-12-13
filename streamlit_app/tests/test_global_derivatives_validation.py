@@ -52,11 +52,6 @@ class GlobalDerivativesValidationTests(unittest.TestCase):
             ("Bid", "-0.01"),
         ]
         for column, value in bad_cases:
-            csv = StringIO(
-                f"Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume\\n"
-                f"2027-01-15,30,Call,100,25,1,1,10,10\\n"
-            )
-            frame_text = csv.getvalue().replace("1,1,10,10", "1,1,10,10")
             header = "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume"
             row = f"2027-01-15,30,Call,100,25,1,1,10,10".split(",")
             row[header.split(",").index(column)] = value
