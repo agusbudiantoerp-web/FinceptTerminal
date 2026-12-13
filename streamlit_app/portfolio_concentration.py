@@ -7,11 +7,17 @@ import streamlit as st
 
 def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
     required = {"Date", "Symbol", "Market Value"}
-    if frame is None or not required.issubset(frame.columns):
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("Holdings harus berupa DataFrame yang tidak kosong.")
+    if frame.columns.has_duplicates:
+        raise ValueError("Kolom holdings tidak boleh duplikat.")
+    if not required.issubset(frame.columns):
         raise ValueError("Holdings CSV wajib memuat Date, Symbol, Market Value.")
     data = frame.copy()
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
     data["Symbol"] = data["Symbol"].astype(str).str.strip().str.upper()
+    if data["Market Value"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Market Value tidak boleh berisi nilai boolean.")
     data["Market Value"] = pd.to_numeric(data["Market Value"], errors="coerce")
     if data["Date"].isna().any() or data["Symbol"].eq("").any():
         raise ValueError("Tanggal dan Symbol harus valid serta tidak boleh kosong.")
@@ -38,10 +44,17 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
         raise ValueError("Total portfolio market value harus positif.")
     snapshot["Weight"] = snapshot["Market Value"] / total
     snapshot["Weight %"] = snapshot["Weight"] * 100
+    if not np.isfinite(snapshot[["Weight", "Weight %"]].to_numpy(dtype=float)).all():
+        raise ValueError("Portfolio weight calculation overflowed.")
     snapshot = snapshot.sort_values("Weight", ascending=False).reset_index(drop=True)
     hhi = float(np.square(snapshot["Weight"]).sum() * 10000)
-    effective = float(1.0 / np.square(snapshot["Weight"]).sum())
+    squared_weight_sum = float(np.square(snapshot["Weight"]).sum())
+    if not np.isfinite([hhi, squared_weight_sum]).all() or squared_weight_sum <= 0:
+        raise ValueError("Concentration metrics are not finite.")
+    effective = float(1.0 / squared_weight_sum)
     snapshot["Cumulative Weight %"] = snapshot["Weight"].cumsum() * 100
+    if not np.isfinite([effective, top5 if "top5" in locals() else 0.0]).all():
+        raise ValueError("Concentration metric calculation overflowed.")
 
     def aggregate(column: str) -> pd.DataFrame:
         grouped = snapshot.groupby(column, dropna=False, as_index=False).agg(
@@ -49,7 +62,11 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
             Weight=("Weight", "sum"),
             Holdings=("Symbol", "count"),
         )
+        if not np.isfinite(grouped[["Market_Value", "Weight"]].to_numpy(dtype=float)).all():
+            raise ValueError(f"{column} concentration aggregation overflowed.")
         grouped["Weight %"] = grouped["Weight"] * 100
+        if not np.isfinite(grouped["Weight %"].to_numpy(dtype=float)).all():
+            raise ValueError(f"{column} weight calculation overflowed.")
         return grouped.sort_values("Weight", ascending=False).reset_index(drop=True)
 
     sector = aggregate("Sector")
@@ -57,6 +74,8 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
     issuer = aggregate("Issuer")
     top5 = float(snapshot.head(5)["Weight"].sum())
     top10 = float(snapshot.head(10)["Weight"].sum())
+    if not np.isfinite([top5, top10]).all():
+        raise ValueError("Top holdings concentration aggregation overflowed.")
     return {
         "snapshot_date": snapshot_date,
         "total_market_value": total,
