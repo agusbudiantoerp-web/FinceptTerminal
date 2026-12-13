@@ -43,14 +43,31 @@ def data_mapping_page():
     pending_spec = st.session_state.pop("_mapping_spec_load_pending", None)
     if pending_spec:
         saved = pending_spec.get("spec", {})
+        valid_targets = {
+            target for target, source_col in saved.get("mapping", {}).items()
+            if source_col in source.columns
+        }
+        for target in schema:
+            st.session_state[f"map_{target}"] = "— Not mapped —"
+        for target in schema:
+            st.session_state[f"map_type_{target}"] = (
+                "date" if target == "Date / Timestamp" else
+                "number" if target in {"Open", "High", "Low", "Close / Value", "Volume"} else
+                "string"
+            )
         for target, source_col in saved.get("mapping", {}).items():
-            if source_col in source.columns:
+            if target in valid_targets:
                 st.session_state[f"map_{target}"] = source_col
         for target, kind in saved.get("field_types", {}).items():
-            st.session_state[f"map_type_{target}"] = kind
+            if target in valid_targets:
+                st.session_state[f"map_type_{target}"] = kind
         options_saved = saved.get("options", {})
-        st.session_state["mapping_required_fields"] = options_saved.get("required_fields", [])
-        st.session_state["mapping_key_fields"] = options_saved.get("key_fields", [])
+        st.session_state["mapping_required_fields"] = [
+            item for item in options_saved.get("required_fields", []) if item in valid_targets
+        ]
+        st.session_state["mapping_key_fields"] = [
+            item for item in options_saved.get("key_fields", []) if item in valid_targets
+        ]
         st.session_state["mapping_decimal_mode"] = options_saved.get("decimal", "auto")
         st.session_state["mapping_duplicate_policy"] = options_saved.get("duplicate_policy", "flag")
         st.session_state["mapping_drop_invalid"] = options_saved.get("drop_invalid_rows", False)
