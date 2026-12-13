@@ -61,7 +61,7 @@ class OrderManagementNumericValidationTests(unittest.TestCase):
         order = create_order("AAA", "BUY", "LIMIT", 10, 100, limit_price=99)
         with self.assertRaisesRegex(ValueError, "not boolean"):
             amend_order(order, new_quantity=True)
-        large = create_order("AAA", "BUY", "MARKET", 1e308, 1e-308)
+        large = create_order("AAA", "BUY", "MARKET", 1, 1e308)
         with self.assertRaisesRegex(ValueError, "notional"):
             amend_order(large, new_quantity=1e308)
 
