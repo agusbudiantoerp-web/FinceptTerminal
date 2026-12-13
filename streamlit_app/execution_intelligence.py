@@ -216,6 +216,12 @@ def parse_fills(upload) -> pd.DataFrame:
     frame["Side"] = frame["Side"].astype(str).str.strip().str.upper()
     for col in ("Quantity", "ArrivalPrice", "FillPrice", "FilledQuantity"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    # Optional benchmarks are only calculated when supplied by the execution source.
+    for col in ("DecisionPrice", "VWAPPrice", "ClosePrice"):
+        if col in frame:
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+            if frame[col].isna().any() or not np.isfinite(frame[col].to_numpy(dtype=float)).all() or (frame[col] <= 0).any():
+                raise ValueError(f"{col} must contain finite positive benchmark prices when supplied.")
     if "Fees" not in frame:
         frame["Fees"] = 0.0
     else:
@@ -242,7 +248,14 @@ def parse_fills(upload) -> pd.DataFrame:
         frame["Slippage (bps)"] = (frame["FillPrice"] / frame["ArrivalPrice"] - 1) * sign * 10000
         frame["Shortfall"] = (frame["FillPrice"] - frame["ArrivalPrice"]) * sign * frame["FilledQuantity"]
         frame["Fill Rate (%)"] = frame["FilledQuantity"] / frame["Quantity"] * 100
-    derived = frame[["Slippage (bps)", "Shortfall", "Fill Rate (%)"]].to_numpy(dtype=float)
+    derived_columns = ["Slippage (bps)", "Shortfall", "Fill Rate (%)"]
+    for benchmark, label in (("DecisionPrice", "Decision"), ("VWAPPrice", "Market VWAP"), ("ClosePrice", "Market Close")):
+        if benchmark in frame:
+            with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+                frame[f"{label} Shortfall"] = (frame["FillPrice"] - frame[benchmark]) * sign * frame["FilledQuantity"]
+                frame[f"{label} Slippage (bps)"] = (frame["FillPrice"] / frame[benchmark] - 1) * sign * 10000
+            derived_columns.extend([f"{label} Shortfall", f"{label} Slippage (bps)"])
+    derived = frame[derived_columns].to_numpy(dtype=float)
     if not np.isfinite(derived).all():
         raise ValueError("Derived fill slippage, shortfall and fill-rate values must be finite.")
     return frame
@@ -271,6 +284,20 @@ def summarize_fills(fills: pd.DataFrame) -> pd.DataFrame:
             all_in = shortfall + fees
             all_in_bps = all_in / (arrival * filled_qty) * 10000
         derived = [weighted_notional, avg_fill, shortfall, fees, fill_rate, slippage_bps, all_in, all_in_bps]
+        benchmark_metrics = {}
+        for benchmark, label in (("DecisionPrice", "Decision"), ("VWAPPrice", "Market VWAP"), ("ClosePrice", "Market Close")):
+            if benchmark in group:
+                benchmark_values = group[benchmark].to_numpy(dtype=float)
+                benchmark_notional = float(np.sum(benchmark_values * group["FilledQuantity"].to_numpy(dtype=float)))
+                benchmark_avg = benchmark_notional / filled_qty
+                benchmark_shortfall = float(group[f"{label} Shortfall"].sum())
+                benchmark_bps = benchmark_shortfall / benchmark_notional * 10000
+                benchmark_all_in_bps = (benchmark_shortfall + fees) / benchmark_notional * 10000
+                benchmark_metrics[f"{label} Benchmark Price"] = benchmark_avg
+                benchmark_metrics[f"{label} Shortfall"] = benchmark_shortfall
+                benchmark_metrics[f"{label} Slippage (bps)"] = benchmark_bps
+                benchmark_metrics[f"{label} All-in (bps)"] = benchmark_all_in_bps
+                derived.extend([benchmark_notional, benchmark_avg, benchmark_shortfall, benchmark_bps, benchmark_all_in_bps])
         if not np.isfinite(derived).all():
             raise ValueError(f"Aggregated TCA metrics overflowed or are non-finite: {order_id}.")
         rows.append({
@@ -285,6 +312,9 @@ def summarize_fills(fills: pd.DataFrame) -> pd.DataFrame:
             "All-in Shortfall": all_in,
             "All-in Shortfall (bps)": all_in_bps,
             "Fill Count": len(group),
+            **benchmark_metrics,
+            "Venues": ", ".join(sorted(set(group["Venue"].dropna().astype(str)))) if "Venue" in group else "",
+            "Algorithms": ", ".join(sorted(set(group["Algo"].dropna().astype(str)))) if "Algo" in group else "",
         })
     return pd.DataFrame(rows)
 
