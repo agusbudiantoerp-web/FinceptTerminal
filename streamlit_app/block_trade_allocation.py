@@ -228,10 +228,16 @@ def block_trade_allocation_page() -> None:
                            result["instrument_summary"].to_csv(index=False).encode(),
                            "ulil_block_instrument_summary.csv", "text/csv")
     with t4:
-        st.markdown("- Pro-rata allocation based on approved allocation percentages.
+        st.subheader("Account-level allocation attribution (currency-separated)")
+        st.dataframe(result["account_summary"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT ACCOUNT ATTRIBUTION CSV",
+                           result["account_summary"].to_csv(index=False).encode(),
+                           "ulil_block_account_attribution.csv", "text/csv")
+    with t5:
+        st.markdown("""- Pro-rata allocation based on approved allocation percentages.
 - Whole-lot rounding uses largest fractional remainder, then priority and account as deterministic tie-breakers.
 - Commission is apportioned by allocated notional.
 - Every fill must have matching instructions; no account is silently dropped.
 - Mixed-currency totals are not FX-normalized.
-- Review mandate restrictions, restricted lists, minimum denominations, client fairness, and applicable market rules before approval.")
+- Review mandate restrictions, restricted lists, minimum denominations, client fairness, and applicable market rules before approval.""")
         st.warning("No live broker, fund administrator, custodian, or regulatory system is connected. Output requires independent approval and reconciliation.")
