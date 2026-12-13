@@ -6,6 +6,8 @@ from scipy.optimize import brentq
 
 
 def _finite(value, label):
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{label} must be numeric, not boolean.")
     try:
         x = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -85,10 +87,15 @@ def bond_risk(face_value, coupon_rate, maturity_years, ytm, frequency=2):
 
 def _validate_curve(curve):
     frame = pd.DataFrame(curve).copy()
+    if frame.columns.has_duplicates:
+        raise ValueError("Curve columns must be unique.")
     required = {"tenor_years", "zero_rate"}
     if not required.issubset(frame.columns):
         raise ValueError("Curve requires tenor_years and zero_rate columns.")
-    frame = frame[list(required)].apply(pd.to_numeric, errors="coerce")
+    raw = frame[list(required)]
+    if raw.map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+        raise ValueError("Curve values must be numeric, not boolean.")
+    frame = raw.apply(pd.to_numeric, errors="coerce")
     if frame.isna().any().any() or not np.isfinite(frame.to_numpy()).all():
         raise ValueError("Curve values must be finite numeric values.")
     frame = frame.sort_values("tenor_years").reset_index(drop=True)
@@ -134,11 +141,16 @@ def key_rate_durations(face_value, coupon_rate, maturity_years, frequency, curve
 
 def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=1.0):
     frame = pd.DataFrame(bonds).copy()
+    if frame.columns.has_duplicates:
+        raise ValueError("Bond columns must be unique.")
     if frame.empty:
         raise ValueError("Bond universe must contain at least one holding.")
     required = {"bond_id", "coupon_rate", "maturity_years", "face_value", "ytm", "frequency", "market_value"}
     if not required.issubset(frame.columns):
         raise ValueError("Bond data missing required columns: " + ", ".join(sorted(required - set(frame.columns))))
+    numeric_columns = ["coupon_rate", "maturity_years", "face_value", "ytm", "frequency", "market_value"]
+    if frame[numeric_columns].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+        raise ValueError("Bond numeric fields must not contain boolean values.")
     for col in ["coupon_rate", "maturity_years", "face_value", "ytm", "market_value"]:
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     frame["frequency"] = pd.to_numeric(frame["frequency"], errors="coerce")
@@ -154,6 +166,8 @@ def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=
         raise ValueError("YTM must be greater than minus its compounding frequency.")
     if "credit_spread_bps" not in frame:
         frame["credit_spread_bps"] = 0.0
+    elif frame["credit_spread_bps"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Credit spreads must be numeric, not boolean.")
     frame["credit_spread_bps"] = pd.to_numeric(frame.credit_spread_bps, errors="coerce")
     if frame["credit_spread_bps"].isna().any() or not np.isfinite(frame["credit_spread_bps"].to_numpy(dtype=float)).all():
         raise ValueError("Credit spreads must be finite numeric basis-point values.")
@@ -171,6 +185,9 @@ def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=
         total_mv = float(out.market_value.sum())
     if not np.isfinite(total_mv) or total_mv <= 0:
         raise ValueError("Total bond portfolio market value must be finite and positive.")
+    derived_columns = ["position_dv01", "parallel_up_100bp_pnl", "parallel_down_100bp_pnl"]
+    if not np.isfinite(out[derived_columns].to_numpy(dtype=float)).all():
+        raise ValueError("Bond portfolio risk aggregation overflowed.")
     out["portfolio_weight"] = out.market_value / total_mv
     portfolio = {
         "market_value": total_mv,
@@ -199,7 +216,13 @@ def analyze_bond_universe(bonds, curve=None, shock_bps=100.0, key_rate_bump_bps=
 
 
 def stress_curve_portfolio(bonds, curve, parallel_bps=100.0, spread_widening_bps=100.0):
+    parallel_bps = _finite(parallel_bps, "Parallel rate shock")
+    spread_widening_bps = _finite(spread_widening_bps, "Credit spread widening")
+    if spread_widening_bps < 0:
+        raise ValueError("Credit spread widening must be non-negative.")
     frame = pd.DataFrame(bonds).copy()
+    if frame.empty or frame.columns.has_duplicates:
+        raise ValueError("Bond universe must be non-empty with unique columns.")
     base_curve = _validate_curve(curve)
     rows = []
     for row in frame.to_dict("records"):
@@ -217,7 +240,10 @@ def stress_curve_portfolio(bonds, curve, parallel_bps=100.0, spread_widening_bps
                      "parallel_rate_shock_pnl": (rate_up - base) * scale,
                      "credit_spread_shock_pnl": (credit_up - base) * scale,
                      "combined_shock_pnl": (credit_up - base) * scale + (rate_up - base) * scale})
-    return pd.DataFrame(rows)
+    result = pd.DataFrame(rows)
+    if result.empty or not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Bond stress scenario calculations overflowed or produced non-finite values.")
+    return result
 
 
 
