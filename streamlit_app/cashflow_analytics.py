@@ -147,7 +147,6 @@ def modified_dietz(cashflows: pd.DataFrame, initial_value: float,
         raise ValueError("Periksa tanggal arus kas dan valuation date.")
     elapsed = (flows["Date"] - start_date).dt.total_seconds() / 86400
     weights = (days - elapsed) / days
-    net_flow = float(flows["External Flow"].sum())
     weighted_flows = weights.to_numpy(dtype=float) * flows["External Flow"].to_numpy(dtype=float)
     net_flow = float(flows["External Flow"].sum())
     denominator = initial_value + float(weighted_flows.sum())
