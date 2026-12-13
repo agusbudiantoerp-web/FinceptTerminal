@@ -539,13 +539,18 @@ def order_management_page() -> None:
     st.subheader("Broker acknowledgement import · read-only")
     st.caption("Import broker ACK/NACK status reports and validate them against the OMS blotter. This does not route orders or change OMS status.")
     ack_file = st.file_uploader(
-        "Upload broker acknowledgement CSV (Client Order ID, Broker Order ID, Status)",
+        "Upload current broker acknowledgement CSV (Client Order ID, Broker Order ID, Status)",
         type=["csv"], key="oms_broker_ack_file",
+    )
+    previous_ack_file = st.file_uploader(
+        "Optional: upload previous validation snapshot CSV to check status progression",
+        type=["csv"], key="oms_broker_ack_previous_file",
     )
     if ack_file is not None and st.button("VALIDATE BROKER ACKNOWLEDGEMENTS", key="oms_broker_ack_validate"):
         try:
+            previous_ack = pd.read_csv(previous_ack_file) if previous_ack_file is not None else None
             ack_frame, ack_summary = normalize_broker_acknowledgements(
-                pd.read_csv(ack_file), frame
+                pd.read_csv(ack_file), frame, previous_acknowledgements=previous_ack
             )
             st.session_state["ulil_broker_ack_report"] = {
                 "rows": ack_frame.to_dict("records"), "summary": ack_summary,
