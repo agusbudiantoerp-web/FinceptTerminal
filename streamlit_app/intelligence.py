@@ -14,7 +14,7 @@ import requests
 import streamlit as st
 import yfinance as yf
 
-from agent_workflow import create_agent_run, record_agent_result, run_fingerprint, next_pending_agent
+from agent_workflow import (create_agent_run, record_agent_result, run_fingerprint, next_pending_agent,\n                            export_agent_run, restore_agent_run)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -216,6 +216,7 @@ def ai_agents_page():
     selected_roles = st.multiselect("Agents to activate", list(roles),
         default=["Equity Analyst", "Quant Risk Analyst", "Investment Committee"], key="agent_roles")
     api_key, model, endpoint = _ai_connection_panel("agents_api_key")
+    checkpoint_upload = st.file_uploader("Restore agent checkpoint (JSON)", type=["json"], key="agent_checkpoint_upload")
     if not selected_roles:
         st.info("Pilih minimal satu agent.")
         return
@@ -247,6 +248,16 @@ def ai_agents_page():
             }
             fingerprint = run_fingerprint(symbol, task, selected_roles, context, model)
             run = st.session_state.get("ai_agent_run")
+            if checkpoint_upload is not None:
+                try:
+                    imported = restore_agent_run(checkpoint_upload.getvalue())
+                    if imported.get("fingerprint") != fingerprint:
+                        raise ValueError("Checkpoint tidak cocok dengan ticker, misi, agent, konteks data, atau model saat ini.")
+                    run = imported
+                    st.success("Checkpoint JSON berhasil dipulihkan; agent akan melanjutkan dari hasil terakhir.")
+                except ValueError as exc:
+                    st.error(f"Checkpoint tidak dapat dipulihkan: {exc}")
+                    run = None
             if not isinstance(run, dict) or run.get("fingerprint") != fingerprint:
                 run = create_agent_run(fingerprint, selected_roles)
             run["status"] = "running"
@@ -305,6 +316,12 @@ def ai_agents_page():
         export = "\n\n".join(f"# {x['agent']}\n\n{x['analysis']}" for x in run["outputs"])
         st.download_button("EXPORT AGENT DOSSIER", export.encode("utf-8"),
             "ai_agent_dossier.md", "text/markdown")
+        try:
+            checkpoint_json = export_agent_run(run)
+            st.download_button("BACK UP / TRANSFER AGENT CHECKPOINT (JSON)", checkpoint_json.encode("utf-8"),
+                "ulil_agent_checkpoint.json", "application/json")
+        except ValueError as exc:
+            st.warning(f"Checkpoint JSON belum dapat diekspor: {exc}")
     st.caption("Agents execute sequentially through the configured Groq-compatible endpoint. Completed notes are checkpointed per agent so interrupted runs can resume. No autonomous trade execution.")
 
 
