@@ -60,3 +60,27 @@ def test_stress_repricing_reports_losses_for_rate_and_spread_widening():
     out = stress_curve_portfolio(bonds, curve, 100, 100)
     assert out.parallel_rate_shock_pnl.iloc[0] < 0
     assert out.credit_spread_shock_pnl.iloc[0] < 0
+
+
+def test_bond_analytics_reject_boolean_numeric_inputs():
+    with pytest.raises(ValueError, match="not boolean"):
+        bond_risk(True, 0.05, 5, 0.06, 2)
+    curve = pd.DataFrame({"tenor_years":[1,5], "zero_rate":[0.03,0.04]})
+    curve.loc[0, "zero_rate"] = True
+    with pytest.raises(ValueError, match="not boolean"):
+        curve_price(1000, 0.05, 5, 2, curve)
+    bonds = pd.DataFrame([{"bond_id":"X","coupon_rate":0.05,"maturity_years":5,
+        "face_value":1000,"ytm":0.06,"frequency":True,"market_value":1000}])
+    with pytest.raises(ValueError, match="boolean"):
+        analyze_bond_universe(bonds)
+
+
+def test_bond_stress_rejects_boolean_shocks_and_detects_overflow():
+    curve = pd.DataFrame({"tenor_years":[1,5,10], "zero_rate":[0.03,0.035,0.04]})
+    bonds = [{"bond_id":"A","coupon_rate":0.05,"maturity_years":5,
+        "face_value":1000,"ytm":0.05,"frequency":2,"market_value":1000000,"credit_spread_bps":100}]
+    with pytest.raises(ValueError, match="not boolean"):
+        stress_curve_portfolio(bonds, curve, True, 100)
+    huge = pd.DataFrame({"tenor_years":[1,5], "zero_rate":[-0.99,-0.99]})
+    with pytest.raises(ValueError):
+        curve_price(1e308, 0.05, 5, 2, huge)
