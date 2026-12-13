@@ -6,6 +6,7 @@ on:
       - "streamlit_app/oms_persistence.py"
       - "streamlit_app/order_management.py"
       - "tests/test_oms_persistence.py"
+      - "streamlit_app/tests/test_order_management_numeric_validation.py"
       - ".github/workflows/ulil-persistent-oms-tests.yml"
   pull_request:
     branches: [streamlit-web-terminal]
@@ -24,4 +25,4 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip pandas streamlit pytest
       - run: python -m compileall -q streamlit_app
-      - run: python -m pytest -q tests/test_order_management.py tests/test_oms_persistence.py
+      - run: python -m pytest -q tests/test_order_management.py tests/test_oms_persistence.py streamlit_app/tests/test_order_management_numeric_validation.py
