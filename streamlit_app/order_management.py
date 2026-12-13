@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import math
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -30,7 +31,7 @@ def create_order(symbol: str, side: str, order_type: str, quantity: float,
     order_type = str(order_type).strip().upper()
     tif = str(tif).strip().upper()
     account_id = str(account_id).strip().upper()
-    if any(isinstance(value, (bool,)) for value in (quantity, reference_price, limit_price, stop_price) if value is not None):
+    if any(isinstance(value, (bool, np.bool_)) for value in (quantity, reference_price, limit_price, stop_price) if value is not None):
         raise ValueError("Order quantities and prices must be numeric, not boolean.")
     try:
         quantity, reference_price = float(quantity), float(reference_price)
@@ -92,7 +93,7 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
             raise ValueError("Order stop hanya dapat trigger dari status NEW.")
         row["Status"] = "PAPER TRIGGERED"
     elif action in {"FILL", "PARTIAL_FILL"}:
-        if isinstance(fill_quantity, bool) or isinstance(fill_price, bool):
+        if isinstance(fill_quantity, (bool, np.bool_)) or isinstance(fill_price, (bool, np.bool_)):
             raise ValueError("Fill quantity and price must be numeric, not boolean.")
         try:
             fill_quantity = float(fill_quantity)
@@ -128,8 +129,11 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
             raise ValueError("Fill notional and cumulative order accounting must remain finite.")
         row["Filled Quantity"] = new_filled
         row["Remaining Quantity"] = max(0.0, remaining - float(fill_quantity))
+        average_fill = new_notional / new_filled
+        if not math.isfinite(average_fill):
+            raise ValueError("Average fill price must remain finite.")
         row["Notional Filled"] = new_notional
-        row["Average Fill Price"] = new_notional / new_filled
+        row["Average Fill Price"] = average_fill
         if row["Remaining Quantity"] <= 1e-9:
             row["Status"] = "PAPER FILLED"
         elif tif == "IOC":
@@ -159,7 +163,7 @@ def amend_order(order: dict, new_quantity: float | None = None,
         raise ValueError("Only active paper orders can be amended.")
     filled=float(row.get("Filled Quantity",0.0))
     old_qty=float(row.get("Quantity",0.0))
-    if any(isinstance(value, bool) for value in (new_quantity, new_limit_price, new_stop_price) if value is not None):
+    if any(isinstance(value, (bool, np.bool_)) for value in (new_quantity, new_limit_price, new_stop_price) if value is not None):
         raise ValueError("Amended quantities and prices must be numeric, not boolean.")
     qty=old_qty if new_quantity is None else float(new_quantity)
     if not math.isfinite(qty) or not math.isfinite(filled) or not math.isfinite(old_qty):
