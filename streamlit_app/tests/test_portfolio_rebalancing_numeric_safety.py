@@ -36,9 +36,9 @@ class PortfolioRebalancingNumericSafetyTests(unittest.TestCase):
             {"Ticker": "BBB", "Current Value": 1e308, "Target Weight": 1.0},
         ])
         # Use finite aggregate portfolio but extreme trade sizing cannot be represented.
-        frame.loc[0, "Current Value"] = 1.7e308
+        frame.loc[0, "Current Value"] = 1.6e308
         frame.loc[1, "Current Value"] = 1e307
-        with self.assertRaisesRegex(ValueError, "totals must remain finite"):
+        with self.assertRaisesRegex(ValueError, "overflowed"):
             calculate_rebalance(frame)
 
     def test_valid_rebalance_preserves_target_and_cost_math(self):
