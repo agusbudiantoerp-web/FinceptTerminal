@@ -69,7 +69,8 @@ def test_rejects_percentages_not_equal_to_one_hundred():
 
 def test_rejects_missing_trade_instructions():
     fills, instructions = sample()
-    instructions = instructions[instructions["Account"] == "A"]
+    instructions = instructions.copy()
+    instructions["Trade Ref"] = "T2"
     with pytest.raises(ValueError, match="Trade Ref mismatch"):
         allocate_block_fills(fills, instructions)
 
@@ -118,7 +119,9 @@ def test_rejects_boolean_allocation_tolerance():
 
 def test_rejects_overflowed_allocated_notional():
     fills, instructions = sample()
-    fills.loc[0, "Filled Quantity"] = 2
+    fills["Filled Quantity"] = fills["Filled Quantity"].astype(float)
+    fills["Average Price"] = fills["Average Price"].astype(float)
+    fills.loc[0, "Filled Quantity"] = 2.0
     fills.loc[0, "Average Price"] = 1e308
     instructions["Allocation %"] = [50, 50]
     instructions["Lot Size"] = [1, 1]
