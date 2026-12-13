@@ -23,13 +23,17 @@ def reconcile_dividend_settlements(
     account_id = str(account_id or "").strip().upper()
     if not account_id:
         raise ValueError("Account ID wajib diisi.")
+    initialize_ledger(portfolio_path)
+    with _db(portfolio_path) as conn:
+        account = conn.execute("SELECT * FROM portfolio_accounts WHERE account_id=?", (account_id,)).fetchone()
+        if not account:
+            raise ValueError(f"Akun portfolio {account_id} tidak ditemukan.")
     events = list_events(account_id, dividend_path)
     if events.empty:
         return pd.DataFrame(columns=[
             "Event ID", "Symbol", "Pay Date", "Currency", "Gross", "Withholding",
             "Net Expected", "Tax Rate %", "Event Status", "Ledger Cash", "Difference", "Reconciliation"
         ])
-    initialize_ledger(portfolio_path)
     rows: list[dict[str, Any]] = []
     with _db(portfolio_path) as conn:
         account = conn.execute("SELECT * FROM portfolio_accounts WHERE account_id=?", (account_id,)).fetchone()
