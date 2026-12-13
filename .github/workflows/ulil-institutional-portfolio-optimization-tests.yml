@@ -24,4 +24,7 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install numpy pandas scipy pytest streamlit
-      - run: python -m pytest -q streamlit_app/tests/test_institutional_optimizer_costs.py streamlit_app/tests/test_portfolio_optimization_engine.py
+      - name: Run optimizer regression tests
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_institutional_optimizer_costs.py streamlit_app/tests/test_portfolio_optimization_engine.py
