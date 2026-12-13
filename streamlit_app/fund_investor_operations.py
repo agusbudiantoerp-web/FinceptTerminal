@@ -5,17 +5,45 @@ import pandas as pd
 import streamlit as st
 
 
+def _validate_frame(frame: pd.DataFrame, required: list[str], label: str) -> None:
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError(f"{label} must be a pandas DataFrame.")
+    if not frame.columns.is_unique:
+        raise ValueError(f"{label} contains duplicate column names.")
+    missing = [column for column in required if column not in frame.columns]
+    if missing:
+        raise ValueError(f"{label} is missing required columns: {', '.join(missing)}")
+
+
+def _finite_numeric(frame: pd.DataFrame, columns: list[str], label: str, *, non_negative: bool = False) -> None:
+    for column in columns:
+        raw = frame[column]
+        if raw.map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{label} field {column} cannot contain boolean values.")
+        values = pd.to_numeric(raw, errors="coerce")
+        if values.isna().any() or not np.isfinite(values.to_numpy(dtype=float)).all():
+            raise ValueError(f"{label} field {column} must contain finite numeric values.")
+        if non_negative and (values < 0).any():
+            raise ValueError(f"{label} field {column} must be non-negative.")
+        frame[column] = values
+
+
+def _finite_outputs(frame: pd.DataFrame, columns: list[str], label: str) -> None:
+    if not np.isfinite(frame[columns].to_numpy(dtype=float)).all():
+        raise ValueError(f"{label} calculation overflowed or produced non-finite values.")
+
+
 def process_transfer_agency(investors: pd.DataFrame, transactions: pd.DataFrame) -> pd.DataFrame:
     ic=["Investor ID","Investor Name","Fund","Currency","Opening Units"]
     tc=["Transaction ID","Investor ID","Trade Date","Type","Amount","NAV per Unit","Status"]
-    if not set(ic).issubset(investors.columns) or not set(tc).issubset(transactions.columns):
-        raise ValueError("Investor/transaction file is missing required columns.")
+    _validate_frame(investors, ic, "Investor register")
+    _validate_frame(transactions, tc, "Transfer transactions")
     inv=investors[ic].copy(); tx=transactions[tc].copy()
     for d,c in [(inv,"Investor ID"),(tx,"Investor ID")]: d[c]=d[c].astype(str).str.strip().str.upper()
     if inv["Investor ID"].eq("").any() or inv["Investor ID"].duplicated().any(): raise ValueError("Investor IDs must be nonblank and unique.")
     if tx["Transaction ID"].astype(str).str.strip().eq("").any() or tx["Transaction ID"].duplicated().any(): raise ValueError("Transaction IDs must be nonblank and unique.")
     if not set(tx["Investor ID"]).issubset(set(inv["Investor ID"])): raise ValueError("Transactions contain unknown investor IDs.")
-    tx["Amount"]=pd.to_numeric(tx["Amount"],errors="coerce"); tx["NAV per Unit"]=pd.to_numeric(tx["NAV per Unit"],errors="coerce")
+    _finite_numeric(tx, ["Amount", "NAV per Unit"], "Transfer transactions", non_negative=True)
     tx["Trade Date"]=pd.to_datetime(tx["Trade Date"],errors="coerce")
     if tx[["Amount","NAV per Unit","Trade Date"]].isna().any().any() or not np.isfinite(tx[["Amount","NAV per Unit"]].to_numpy(dtype=float)).all(): raise ValueError("Invalid transaction amount, NAV or date.")
     if (tx[["Amount","NAV per Unit"]]<0).any().any() or (tx["NAV per Unit"]==0).any(): raise ValueError("Amount must be non-negative and NAV positive.")
@@ -25,25 +53,28 @@ def process_transfer_agency(investors: pd.DataFrame, transactions: pd.DataFrame)
     tx["Units"]=tx["Amount"]/tx["NAV per Unit"]*np.where(tx["Type"].eq("SUBSCRIPTION"),1,-1)
     summary=tx.groupby("Investor ID",as_index=False)["Units"].sum().rename(columns={"Units":"Net Transaction Units"})
     out=inv.merge(summary,on="Investor ID",how="left"); out["Net Transaction Units"]=out["Net Transaction Units"].fillna(0)
-    out["Opening Units"]=pd.to_numeric(out["Opening Units"],errors="coerce")
-    if out["Opening Units"].isna().any() or (out["Opening Units"]<0).any(): raise ValueError("Opening units must be valid and non-negative.")
+    _finite_numeric(out, ["Opening Units"], "Opening units", non_negative=True)
+    _finite_outputs(out, ["Net Transaction Units"], "Transfer aggregation")
     out["Closing Units"]=out["Opening Units"]+out["Net Transaction Units"]
+    _finite_outputs(out, ["Closing Units"], "Closing units")
     if (out["Closing Units"]< -1e-8).any(): raise ValueError("Redemptions exceed available investor units.")
     return out
 
 
 def calculate_fund_dealing(orders: pd.DataFrame, dealing_nav: float, cut_off: str="16:00") -> pd.DataFrame:
     cols=["Order ID","Investor ID","Side","Amount","Received At","Status"]
-    if not set(cols).issubset(orders.columns) or not np.isfinite(float(dealing_nav)) or dealing_nav<=0: raise ValueError("Orders or dealing NAV invalid.")
+    _validate_frame(orders, cols, "Dealing orders")
+    if isinstance(dealing_nav, (bool, np.bool_)) or not np.isfinite(float(dealing_nav)) or dealing_nav<=0: raise ValueError("Orders or dealing NAV invalid.")
     d=orders[cols].copy()
     for c in ["Order ID","Investor ID","Side","Status"]: d[c]=d[c].astype(str).str.strip().str.upper()
     if d["Order ID"].eq("").any() or d["Order ID"].duplicated().any(): raise ValueError("Order IDs must be unique and nonblank.")
-    d["Amount"]=pd.to_numeric(d["Amount"],errors="coerce"); d["Received At"]=pd.to_datetime(d["Received At"],errors="coerce")
+    _finite_numeric(d, ["Amount"], "Dealing orders", non_negative=True); d["Received At"]=pd.to_datetime(d["Received At"],errors="coerce")
     if d[["Amount","Received At"]].isna().any().any() or not np.isfinite(d["Amount"].to_numpy(dtype=float)).all() or (d["Amount"]<=0).any(): raise ValueError("Invalid dealing amount or timestamp.")
     if not d["Side"].isin(["SUBSCRIPTION","REDEMPTION"]).all() or not d["Status"].isin(["RECEIVED","ACCEPTED","REJECTED"]).all(): raise ValueError("Invalid dealing side/status.")
     cutoff=pd.to_datetime(cut_off).time()
     d["Cut-off Status"]=np.where(d["Received At"].dt.time<=cutoff,"IN_CUT_OFF","LATE")
     d["Indicative Units"]=d["Amount"]/float(dealing_nav)*np.where(d["Side"].eq("SUBSCRIPTION"),1,-1)
+    _finite_outputs(d, ["Indicative Units"], "Indicative dealing units")
     d.loc[d["Status"].eq("REJECTED"),"Indicative Units"]=0.0
     d["Dealing NAV"]=float(dealing_nav)
     return d
@@ -51,45 +82,51 @@ def calculate_fund_dealing(orders: pd.DataFrame, dealing_nav: float, cut_off: st
 
 def build_unit_registry(holdings: pd.DataFrame, nav_per_unit: float) -> pd.DataFrame:
     cols=["Investor ID","Investor Name","Fund","Currency","Units"]
-    if not set(cols).issubset(holdings.columns) or not np.isfinite(float(nav_per_unit)) or nav_per_unit<=0: raise ValueError("Unit registry fields/NAV invalid.")
+    _validate_frame(holdings, cols, "Unit registry")
+    if isinstance(nav_per_unit, (bool, np.bool_)) or not np.isfinite(float(nav_per_unit)) or nav_per_unit<=0: raise ValueError("Unit registry fields/NAV invalid.")
     d=holdings[cols].copy()
-    d["Units"]=pd.to_numeric(d["Units"],errors="coerce")
-    if d["Units"].isna().any() or not np.isfinite(d["Units"].to_numpy(dtype=float)).all() or (d["Units"]<0).any(): raise ValueError("Investor units must be finite and non-negative.")
+    _finite_numeric(d, ["Units"], "Unit registry", non_negative=True)
     if d["Investor ID"].astype(str).str.strip().eq("").any(): raise ValueError("Investor ID cannot be blank.")
     totals=d.groupby("Fund")["Units"].transform("sum")
     if (totals<=0).any(): raise ValueError("Each fund must have positive total registered units.")
     d["Ownership %"]=d["Units"]/totals*100
     d["Holding Value"]=d["Units"]*float(nav_per_unit)
+    _finite_outputs(d, ["Ownership %", "Holding Value"], "Unit registry")
     return d
 
 
 def calculate_fee_equalization(investors: pd.DataFrame, annual_fee_rate: float, days: int, day_count: int=365) -> pd.DataFrame:
     cols=["Investor ID","Units","Entry NAV","Current NAV"]
-    if not set(cols).issubset(investors.columns) or not 0<=annual_fee_rate<=1 or days<0 or day_count<=0: raise ValueError("Fee equalization inputs invalid.")
+    _validate_frame(investors, cols, "Fee equalization")
+    if any(isinstance(v, (bool, np.bool_)) for v in [annual_fee_rate, days, day_count]) or not np.isfinite([annual_fee_rate, days, day_count]).all() or not 0<=annual_fee_rate<=1 or int(days)!=days or days<0 or int(day_count)!=day_count or day_count<=0: raise ValueError("Fee equalization inputs invalid.")
     d=investors[cols].copy()
-    for c in ["Units","Entry NAV","Current NAV"]: d[c]=pd.to_numeric(d[c],errors="coerce")
-    if d[cols[1:]].isna().any().any() or not np.isfinite(d[cols[1:]].to_numpy(dtype=float)).all() or (d[["Units","Entry NAV","Current NAV"]]<0).any().any(): raise ValueError("Fee inputs must be finite and non-negative.")
+    _finite_numeric(d, ["Units", "Entry NAV", "Current NAV"], "Fee equalization", non_negative=True)
     d["Gross Holding Value"]=d["Units"]*d["Current NAV"]
     d["Accrued Management Fee"]=d["Gross Holding Value"]*annual_fee_rate*days/day_count
     d["Entry Cost Basis"]=d["Units"]*d["Entry NAV"]
     d["Unrealized Gain Before Fee"]=d["Gross Holding Value"]-d["Entry Cost Basis"]
     d["Equalization Credit/Debit"]=np.maximum(d["Unrealized Gain Before Fee"],0)*annual_fee_rate
     d["Net Indicative Value"]=d["Gross Holding Value"]-d["Accrued Management Fee"]-d["Equalization Credit/Debit"]
+    _finite_outputs(d, ["Gross Holding Value", "Accrued Management Fee", "Entry Cost Basis", "Unrealized Gain Before Fee", "Equalization Credit/Debit", "Net Indicative Value"], "Fee equalization")
     return d
 
 
 def create_investor_statement(holdings: pd.DataFrame, transactions: pd.DataFrame, nav_per_unit: float) -> pd.DataFrame:
     hcols=["Investor ID","Investor Name","Fund","Currency","Units"]
     tcols=["Investor ID","Date","Type","Amount","Units","Reference"]
-    if not set(hcols).issubset(holdings.columns) or not set(tcols).issubset(transactions.columns): raise ValueError("Statement source data missing required columns.")
+    _validate_frame(holdings, hcols, "Statement holdings")
+    _validate_frame(transactions, tcols, "Statement transactions")
     h=holdings[hcols].copy(); t=transactions[tcols].copy()
-    h["Units"]=pd.to_numeric(h["Units"],errors="coerce"); t["Units"]=pd.to_numeric(t["Units"],errors="coerce"); t["Amount"]=pd.to_numeric(t["Amount"],errors="coerce")
+    _finite_numeric(h, ["Units"], "Statement holdings", non_negative=True); _finite_numeric(t, ["Units", "Amount"], "Statement transactions", non_negative=True)
     t["Date"]=pd.to_datetime(t["Date"],errors="coerce")
     if not set(t["Investor ID"].astype(str)).issubset(set(h["Investor ID"].astype(str))): raise ValueError("Transactions contain investor IDs absent from the register.")
-    if h["Units"].isna().any() or t[["Units","Amount","Date"]].isna().any().any() or not np.isfinite(h["Units"].to_numpy(dtype=float)).all() or not np.isfinite(t[["Units","Amount"]].to_numpy(dtype=float)).all(): raise ValueError("Invalid statement data.")
-    if nav_per_unit<0: raise ValueError("NAV per unit cannot be negative.")
+    if t["Date"].isna().any(): raise ValueError("Statement transaction dates must be valid.")
+    if isinstance(nav_per_unit, (bool, np.bool_)) or not np.isfinite(float(nav_per_unit)) or nav_per_unit<0: raise ValueError("NAV per unit must be finite and non-negative.")
     h["Statement NAV"]=float(nav_per_unit); h["Closing Value"]=h["Units"]*float(nav_per_unit)
-    return t.merge(h,on="Investor ID",how="left",suffixes=("_Transaction",""))
+    _finite_outputs(h, ["Closing Value"], "Investor statement")
+    result=t.merge(h,on="Investor ID",how="left",suffixes=("_Transaction",""))
+    if result["Investor Name"].isna().any(): raise ValueError("Statement contains unmatched investor IDs.")
+    return result
 
 
 def fund_investor_operations_page() -> None:
@@ -142,69 +179,78 @@ def fund_investor_operations_page() -> None:
 
 def process_fund_distributions(holdings: pd.DataFrame, distribution_per_unit: float, withholding_rate: float=0.0) -> pd.DataFrame:
     cols=["Investor ID","Investor Name","Fund","Currency","Units"]
-    if not set(cols).issubset(holdings.columns) or not 0<=withholding_rate<=1 or distribution_per_unit<0: raise ValueError("Distribution inputs invalid.")
-    d=holdings[cols].copy(); d["Units"]=pd.to_numeric(d["Units"],errors="coerce")
-    if d["Units"].isna().any() or not np.isfinite(d["Units"].to_numpy(dtype=float)).all() or (d["Units"]<0).any(): raise ValueError("Units must be finite and non-negative.")
+    _validate_frame(holdings, cols, "Distribution holdings")
+    if any(isinstance(v, (bool, np.bool_)) for v in [withholding_rate, distribution_per_unit]) or not np.isfinite([withholding_rate, distribution_per_unit]).all() or not 0<=withholding_rate<=1 or distribution_per_unit<0: raise ValueError("Distribution inputs invalid.")
+    d=holdings[cols].copy(); _finite_numeric(d, ["Units"], "Distribution holdings", non_negative=True)
     d["Gross Distribution"]=d["Units"]*float(distribution_per_unit)
     d["Withholding Tax"]=d["Gross Distribution"]*withholding_rate
     d["Net Distribution"]=d["Gross Distribution"]-d["Withholding Tax"]
+    _finite_outputs(d, ["Gross Distribution", "Withholding Tax", "Net Distribution"], "Investor distributions")
     return d
 
 
 def allocate_share_class_nav(classes: pd.DataFrame, fund_net_assets: float, class_expenses: pd.DataFrame|None=None) -> pd.DataFrame:
     cols=["Share Class","Currency","Units Outstanding","Allocation Weight %","Class Fee Rate"]
-    if not set(cols).issubset(classes.columns) or not np.isfinite(float(fund_net_assets)) or fund_net_assets<0: raise ValueError("Share class inputs invalid.")
+    _validate_frame(classes, cols, "Share classes")
+    if isinstance(fund_net_assets, (bool, np.bool_)) or not np.isfinite(float(fund_net_assets)) or fund_net_assets<0: raise ValueError("Share class inputs invalid.")
     d=classes[cols].copy()
-    for c in ["Units Outstanding","Allocation Weight %","Class Fee Rate"]: d[c]=pd.to_numeric(d[c],errors="coerce")
     n=["Units Outstanding","Allocation Weight %","Class Fee Rate"]
-    if d[n].isna().any().any() or not np.isfinite(d[n].to_numpy(dtype=float)).all() or (d[n]<0).any().any() or (d["Units Outstanding"]<=0).any(): raise ValueError("Class units and weights/fees must be finite and valid.")
+    _finite_numeric(d, n, "Share classes", non_negative=True)
+    if d["Units Outstanding"].le(0).any(): raise ValueError("Class units must be positive.")
+    if d["Share Class"].astype(str).str.strip().eq("").any() or d["Share Class"].duplicated().any(): raise ValueError("Share class names must be unique and nonblank.")
     if not np.isclose(d["Allocation Weight %"].sum(),100,atol=1e-6): raise ValueError("Share-class allocation weights must sum to 100%.")
     d["Allocated Net Assets"]=float(fund_net_assets)*d["Allocation Weight %"]/100
     if class_expenses is not None and not class_expenses.empty:
         ec=["Share Class","Class Expenses"]
-        if not set(ec).issubset(class_expenses.columns): raise ValueError("Class expense file missing required columns.")
-        e=class_expenses[ec].copy(); e["Class Expenses"]=pd.to_numeric(e["Class Expenses"],errors="coerce")
-        if e["Class Expenses"].isna().any() or not np.isfinite(e["Class Expenses"].to_numpy(dtype=float)).all() or (e["Class Expenses"]<0).any() or e["Share Class"].duplicated().any(): raise ValueError("Class expenses must be unique and non-negative.")
+        _validate_frame(class_expenses, ec, "Share class expenses")
+        e=class_expenses[ec].copy(); _finite_numeric(e, ["Class Expenses"], "Share class expenses", non_negative=True)
+        if e["Share Class"].duplicated().any(): raise ValueError("Class expenses must be unique and non-negative.")
         d=d.merge(e,on="Share Class",how="left"); d["Class Expenses"]=d["Class Expenses"].fillna(0)
     else: d["Class Expenses"]=0.0
     d["Class Net Assets"]=d["Allocated Net Assets"]-d["Class Expenses"]
     if (d["Class Net Assets"]<0).any(): raise ValueError("Class expenses exceed allocated net assets.")
     d["NAV per Unit"]=d["Class Net Assets"]/d["Units Outstanding"]
+    _finite_outputs(d, ["Allocated Net Assets", "Class Expenses", "Class Net Assets", "NAV per Unit"], "Share class NAV")
     return d
 
 
 def apply_swing_pricing(nav_per_unit: float, net_flow_pct: float, threshold_pct: float, swing_factor_bps: float, direction: str="AUTO") -> dict:
     vals=[nav_per_unit,net_flow_pct,threshold_pct,swing_factor_bps]
-    if not np.isfinite(vals).all() or nav_per_unit<=0 or threshold_pct<0 or swing_factor_bps<0: raise ValueError("Swing pricing inputs invalid.")
+    if any(isinstance(v, (bool, np.bool_)) for v in vals) or not np.isfinite(vals).all() or nav_per_unit<=0 or threshold_pct<0 or swing_factor_bps<0: raise ValueError("Swing pricing inputs invalid.")
     if direction not in ["AUTO","SUBSCRIPTION","REDEMPTION"]: raise ValueError("Invalid swing direction.")
     active=abs(net_flow_pct)>=threshold_pct and swing_factor_bps>0
     side=("SUBSCRIPTION" if net_flow_pct>0 else "REDEMPTION") if direction=="AUTO" else direction
     adjustment=nav_per_unit*swing_factor_bps/10000*(1 if side=="SUBSCRIPTION" else -1) if active else 0.0
-    return {"base_nav":float(nav_per_unit),"swing_active":bool(active),"direction":side,"swing_adjustment":adjustment,"dealing_nav":float(nav_per_unit+adjustment),"net_flow_pct":float(net_flow_pct),"threshold_pct":float(threshold_pct),"swing_factor_bps":float(swing_factor_bps)}
+    result={"base_nav":float(nav_per_unit),"swing_active":bool(active),"direction":side,"swing_adjustment":adjustment,"dealing_nav":float(nav_per_unit+adjustment),"net_flow_pct":float(net_flow_pct),"threshold_pct":float(threshold_pct),"swing_factor_bps":float(swing_factor_bps)}
+    if not np.isfinite([result["swing_adjustment"], result["dealing_nav"]]).all(): raise ValueError("Swing pricing calculation overflowed.")
+    return result
 
 
 def calculate_performance_fee(positions: pd.DataFrame, fee_rate: float, hurdle_rate: float=0.0) -> pd.DataFrame:
     cols=["Investor ID","Units","High Water Mark per Unit","Current NAV per Unit"]
-    if not set(cols).issubset(positions.columns) or not 0<=fee_rate<=1 or hurdle_rate<0: raise ValueError("Performance fee inputs invalid.")
+    _validate_frame(positions, cols, "Performance fee positions")
+    if any(isinstance(v, (bool, np.bool_)) for v in [fee_rate, hurdle_rate]) or not np.isfinite([fee_rate, hurdle_rate]).all() or not 0<=fee_rate<=1 or hurdle_rate<0: raise ValueError("Performance fee inputs invalid.")
     d=positions[cols].copy()
-    for c in cols[1:]: d[c]=pd.to_numeric(d[c],errors="coerce")
-    if d[cols[1:]].isna().any().any() or not np.isfinite(d[cols[1:]].to_numpy(dtype=float)).all() or (d[cols[1:]]<0).any().any(): raise ValueError("Performance fee inputs must be finite and non-negative.")
+    _finite_numeric(d, cols[1:], "Performance fee positions", non_negative=True)
     d["Hurdle NAV"]=d["High Water Mark per Unit"]*(1+hurdle_rate)
     d["Fee Eligible Gain per Unit"]=(d["Current NAV per Unit"]-d["Hurdle NAV"]).clip(lower=0)
     d["Gross Eligible Gain"]=d["Fee Eligible Gain per Unit"]*d["Units"]
     d["Performance Fee"]=d["Gross Eligible Gain"]*fee_rate
     d["Net Value After Fee"]=d["Current NAV per Unit"]*d["Units"]-d["Performance Fee"]
     d["Indicative New High Water Mark"]=np.maximum(d["High Water Mark per Unit"],d["Current NAV per Unit"])
+    _finite_outputs(d, ["Hurdle NAV", "Fee Eligible Gain per Unit", "Gross Eligible Gain", "Performance Fee", "Net Value After Fee", "Indicative New High Water Mark"], "Performance fee")
     return d
 
 
 def run_fund_compliance_checks(portfolio: pd.DataFrame, limits: pd.DataFrame) -> pd.DataFrame:
     pcols=["Fund","Issuer","Asset Class","Market Value","Country","Rating"]
     lcols=["Fund","Rule","Limit Type","Limit %"]
-    if not set(pcols).issubset(portfolio.columns) or not set(lcols).issubset(limits.columns): raise ValueError("Compliance source files missing columns.")
+    _validate_frame(portfolio, pcols, "Compliance portfolio")
+    _validate_frame(limits, lcols, "Compliance limits")
     p=portfolio[pcols].copy(); l=limits[lcols].copy()
-    p["Market Value"]=pd.to_numeric(p["Market Value"],errors="coerce"); l["Limit %"]=pd.to_numeric(l["Limit %"],errors="coerce")
-    if p["Market Value"].isna().any() or l["Limit %"].isna().any() or not np.isfinite(p["Market Value"].to_numpy(dtype=float)).all() or not np.isfinite(l["Limit %"].to_numpy(dtype=float)).all() or (p["Market Value"]<0).any() or ((l["Limit %"]<0)|(l["Limit %"]>100)).any(): raise ValueError("Invalid compliance values.")
+    _finite_numeric(p, ["Market Value"], "Compliance portfolio", non_negative=True)
+    _finite_numeric(l, ["Limit %"], "Compliance limits", non_negative=True)
+    if (l["Limit %"]>100).any(): raise ValueError("Compliance limits must be between 0 and 100.")
     rows=[]
     for _,r in l.iterrows():
         subset=p[p["Fund"].astype(str)==str(r["Fund"])]
@@ -217,20 +263,24 @@ def run_fund_compliance_checks(portfolio: pd.DataFrame, limits: pd.DataFrame) ->
             if threshold not in rating_order or not subset["Rating"].astype(str).str.upper().isin(rating_order).all(): raise ValueError("BELOW_RATING requires supported ratings from AAA through D.")
             subset=subset[subset["Rating"].astype(str).str.upper().map(rating_order)>rating_order[threshold]]
         else: raise ValueError("Limit Type must be ISSUER, ASSET_CLASS, COUNTRY or BELOW_RATING.")
-        total=float(p[p["Fund"].astype(str)==str(r["Fund"])]["Market Value"].sum()); exposure=float(subset["Market Value"].sum()); pct=exposure/total*100 if total else 0
+        total=float(p[p["Fund"].astype(str)==str(r["Fund"])]["Market Value"].sum()); exposure=float(subset["Market Value"].sum())
+        if not np.isfinite([total, exposure]).all(): raise ValueError("Compliance exposure aggregation overflowed.")
+        pct=exposure/total*100 if total else 0
+        if not np.isfinite(pct): raise ValueError("Compliance exposure percentage is non-finite.")
         rows.append({"Fund":r["Fund"],"Rule":r["Rule"],"Limit Type":r["Limit Type"],"Exposure":exposure,"Exposure %":pct,"Limit %":float(r["Limit %"]),"Headroom %":float(r["Limit %"])-pct,"Status":"BREACH" if pct>float(r["Limit %"])+1e-9 else "PASS"})
     return pd.DataFrame(rows)
 
 
 def assess_investor_onboarding(onboarding: pd.DataFrame) -> pd.DataFrame:
     cols=["Investor ID","Identity Verified","Address Verified","Tax Form Received","Sanctions Screening","PEP Review","Risk Rating","Reviewer","Review Date"]
-    if not set(cols).issubset(onboarding.columns): raise ValueError("Onboarding checklist missing required columns.")
+    _validate_frame(onboarding, cols, "Investor onboarding")
     d=onboarding[cols].copy()
     flags=["Identity Verified","Address Verified","Tax Form Received","Sanctions Screening","PEP Review"]
     for c in flags: d[c]=d[c].astype(str).str.strip().str.upper()
     if not d[flags].isin(["YES","NO","PENDING","NOT_REQUIRED"]).all().all(): raise ValueError("Checklist flags must be YES, NO, PENDING or NOT_REQUIRED.")
     d["Review Date"]=pd.to_datetime(d["Review Date"],errors="coerce")
     if d["Investor ID"].astype(str).str.strip().eq("").any() or d["Investor ID"].duplicated().any(): raise ValueError("Investor IDs must be unique and nonblank.")
+    if d["Review Date"].isna().any(): raise ValueError("Every onboarding record requires a valid review date.")
     d["Outstanding Checks"]=d[flags].apply(lambda row:sum(v=="NO" or v=="PENDING" for v in row),axis=1)
     d["Onboarding Status"]=np.where(d[flags].isin(["NO","PENDING"]).any(axis=1),"REVIEW_REQUIRED","CHECKLIST_COMPLETE")
     d.loc[d["Review Date"].isna(),"Onboarding Status"]="REVIEW_REQUIRED"
