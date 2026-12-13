@@ -3,7 +3,9 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from streamlit_app.risk_budgeting import (\n    optimize_risk_budget, risk_contribution, cvar_risk_contribution, optimize_cvar_risk_budget,\n)
+from streamlit_app.risk_budgeting import (
+    optimize_risk_budget, risk_contribution, cvar_risk_contribution, optimize_cvar_risk_budget,
+)
 
 
 class RiskBudgetingTests(unittest.TestCase):
