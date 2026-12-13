@@ -271,11 +271,82 @@ def optimize_cvar_risk_budget(
         "budget_rmse": float(np.sqrt(np.mean(np.square(deviations)))),
     }
 
+
+def build_optimizer_risk_attribution(optimizer_returns: pd.DataFrame, target_weights: dict,
+                                    confidence: float = 0.95, covariance_method: str = "Sample",
+                                    half_life: float = 20.0, annualization_periods: int = 252) -> dict:
+    """Attribute historical volatility and CVaR for the optimizer's selected allocation."""
+    if not isinstance(optimizer_returns, pd.DataFrame) or "Date" not in optimizer_returns.columns:
+        raise ValueError("Optimizer returns must include a Date column.")
+    if not isinstance(target_weights, dict) or not target_weights:
+        raise ValueError("A non-empty optimizer allocation is required.")
+    frame = optimizer_returns.copy()
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+    if frame["Date"].isna().any() or frame["Date"].duplicated().any():
+        raise ValueError("Optimizer return dates must be valid and unique.")
+    frame = frame.set_index("Date").sort_index()
+    frame.columns = [str(column).strip().upper() for column in frame.columns]
+    weights = {str(symbol).strip().upper(): value for symbol, value in target_weights.items()}
+    if any(not symbol for symbol in weights) or len(weights) != len(target_weights):
+        raise ValueError("Optimizer allocation symbols must be non-empty and unique.")
+    if set(weights) != set(frame.columns):
+        raise ValueError("Optimizer allocation symbols must match the historical return columns exactly.")
+    ordered_weights = _numeric_vector([weights[symbol] for symbol in frame.columns], "Optimizer weights")
+    if (ordered_weights < 0).any() or not np.isclose(ordered_weights.sum(), 1.0, atol=1e-5):
+        raise ValueError("Optimizer weights must be long-only and sum to 100%.")
+    volatility = risk_contribution(
+        frame, ordered_weights, covariance_method=covariance_method,
+        half_life=half_life, annualization_periods=annualization_periods,
+    )
+    tail = cvar_risk_contribution(frame, ordered_weights, confidence=confidence)
+    return {"returns": frame, "weights": ordered_weights, "volatility": volatility,
+            "cvar": tail, "strategy": "Optimizer selected allocation"}
+
 def risk_budgeting_page():
     st.title("PORTFOLIO RISK BUDGETING")
     st.caption("Covariance-based Euler risk decomposition and long-only risk-budget optimization. Upload aligned daily asset returns; estimates are historical, not forecasts.")
     uploaded = st.file_uploader("Upload daily returns CSV (Date + ticker columns)", type=["csv"], key="ulil_risk_budget_file")
     if uploaded is None:
+        optimizer_returns = st.session_state.get("ulil_optimizer_source_returns")
+        optimizer_weights = st.session_state.get("ulil_optimizer_handoff_weights")
+        optimizer_strategy = st.session_state.get("ulil_optimizer_handoff_strategy", "Selected optimizer strategy")
+        if isinstance(optimizer_returns, pd.DataFrame) and isinstance(optimizer_weights, dict) and optimizer_weights:
+            with st.expander("DIRECT RISK ATTRIBUTION FROM PORTFOLIO OPTIMIZER", expanded=True):
+                st.caption(f"Selected allocation: {optimizer_strategy}. Historical risk is calculated from the same aligned return sample; no CSV re-upload is required.")
+                confidence = st.selectbox("Historical CVaR confidence", [0.90, 0.95, 0.975, 0.99], index=1, key="ulil_optimizer_risk_cvar_confidence")
+                covariance_method = st.selectbox("Covariance estimator", ["Sample", "EWMA"], key="ulil_optimizer_risk_covariance")
+                half_life = st.number_input("EWMA half-life", min_value=2.0, max_value=252.0, value=20.0, step=1.0, disabled=covariance_method != "EWMA", key="ulil_optimizer_risk_half_life")
+                periods = st.selectbox("Annualization periods", [12, 52, 252, 365], index=2, key="ulil_optimizer_risk_periods")
+                if st.button("ANALYZE OPTIMIZER ALLOCATION RISK", type="primary", use_container_width=True):
+                    try:
+                        st.session_state["ulil_optimizer_risk_attribution"] = build_optimizer_risk_attribution(
+                            optimizer_returns, optimizer_weights, confidence, covariance_method, half_life, periods
+                        )
+                        st.session_state["ulil_optimizer_risk_fingerprint"] = (
+                            optimizer_strategy, tuple(sorted((str(k), float(v)) for k, v in optimizer_weights.items())),
+                            confidence, covariance_method, float(half_life), int(periods)
+                        )
+                    except (ValueError, TypeError, RuntimeError) as exc:
+                        st.error(str(exc))
+                risk_result = st.session_state.get("ulil_optimizer_risk_attribution")
+                risk_fingerprint = (optimizer_strategy, tuple(sorted((str(k), float(v)) for k, v in optimizer_weights.items())),
+                                    confidence, covariance_method, float(half_life), int(periods))
+                if isinstance(risk_result, dict) and st.session_state.get("ulil_optimizer_risk_fingerprint") == risk_fingerprint:
+                    vol = risk_result["volatility"]
+                    tail = risk_result["cvar"]
+                    a, b, c = st.columns(3)
+                    a.metric("ANNUALIZED VOLATILITY", f'{vol["portfolio_volatility"]*100:.2f}%')
+                    b.metric(f"HISTORICAL VaR {confidence:.1%}", f'{tail["var"]*100:.3f}% per observation')
+                    c.metric(f"HISTORICAL CVaR {confidence:.1%}", f'{tail["cvar"]*100:.3f}% per observation')
+                    st.subheader("Euler volatility attribution")
+                    st.dataframe(vol["contributions"], use_container_width=True, hide_index=True)
+                    st.subheader("Historical CVaR tail attribution")
+                    st.dataframe(tail["contributions"], use_container_width=True, hide_index=True)
+                    st.download_button("EXPORT OPTIMIZER RISK ATTRIBUTION", vol["contributions"].merge(
+                        tail["contributions"], on=["Ticker", "Weight %"], how="inner"
+                    ).to_csv(index=False).encode(), "ulil_optimizer_risk_attribution.csv", "text/csv")
+                    st.caption("Historical, long-only, no forecasting. VaR/CVaR are per-observation loss measures; volatility is annualized using the selected period convention.")
+            st.divider()
         st.info("Returns must be decimal values: 0.01 = +1%. Use at least 30 complete observations and two assets.")
         template = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=40, freq="B"),
                                  "ASSET_A": np.linspace(-0.01, 0.012, 40),
