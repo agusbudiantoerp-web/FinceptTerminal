@@ -167,7 +167,8 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
             raise ValueError(f"{label} summary contains non-finite totals.")
     return {"allocations": detail, "summary": summary,
             "currency_summary": currency_summary,
-            "instrument_summary": instrument_summary,\n            "account_summary": account_summary,
+            "instrument_summary": instrument_summary,
+            "account_summary": account_summary,
             "total_filled_quantity": float(summary["Filled Quantity"].sum()),
             "total_allocated_quantity": float(summary["Allocated Quantity"].sum()),
             "total_commission": float(summary["Allocated Commission"].sum()),
@@ -227,5 +228,10 @@ def block_trade_allocation_page() -> None:
                            result["instrument_summary"].to_csv(index=False).encode(),
                            "ulil_block_instrument_summary.csv", "text/csv")
     with t4:
-        st.markdown("- Pro-rata allocation based on approved allocation percentages.\n- Whole-lot rounding uses largest fractional remainder, then priority and account as deterministic tie-breakers.\n- Commission is apportioned by allocated notional.\n- Every fill must have matching instructions; no account is silently dropped.\n- Mixed-currency totals are not FX-normalized.\n- Review mandate restrictions, restricted lists, minimum denominations, client fairness, and applicable market rules before approval.")
+        st.markdown("- Pro-rata allocation based on approved allocation percentages.
+- Whole-lot rounding uses largest fractional remainder, then priority and account as deterministic tie-breakers.
+- Commission is apportioned by allocated notional.
+- Every fill must have matching instructions; no account is silently dropped.
+- Mixed-currency totals are not FX-normalized.
+- Review mandate restrictions, restricted lists, minimum denominations, client fairness, and applicable market rules before approval.")
         st.warning("No live broker, fund administrator, custodian, or regulatory system is connected. Output requires independent approval and reconciliation.")
