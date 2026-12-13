@@ -9,18 +9,31 @@ from scipy.optimize import brentq
 
 def prepare_external_flows(frame: pd.DataFrame) -> pd.DataFrame:
     required = {"Date", "External Flow"}
-    if frame is None or not required.issubset(frame.columns):
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("CSV arus kas harus berupa DataFrame yang tidak kosong.")
+    if frame.columns.has_duplicates:
+        raise ValueError("Kolom cash flow tidak boleh duplikat.")
+    if not required.issubset(frame.columns):
         raise ValueError("CSV wajib memuat kolom Date dan External Flow.")
     data = frame.loc[:, ["Date", "External Flow"]].copy()
+    if data["External Flow"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("External Flow tidak boleh berisi nilai boolean.")
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
     data["External Flow"] = pd.to_numeric(data["External Flow"], errors="coerce")
-    data = data.dropna(subset=["Date", "External Flow"]).sort_values("Date")
+    if data[["Date", "External Flow"]].isna().any().any():
+        raise ValueError("Date dan External Flow harus valid; baris tidak boleh diabaikan.")
+    data = data.sort_values("Date")
     if data.empty:
         raise ValueError("Tidak ada arus kas eksternal yang valid.")
     if not np.isfinite(data["External Flow"].to_numpy(dtype=float)).all():
         raise ValueError("External Flow harus berupa angka finite.")
     data = data.groupby("Date", as_index=False)["External Flow"].sum()
-    if np.isclose(data["External Flow"].abs().sum(), 0.0):
+    if not np.isfinite(data["External Flow"].to_numpy(dtype=float)).all():
+        raise ValueError("Agregasi External Flow overflowed.")
+    gross_flow = float(data["External Flow"].abs().sum())
+    if not np.isfinite(gross_flow):
+        raise ValueError("Gross external flow aggregation overflowed.")
+    if np.isclose(gross_flow, 0.0):
         raise ValueError("Setidaknya satu arus kas eksternal harus non-zero.")
     return data
 
@@ -28,6 +41,8 @@ def prepare_external_flows(frame: pd.DataFrame) -> pd.DataFrame:
 def xirr(cashflows: pd.DataFrame, initial_value: float,
          ending_value: float, valuation_date: str | pd.Timestamp) -> dict:
     """Annualized money-weighted return. External flows use portfolio perspective."""
+    if any(isinstance(value, (bool, np.bool_)) for value in (initial_value, ending_value)):
+        raise ValueError("Portfolio values must be numeric, not boolean.")
     initial_value = float(initial_value)
     ending_value = float(ending_value)
     end_date = pd.to_datetime(valuation_date, errors="coerce", utc=True)
@@ -38,13 +53,18 @@ def xirr(cashflows: pd.DataFrame, initial_value: float,
     if pd.isna(end_date):
         raise ValueError("Valuation date tidak valid.")
     flows = cashflows.copy()
+    if not isinstance(flows, pd.DataFrame) or flows.empty or flows.columns.has_duplicates:
+        raise ValueError("Cashflows harus berupa DataFrame non-empty dengan kolom unik.")
     if not {"Date", "External Flow"}.issubset(flows.columns):
         raise ValueError("Cashflows harus memiliki Date dan External Flow.")
+    if flows["External Flow"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("External Flow must not contain boolean values.")
     flows["Date"] = pd.to_datetime(flows["Date"], errors="coerce", utc=True)
     flows["External Flow"] = pd.to_numeric(flows["External Flow"], errors="coerce")
-    flows = flows.dropna(subset=["Date", "External Flow"])
-    if (flows["Date"] < flows["Date"].min()).any():
-        raise ValueError("Tanggal arus kas tidak valid.")
+    if flows[["Date", "External Flow"]].isna().any().any():
+        raise ValueError("Cashflow dates and amounts must all be valid.")
+    if not np.isfinite(flows["External Flow"].to_numpy(dtype=float)).all():
+        raise ValueError("Cashflow amounts must be finite.")
     start_date = flows["Date"].min()
     if end_date <= start_date:
         raise ValueError("Valuation date harus setelah tanggal arus kas pertama.")
@@ -57,12 +77,16 @@ def xirr(cashflows: pd.DataFrame, initial_value: float,
     cf = pd.DataFrame(dated, columns=["Date", "Cash Flow"])
     cf = cf.groupby("Date", as_index=False)["Cash Flow"].sum().sort_values("Date")
     amounts = cf["Cash Flow"].to_numpy(dtype=float)
+    if not np.isfinite(amounts).all():
+        raise ValueError("Aggregated investor cash flows overflowed.")
     if not (np.any(amounts < 0) and np.any(amounts > 0)):
         raise ValueError("XIRR membutuhkan setidaknya satu arus kas negatif dan satu positif.")
     years = ((cf["Date"] - start_date).dt.total_seconds() / (365.0 * 86400.0)).to_numpy()
 
     def npv(rate: float) -> float:
-        return float(np.sum(amounts / np.power(1.0 + rate, years)))
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            result = float(np.sum(amounts / np.power(1.0 + rate, years)))
+        return result
 
     # Search a broad, logarithmically spaced domain and retain every bracketed root.
     grid = np.concatenate((np.linspace(-0.9999, 1.0, 500),
@@ -76,7 +100,7 @@ def xirr(cashflows: pd.DataFrame, initial_value: float,
             continue
         if fl == 0:
             roots.append(left)
-        elif fl * fr < 0:
+        elif np.signbit(fl) != np.signbit(fr):
             try:
                 roots.append(float(brentq(npv, left, right, maxiter=500)))
             except (ValueError, RuntimeError):
@@ -98,18 +122,25 @@ def xirr(cashflows: pd.DataFrame, initial_value: float,
 
 def modified_dietz(cashflows: pd.DataFrame, initial_value: float,
                    ending_value: float, valuation_date: str | pd.Timestamp) -> dict:
+    if any(isinstance(value, (bool, np.bool_)) for value in (initial_value, ending_value)):
+        raise ValueError("Portfolio values must be numeric, not boolean.")
     initial_value, ending_value = float(initial_value), float(ending_value)
     end_date = pd.to_datetime(valuation_date, errors="coerce", utc=True)
     if not np.isfinite(initial_value) or initial_value < 0 or not np.isfinite(ending_value) or ending_value < 0:
         raise ValueError("Portfolio values harus finite dan tidak negatif.")
     if pd.isna(end_date):
         raise ValueError("Valuation date tidak valid.")
+    if not isinstance(cashflows, pd.DataFrame) or cashflows.empty or cashflows.columns.has_duplicates:
+        raise ValueError("Cashflows harus berupa DataFrame non-empty dengan kolom unik.")
+    if not {"Date", "External Flow"}.issubset(cashflows.columns):
+        raise ValueError("Cashflows harus memiliki Date dan External Flow.")
     flows = cashflows.copy()
+    if flows["External Flow"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("External Flow must not contain boolean values.")
     flows["Date"] = pd.to_datetime(flows["Date"], errors="coerce", utc=True)
     flows["External Flow"] = pd.to_numeric(flows["External Flow"], errors="coerce")
-    flows = flows.dropna(subset=["Date", "External Flow"])
-    if flows.empty:
-        raise ValueError("Minimal satu external flow diperlukan.")
+    if flows[["Date", "External Flow"]].isna().any().any() or not np.isfinite(flows["External Flow"].to_numpy(dtype=float)).all():
+        raise ValueError("Cashflow dates and amounts must all be valid and finite.")
     start_date = flows["Date"].min()
     days = (end_date - start_date).total_seconds() / 86400
     if days <= 0 or (flows["Date"] > end_date).any():
@@ -117,11 +148,19 @@ def modified_dietz(cashflows: pd.DataFrame, initial_value: float,
     elapsed = (flows["Date"] - start_date).dt.total_seconds() / 86400
     weights = (days - elapsed) / days
     net_flow = float(flows["External Flow"].sum())
-    denominator = initial_value + float((weights * flows["External Flow"]).sum())
+    weighted_flows = weights.to_numpy(dtype=float) * flows["External Flow"].to_numpy(dtype=float)
+    net_flow = float(flows["External Flow"].sum())
+    denominator = initial_value + float(weighted_flows.sum())
+    numerator = ending_value - initial_value - net_flow
+    result_values = np.array([net_flow, denominator, numerator, days], dtype=float)
+    if not np.isfinite(weighted_flows).all() or not np.isfinite(result_values).all():
+        raise ValueError("Modified Dietz cash-flow calculation overflowed.")
     if denominator <= 0:
         raise ValueError("Modified Dietz denominator harus positif.")
-    numerator = ending_value - initial_value - net_flow
-    return {"return": numerator / denominator, "pnl": numerator,
+    period_return = numerator / denominator
+    if not np.isfinite(period_return):
+        raise ValueError("Modified Dietz return calculation overflowed.")
+    return {"return": period_return, "pnl": numerator,
             "net_external_flows": net_flow, "weighted_capital": denominator,
             "period_days": days}
 
