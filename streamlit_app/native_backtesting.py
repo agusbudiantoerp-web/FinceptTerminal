@@ -159,9 +159,59 @@ def validate_monte_carlo_request(payload: dict) -> None:
             raise ValueError(f"{field} must be finite and between {low} and {high}.")
 
 
+
+def validate_optimization_request(payload: dict) -> None:
+    """Validate native Fincept parameter-search controls before running optimization."""
+    if not isinstance(payload, dict):
+        raise ValueError("Optimization request must be an object.")
+    method = payload.get("optimizeMethod", "grid")
+    if not isinstance(method, str) or method not in {"grid", "random"}:
+        raise ValueError("Optimization method must be grid or random.")
+    objective = payload.get("optimizeObjective", "sharpe")
+    allowed = {"sharpe", "sortino", "calmar", "return", "cagr", "max_drawdown",
+               "omega", "profit_factor", "win_rate", "sqn"}
+    if not isinstance(objective, str) or objective not in allowed:
+        raise ValueError("Unsupported optimization objective.")
+    ranges = payload.get("paramRanges")
+    if not isinstance(ranges, dict) or not ranges or len(ranges) > 30:
+        raise ValueError("Optimization requires 1 to 30 parameter ranges.")
+    for name, spec in ranges.items():
+        if not isinstance(name, str) or not name.strip() or len(name) > 80 or not isinstance(spec, dict):
+            raise ValueError("Each optimization parameter must have a named range object.")
+        try:
+            low, high, step = (float(spec.get(k)) for k in ("min", "max", "step"))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"Range for {name} must include numeric min, max and step.") from None
+        if not all(math.isfinite(v) for v in (low, high, step)) or high < low or step <= 0:
+            raise ValueError(f"Range for {name} must be finite, ordered and use a positive step.")
+        if (high - low) / step > 10000:
+            raise ValueError(f"Range for {name} contains too many values.")
+    for field, default, low, high in (("maxIterations", 100, 1, 5000), ("seed", 7, 0, 2147483647)):
+        value = payload.get(field, default)
+        if isinstance(value, bool):
+            raise ValueError(f"{field} must be an integer.")
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{field} must be an integer.") from None
+        if not math.isfinite(number) or not number.is_integer() or not low <= number <= high:
+            raise ValueError(f"{field} must be an integer between {low} and {high}.")
+    holdout = payload.get("holdoutFraction", 0.0)
+    if isinstance(holdout, bool):
+        raise ValueError("Holdout fraction must be between 0 and 0.5.")
+    try:
+        holdout = float(holdout)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Holdout fraction must be between 0 and 0.5.") from None
+    if not math.isfinite(holdout) or not 0 <= holdout <= 0.5:
+        raise ValueError("Holdout fraction must be between 0 and 0.5.")
+
+
 def _native_backtest_call(command: str, payload: dict, timeout: int = 600):
-    if command in {"run_backtest", "monte_carlo"}:
+    if command in {"run_backtest", "monte_carlo", "optimize"}:
         validate_backtest_request(payload)
+    if command == "optimize":
+        validate_optimization_request(payload)
     if command == "monte_carlo":
         validate_monte_carlo_request(payload)
     if not PROVIDER.is_file():
@@ -293,8 +343,76 @@ def native_backtesting_page():
                 wf_step_days = int(st.number_input("Advance each window (days)", min_value=1, max_value=365, value=63, step=7))
             st.caption("Each test window is evaluated by the native engine using the same frozen strategy configuration. Training windows roll forward; this is not automatic parameter optimization.")
 
+        numeric_param_specs = [
+            spec for spec in params_spec
+            if spec.get("type") in {"int", "float"} and spec.get("id")
+        ]
+        run_optimization = st.checkbox(
+            "Optimize strategy parameters with native Fincept engine (DSR + PBO)",
+            value=False, disabled=not numeric_param_specs, key="native_bt_optimize_enabled",
+        )
+        optimization_method, optimization_objective = "grid", "sharpe"
+        optimization_iterations, optimization_seed, optimization_holdout = 100, 7, 0.20
+        if run_optimization:
+            st.caption("The original Fincept optimizer evaluates the registered strategy for each parameter combination, then calculates Deflated Sharpe Ratio and CSCV Probability of Backtest Overfitting.")
+            o1, o2, o3 = st.columns(3)
+            with o1:
+                optimization_method = st.selectbox("Search method", ["grid", "random"], key="native_bt_opt_method")
+                optimization_objective = st.selectbox(
+                    "Optimization objective",
+                    ["sharpe", "sortino", "calmar", "return", "cagr", "max_drawdown",
+                     "omega", "profit_factor", "win_rate", "sqn"],
+                    key="native_bt_opt_objective",
+                )
+            with o2:
+                optimization_iterations = int(st.number_input(
+                    "Maximum combinations", min_value=1, max_value=5000, value=100, step=25,
+                    key="native_bt_opt_iterations",
+                ))
+                optimization_seed = int(st.number_input(
+                    "Search seed", min_value=0, max_value=2147483647, value=7,
+                    key="native_bt_opt_seed",
+                ))
+            with o3:
+                optimization_holdout = float(st.slider(
+                    "Untouched holdout fraction (%)", min_value=0, max_value=50, value=20, step=5,
+                    key="native_bt_opt_holdout",
+                )) / 100.0
+            st.markdown("**Parameter search ranges**")
+            optimization_ranges = {}
+            for index, spec in enumerate(numeric_param_specs):
+                pid = str(spec.get("id"))
+                label = str(spec.get("label") or spec.get("name") or pid)
+                is_int = spec.get("type") == "int"
+                current = float(spec.get("default") if spec.get("default") is not None else spec.get("min", 1))
+                low_default = float(spec.get("min", max(0.0, current * 0.5)))
+                high_default = float(spec.get("max", max(low_default + 1.0, current * 1.5)))
+                if high_default <= low_default:
+                    high_default = low_default + (1 if is_int else 0.01)
+                step_default = float(spec.get("step", 1 if is_int else max(0.01, (high_default-low_default)/10)))
+                st.caption(f"{label} · {pid}")
+                ra, rb, rc = st.columns(3)
+                with ra:
+                    low = st.number_input(
+                        f"{label} minimum", value=low_default, key=f"native_bt_opt_{index}_min"
+                    )
+                with rb:
+                    high = st.number_input(
+                        f"{label} maximum", value=high_default, key=f"native_bt_opt_{index}_max"
+                    )
+                with rc:
+                    step = st.number_input(
+                        f"{label} step", min_value=0.000001, value=max(0.000001, step_default),
+                        format="%.6f", key=f"native_bt_opt_{index}_step"
+                    )
+                if is_int:
+                    low, high, step = int(round(low)), int(round(high)), int(round(step))
+                optimization_ranges[pid] = {"min": low, "max": high, "step": step}
+        else:
+            optimization_ranges = {}
+
         st.subheader("Monte Carlo robustness")
-        run_monte_carlo = st.checkbox("Run Monte Carlo after the backtest", value=False, key="native_bt_mc_enabled")
+        run_monte_carlo = st.checkbox("Run Monte Carlo after the backtest", value=False, disabled=run_optimization, key="native_bt_mc_enabled")
         mc_method = "block_bootstrap"
         mc_simulations, mc_seed, mc_block_size, mc_ruin_level = 2000, 42, 20.0, 0.5
         if run_monte_carlo:
@@ -395,6 +513,15 @@ def native_backtesting_page():
                 "params": params,
             },
         }
+        if run_optimization:
+            payload.update({
+                "paramRanges": optimization_ranges,
+                "optimizeMethod": optimization_method,
+                "optimizeObjective": optimization_objective,
+                "maxIterations": optimization_iterations,
+                "seed": optimization_seed,
+                "holdoutFraction": optimization_holdout,
+            })
         if run_monte_carlo:
             payload.update({
                 "mcMethod": mc_method,
@@ -403,6 +530,9 @@ def native_backtesting_page():
                 "mcBlockSize": mc_block_size,
                 "mcRuinLevel": mc_ruin_level,
             })
+        if run_optimization and (use_holdout or use_walk_forward):
+            st.error("Native parameter optimization uses its own optional untouched holdout. Turn off the frozen-parameter validation options.")
+            return
         if use_holdout and use_walk_forward:
             st.error("Choose either a single holdout or rolling walk-forward validation, not both.")
             return
@@ -411,7 +541,9 @@ def native_backtesting_page():
                 holdout_data = None
                 walk_forward_data = None
                 diagnostics = ""
-                if use_walk_forward:
+                if run_optimization:
+                    result, diagnostics = _native_backtest_call("optimize", payload, timeout=2700)
+                elif use_walk_forward:
                     windows = build_walk_forward_windows(
                         start, end, wf_train_days, wf_test_days, wf_step_days
                     )
@@ -502,6 +634,86 @@ def native_backtesting_page():
                 monte_carlo_result = mc_response.get("data") or {}
             except Exception as exc:
                 st.warning(f"Backtest completed, but Monte Carlo did not: {exc}")
+        if run_optimization:
+            st.session_state["native_bt_last_optimization"] = data
+            st.subheader("Native Fincept parameter optimization")
+            best_perf = data.get("bestPerformance") or {}
+            best_params = data.get("bestParameters") or {}
+            st.json(best_params)
+            metric_defs = [
+                ("Best objective", data.get("bestObjectiveValue"), "number"),
+                ("Best Sharpe", best_perf.get("sharpeRatio"), "number"),
+                ("CAGR", best_perf.get("cagr"), "percent"),
+                ("Max drawdown", best_perf.get("maxDrawdown"), "percent"),
+                ("Evaluated trials", data.get("iterations"), "number"),
+                ("Elapsed seconds", data.get("elapsedSec"), "number"),
+            ]
+            metric_cols = st.columns(3)
+            for metric_col, (label, value, kind) in zip(metric_cols * 2, metric_defs):
+                if value is None:
+                    shown = "—"
+                elif kind == "percent":
+                    shown = f"{float(value) * 100:.2f}%"
+                else:
+                    shown = f"{float(value):,.3f}" if isinstance(value, (int, float)) else str(value)
+                metric_col.metric(label, shown)
+            overfit = data.get("overfitting") or {}
+            st.subheader("Selection-aware statistical robustness")
+            robust_metrics = [
+                ("Deflated Sharpe Ratio", overfit.get("deflatedSharpe"), "percent"),
+                ("Probability of Backtest Overfitting", overfit.get("pbo"), "percent"),
+                ("Probabilistic Sharpe", overfit.get("probabilisticSharpe"), "percent"),
+                ("Expected maximum Sharpe", overfit.get("expectedMaxSharpe"), "number"),
+                ("Effective trials", overfit.get("effectiveTrials"), "number"),
+                ("OOS loss probability", overfit.get("probOosLoss"), "percent"),
+            ]
+            robust_cols = st.columns(3)
+            for metric_col, (label, value, kind) in zip(robust_cols * 2, robust_metrics):
+                shown = "Not estimable" if value is None else (
+                    f"{float(value) * 100:.2f}%" if kind == "percent" else f"{float(value):,.3f}"
+                )
+                metric_col.metric(label, shown)
+            if overfit.get("pboReason"):
+                st.info("PBO unavailable: " + str(overfit["pboReason"]))
+            st.caption(str(overfit.get("method") or "DSR / CSCV robustness statistics from the native Fincept engine."))
+            if data.get("holdout"):
+                holdout = data["holdout"]
+                st.subheader("Untouched chronological holdout")
+                hold_frame = pd.DataFrame([
+                    {"Metric": key, "In sample": value}
+                    for key, value in (holdout.get("inSample") or {}).items()
+                ])
+                out_map = holdout.get("outOfSample") or {}
+                if not hold_frame.empty:
+                    hold_frame["Out of sample"] = hold_frame["Metric"].map(out_map)
+                    st.dataframe(hold_frame, use_container_width=True, hide_index=True)
+                st.caption(f"Holdout split date: {holdout.get('splitDate') or 'not returned'}")
+            result_rows = data.get("allResults") or []
+            if result_rows:
+                flattened = []
+                for row in result_rows:
+                    flattened.append({
+                        **(row.get("parameters") or {}),
+                        "Objective": row.get("objectiveValue"),
+                        **(row.get("performance") or {}),
+                    })
+                st.subheader("Ranked parameter combinations")
+                st.dataframe(pd.DataFrame(flattened), use_container_width=True, hide_index=True)
+            if data.get("warnings"):
+                for warning in data["warnings"]:
+                    if isinstance(warning, dict):
+                        st.warning(str(warning.get("message") or warning))
+            st.download_button(
+                "EXPORT OPTIMIZATION + DSR/PBO REPORT JSON",
+                json.dumps(data, indent=2, ensure_ascii=False, default=str).encode("utf-8"),
+                "native_fincept_optimization_dsr_pbo.json",
+                "application/json",
+            )
+            st.caption("DSR and PBO are diagnostics of historical strategy selection and trial multiplicity. They do not guarantee future performance or eliminate model/data bias.")
+            if diagnostics:
+                with st.expander("Optimization engine diagnostics"):
+                    st.code(diagnostics[-8000:])
+            return
         stats = data.get("statistics") or {}
         costs = data.get("costs") or {}
         st.session_state["native_bt_last_result"] = data
