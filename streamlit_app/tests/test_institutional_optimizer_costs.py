@@ -41,6 +41,36 @@ class InstitutionalOptimizerCostTests(unittest.TestCase):
         )
         self.assertTrue(np.isfinite(allocations.select_dtypes(include=[np.number])).all().all())
 
+    def test_historical_cvar_strategy_is_included_and_feasible(self):
+        result = optimize_institutional_portfolio(
+            sample_returns(), min_weight=0.05, max_weight=0.70,
+            cvar_confidence=0.95, candidates=150, frontier_points=5,
+        )
+        allocations = result["allocations"]
+        self.assertIn("Minimum CVaR", allocations["Strategy"].tolist())
+        self.assertIn("Historical CVaR", allocations.columns)
+        self.assertTrue(np.isfinite(allocations["Historical CVaR"]).all())
+        weights = result["cvar"]["weights"]
+        self.assertAlmostEqual(float(weights.sum()), 1.0, places=7)
+        self.assertTrue((weights >= 0.05 - 1e-7).all())
+        self.assertTrue((weights <= 0.70 + 1e-7).all())
+        self.assertGreater(result["cvar"]["cvar"], 0.0)
+
+    def test_cvar_target_return_constraint_is_enforced(self):
+        result = optimize_institutional_portfolio(
+            sample_returns(), cvar_target_annual_return=-0.10,
+            cvar_confidence=0.90, candidates=100, frontier_points=5,
+        )
+        achieved = float(
+            result["cvar"]["weights"]
+            @ result["annualized_expected_returns"]["Expected Return"].to_numpy()
+        )
+        self.assertGreaterEqual(achieved, -0.10 - 1e-8)
+
+    def test_cvar_confidence_validation(self):
+        with self.assertRaisesRegex(ValueError, "confidence"):
+            optimize_institutional_portfolio(sample_returns(), cvar_confidence=1.0)
+
     def test_rejects_boolean_annualization_frequency(self):
         with self.assertRaisesRegex(ValueError, "Frekuensi"):
             optimize_institutional_portfolio(sample_returns(), periods_per_year=True)
