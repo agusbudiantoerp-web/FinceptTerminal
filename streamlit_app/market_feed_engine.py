@@ -9,6 +9,11 @@ import requests
 import streamlit as st
 import yfinance as yf
 
+try:
+    from .market_data_warehouse import archive_feed_snapshot
+except ImportError:
+    from market_data_warehouse import archive_feed_snapshot
+
 
 QUOTE_COLUMNS = ["Symbol", "Provider", "Last", "Change", "Change %", "Volume", "Timestamp UTC", "Age seconds", "Status", "Message"]
 
@@ -301,6 +306,13 @@ def market_feed_engine_page() -> None:
             "Age seconds": st.column_config.NumberColumn(format="%.1f s"),
         })
         st.download_button("EXPORT QUOTE SNAPSHOT", quotes.to_csv(index=False).encode("utf-8"), "ulil_market_feed_snapshot.csv", "text/csv")
+        if st.button("ARCHIVE VALID QUOTES TO MARKET DATA WAREHOUSE", key="feed_archive_warehouse"):
+            try:
+                archived = archive_feed_snapshot(quotes)
+                st.success(f"Archived {archived} quote observation(s) to the local market data warehouse.")
+            except (ValueError, TypeError) as exc:
+                st.error(f"Quote archive rejected: {exc}")
+
     if comparisons:
         comparison_frame = pd.concat(comparisons, ignore_index=True)
         st.subheader("Cross-provider price & timestamp comparison")
