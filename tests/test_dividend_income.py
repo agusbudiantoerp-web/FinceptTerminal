@@ -4,7 +4,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
 
 import pandas as pd
 import pytest
-from dividend_income import add_event, import_events, list_events, validate_event
+from dividend_income import add_event, import_events, list_events, validate_event, audit_dividend_ledger_reconciliation
 
 
 def event(**overrides):
@@ -100,3 +100,43 @@ def test_received_dividend_currency_must_match_account(tmp_path):
     update_status(event_id, "RECEIVED", dividend_db)
     with pytest.raises(ValueError, match="berbeda"):
         post_received_dividend(event_id, dividend_db, portfolio_db)
+
+
+def test_dividend_posting_reconciliation_reports_received_and_missing(tmp_path):
+    from portfolio_ledger import account_snapshot, create_account
+    from dividend_income import update_status, post_received_dividend
+    dividend_db, portfolio_db = tmp_path / "dividends.sqlite3", tmp_path / "portfolio.sqlite3"
+    create_account("PAPER-01", "Test", 1000, currency="IDR", path=portfolio_db)
+    received_id = add_event(event(), dividend_db)
+    missing_id = add_event(event(symbol="TLKM.JK", gross_amount=50000, withholding=5000, net_amount=45000), dividend_db)
+    update_status(received_id, "RECEIVED", dividend_db)
+    update_status(missing_id, "RECEIVED", dividend_db)
+    post_received_dividend(received_id, dividend_db, portfolio_db)
+    audit = audit_dividend_ledger_reconciliation(list_events("PAPER-01", dividend_db), account_snapshot("PAPER-01", portfolio_db))
+    result = dict(zip(audit["Event ID"], audit["Reconciliation"]))
+    assert result[received_id] == "POSTED_MATCH"
+    assert result[missing_id] == "MISSING_POSTING"
+
+
+def test_dividend_reconciliation_detects_amount_and_lifecycle_mismatch(tmp_path):
+    from portfolio_ledger import account_snapshot, create_account, post_cash_adjustment
+    from dividend_income import update_status
+    dividend_db, portfolio_db = tmp_path / "dividends.sqlite3", tmp_path / "portfolio.sqlite3"
+    create_account("PAPER-01", "Test", 1000, currency="IDR", path=portfolio_db)
+    expected_id = add_event(event(), dividend_db)
+    cancelled_id = add_event(event(symbol="TLKM.JK"), dividend_db)
+    update_status(cancelled_id, "CANCELLED", dividend_db)
+    post_cash_adjustment("PAPER-01", f"DIVIDEND:{expected_id}", 90000, "IDR", "Unexpected expected event", path=portfolio_db, transaction_type="DIVIDEND")
+    post_cash_adjustment("PAPER-01", f"DIVIDEND:{cancelled_id}", 90000, "IDR", "Cancelled event posted", path=portfolio_db, transaction_type="DIVIDEND")
+    audit = audit_dividend_ledger_reconciliation(list_events("PAPER-01", dividend_db), account_snapshot("PAPER-01", portfolio_db))
+    result = dict(zip(audit["Event ID"], audit["Reconciliation"]))
+    assert result[expected_id] == "UNEXPECTED_POSTING"
+    assert result[cancelled_id] == "CANCELLED_BUT_POSTED"
+
+
+def test_dividend_reconciliation_rejects_invalid_snapshot_and_ignores_other_accounts():
+    with pytest.raises(ValueError, match="snapshot"):
+        audit_dividend_ledger_reconciliation(pd.DataFrame(), {})
+    frame = pd.DataFrame([{"event_id": 1, "account_id": "OTHER", "symbol": "ABC", "currency": "IDR", "net_amount": 10, "status": "RECEIVED"}])
+    snap = {"account": {"account_id": "PAPER-01", "currency": "IDR"}, "transactions": []}
+    assert audit_dividend_ledger_reconciliation(frame, snap).empty
