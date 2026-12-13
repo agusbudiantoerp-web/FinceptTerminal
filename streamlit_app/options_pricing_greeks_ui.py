@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 from options_pricing_greeks import (black_scholes_greeks, implied_volatility,
@@ -124,6 +125,42 @@ def options_pricing_greeks_page():
             calibrated=st.session_state["ulil_option_surface"]
             diagnostics=st.session_state["ulil_option_surface_diagnostics"]
             st.dataframe(calibrated,use_container_width=True,hide_index=True)
+            call_surface = calibrated[calibrated["option_type"] == "CALL"]
+            if not call_surface.empty:
+                iv_grid = call_surface.pivot(index="maturity_years", columns="strike", values="implied_volatility").sort_index()
+                if len(iv_grid.index) >= 2 and len(iv_grid.columns) >= 2:
+                    surface_figure = go.Figure(data=[go.Surface(
+                        x=iv_grid.columns.to_numpy(), y=iv_grid.index.to_numpy(),
+                        z=iv_grid.to_numpy() * 100, colorbar={"title": "IV (%)"},
+                        hovertemplate="Strike: %{x}<br>Tenor: %{y:.3f}y<br>IV: %{z:.2f}%<extra></extra>"
+                    )])
+                    surface_figure.update_layout(
+                        title="3D Implied Volatility Surface — Call Quotes",
+                        scene={"xaxis_title": "Strike", "yaxis_title": "Maturity (years)", "zaxis_title": "Implied Volatility (%)"},
+                        height=560, margin={"l": 0, "r": 0, "t": 50, "b": 0}
+                    )
+                    st.plotly_chart(surface_figure, use_container_width=True)
+                else:
+                    st.info("At least two distinct strikes and maturities are required for the 3D surface. The calibrated table remains available.")
+            smile_figure = go.Figure()
+            for tenor, group in call_surface.groupby("maturity_years"):
+                smile_figure.add_trace(go.Scatter(
+                    x=group["strike"], y=group["implied_volatility"] * 100,
+                    mode="lines+markers", name=f"{tenor:g}y"
+                ))
+            if not smile_figure.data:
+                put_surface = calibrated[calibrated["option_type"] == "PUT"]
+                for tenor, group in put_surface.groupby("maturity_years"):
+                    smile_figure.add_trace(go.Scatter(
+                        x=group["strike"], y=group["implied_volatility"] * 100,
+                        mode="lines+markers", name=f"{tenor:g}y PUT"
+                    ))
+            smile_figure.update_layout(
+                title="Implied Volatility Smile by Expiry", xaxis_title="Strike",
+                yaxis_title="Implied Volatility (%)", height=380
+            )
+            if smile_figure.data:
+                st.plotly_chart(smile_figure, use_container_width=True)
             st.metric("Calibrated option contracts",len(calibrated))
             d1,d2=st.columns(2)
             d1.metric("Calendar total-variance check","PASS" if diagnostics["calendar_pass"] else "REVIEW",f"{len(diagnostics['calendar_violations'])} violations")
