@@ -61,3 +61,38 @@ def test_rating_transition_probabilities_sum_to_one():
     counts, probs = analyze_rating_migrations(migrations)
     assert probs.loc["A"].sum() == pytest.approx(1.0)
     assert probs.loc["BBB"].sum() == pytest.approx(1.0)
+
+
+def test_credit_inputs_reject_boolean_values_and_fractional_simulations():
+    bad = DATA.copy()
+    bad.loc[0, "ead"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        validate_credit_exposures(bad)
+    with pytest.raises(ValueError, match="whole number"):
+        analyze_credit_portfolio(DATA, simulations=1000.5)
+    with pytest.raises(ValueError, match="seed"):
+        analyze_credit_portfolio(DATA, simulations=1000, seed=True)
+    with pytest.raises(ValueError, match="boolean"):
+        analyze_credit_portfolio(DATA, pd_multiplier=True, simulations=1000)
+
+
+def test_credit_concentration_aggregation_overflow_is_rejected():
+    bad = DATA.copy()
+    bad["ead"] = [1e308, 1e308, 1e308]
+    with pytest.raises(ValueError, match="overflowed|numeric range"):
+        analyze_credit_portfolio(bad, simulations=1000)
+
+
+def test_migration_counts_and_horizon_reject_booleans():
+    with pytest.raises(ValueError, match="boolean"):
+        analyze_rating_migrations(pd.DataFrame([
+            {"from_rating":"A","to_rating":"A","count":True}
+        ]))
+    from credit_portfolio_intelligence import migration_implied_credit_loss
+    migrations = pd.DataFrame([
+        {"from_rating":"BBB","to_rating":"BBB","count":90},
+        {"from_rating":"BBB","to_rating":"D","count":10},
+    ])
+    _, probs = analyze_rating_migrations(migrations)
+    with pytest.raises(ValueError, match="whole number"):
+        migration_implied_credit_loss(DATA, probs, {"BBB":0.01,"BB":0.04,"A":0.002}, horizon_years=True)
