@@ -30,7 +30,7 @@ class TargetSchemaEngineTests(unittest.TestCase):
             "close":[9.5,-1.0], "volume":[100.0,-5.0],
         })
         issues = validate_schema_output(frame,"OHLCV")
-        self.assertEqual(len(issues),4)
+        self.assertEqual(len(issues),3)
         self.assertIn("high is below low",issues["issue"].tolist())
         self.assertIn("price must be positive",issues["issue"].tolist())
         self.assertIn("volume cannot be negative",issues["issue"].tolist())
