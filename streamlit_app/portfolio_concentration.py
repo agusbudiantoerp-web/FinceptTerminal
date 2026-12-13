@@ -150,7 +150,7 @@ def portfolio_concentration_page() -> None:
     st.caption(f'Snapshot: {result["snapshot_date"].date()} · Total market value: {result["total_market_value"]:,.2f} {result["currency"]}')
     st.subheader("Historical concentration trend")
     st.caption("Each date is calculated independently. Market values are not compared across currencies.")
-    st.line_chart(history.set_index("Snapshot Date")[["HHI", "Sector HHI", "Industry HHI", "Issuer HHI"]])
+    st.line_chart(history.set_index("Snapshot Date")[["HHI", "Sector HHI", "Industry HHI", "Issuer HHI", "Account HHI"]])
     st.dataframe(history, use_container_width=True, hide_index=True)
     st.download_button(
         "EXPORT FULL CONCENTRATION HISTORY CSV",
@@ -200,6 +200,7 @@ def calculate_concentration_history(frame: pd.DataFrame) -> pd.DataFrame:
             "Sector HHI": metrics["sector_hhi"],
             "Industry HHI": metrics["industry_hhi"],
             "Issuer HHI": metrics["issuer_hhi"],
+            "Account HHI": metrics["account_hhi"],
         })
     history = pd.DataFrame(rows).sort_values("Snapshot Date").reset_index(drop=True)
     numeric = history.select_dtypes(include=[np.number]).to_numpy(dtype=float)
