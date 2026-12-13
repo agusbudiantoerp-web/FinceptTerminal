@@ -14,11 +14,17 @@ def calculate_rebalance(holdings: pd.DataFrame, transaction_cost_bps: float = 10
         raise ValueError("Required input: a DataFrame with Ticker, Current Value, Target Weight.")
     if holdings.empty:
         raise ValueError("Portfolio holdings cannot be empty.")
+    if holdings.columns.has_duplicates:
+        raise ValueError("Portfolio input columns must be unique.")
     frame = holdings.copy()
+    if frame["Ticker"].isna().any():
+        raise ValueError("Ticker values must be non-empty and unique.")
     frame["Ticker"] = frame["Ticker"].astype(str).str.strip().str.upper()
     if (frame["Ticker"] == "").any() or frame["Ticker"].duplicated().any():
         raise ValueError("Ticker values must be non-empty and unique.")
     for col in ("Current Value", "Target Weight"):
+        if frame[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{col} cannot contain boolean values.")
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     if frame[["Current Value", "Target Weight"]].isna().any().any():
         raise ValueError("Current Value and Target Weight must be numeric.")
@@ -28,6 +34,21 @@ def calculate_rebalance(holdings: pd.DataFrame, transaction_cost_bps: float = 10
         raise ValueError("Inputs must be finite.")
     if (values < 0).any() or (weights < 0).any():
         raise ValueError("This rebalancer supports long-only holdings and target weights.")
+    scalar_inputs = {
+        "transaction_cost_bps": transaction_cost_bps,
+        "min_trade_value": min_trade_value,
+        "drift_threshold_pct": drift_threshold_pct,
+        "cash_reserve_pct": cash_reserve_pct,
+    }
+    if any(isinstance(value, (bool, np.bool_)) for value in scalar_inputs.values()):
+        raise ValueError("Rebalancing parameters must be numeric, not boolean.")
+    try:
+        transaction_cost_bps, min_trade_value, drift_threshold_pct, cash_reserve_pct = (
+            float(transaction_cost_bps), float(min_trade_value),
+            float(drift_threshold_pct), float(cash_reserve_pct)
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Rebalancing parameters must be numeric.") from exc
     if not np.isfinite(transaction_cost_bps) or transaction_cost_bps < 0 or transaction_cost_bps > 5000:
         raise ValueError("Transaction cost must be between 0 and 5,000 bps.")
     if not np.isfinite(min_trade_value) or not np.isfinite(drift_threshold_pct) or min_trade_value < 0 or drift_threshold_pct < 0:
