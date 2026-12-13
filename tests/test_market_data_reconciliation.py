@@ -39,6 +39,27 @@ class MarketDataReconciliationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_provider_quotes(pd.DataFrame({"Symbol": ["A"], "Provider": ["X"], "Last": [0], "Timestamp": ["bad"]}))
 
+    def test_rejects_duplicate_provider_quote_observation(self):
+        duplicate = pd.concat([self.quotes.iloc[[0]], self.quotes.iloc[[0]]], ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "Duplicate symbol/provider/timestamp"):
+            normalize_provider_quotes(duplicate)
+
+    def test_rejects_invalid_or_duplicate_holiday_dates(self):
+        with self.assertRaisesRegex(ValueError, "valid date"):
+            build_session_calendar(
+                date(2026, 1, 5), date(2026, 1, 7),
+                holidays=pd.DataFrame({"Date": ["not-a-date"]}),
+            )
+        with self.assertRaisesRegex(ValueError, "unique"):
+            build_session_calendar(
+                date(2026, 1, 5), date(2026, 1, 7),
+                holidays=pd.DataFrame({"Date": ["2026-01-06", "2026-01-06"]}),
+            )
+
+    def test_rejects_empty_calendar_label(self):
+        with self.assertRaisesRegex(ValueError, "Calendar name"):
+            build_session_calendar(date(2026, 1, 5), date(2026, 1, 7), calendar_name=" ")
+
     def test_builds_timezone_aware_sessions_and_holidays(self):
         holidays = pd.DataFrame({"Date": ["2026-01-06"], "Description": ["Local holiday"]})
         result = build_session_calendar(
