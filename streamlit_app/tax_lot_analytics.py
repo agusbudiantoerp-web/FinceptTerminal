@@ -145,7 +145,7 @@ def translate_tax_lot_analytics_to_base(
     if rates["Currency"].eq("").any() or rates["Currency"].duplicated().any():
         raise ValueError("FX currencies must be non-empty and unique.")
     values = rates["Rate to Base"].to_numpy(dtype=float)
-    if not rates["Rate to Base"].notna().all() or not math.isfinite(values).all() or (values <= 0).any():
+    if not rates["Rate to Base"].notna().all() or not np.isfinite(values).all() or (values <= 0).any():
         raise ValueError("FX rates must be finite and positive.")
     if parsed.isna().any() or (parsed.dt.date > valuation_date).any():
         raise ValueError("FX mark date is invalid or after valuation date.")
