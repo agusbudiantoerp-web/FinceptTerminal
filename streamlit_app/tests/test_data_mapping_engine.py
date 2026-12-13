@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from data_mapping_engine import apply_mapping, parse_number
+
+
+class DataMappingEngineTests(unittest.TestCase):
+    def test_number_conventions_and_financial_notation(self):
+        self.assertEqual(parse_number("1,234.50"), 1234.5)
+        self.assertEqual(parse_number("1.234,50"), 1234.5)
+        self.assertEqual(parse_number("(12.5)"), -12.5)
+        self.assertEqual(parse_number("$ 1 000"), 1000.0)
+        self.assertEqual(parse_number("1,5", "comma"), 1.5)
+        with self.assertRaises(ValueError):
+            parse_number("1.2.3,4,5")
+        with self.assertRaises(ValueError):
+            parse_number(float("inf"))
+
+    def test_explicit_casts_defaults_and_required_cells(self):
+        source = pd.DataFrame({"price": ["1,234.50", "bad", None], "active": ["yes", "off", "maybe"]})
+        result = apply_mapping(
+            source, {"Price": "price", "Active": "active"},
+            field_types={"Price": "number", "Active": "boolean"},
+            required_fields={"Price"},
+        )
+        self.assertEqual(result["data"].loc[0, "Price"], 1234.5)
+        self.assertEqual(result["data"].loc[1, "Price"], None)
+        self.assertEqual(result["data"].loc[0, "Active"], True)
+        self.assertEqual(result["error_cells"], 3)
+        self.assertEqual(len(result["issues"]), 3)
+
+    def test_period_date_and_integer_casts(self):
+        source = pd.DataFrame({"period": ["FY2024", "2024Q2"], "date": ["2024-01-02", "bad"], "qty": ["2", "2.5"]})
+        result = apply_mapping(
+            source, {"Period": "period", "Date": "date", "Qty": "qty"},
+            field_types={"Period": "period", "Date": "date", "Qty": "integer"},
+        )
+        self.assertEqual(result["data"].loc[0, "Period"], "2024")
+        self.assertEqual(result["data"].loc[1, "Period"], "2024-Q2")
+        self.assertEqual(result["data"].loc[0, "Qty"], 2)
+        self.assertEqual(result["error_cells"], 2)
+
+    def test_duplicate_detection_and_drop_policies(self):
+        source = pd.DataFrame({"symbol": ["AAA", "AAA", "BBB"], "value": ["1", "2", "3"]})
+        flagged = apply_mapping(source, {"Symbol": "symbol", "Value": "value"},
+                                key_fields={"Symbol"}, duplicate_policy="flag")
+        self.assertEqual(flagged["duplicate_rows"], 1)
+        self.assertEqual(len(flagged["issues"]), 1)
+        dropped = apply_mapping(source, {"Symbol": "symbol", "Value": "value"},
+                                key_fields={"Symbol"}, duplicate_policy="drop")
+        self.assertEqual(dropped["rows_out"], 2)
+
+    def test_drop_invalid_rows_is_explicit(self):
+        source = pd.DataFrame({"value": ["1", "invalid"]})
+        result = apply_mapping(source, {"Value": "value"}, field_types={"Value": "number"},
+                               drop_invalid_rows=True)
+        self.assertEqual(result["rows_out"], 1)
+        self.assertEqual(result["invalid_rows"], 1)
+
+    def test_rejects_bad_specs_and_non_unique_columns(self):
+        with self.assertRaisesRegex(ValueError, "unique"):
+            apply_mapping(pd.DataFrame([[1, 2]], columns=["x", "x"]), {"X": "x"})
+        with self.assertRaisesRegex(ValueError, "existing source"):
+            apply_mapping(pd.DataFrame({"x": [1]}), {"X": "missing"})
+        with self.assertRaisesRegex(ValueError, "Duplicate key"):
+            apply_mapping(pd.DataFrame({"x": [1]}), {"X": "x"}, key_fields={"missing"})
+
+
+if __name__ == "__main__":
+    unittest.main()
