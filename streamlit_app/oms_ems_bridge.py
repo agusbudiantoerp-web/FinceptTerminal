@@ -264,3 +264,63 @@ def reconcile_ems_fills(schedule: pd.DataFrame, fills: pd.DataFrame,
         "Broker Routed": False,
     }
     return result, report
+
+
+def summarize_parent_fill(reconciliation: pd.DataFrame, parent_order: dict) -> dict:
+    """Prepare one parent OMS fill from reconciled child reports; never posts it."""
+    import numpy as np
+
+    if not isinstance(parent_order, dict):
+        raise ValueError("OMS parent order must be a dictionary.")
+    order_id = str(parent_order.get("Order ID", "")).strip()
+    symbol = str(parent_order.get("Symbol", "")).strip().upper()
+    side = str(parent_order.get("Side", "")).strip().upper()
+    status = str(parent_order.get("Status", "")).strip().upper()
+    if not order_id or not symbol or side not in {"BUY", "SELL"}:
+        raise ValueError("OMS parent identity, symbol and side are required.")
+    if status not in ACTIVE_PARENT_STATUSES:
+        raise ValueError("Only active paper parent orders can receive reconciled fills.")
+    if not isinstance(reconciliation, pd.DataFrame) or reconciliation.empty:
+        raise ValueError("A non-empty child execution reconciliation is required.")
+    if not reconciliation.columns.is_unique:
+        raise ValueError("Reconciliation columns must be unique.")
+    required = {"Parent Order ID", "Symbol", "Side", "Actual Filled Qty",
+                "Actual Average Fill Price", "Status"}
+    missing = required.difference(reconciliation.columns)
+    if missing:
+        raise ValueError("Reconciliation missing columns: " + ", ".join(sorted(missing)))
+    if not reconciliation["Parent Order ID"].dropna().astype(str).eq(order_id).all():
+        raise ValueError("Reconciliation contains child fills for a different parent order.")
+    if not reconciliation["Symbol"].dropna().astype(str).str.upper().eq(symbol).all():
+        raise ValueError("Reconciliation contains a different symbol.")
+    if not reconciliation["Side"].dropna().astype(str).str.upper().eq(side).all():
+        raise ValueError("Reconciliation contains a different side.")
+    blocked = {"OVERFILLED", "UNKNOWN_CHILD", "PRICE_VARIANCE"}
+    if reconciliation["Status"].isin(blocked).any():
+        raise ValueError("Cannot post: reconciliation contains overfill, unknown child, or price variance.")
+    allowed = {"FILLED", "PARTIAL", "NOT_REPORTED"}
+    if not reconciliation["Status"].isin(allowed).all():
+        raise ValueError("Cannot post: unsupported reconciliation status.")
+    actual_qty = pd.to_numeric(reconciliation["Actual Filled Qty"], errors="coerce")
+    if not np.isfinite(actual_qty.to_numpy(dtype=float)).all() or (actual_qty < 0).any():
+        raise ValueError("Actual fill quantities must be finite and non-negative.")
+    total_qty = float(actual_qty.sum())
+    remaining = float(parent_order.get("Remaining Quantity", 0))
+    if not math.isfinite(remaining) or remaining <= 0 or total_qty <= 0:
+        raise ValueError("There is no valid positive parent remaining quantity or reported fill.")
+    if total_qty > remaining + 1e-8:
+        raise ValueError("Aggregated child fills exceed the OMS parent remaining quantity.")
+    prices = pd.to_numeric(reconciliation["Actual Average Fill Price"], errors="coerce")
+    valid = actual_qty.gt(0)
+    if prices[valid].isna().any() or not np.isfinite(prices[valid].to_numpy(dtype=float)).all() or (prices[valid] <= 0).any():
+        raise ValueError("Every reported fill quantity must have a finite positive average fill price.")
+    notional = float((actual_qty[valid] * prices[valid]).sum())
+    if not math.isfinite(notional) or notional <= 0:
+        raise ValueError("Aggregated execution notional must be finite and positive.")
+    return {
+        "Order ID": order_id, "Symbol": symbol, "Side": side,
+        "Fill Quantity": total_qty, "Fill Price": notional / total_qty,
+        "Remaining After Fill": max(0.0, remaining - total_qty),
+        "Execution Mode": "PAPER LEDGER POST PREVIEW",
+        "Broker Routed": False,
+    }
