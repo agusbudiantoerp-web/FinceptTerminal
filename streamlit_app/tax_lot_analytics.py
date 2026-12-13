@@ -287,7 +287,9 @@ def build_portfolio_pnl_income_summary(
     required_dividends = {"account_id", "currency", "gross_amount", "withholding", "net_amount", "status"}
     if not required_realized.issubset(realized.columns):
         raise ValueError("Realized results are missing Realized Gain/Loss.")
-    if not required_dividends.issubset(dividend_events.columns):
+    if dividend_events.empty and not required_dividends.issubset(dividend_events.columns):
+        dividend_events = pd.DataFrame(columns=sorted(required_dividends))
+    elif not required_dividends.issubset(dividend_events.columns):
         raise ValueError("Dividend events are missing required accounting columns.")
     def finite_total(frame: pd.DataFrame, column: str) -> float:
         values = pd.to_numeric(frame[column], errors="coerce")
