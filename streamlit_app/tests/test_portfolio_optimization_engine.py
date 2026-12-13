@@ -5,6 +5,7 @@ import numpy as np
 from streamlit_app.portfolio_optimization_engine import (
     optimize_long_only,
     project_bounded_simplex,
+    optimize_historical_cvar,
 )
 
 
@@ -41,6 +42,46 @@ class PortfolioOptimizationEngineTests(unittest.TestCase):
         self.assertTrue(np.isfinite(result["returns"]).all())
         self.assertTrue(np.isfinite(result["volatility"]).all())
 
+
+    def test_historical_cvar_optimizer_returns_feasible_tail_risk_solution(self):
+        rng = np.random.default_rng(123)
+        returns = rng.normal(
+            loc=np.array([0.0005, 0.0007, 0.0003]),
+            scale=np.array([0.010, 0.015, 0.008]),
+            size=(400, 3),
+        )
+        result = optimize_historical_cvar(
+            returns, min_weight=0.05, max_weight=0.70,
+            confidence=0.95, periods_per_year=252,
+        )
+        weights = result["weights"]
+        self.assertAlmostEqual(float(weights.sum()), 1.0, places=7)
+        self.assertTrue((weights >= 0.05 - 1e-7).all())
+        self.assertTrue((weights <= 0.70 + 1e-7).all())
+        self.assertGreater(result["cvar"], 0)
+        self.assertGreaterEqual(result["cvar"], result["var"])
+        self.assertEqual(result["observations"], 400)
+
+    def test_historical_cvar_optimizer_enforces_target_return_or_rejects_infeasible(self):
+        rng = np.random.default_rng(55)
+        returns = rng.normal([0.001, 0.002], [0.01, 0.012], size=(300, 2))
+        result = optimize_historical_cvar(
+            returns, confidence=0.90, target_annual_return=0.10,
+            periods_per_year=252,
+        )
+        self.assertGreaterEqual(float(result["weights"] @ returns.mean(axis=0) * 252), 0.10 - 1e-8)
+        with self.assertRaisesRegex(RuntimeError, "infeasible"):
+            optimize_historical_cvar(
+                returns, target_annual_return=5.0, periods_per_year=252,
+            )
+
+    def test_historical_cvar_optimizer_rejects_invalid_inputs(self):
+        with self.assertRaisesRegex(ValueError, "20 observations"):
+            optimize_historical_cvar(np.ones((10, 2)))
+        with self.assertRaisesRegex(ValueError, "confidence"):
+            optimize_historical_cvar(np.ones((30, 2)) * 0.001, confidence=1.0)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            optimize_historical_cvar(np.full((30, 2), np.nan))
 
     def test_optimizer_rejects_current_weight_total_overflow(self):
         with self.assertRaisesRegex(ValueError, "finite positive total"):
