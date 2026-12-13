@@ -133,7 +133,7 @@ def build_research_report(
                 "Group": frame[dimension].astype("string").fillna("(missing)"),
                 "Value": finite_values,
             }).dropna(subset=["Value"])
-            group_summary = (grouped.groupby("Group", as_index=False)["Value"].agg(["count", "mean", "min", "max"])
+            group_summary = (grouped.groupby("Group")["Value"].agg(["count", "mean", "min", "max"])
                              .reset_index().sort_values("mean", ascending=False).head(30))
 
     fields = [str(column) for column in frame.columns]
