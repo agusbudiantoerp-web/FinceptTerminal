@@ -1478,7 +1478,9 @@ def main():
     elif page=="Agency MBS TBA, Dollar-Roll & Specified-Pool Analytics": agency_mbs_execution_page()
     elif page=="Institutional Analytics Suite": institutional_analytics_suite_page(history)
     elif page=="Institutional Block Trade Allocation": block_trade_allocation_page()
-    else: backtest_page()
+    else:
+        st.error("Workspace route is not registered.")
+        st.caption(f"Workspace '{page}' is listed in navigation but has no page handler.")
     st.markdown('<div style="border-top:1px solid #263545;margin:18px 0 8px"></div>',unsafe_allow_html=True)
     st.caption(f"ULIL TERMINAL · {page.upper()} · Independent Streamlit adaptation · Provider-dependent market data · Research only; no trade execution.")
 
