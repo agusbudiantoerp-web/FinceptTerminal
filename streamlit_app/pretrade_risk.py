@@ -12,6 +12,8 @@ ORDER_COLUMNS = ["Symbol", "Side", "Quantity", "Reference Price"]
 def _numeric(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     out = frame.copy()
     for column in columns:
+        if out[column].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"Numeric field {column} cannot contain boolean values.")
         out[column] = pd.to_numeric(out[column], errors="coerce")
     values = out[columns].to_numpy(dtype=float)
     if not np.isfinite(values).all():
@@ -22,10 +24,14 @@ def _numeric(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
 
 
 def validate_holdings(frame: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame) or frame.columns.has_duplicates:
+        raise ValueError("Holdings must be a DataFrame with unique columns.")
     missing = [c for c in HOLDING_COLUMNS if c not in frame.columns]
     if missing:
         raise ValueError("Kolom holdings wajib: " + ", ".join(missing))
     d = frame[HOLDING_COLUMNS].copy()
+    if d["Symbol"].isna().any():
+        raise ValueError("Symbol holdings wajib diisi.")
     d["Symbol"] = d["Symbol"].astype(str).str.strip().str.upper()
     if d["Symbol"].eq("").any():
         raise ValueError("Symbol holdings wajib diisi.")
@@ -39,10 +45,14 @@ def validate_holdings(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def validate_orders(frame: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame) or frame.columns.has_duplicates:
+        raise ValueError("Orders must be a DataFrame with unique columns.")
     missing = [c for c in ORDER_COLUMNS if c not in frame.columns]
     if missing:
         raise ValueError("Kolom orders wajib: " + ", ".join(missing))
     d = frame.copy()
+    if d["Symbol"].isna().any() or d["Side"].isna().any():
+        raise ValueError("Order Symbol and Side identifiers must be populated.")
     d["Symbol"] = d["Symbol"].astype(str).str.strip().str.upper()
     d["Side"] = d["Side"].astype(str).str.strip().str.upper()
     if d["Symbol"].eq("").any() or not d["Side"].isin(["BUY", "SELL"]).all():
@@ -53,6 +63,8 @@ def validate_orders(frame: pd.DataFrame) -> pd.DataFrame:
     if "ADV" not in d:
         d["ADV"] = np.nan
     else:
+        if d["ADV"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError("ADV cannot contain boolean values.")
         d["ADV"] = pd.to_numeric(d["ADV"], errors="coerce")
         provided = d["ADV"].notna()
         if not np.isfinite(d.loc[provided, "ADV"].to_numpy(dtype=float)).all():
@@ -71,6 +83,10 @@ def evaluate_pretrade(holdings: pd.DataFrame, orders: pd.DataFrame, *,
     """Evaluate hypothetical orders sequentially; never routes or executes them."""
     h = validate_holdings(holdings)
     o = validate_orders(orders)
+    limit_inputs = [cash_available, max_order_notional, max_gross_exposure,
+                    max_symbol_concentration_pct, max_adv_participation_pct]
+    if any(isinstance(value, (bool, np.bool_)) for value in limit_inputs):
+        raise ValueError("Pre-trade limits must be numeric, not boolean.")
     limits = np.asarray([cash_available, max_order_notional, max_gross_exposure], dtype=float)
     if not np.isfinite(limits).all() or (limits < 0).any():
         raise ValueError("Cash dan batas eksposur harus finite dan non-negatif.")
