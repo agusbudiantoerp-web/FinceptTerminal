@@ -177,6 +177,43 @@ def ingest_quotes(frame: pd.DataFrame, path: str | None = None) -> int:
         return conn.total_changes - before
 
 
+
+def archive_feed_snapshot(frame: pd.DataFrame, path: str | None = None) -> int:
+    """Archive validated Market Feed Control Tower quotes into the durable quote warehouse."""
+    required = {"Symbol", "Provider", "Last", "Timestamp UTC"}
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("Market feed snapshot is empty.")
+    if frame.columns.has_duplicates:
+        raise ValueError("Market feed snapshot columns must be unique.")
+    missing = sorted(required - set(frame.columns))
+    if missing:
+        raise ValueError("Market feed snapshot is missing: " + ", ".join(missing))
+    data = frame.copy()
+    data["Last"] = pd.to_numeric(data["Last"], errors="coerce")
+    data["Timestamp UTC"] = pd.to_datetime(data["Timestamp UTC"], utc=True, errors="coerce")
+    data["Symbol"] = data["Symbol"].astype("string").str.strip().str.upper()
+    data["Provider"] = data["Provider"].astype("string").str.strip()
+    valid = data["Last"].notna()
+    if not valid.any():
+        raise ValueError("Snapshot contains no valid provider quotes to archive.")
+    data = data.loc[valid].copy()
+    if (data["Symbol"].isna() | data["Symbol"].eq("") |
+            data["Provider"].isna() | data["Provider"].eq("") |
+            data["Timestamp UTC"].isna() |
+            ~np.isfinite(data["Last"]) | data["Last"].le(0)).any():
+        raise ValueError("Valid quote rows require symbol, provider, timestamp and finite positive price.")
+    normalized = pd.DataFrame({
+        "Symbol": data["Symbol"],
+        "Timestamp UTC": data["Timestamp UTC"].dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "Last": data["Last"],
+        "Change": pd.to_numeric(data.get("Change", np.nan), errors="coerce"),
+        "Change %": pd.to_numeric(data.get("Change %", np.nan), errors="coerce"),
+        "Volume": pd.to_numeric(data.get("Volume", np.nan), errors="coerce"),
+        "Provider": data["Provider"],
+    })
+    return ingest_quotes(normalized, path)
+
+
 def _num(value):
     if isinstance(value, (bool, np.bool_)):
         return None
