@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "streamlit_app/fixed_income_portfolio_intelligence.py"
+      - "streamlit_app/fixed_income_portfolio_intelligence_ui.py"
       - "tests/test_fixed_income_portfolio_intelligence.py"
       - ".github/workflows/ulil-fixed-income-portfolio-tests.yml"
   pull_request:
