@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from streamlit_app.oms_persistence import append_event, load_state, save_order, save_order_event, save_order_events_batch
+from streamlit_app.oms_persistence import append_event, initialize_database, load_state, save_order, save_order_event, save_order_events_batch
 from streamlit_app.order_management import audit_order_history, create_order, transition_order
 
 
@@ -143,6 +143,7 @@ def test_batch_save_rolls_back_every_order_if_any_audit_insert_fails(tmp_path):
             "Action": "CREATE", "New Status": order["Status"],
         }
         pairs.append((order, event))
+    initialize_database(db)
     with sqlite3.connect(db) as connection:
         connection.execute("""
             CREATE TRIGGER reject_second_batch_event
