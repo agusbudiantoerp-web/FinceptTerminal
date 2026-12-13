@@ -109,19 +109,19 @@ def data_mapping_page():
         st.info("No saved mapping specifications yet. Save a mapping below to reuse its field rules and validation settings.")
     st.subheader("Field mapping")
     mapping = {}
-    options = ["— Not mapped —"] + [str(c) for c in source.columns]
+    options = ["— Not mapped —", "— Constant / default —"] + [str(c) for c in source.columns]
     for target, suggested in suggestions.items():
         default = str(suggested) if suggested is not None else "— Not mapped —"
         idx = options.index(default) if default in options else 0
         chosen = st.selectbox(f"{target}", options, index=idx, key=f"map_{target}")
         if chosen != "— Not mapped —":
-            mapping[target] = chosen
+            mapping[target] = "" if chosen == "— Constant / default —" else chosen
     selected_sources = list(mapping.values())
     if len(selected_sources) != len(set(selected_sources)):
         st.warning("One source column is mapped to multiple targets. Confirm this is intentional before exporting.")
     st.subheader("Target field types and transformation")
     type_options = ["string", "number", "integer", "boolean", "date", "period", "json"]
-    field_types = {}
+    field_types, defaults, date_formats, transforms, scales = {}, {}, {}, {}, {}
     for target in mapping:
         default_type = next(
             (field.kind for field in target_schema.fields if field.name == target),
@@ -131,6 +131,36 @@ def data_mapping_page():
         field_types[target] = st.selectbox(
             f"Type · {target}", type_options, index=type_idx, key=f"map_type_{target}"
         )
+        with st.expander(f"Advanced field rules · {target}", expanded=(mapping[target] == "")):
+            default_value = st.text_input(
+                f"Default / constant value · {target}",
+                value="",
+                key=f"map_default_{target}",
+                help="Used when the source cell is empty; also supplies a constant when no source column is selected.",
+            )
+            if default_value != "":
+                defaults[target] = default_value
+            date_formats[target] = st.text_input(
+                f"Date format · {target}",
+                value="",
+                key=f"map_date_format_{target}",
+                placeholder="auto or e.g. %d/%m/%Y",
+            ) or None
+            transforms[target] = st.selectbox(
+                f"Transform · {target}",
+                ["none", "upper", "lower", "trim", "abs"],
+                key=f"map_transform_{target}",
+            )
+            scales[target] = st.number_input(
+                f"Numeric scale · {target}",
+                min_value=0.000000001,
+                value=1.0,
+                step=0.1,
+                format="%.9f",
+                key=f"map_scale_{target}",
+            )
+            if transforms[target] == "none":
+                transforms[target] = None
     mandatory_schema_fields = [
         field.name for field in target_schema.fields if field.required and field.name in mapping
     ]
@@ -158,8 +188,10 @@ def data_mapping_page():
     try:
         from data_mapping_engine import apply_mapping
         result = apply_mapping(
-            source, mapping, field_types=field_types, required_fields=required_fields,
-            decimal=decimal_mode, key_fields=key_fields, duplicate_policy=duplicate_policy,
+            source, mapping, field_types=field_types, defaults=defaults,
+            date_formats=date_formats, transforms=transforms, scales=scales,
+            required_fields=required_fields, decimal=decimal_mode, key_fields=key_fields,
+            duplicate_policy=duplicate_policy,
             drop_invalid_rows=drop_invalid,
         )
     except (ValueError, TypeError) as exc:
@@ -216,6 +248,10 @@ def data_mapping_page():
             "target_schema": target_schema_name,
             "mapping": mapping,
             "field_types": field_types,
+            "defaults": defaults,
+            "date_formats": date_formats,
+            "transforms": transforms,
+            "scales": scales,
             "options": {
                 "decimal": decimal_mode,
                 "required_fields": required_fields,
