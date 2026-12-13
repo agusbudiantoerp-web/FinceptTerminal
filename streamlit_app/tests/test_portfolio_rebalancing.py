@@ -79,5 +79,32 @@ class PortfolioRebalancingValidationTests(unittest.TestCase):
             calculate_rebalance(frame)
 
 
+    def test_optimizer_handoff_builds_exact_target_frame(self):
+        from portfolio_rebalancing import build_optimizer_rebalance_input
+        frame = build_optimizer_rebalance_input(
+            {"bbca.jk": 0.6, "SPY": 0.4},
+            {"BBCA.JK": 70_000, "SPY": 30_000},
+        )
+        self.assertEqual(frame["Ticker"].tolist(), ["BBCA.JK", "SPY"])
+        self.assertEqual(frame["Current Value"].tolist(), [70_000, 30_000])
+        self.assertEqual(frame["Target Weight"].tolist(), [0.6, 0.4])
+
+    def test_optimizer_handoff_rejects_mismatched_symbols_and_weights(self):
+        from portfolio_rebalancing import build_optimizer_rebalance_input
+        with self.assertRaisesRegex(ValueError, "match"):
+            build_optimizer_rebalance_input({"AAA": 1.0}, {"BBB": 100})
+        with self.assertRaisesRegex(ValueError, "sum to 100"):
+            build_optimizer_rebalance_input({"AAA": 0.6, "BBB": 0.6}, {"AAA": 50, "BBB": 50})
+
+    def test_optimizer_handoff_rejects_nonfinite_or_boolean_values(self):
+        from portfolio_rebalancing import build_optimizer_rebalance_input
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            build_optimizer_rebalance_input({"AAA": True}, {"AAA": 100})
+        with self.assertRaisesRegex(ValueError, "finite"):
+            build_optimizer_rebalance_input({"AAA": 1.0}, {"AAA": float("inf")})
+        with self.assertRaisesRegex(ValueError, "positive"):
+            build_optimizer_rebalance_input({"AAA": 1.0}, {"AAA": 0})
+
+
 if __name__ == "__main__":
     unittest.main()
