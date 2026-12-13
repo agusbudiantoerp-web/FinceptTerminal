@@ -262,6 +262,7 @@ def prepayment_sensitivity(loans: pd.DataFrame, months: int = 360, base_cpr: flo
                      "cumulative_prepayment": float(p.prepayment.sum()),
                      "cumulative_interest": float(p.interest.sum())})
     result = pd.DataFrame(rows)
-    numeric = result.select_dtypes(include=[np.number]).to_numpy(dtype=float)\n    if not np.isfinite(numeric[:, [0, 1, 3, 4]]).all():
+    numeric = result.select_dtypes(include=[np.number]).to_numpy(dtype=float)
+    if not np.isfinite(numeric[:, [0, 1, 3, 4]]).all():
         raise ValueError("Prepayment sensitivity produced non-finite outputs.")
     return result

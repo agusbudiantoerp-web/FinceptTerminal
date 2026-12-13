@@ -228,7 +228,8 @@ def post_fx_conversion(account_id: str, reference_key: str, source_currency: str
             (account_id,destination_currency,new_dst_q,new_dst_cost,_now()))
         import json
         payload = {"source_amount":source_amount,"destination_amount":destination_amount,
-                   "source_rate_to_base":source_rate,"destination_rate_to_base":destination_rate,\n                   "source_fair_value_base":source_fair_value,
+                   "source_rate_to_base":source_rate,"destination_rate_to_base":destination_rate,
+                   "source_fair_value_base":source_fair_value,
                    "source_cost_base":source_cost,"destination_fair_value_base":destination_fair_value,
                    "fee_base":fee_base,"realized_fx":realized}
         rows = [

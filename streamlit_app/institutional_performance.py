@@ -160,7 +160,7 @@ def institutional_performance_page() -> None:
         a, b, c, d = st.columns(4)
         a.metric("LINKED MODIFIED DIETZ", f'{result["linked_return"]:.2%}')
         b.metric("ANNUALIZED LINKED RETURN", f'{result["annualized_linked_return"]:.2%}')
-        c.metric("MONEY-WEIGHTED XIRR", f'{xirr_result["xirr"]:.2%}' if xirr_result["status"] == "UNIQUE_ROOT" else xirr_result["status'])
+        c.metric("MONEY-WEIGHTED XIRR", f'{xirr_result["xirr"]:.2%}' if xirr_result["status"] == "UNIQUE_ROOT" else xirr_result["status"])
         d.metric("PERIOD", f'{result["period_days"]:.0f} days')
         st.subheader("Sub-period performance")
         st.dataframe(result["periods"], use_container_width=True, hide_index=True)
