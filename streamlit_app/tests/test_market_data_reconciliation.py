@@ -55,7 +55,8 @@ class ProviderReconciliationTests(unittest.TestCase):
         frame.loc[0, "Volume"] = float("nan")
         result = normalize_provider_quotes(frame)
         self.assertEqual(len(result), 2)
-        self.assertTrue(result["Volume"].isna().all())
+        self.assertTrue(result["Volume"].isna().iloc[0])
+        self.assertAlmostEqual(float(result.loc[1, "Volume"]), 900.0)
 
     def test_rejects_nonfinite_supplied_optional_volume(self):
         frame = self.quotes()
