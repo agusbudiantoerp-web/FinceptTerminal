@@ -351,11 +351,11 @@ def market_data_hub_page() -> None:
     st.caption(f"Risk statistics use observed close-to-close returns, {risk_annualization} observations/year for the selected bar interval and observed sample drawdowns. Uploaded CSV is assumed daily (252 observations/year). Different exchange holidays, currencies and trading hours are not normalized.")
     st.subheader("Warehouse integration")
     st.caption("Archive the validated OHLCV dataset directly into the shared Historical Market Data Warehouse. Existing symbol/interval/timestamp keys are updated idempotently.")
+    archive_interval = interval if source_mode == "Yahoo Finance" else st.selectbox(
+        "Uploaded CSV bar interval", ["1d", "1wk", "1mo"], key="mdh_archive_interval"
+    )
     if st.button("ARCHIVE VALIDATED HISTORY TO WAREHOUSE", type="primary", key="mdh_archive_warehouse"):
         try:
-            archive_interval = interval if source_mode == "Yahoo Finance" else st.selectbox(
-                "Uploaded CSV bar interval", ["1d", "1wk", "1mo"], key="mdh_archive_interval"
-            )
             result = archive_market_history_to_warehouse(bars, archive_interval)
             st.success(
                 f"Archived {result['bars_validated']:,} validated bars across "
