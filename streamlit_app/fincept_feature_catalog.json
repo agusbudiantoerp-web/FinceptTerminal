@@ -533,7 +533,7 @@
     {
       "name": "Dividend & Income Ledger",
       "category": "Portfolio",
-      "scope": "Account-linked dividend event register with ex/pay dates, gross/withholding/net amounts, EXPECTED/RECEIVED/CANCELLED lifecycle, CSV import/export and per-currency summaries; RECEIVED dividends can be posted once to matching-currency portfolio cash using idempotent event references; no entitlement verification, tax computation or FX conversion; Dividend postings now carry explicit DIVIDEND transaction type in the shared Portfolio Ledger; positive cash contributions/withdrawals remain CASH_ADJUSTMENT, preserving event provenance and cash-flow classification.",
+      "scope": "Account-linked dividend event register with ex/pay dates, gross/withholding/net amounts, EXPECTED/RECEIVED/CANCELLED lifecycle, CSV import/export and per-currency summaries; RECEIVED dividends can be posted once to matching-currency portfolio cash using idempotent event references; no entitlement verification, tax computation or FX conversion; Dividend postings now carry explicit DIVIDEND transaction type in the shared Portfolio Ledger; positive cash contributions/withdrawals remain CASH_ADJUSTMENT, preserving event provenance and cash-flow classification. Dividend-to-cash reconciliation now identifies missing/unexpected postings, amount/currency mismatches, and cancelled/duplicate postings with a downloadable audit.",
       "status": "partial"
     },
     {
