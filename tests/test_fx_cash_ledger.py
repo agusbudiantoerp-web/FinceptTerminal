@@ -72,3 +72,43 @@ def test_partial_conversion_journal_blocks_retry_without_balance_change(tmp_path
         post_fx_conversion("A","partial","USD",5,"SGD",6,15000,11000,0,"retry",db)
     after=account_snapshot("A",db)["balances"]
     assert after == before
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_cash_movement_rejects_boolean_amount_and_rate(tmp_path, value):
+    db=tmp_path/"fx.sqlite"
+    create_account("A","Global","IDR",db)
+    with pytest.raises(ValueError, match="boolean"):
+        post_cash_movement("A","bool-amount","USD",value,15000,"DEPOSIT","test",db)
+    with pytest.raises(ValueError, match="boolean"):
+        post_cash_movement("A","bool-rate","USD",10,value,"DEPOSIT","test",db)
+
+
+def test_cash_movement_rejects_base_value_overflow_before_posting(tmp_path):
+    db=tmp_path/"fx.sqlite"
+    create_account("A","Global","IDR",db)
+    with pytest.raises(ValueError, match="overflow"):
+        post_cash_movement("A","overflow","USD",1e308,1e308,"DEPOSIT","test",db)
+    assert account_snapshot("A",db)["balances"] == []
+
+
+def test_conversion_rejects_boolean_fee_and_overflow_atomically(tmp_path):
+    db=tmp_path/"fx.sqlite"
+    create_account("A","Global","IDR",db)
+    post_cash_movement("A","fund","USD",10,15000,"DEPOSIT","fund",db)
+    before=account_snapshot("A",db)
+    with pytest.raises(ValueError, match="boolean"):
+        post_fx_conversion("A","bool-fee","USD",1,"SGD",1,15000,11000,True,"convert",db)
+    with pytest.raises(ValueError, match="non-finite|overflow"):
+        post_fx_conversion("A","overflow","USD",10,"SGD",1e308,15000,1e308,0,"convert",db)
+    after=account_snapshot("A",db)
+    assert after["balances"] == before["balances"]
+    assert len(after["journal"]) == len(before["journal"])
+
+
+def test_snapshot_normalizes_account_id_and_rejects_blank(tmp_path):
+    db=tmp_path/"fx.sqlite"
+    create_account("a","Global","IDR",db)
+    assert account_snapshot(" a ",db)["account"]["account_id"] == "A"
+    with pytest.raises(ValueError, match="wajib"):
+        account_snapshot(" ",db)
