@@ -99,6 +99,24 @@ class BrokerFlowValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite"):
             summarize_broker_flow(normalized, "Ticker")
 
+    def test_summary_preserves_partial_foreign_flow_coverage(self):
+        reported = sample()
+        not_reported = sample(Date="2026-12-02").drop(columns=["Foreign Buy Value", "Foreign Sell Value"])
+        normalized = normalize_broker_flow(pd.concat([reported, not_reported], ignore_index=True))
+        result = summarize_broker_flow(normalized, "Ticker")
+        self.assertEqual(result.loc[0, "Foreign_Buy_Value"], 500.0)
+        self.assertEqual(result.loc[0, "Foreign_Records"], 1)
+        self.assertEqual(result.loc[0, "Foreign_Coverage_%"], 50.0)
+
+    def test_summary_keeps_fully_unreported_foreign_flow_missing(self):
+        normalized = normalize_broker_flow(
+            sample().drop(columns=["Foreign Buy Value", "Foreign Sell Value"])
+        )
+        result = summarize_broker_flow(normalized, "Ticker")
+        self.assertTrue(pd.isna(result.loc[0, "Foreign_Buy_Value"]))
+        self.assertTrue(pd.isna(result.loc[0, "Foreign_Net_Value"]))
+        self.assertEqual(result.loc[0, "Foreign_Coverage_%"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
