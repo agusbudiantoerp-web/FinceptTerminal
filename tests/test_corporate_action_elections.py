@@ -48,10 +48,10 @@ def test_partial_decline_and_oversubscribe_rules(tmp_path):
     assert partial["requested_shares"] == 10
     with pytest.raises(ValueError, match="OVERSUBSCRIBE"):
         save_corporate_action_election(
-            *base, "OVERSUBSCRIBE", 100, 0.2, 500, 20, "2027-01-31", "Circular", "FLOOR", db
+            *("ELECT-TEST", "RIGHTS-2-OVER", "BBCA.JK", "IDR"), "OVERSUBSCRIBE", 100, 0.2, 500, 20, "2027-01-31", "Circular", "FLOOR", db
         )
     over = save_corporate_action_election(
-        *base, "OVERSUBSCRIBE", 100, 0.2, 500, 25, "2027-01-31", "Circular", "FLOOR", db
+        *("ELECT-TEST", "RIGHTS-2-OVER", "BBCA.JK", "IDR"), "OVERSUBSCRIBE", 100, 0.2, 500, 25, "2027-01-31", "Circular", "FLOOR", db
     )
     assert over["estimated_funding"] == pytest.approx(12500)
     decline = save_corporate_action_election(
