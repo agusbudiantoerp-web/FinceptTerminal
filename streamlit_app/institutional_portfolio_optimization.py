@@ -205,7 +205,10 @@ def build_optimizer_returns_from_warehouse(
     min_observations: int = 60,
 ) -> pd.DataFrame:
     """Build complete-case decimal returns directly from the local OHLCV warehouse."""
-    from market_data_warehouse import read_bars
+    try:
+        from .market_data_warehouse import read_bars
+    except ImportError:
+        from market_data_warehouse import read_bars
     if isinstance(symbols, (str, bytes)):
         raise ValueError("Warehouse symbols must be a list of at least two instruments.")
     normalized = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
@@ -248,7 +251,10 @@ def institutional_portfolio_optimization_page():
     source_mode=st.radio("Historical return source",["Warehouse OHLCV","CSV returns"],horizontal=True,key="ulil_optimizer_source_mode")
     data=None
     if source_mode=="Warehouse OHLCV":
-        from market_data_warehouse import store_inventory
+        try:
+            from .market_data_warehouse import store_inventory
+        except ImportError:
+            from market_data_warehouse import store_inventory
         inventory,_quotes=store_inventory()
         available=sorted(inventory["symbol"].dropna().unique().tolist()) if not inventory.empty else []
         if not available:
