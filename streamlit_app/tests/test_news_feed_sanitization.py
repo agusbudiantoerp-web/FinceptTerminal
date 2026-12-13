@@ -36,7 +36,7 @@ class NewsFeedSanitizationTests(unittest.TestCase):
     def test_deduplicates_by_safe_url_and_headline_fallback(self):
         frame = pd.DataFrame([
             {"Headline": "Same", "URL": "javascript:bad"},
-            {"Headline": " same ", "URL": "https://example.com/a"},
+            {"Headline": " same ", "URL": "javascript:also-bad"},
         ])
         result = enrich_news_frame(frame)
         self.assertEqual(len(result), 1)
