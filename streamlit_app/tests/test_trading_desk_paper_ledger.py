@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from trading_desk import clear_paper_orders, get_paper_orders, save_paper_order
+from trading_desk import clear_paper_orders, get_paper_orders, save_paper_order, _paper_submit
 
 
 class PersistentPaperLedgerTests(unittest.TestCase):
