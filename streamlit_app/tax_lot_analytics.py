@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -247,4 +249,34 @@ def tax_lot_page() -> None:
                            "ulil_open_tax_lots.csv", "text/csv")
     else:
         st.success("Seluruh lot telah ditutup.")
+    st.subheader("Base-currency tax-lot translation")
+    st.caption("Opsional: unggah FX marks dengan kolom Currency, Rate to Base, Valuation Date. Nilai native tetap dipertahankan; kurs tidak pernah ditebak.")
+    fx_upload = st.file_uploader("Upload dated FX marks CSV", type=["csv"], key="tax_lot_fx_marks")
+    if fx_upload is not None:
+        try:
+            fx_marks = pd.read_csv(fx_upload)
+            if "Currency" not in fx_marks.columns:
+                raise ValueError("Kolom Currency tidak ditemukan.")
+            currencies = sorted(set(fx_marks["Currency"].astype(str).str.strip().str.upper()))
+            base_currency = st.selectbox("Reporting base currency", currencies, key="tax_lot_reporting_currency")
+            as_of = st.date_input("FX valuation date", value=date.today(), key="tax_lot_fx_as_of")
+            max_fx_age = st.number_input("Maximum FX mark age (days)", min_value=0, max_value=365, value=3, step=1, key="tax_lot_fx_max_age")
+            try:
+                translated = translate_tax_lot_analytics_to_base(
+                    realized, open_lots, snap["account"]["currency"], base_currency,
+                    fx_marks, as_of, int(max_fx_age)
+                )
+                st.metric(f"REALIZED GAIN / LOSS ({base_currency})", f'{translated["realized_gain_loss_base"]:,.2f}')
+                st.metric(f"OPEN COST BASIS ({base_currency})", f'{translated["open_cost_basis_base"]:,.2f}')
+                st.caption(f'FX {translated["source_currency"]} → {base_currency}: {translated["fx_rate_to_base"]:,.8g} · {translated["fx_date"]} · age {translated["fx_age_days"]} day(s)')
+                if not translated["realized"].empty:
+                    st.dataframe(translated["realized"], use_container_width=True, hide_index=True)
+                    st.download_button("EXPORT BASE-CURRENCY REALIZED CSV", translated["realized"].to_csv(index=False).encode("utf-8"), f"ulil_tax_lots_{method.lower()}_{base_currency.lower()}.csv", "text/csv")
+                if not translated["open_lots"].empty:
+                    st.dataframe(translated["open_lots"], use_container_width=True, hide_index=True)
+                    st.download_button("EXPORT BASE-CURRENCY OPEN LOTS CSV", translated["open_lots"].to_csv(index=False).encode("utf-8"), f"ulil_open_tax_lots_{base_currency.lower()}.csv", "text/csv")
+            except ValueError as exc:
+                st.error(f"FX translation tidak dilakukan: {exc}")
+        except (ValueError, TypeError, pd.errors.ParserError) as exc:
+            st.error(f"FX CSV tidak valid: {exc}")
     st.caption("Biaya beli dan jual dialokasikan proporsional ke lot. Tidak menghitung pajak final, wash-sale rules, corporate-action basis adjustments, withholding, kurs lintas mata uang, atau ketentuan pajak negara tertentu. Hasil dapat berbeda dari metode pajak yang diwajibkan yurisdiksi Anda.")
