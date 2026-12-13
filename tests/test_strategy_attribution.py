@@ -36,3 +36,27 @@ def test_strategy_attribution_rejects_invalid_weights_and_benchmark():
         calculate_strategy_attribution(data,[0,-1],benchmark="BENCHMARK")
     with pytest.raises(ValueError,match="benchmark"):
         calculate_strategy_attribution(data,[0.5,0.5],benchmark="MISSING")
+
+
+def test_strategy_attribution_rejects_missing_boolean_and_duplicate_observations():
+    data = sample()
+    data.iloc[0, 0] = np.nan
+    with pytest.raises(ValueError, match="complete"):
+        calculate_strategy_attribution(data, [0.6, 0.4], benchmark="BENCHMARK")
+    data = sample().astype(object)
+    data.iloc[0, 0] = True
+    with pytest.raises(ValueError, match="boolean"):
+        calculate_strategy_attribution(data, [0.6, 0.4], benchmark="BENCHMARK")
+    data = sample()
+    data.index = list(data.index[:-1]) + [data.index[-2]]
+    with pytest.raises(ValueError, match="unique"):
+        calculate_strategy_attribution(data, [0.6, 0.4], benchmark="BENCHMARK")
+
+
+def test_strategy_attribution_rejects_boolean_weights_and_parameters():
+    with pytest.raises(ValueError, match="boolean"):
+        calculate_strategy_attribution(sample(), [True, 0.4], benchmark="BENCHMARK")
+    with pytest.raises(ValueError, match="Annualization"):
+        calculate_strategy_attribution(sample(), [0.6, 0.4], benchmark="BENCHMARK", annualization=True)
+    with pytest.raises(ValueError, match="risk-free"):
+        calculate_strategy_attribution(sample(), [0.6, 0.4], benchmark="BENCHMARK", risk_free_rate=True)
