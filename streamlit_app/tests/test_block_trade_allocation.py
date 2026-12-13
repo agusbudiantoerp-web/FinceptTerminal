@@ -49,7 +49,7 @@ def test_multi_currency_and_instrument_summaries_stay_separate():
     assert currencies.loc["USD", "allocated_commission"] == pytest.approx(25)
     instruments = result["instrument_summary"]
     assert set(instruments["Symbol"]) == {"BBCA.JK", "BBRI.JK"}
-    assert instruments["filled_quantity"].sum() == pytest.approx(2000)
+    assert instruments["filled_quantity"].sum() == pytest.approx(2000)\n    accounts = result["account_summary"].set_index(["Account", "Currency"])\n    assert accounts.loc[("A", "IDR"), "allocated_notional"] == pytest.approx(5_400_000)\n    assert accounts.loc[("A", "USD"), "allocated_notional"] == pytest.approx(5_400_000)\n    assert accounts.loc[("A", "IDR"), "weighted_average_price"] == pytest.approx(9000)
 
 
 def test_currency_summary_reconciles_commission_to_block_summary():
