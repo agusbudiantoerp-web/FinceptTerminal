@@ -93,6 +93,30 @@ class FactorRiskModelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no matching dates"):
             calculate_factor_decomposition(self.assets, shifted)
 
+    def test_rejects_non_datetime_return_indexes(self):
+        assets = self.assets.copy()
+        factors = self.factors.copy()
+        assets.index = range(len(assets))
+        with self.assertRaisesRegex(ValueError, "DatetimeIndex"):
+            calculate_factor_decomposition(assets, factors)
+
+    def test_rejects_nat_in_return_index(self):
+        assets = self.assets.copy()
+        assets.index = pd.DatetimeIndex([pd.NaT if i == 0 else value for i, value in enumerate(assets.index)])
+        with self.assertRaisesRegex(ValueError, "DatetimeIndex"):
+            calculate_factor_decomposition(assets, self.factors)
+
+    def test_rejects_boolean_return_values(self):
+        assets = self.assets.copy()
+        assets.iloc[0, 0] = True
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            calculate_factor_decomposition(assets, self.factors)
+
+    def test_sorts_unsorted_datetime_observations_before_regression(self):
+        shuffled = self.assets.sample(frac=1.0, random_state=42)
+        result = calculate_factor_decomposition(shuffled, self.factors)
+        self.assertTrue(result["aligned_returns"].index.is_monotonic_increasing)
+
 
 if __name__ == "__main__":
     unittest.main()
