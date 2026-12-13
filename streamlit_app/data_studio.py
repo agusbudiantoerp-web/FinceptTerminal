@@ -148,7 +148,7 @@ def build_research_report(
         "", "## Data limitations",
         "This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.",
     ]
-    markdown_text = "\\n".join(markdown)
+    markdown_text = "\n".join(markdown)
 
     preview_html = frame.head(100).to_html(index=False, border=0, escape=True, classes="data-table")
     numeric_html = numeric_summary.to_html(escape=True, border=0) if not numeric_summary.empty else "<p>No valid numeric metric selected.</p>"
