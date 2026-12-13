@@ -14,6 +14,12 @@ REQUIRED = [
 
 def build_fx_attribution(frame: pd.DataFrame, as_of: date,
                          max_age_days: int = 3) -> dict:
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("Attribution input harus berupa DataFrame.")
+    if not isinstance(as_of, date):
+        raise ValueError("Attribution date harus berupa date.")
+    if isinstance(max_age_days, bool) or not isinstance(max_age_days, int):
+        raise ValueError("Maximum age harus integer non-negatif.")
     missing = [c for c in REQUIRED if c not in frame.columns]
     if missing:
         raise ValueError("Kolom wajib hilang: " + ", ".join(missing))
@@ -27,6 +33,8 @@ def build_fx_attribution(frame: pd.DataFrame, as_of: date,
     numeric = ["Quantity", "Cost per Unit (Local)", "Current Price (Local)",
                "Acquisition FX to Base", "Current FX to Base"]
     for col in numeric:
+        if data[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{col} tidak boleh berupa boolean.")
         data[col] = pd.to_numeric(data[col], errors="coerce")
         if data[col].isna().any() or not np.isfinite(data[col].to_numpy(dtype=float)).all():
             raise ValueError(f"{col} harus numerik dan finite.")
@@ -59,6 +67,10 @@ def build_fx_attribution(frame: pd.DataFrame, as_of: date,
     data["Attribution Check"] = data["Total P&L (Base)"] - data["Local Price P&L (Base)"] - data["FX P&L (Base)"]
     data["Total Return (%)"] = np.where(data["Initial Value (Base)"] != 0,
         data["Total P&L (Base)"] / data["Initial Value (Base)"] * 100, np.nan)
+    derived = ["Initial Value (Base)", "Ending Value (Base)", "Local Price P&L (Base)",
+               "FX P&L (Base)", "Total P&L (Base)", "Attribution Check", "Total Return (%)"]
+    if not np.isfinite(data[derived].to_numpy(dtype=float)).all():
+        raise ValueError("Perhitungan attribution menghasilkan nilai non-finite/overflow.")
     data["Local Price Return (%)"] = (price / cost - 1) * 100
     data["FX Return (%)"] = (fx1 / fx0 - 1) * 100
     summary = {
