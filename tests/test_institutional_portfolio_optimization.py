@@ -65,3 +65,34 @@ def test_allocation_metrics_reconcile_to_transaction_cost():
 def test_optimizer_rejects_invalid_institutional_parameters(kwargs, message):
     with pytest.raises(ValueError, match=message):
         optimize_institutional_portfolio(sample(), **kwargs)
+
+
+def test_clean_returns_handles_date_column_in_any_position():
+    data = sample()
+    shuffled = data[["A", "Date", "C", "B"]]
+    cleaned = clean_returns(shuffled)
+    assert cleaned.columns.tolist() == ["Date", "A", "C", "B"]
+    assert pd.api.types.is_datetime64_any_dtype(cleaned["Date"])
+    assert np.allclose(cleaned["A"], data["A"])
+
+
+def test_clean_returns_rejects_boolean_values_and_case_collisions():
+    data = sample().astype(object)
+    data.loc[0, "A"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        clean_returns(data)
+    data = sample()
+    data["a"] = data["A"]
+    with pytest.raises(ValueError, match="unik"):
+        clean_returns(data)
+
+
+def test_optimizer_rejects_unknown_and_boolean_current_weights():
+    with pytest.raises(ValueError, match="aset yang tidak ada"):
+        optimize_institutional_portfolio(
+            sample(), current_weights={"A": 0.5, "B": 0.3, "UNKNOWN": 0.2}
+        )
+    with pytest.raises(ValueError, match="boolean"):
+        optimize_institutional_portfolio(
+            sample(), current_weights={"A": True, "B": 0.3, "C": 0.2}
+        )
