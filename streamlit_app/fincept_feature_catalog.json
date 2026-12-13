@@ -515,7 +515,7 @@
     {
       "name": "Portfolio Cash Flow & XIRR Analytics",
       "category": "Portfolio & Risk",
-      "scope": "Dated external contributions/withdrawals, annualized money-weighted XIRR with multiple-root diagnostics, Modified Dietz period return, cash-flow audit and CSV exports; no inferred flows, tax or FX; automated regression coverage for same-day aggregation, invalid/non-finite flows, boolean rejection, XIRR NPV reconciliation, Modified Dietz weighted capital and invalid valuation/denominator cases; Direct Portfolio Ledger bridge reads explicit CASH_ADJUSTMENT events as external contributions/withdrawals while excluding BUY/SELL settlement and DIVIDEND income to prevent misclassification; CSV upload remains supported.",
+      "scope": "Dated external contributions/withdrawals, annualized money-weighted XIRR with multiple-root diagnostics, Modified Dietz period return, cash-flow audit and CSV exports; no inferred flows, tax or FX; automated regression coverage for same-day aggregation, invalid/non-finite flows, boolean rejection, XIRR NPV reconciliation, Modified Dietz weighted capital and invalid valuation/denominator cases; Direct Portfolio Ledger bridge reads explicit CASH_ADJUSTMENT events as external contributions/withdrawals while excluding BUY/SELL settlement and DIVIDEND income to prevent misclassification; CSV upload remains supported.; Portfolio Ledger bridge now includes both positive investor contributions and negative withdrawals using explicit CASH_ADJUSTMENT transaction typing; dividend receipts and BUY/SELL settlements are excluded. CSV upload remains supported.",
       "status": "partial"
     },
     {
@@ -527,13 +527,13 @@
     {
       "name": "Tax Lot & Capital Gains Analytics",
       "category": "Portfolio & Tax",
-      "scope": "Paper-ledger FIFO/LIFO/HIFO disposal matching, fee-inclusive cost basis, realized gain/loss by disposal and symbol, open-lot inventory and CSV exports; no jurisdiction-specific tax calculation, wash-sale rules, tax filing or FX translation",
+      "scope": "Paper-ledger FIFO/LIFO/HIFO disposal matching, fee-inclusive cost basis, realized gain/loss by disposal and symbol, open-lot inventory and CSV exports; no jurisdiction-specific tax calculation, wash-sale rules, tax filing or FX translation; Direct Portfolio Ledger adapter selects executed BUY/SELL fills only and excludes DIVIDEND and CASH_ADJUSTMENT events before FIFO/LIFO/HIFO matching; avoids non-trade cash events breaking lot calculations.",
       "status": "partial"
     },
     {
       "name": "Dividend & Income Ledger",
       "category": "Portfolio",
-      "scope": "Account-linked dividend event register with ex/pay dates, gross/withholding/net amounts, EXPECTED/RECEIVED/CANCELLED lifecycle, CSV import/export and per-currency summaries; RECEIVED dividends can be posted once to matching-currency portfolio cash using idempotent event references; no entitlement verification, tax computation or FX conversion",
+      "scope": "Account-linked dividend event register with ex/pay dates, gross/withholding/net amounts, EXPECTED/RECEIVED/CANCELLED lifecycle, CSV import/export and per-currency summaries; RECEIVED dividends can be posted once to matching-currency portfolio cash using idempotent event references; no entitlement verification, tax computation or FX conversion; Dividend postings now carry explicit DIVIDEND transaction type in the shared Portfolio Ledger; positive cash contributions/withdrawals remain CASH_ADJUSTMENT, preserving event provenance and cash-flow classification.",
       "status": "partial"
     },
     {
