@@ -88,5 +88,47 @@ class NativeBacktestValidationTests(unittest.TestCase):
             validate_backtest_request(payload)
 
 
+class WalkForwardWindowTests(unittest.TestCase):
+    def test_builds_non_overlapping_chronological_test_windows(self):
+        from datetime import date
+        from streamlit_app.native_backtesting import build_walk_forward_windows
+
+        windows = build_walk_forward_windows(
+            date(2020, 1, 1), date(2022, 1, 1),
+            train_days=180, test_days=60, step_days=60,
+        )
+        self.assertGreater(len(windows), 1)
+        for train_start, train_end, test_start, test_end in windows:
+            self.assertEqual(train_start < train_end, True)
+            self.assertEqual(train_end, test_start)
+            self.assertEqual(test_start < test_end, True)
+        for previous, current in zip(windows, windows[1:]):
+            self.assertEqual((current[0] - previous[0]).days, 60)
+
+    def test_rejects_invalid_window_parameters(self):
+        from datetime import date
+        from streamlit_app.native_backtesting import build_walk_forward_windows
+
+        cases = [
+            {"train_days": 29, "test_days": 60, "step_days": 30},
+            {"train_days": 180, "test_days": 4, "step_days": 30},
+            {"train_days": 180, "test_days": 60, "step_days": 0},
+            {"train_days": True, "test_days": 60, "step_days": 30},
+            {"train_days": 180, "test_days": 60, "step_days": 30, "max_windows": 101},
+        ]
+        for kwargs in cases:
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                build_walk_forward_windows(date(2020, 1, 1), date(2022, 1, 1), **kwargs)
+
+    def test_rejects_short_range_and_reversed_dates(self):
+        from datetime import date
+        from streamlit_app.native_backtesting import build_walk_forward_windows
+
+        with self.assertRaisesRegex(ValueError, "too short"):
+            build_walk_forward_windows(date(2020, 1, 1), date(2020, 2, 1), 180, 60, 30)
+        with self.assertRaisesRegex(ValueError, "later"):
+            build_walk_forward_windows(date(2021, 1, 1), date(2020, 1, 1), 180, 60, 30)
+
+
 if __name__ == "__main__":
     unittest.main()
