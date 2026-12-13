@@ -51,7 +51,7 @@ def data_mapping_page():
         saved = pending_spec.get("spec", {})
         valid_targets = {
             target for target, source_col in saved.get("mapping", {}).items()
-            if source_col in source.columns
+            if source_col == "" or source_col in source.columns
         }
         for target in schema:
             st.session_state[f"map_{target}"] = "— Not mapped —"
@@ -60,10 +60,15 @@ def data_mapping_page():
             st.session_state[f"map_type_{target}"] = schema_types.get(target, "string")
         for target, source_col in saved.get("mapping", {}).items():
             if target in valid_targets:
-                st.session_state[f"map_{target}"] = source_col
+                st.session_state[f"map_{target}"] = "— Constant / default —" if source_col == "" else source_col
         for target, kind in saved.get("field_types", {}).items():
             if target in valid_targets:
                 st.session_state[f"map_type_{target}"] = kind
+        for target in schema:
+            st.session_state[f"map_default_{target}"] = saved.get("defaults", {}).get(target, "")
+            st.session_state[f"map_date_format_{target}"] = saved.get("date_formats", {}).get(target) or ""
+            st.session_state[f"map_transform_{target}"] = saved.get("transforms", {}).get(target) or "none"
+            st.session_state[f"map_scale_{target}"] = float(saved.get("scales", {}).get(target, 1.0))
         options_saved = saved.get("options", {})
         st.session_state["mapping_required_fields"] = [
             item for item in options_saved.get("required_fields", []) if item in valid_targets
