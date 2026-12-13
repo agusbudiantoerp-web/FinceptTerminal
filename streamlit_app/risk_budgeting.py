@@ -345,7 +345,7 @@ def risk_budgeting_page():
             st.session_state["ulil_risk_budget_returns"] = returns
         result = st.session_state.get("ulil_risk_budget_optimized")
         data = st.session_state.get("ulil_risk_budget_returns")
-        if result and data is not None and list(data.columns) == list(returns.columns):
+        if result and data is not None and data.equals(returns) and result.get("budget_method") == budget_method:
             if result.get("budget_method") == "Historical CVaR":
                 report = cvar_risk_contribution(data, result["weights"], confidence=result["confidence"])
                 st.metric("OPTIMIZED HISTORICAL CVaR", f'{report["cvar"]*100:.3f}% per observation')
@@ -365,7 +365,7 @@ def risk_budgeting_page():
             st.dataframe(comparison, use_container_width=True, hide_index=True)
             st.plotly_chart(px.bar(comparison, x="Ticker", y=[contribution_label, achieved_label],
                                    barmode="group", title="Target vs achieved " + result.get("budget_method", "risk") + " budget"), use_container_width=True)
-            st.subheader("Euler risk contribution")
+            st.subheader("Historical CVaR risk contribution" if result.get("budget_method") == "Historical CVaR" else "Euler volatility risk contribution")
             st.dataframe(report["contributions"], use_container_width=True, hide_index=True)
             st.download_button("EXPORT OPTIMIZED WEIGHTS CSV", comparison.to_csv(index=False).encode(), "ulil_optimized_risk_budgets.csv", "text/csv")
             st.download_button("EXPORT RISK CONTRIBUTIONS CSV", report["contributions"].to_csv(index=False).encode(), "ulil_risk_budget_contributions.csv", "text/csv")
