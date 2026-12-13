@@ -26,7 +26,7 @@ def test_rejects_duplicate_dates():
 def test_rejects_non_positive_nav():
     data = sample()
     data.loc[2, "NAV"] = 0
-    with pytest.raises(ValueError, match="positif"):
+    with pytest.raises(ValueError, match="lebih besar dari nol"):
         calculate_performance_risk(data)
 
 
