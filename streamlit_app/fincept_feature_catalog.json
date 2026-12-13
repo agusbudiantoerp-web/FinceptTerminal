@@ -329,7 +329,7 @@
     {
       "name": "Factor Risk Model",
       "category": "Portfolio Risk & Attribution",
-      "scope": "User-supplied multi-factor OLS model with factor betas, beta standard errors and t-statistics, R-squared, systematic and idiosyncratic volatility decomposition, covariance-based factor variance contributions and CSV exports; rank-deficient designs rejected",
+      "scope": "User-supplied multi-factor OLS model with factor betas, beta standard errors and t-statistics, R-squared, systematic and idiosyncratic volatility decomposition, covariance-based factor variance contributions and CSV exports; rank-deficient designs rejected; approximate 95% confidence intervals for factor beta estimates with explicit normal-approximation methodology, alongside classical or Newey-West HAC standard errors",
       "status": "partial"
     },
     {
