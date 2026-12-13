@@ -163,6 +163,7 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
             frontier.append({"Target Return":ret,"Target Gross Return":ret,"Estimated Net Return":net_ret,
                 "Volatility":vol,"Net Sharpe":sh,"One-way Turnover":turnover,
                 "Estimated Transaction Cost":estimated_cost,
+                "Historical CVaR":historical_cvar,
                 **{f"Weight {a}":float(x) for a,x in zip(assets,res.x)}})
     strategies={"Minimum Volatility":min_w,"Maximum Sharpe":maxs_w,"Risk Parity":rp.x,"Minimum CVaR":cvar_result["weights"]}
     rows=[]
@@ -172,6 +173,7 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
                      "Expected Return (Net of Est. Cost)":net_ret,"Volatility":vol,
                      "Net Sharpe":sh,"One-way Turnover":turnover,
                      "Estimated Transaction Cost":estimated_cost,
+                     "Historical CVaR":historical_cvar,
                      **{a:float(x) for a,x in zip(assets,w)}})
     allocations=pd.DataFrame(rows)
     current=None
@@ -191,6 +193,7 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
        "covariance":pd.DataFrame(cov,index=assets,columns=assets),"allocations":allocations,
        "frontier":frontier_frame,"min_vol_weights":min_w,"max_sharpe_weights":maxs_w,"risk_parity_weights":rp.x,
        "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage,
+       "cvar":cvar_result}
        "cvar":cvar_result}
 
 def institutional_portfolio_optimization_page():
