@@ -1,0 +1,78 @@
+import unittest
+from datetime import date
+
+import pandas as pd
+
+from streamlit_app.ulil_economic_calendar import (
+    filter_calendar,
+    normalize_calendar_csv,
+    normalize_release_dates,
+)
+
+
+class EconomicCalendarTests(unittest.TestCase):
+    def test_normalize_calendar_csv_aliases_and_defaults(self):
+        payload = b"release_date,title,country,importance,forecast\n2026-12-15,US CPI,United States,high,2.8%"
+        frame = normalize_calendar_csv(payload)
+        self.assertEqual(len(frame), 1)
+        self.assertEqual(frame.iloc[0]["Event"], "US CPI")
+        self.assertEqual(frame.iloc[0]["Impact"], "HIGH")
+        self.assertEqual(frame.iloc[0]["Source"], "User import")
+        self.assertEqual(frame.iloc[0]["Currency"], "")
+
+    def test_normalize_calendar_csv_rejects_missing_required_columns(self):
+        with self.assertRaisesRegex(ValueError, "Date and Event"):
+            normalize_calendar_csv(b"date,country\n2026-12-15,US")
+
+    def test_normalize_calendar_csv_rejects_invalid_dates_and_blank_events(self):
+        with self.assertRaisesRegex(ValueError, "tanggal"):
+            normalize_calendar_csv(b"date,event\nnot-a-date,CPI")
+        with self.assertRaisesRegex(ValueError, "Event"):
+            normalize_calendar_csv(b"date,event\n2026-12-15, ")
+
+    def test_normalize_calendar_csv_rejects_invalid_impact_and_duplicate_aliases(self):
+        with self.assertRaisesRegex(ValueError, "Impact"):
+            normalize_calendar_csv(b"date,event,impact\n2026-12-15,CPI,urgent")
+        with self.assertRaisesRegex(ValueError, "duplikat"):
+            normalize_calendar_csv(b"date,release_date,event\n2026-12-15,2026-12-15,CPI")
+
+    def test_normalize_calendar_csv_enforces_bytes_and_row_limits(self):
+        with self.assertRaisesRegex(ValueError, "bytes"):
+            normalize_calendar_csv("date,event")
+        with self.assertRaisesRegex(ValueError, "Batas baris"):
+            normalize_calendar_csv(b"date,event\n2026-12-15,CPI", max_rows=True)
+        with self.assertRaisesRegex(ValueError, "melebihi batas"):
+            normalize_calendar_csv(b"date,event\n2026-12-15,CPI\n2026-12-16,PPI", max_rows=1)
+
+    def test_normalize_calendar_csv_deduplicates_and_sorts(self):
+        frame = normalize_calendar_csv(
+            b"date,event,impact\n2026-12-16,PPI,LOW\n2026-12-15,CPI,HIGH\n2026-12-15,CPI,HIGH"
+        )
+        self.assertEqual(len(frame), 2)
+        self.assertEqual(frame.iloc[0]["Event"], "CPI")
+
+    def test_filter_calendar_applies_date_impact_and_country(self):
+        frame = normalize_calendar_csv(
+            b"date,event,country,impact\n2026-12-15,CPI,US,HIGH\n2026-12-16,PPI,US,LOW\n2026-12-17,BI,Indonesia,HIGH"
+        )
+        result = filter_calendar(frame, date(2026, 12, 15), date(2026, 12, 16), ["HIGH"], ["US"])
+        self.assertEqual(result["Event"].tolist(), ["CPI"])
+
+    def test_filter_calendar_rejects_reversed_range(self):
+        frame = normalize_calendar_csv(b"date,event\n2026-12-15,CPI")
+        with self.assertRaisesRegex(ValueError, "on or before"):
+            filter_calendar(frame, date(2026, 12, 16), date(2026, 12, 15))
+
+    def test_normalize_release_dates_keeps_only_provider_events(self):
+        frame = normalize_release_dates({"release_dates": [
+            {"date": "2026-12-15", "release_name": "CPI", "release_id": 10},
+            {"date": "bad", "release_name": "Invalid"},
+            {"date": "2026-12-16", "release_name": "PPI", "release_id": 11},
+        ]})
+        self.assertEqual(frame["Event"].tolist(), ["CPI", "PPI"])
+        self.assertTrue((frame["Impact"] == "UNKNOWN").all())
+        self.assertTrue((frame["Source"] == "FRED").all())
+
+
+if __name__ == "__main__":
+    unittest.main()
