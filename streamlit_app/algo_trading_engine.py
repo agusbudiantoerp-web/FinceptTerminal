@@ -136,78 +136,116 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
         raise ValueError("OHLC prices must be positive and volume must be non-negative.")
     if (data["High"] < data[["Open", "Close", "Low"]].max(axis=1)).any() or (data["Low"] > data[["Open", "Close", "High"]].min(axis=1)).any():
         raise ValueError("OHLC high/low range is inconsistent.")
+
     raw = strategy_signal(data, strategy, fast, slow, rsi_entry, rsi_exit, momentum_window)
-    # Signals are formed on close and only become tradable on the next bar.
+    # A signal formed at bar close is actionable only at the next bar's open.
     desired = raw.shift(1).fillna(0.0).clip(0, 1)
-    close_ret = data["Close"].pct_change().fillna(0.0)
-    # Risk-based notional cap: risk budget divided by stop distance, bounded by max allocation.
     risk_weight = min(max_position_pct / 100.0,
                       (risk_pct / stop_loss_pct) if stop_loss_pct > 0 else max_position_pct / 100.0)
-    target = desired * risk_weight
-    if stop_loss_pct > 0 or take_profit_pct > 0:
-        active = 0.0
-        entry = np.nan
-        adjusted = []
-        for i, row in data.iterrows():
-            if i > 0 and active:
-                if stop_loss_pct > 0 and row["Low"] <= entry * (1 - stop_loss_pct / 100):
-                    active = 0.0
-                elif take_profit_pct > 0 and row["High"] >= entry * (1 + take_profit_pct / 100):
-                    active = 0.0
-            if i > 0 and active == 0 and desired.iloc[i] > 0:
-                active = float(target.iloc[i])
-                entry = float(row["Open"])
-            elif desired.iloc[i] == 0:
-                active = 0.0
-            adjusted.append(active)
-        target = pd.Series(adjusted, index=data.index).shift(1).fillna(0.0)
-    turnover = target.diff().abs().fillna(target.abs())
     cost_rate = (fee_bps + slippage_bps) / 10000.0
-    gross_return = target.shift(1).fillna(0.0) * close_ret
-    # Apply a daily loss circuit breaker to subsequent sessions after a breach.
+
     equity = float(initial_capital)
+    position = 0.0
+    entry_price = np.nan
     halted = False
-    equity_values, net_returns, costs, breaker_states = [], [], [], []
-    day_costs = turnover * cost_rate
-    for i in range(len(data)):
-        if halted:
-            day_cost = 0.0
-            daily = 0.0
-        else:
-            day_cost = float(day_costs.iloc[i])
-            daily = float(gross_return.iloc[i] - day_cost)
-            if daily <= -max_daily_loss_pct / 100.0:
-                halted = True
+    equity_values, net_returns, gross_returns = [], [], []
+    costs, turnovers, breaker_states, target_weights = [], [], [], []
+    order_rows = []
+
+    for i, row in data.iterrows():
+        open_price = float(row["Open"])
+        close_price = float(row["Close"])
+        previous_close = float(data.loc[i - 1, "Close"]) if i > 0 else open_price
+
+        # The prior close position bears the overnight gap before any new-open rebalance.
+        gap_return = (open_price / previous_close - 1.0) if i > 0 else 0.0
+        gap_pnl = position * gap_return
+        desired_weight = 0.0 if halted else float(desired.iloc[i]) * risk_weight
+        open_change = desired_weight - position
+        turnover = abs(open_change)
+        day_cost = abs(open_change) * cost_rate
+
+        if abs(open_change) > 1e-12:
+            order_rows.append({
+                "Date": row["Date"], "Side": "BUY" if open_change > 0 else "SELL",
+                "Target Weight Change": float(open_change), "Reference Price": open_price,
+                "Notional": float(initial_capital * abs(open_change)),
+                "Order Status": "PAPER FILLED",
+                "Reason": "Circuit breaker liquidation" if halted and desired_weight == 0 else "Next-open strategy rebalance",
+            })
+
+        if desired_weight > 0 and position <= 0:
+            entry_price = open_price
+        elif desired_weight <= 0:
+            entry_price = np.nan
+
+        intraday_pnl = 0.0
+        end_position = desired_weight
+        exit_reason = None
+        exit_price = None
+        if desired_weight > 0:
+            stop_price = entry_price * (1.0 - stop_loss_pct / 100.0) if stop_loss_pct > 0 else np.nan
+            take_price = entry_price * (1.0 + take_profit_pct / 100.0) if take_profit_pct > 0 else np.nan
+            # Conservative same-bar policy: if both barriers trade, assume the stop executes first.
+            if stop_loss_pct > 0 and open_price <= stop_price:
+                exit_price, exit_reason = open_price, "Stop loss gap"
+            elif take_profit_pct > 0 and open_price >= take_price:
+                exit_price, exit_reason = open_price, "Take profit gap"
+            elif stop_loss_pct > 0 and float(row["Low"]) <= stop_price:
+                exit_price, exit_reason = stop_price, "Stop loss"
+            elif take_profit_pct > 0 and float(row["High"]) >= take_price:
+                exit_price, exit_reason = take_price, "Take profit"
+
+            if exit_price is None:
+                intraday_pnl = desired_weight * (close_price / open_price - 1.0)
+            else:
+                intraday_pnl = desired_weight * (float(exit_price) / open_price - 1.0)
+                exit_turnover = desired_weight
+                turnover += exit_turnover
+                day_cost += exit_turnover * cost_rate
+                order_rows.append({
+                    "Date": row["Date"], "Side": "SELL",
+                    "Target Weight Change": float(-exit_turnover), "Reference Price": float(exit_price),
+                    "Notional": float(initial_capital * exit_turnover),
+                    "Order Status": "PAPER FILLED", "Reason": exit_reason,
+                })
+                end_position = 0.0
+                entry_price = np.nan
+
+        gross_daily = (1.0 + gap_pnl) * (1.0 + intraday_pnl) - 1.0
+        daily = gross_daily - day_cost
+        if not np.isfinite([gap_pnl, intraday_pnl, gross_daily, daily, day_cost, turnover]).all():
+            raise ValueError("Backtest return, turnover or trading-cost calculation overflowed.")
         equity *= max(0.0, 1.0 + daily)
         if not np.isfinite(equity):
             raise ValueError("Paper backtest equity overflowed.")
+
+        if not halted and daily <= -max_daily_loss_pct / 100.0:
+            halted = True
+
+        position = end_position
+        target_weights.append(position)
         equity_values.append(equity)
+        gross_returns.append(gross_daily)
         net_returns.append(daily)
         costs.append(day_cost)
+        turnovers.append(turnover)
         breaker_states.append(halted)
+
     result = data.copy()
     result["Signal"] = raw
-    result["Target Weight"] = target
-    result["Gross Return"] = gross_return
-    result["Turnover"] = turnover
+    result["Target Weight"] = target_weights
+    result["Gross Return"] = gross_returns
+    result["Turnover"] = turnovers
     result["Trading Cost"] = costs
     result["Net Return"] = net_returns
     result["Equity"] = equity_values
     result["Drawdown"] = result["Equity"] / result["Equity"].cummax() - 1
     result["Circuit Breaker"] = breaker_states
-    changes = target.diff().fillna(target)
-    order_rows = []
-    for i, change in changes.items():
-        if abs(float(change)) > 1e-9:
-            order_rows.append({
-                "Date": result.loc[i, "Date"], "Side": "BUY" if change > 0 else "SELL",
-                "Target Weight Change": float(change),
-                "Reference Price": float(result.loc[i, "Open"]),
-                "Notional": float(initial_capital * abs(change)),
-                "Order Status": "PAPER FILLED",
-                "Reason": "Strategy target rebalance",
-            })
-    orders = pd.DataFrame(order_rows, columns=["Date", "Side", "Target Weight Change", "Reference Price", "Notional", "Order Status", "Reason"])
+    orders = pd.DataFrame(order_rows, columns=[
+        "Date", "Side", "Target Weight Change", "Reference Price",
+        "Notional", "Order Status", "Reason",
+    ])
     returns = result["Net Return"]
     years = max(len(returns) / 252, 1 / 252)
     total = result["Equity"].iloc[-1] / initial_capital - 1
@@ -223,11 +261,10 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
         "Sortino": float(sortino) if pd.notna(sortino) else np.nan,
         "Maximum Drawdown %": float(result["Drawdown"].min() * 100),
         "Total Trading Cost %": float(result["Trading Cost"].sum() * 100),
-        "Exposure %": float(target.mean() * 100), "Paper Orders": int(len(orders)),
+        "Exposure %": float(result["Target Weight"].mean() * 100), "Paper Orders": int(len(orders)),
         "Circuit Breaker": bool(halted),
     }
     return result, orders, metrics
-
 
 def algo_trading_engine_page():
     st.title("ALGO TRADING ENGINE & PAPER EXECUTION")
