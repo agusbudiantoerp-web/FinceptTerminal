@@ -84,12 +84,14 @@ class CounterpartyRiskTests(unittest.TestCase):
 
     def test_rejects_boolean_numeric_inputs_and_duplicate_columns(self):
         trades = self.trades.copy()
+        trades["mtm"] = trades["mtm"].astype(object)
         trades.loc[0, "mtm"] = True
         with self.assertRaisesRegex(ValueError, "boolean"):
             calculate_netting_exposure(trades)
         with self.assertRaisesRegex(ValueError, "boolean"):
             calculate_netting_exposure(self.trades, True)
         profile = self.profile.copy()
+        profile["ee"] = profile["ee"].astype(object)
         profile.loc[0, "ee"] = True
         with self.assertRaisesRegex(ValueError, "boolean"):
             calculate_xva(profile)
@@ -108,6 +110,7 @@ class CounterpartyRiskTests(unittest.TestCase):
 
     def test_rejects_fractional_exposure_profile_year(self):
         profile = self.profile.copy()
+        profile["year"] = profile["year"].astype(object)
         profile.loc[0, "year"] = 1.5
         with self.assertRaisesRegex(ValueError, "whole number"):
             calculate_xva(profile)
