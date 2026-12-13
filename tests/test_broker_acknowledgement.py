@@ -96,3 +96,51 @@ def test_positive_fill_requires_average_fill_price():
     }])
     with pytest.raises(ValueError, match="Average Fill Price"):
         normalize_broker_acknowledgements(ack, oms())
+
+
+def test_prior_acknowledgement_allows_monotonic_progression():
+    current = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2", "Status": "Filled",
+        "Cumulative Filled Qty": 50, "Leaves Qty": 0, "Average Fill Price": 5100,
+    }])
+    previous = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2",
+        "Normalized Status": "PARTIALLY_FILLED", "Cumulative Filled Qty": 20,
+    }])
+    result, _ = normalize_broker_acknowledgements(current, oms(), previous_acknowledgements=previous)
+    assert result.loc[0, "Transition Check"] == "MONOTONIC"
+
+
+def test_prior_acknowledgement_rejects_status_regression_and_fill_decrease():
+    previous = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2",
+        "Normalized Status": "PARTIALLY_FILLED", "Cumulative Filled Qty": 20,
+    }])
+    regressed = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2", "Status": "New",
+        "Cumulative Filled Qty": 20, "Leaves Qty": 30, "Average Fill Price": 5000,
+    }])
+    with pytest.raises(ValueError, match="regression"):
+        normalize_broker_acknowledgements(regressed, oms(), previous_acknowledgements=previous)
+    decreased = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2", "Status": "PartiallyFilled",
+        "Cumulative Filled Qty": 10, "Leaves Qty": 40, "Average Fill Price": 5000,
+    }])
+    with pytest.raises(ValueError, match="decreased"):
+        normalize_broker_acknowledgements(decreased, oms(), previous_acknowledgements=previous)
+
+
+def test_prior_acknowledgement_rejects_broker_id_change_and_terminal_reopen():
+    previous = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2",
+        "Normalized Status": "CANCELLED", "Cumulative Filled Qty": 0,
+    }])
+    reopened = pd.DataFrame([{
+        "Client Order ID": "O-2", "Broker Order ID": "B-2", "Status": "New",
+    }])
+    with pytest.raises(ValueError, match="terminal transition"):
+        normalize_broker_acknowledgements(reopened, oms(), previous_acknowledgements=previous)
+    changed_id = reopened.copy()
+    changed_id["Broker Order ID"] = "B-CHANGED"
+    with pytest.raises(ValueError, match="Broker Order ID changed"):
+        normalize_broker_acknowledgements(changed_id, oms(), previous_acknowledgements=previous)
