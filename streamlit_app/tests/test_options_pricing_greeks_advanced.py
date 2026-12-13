@@ -164,5 +164,30 @@ class AdvancedOptionsAnalyticsTests(unittest.TestCase):
             aggregate_option_portfolio_stress(positions, spot_shocks=(-1.0,))
 
 
+    def test_stress_rejects_empty_scenario_dimension(self):
+        positions = pd.DataFrame([{
+            "option_type":"CALL","side":"LONG","quantity":1,"multiplier":100,
+            "spot":100,"strike":100,"maturity_years":0.5,"risk_free_rate":0.04,
+            "dividend_yield":0.01,"implied_volatility":0.25,
+        }])
+        with self.assertRaisesRegex(ValueError, "at least one value"):
+            aggregate_option_portfolio_stress(positions, vol_shocks=())
+
+    def test_stress_rejects_excessive_cartesian_grid(self):
+        positions = pd.DataFrame([{
+            "option_type":"CALL","side":"LONG","quantity":1,"multiplier":100,
+            "spot":100,"strike":100,"maturity_years":0.5,"risk_free_rate":0.04,
+            "dividend_yield":0.01,"implied_volatility":0.25,
+        }])
+        with self.assertRaisesRegex(ValueError, "5,000"):
+            aggregate_option_portfolio_stress(
+                positions,
+                spot_shocks=tuple([0.0] * 11),
+                vol_shocks=tuple([0.0] * 11),
+                rate_shocks_bps=tuple([0.0] * 11),
+                day_steps=tuple([0] * 11),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
