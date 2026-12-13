@@ -59,6 +59,15 @@ def initialize_ledger(path: str | Path | None = None) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_portfolio_tx_account
             ON portfolio_transactions(account_id, transaction_id);
+        CREATE TABLE IF NOT EXISTS portfolio_execution_ids (
+            account_id TEXT NOT NULL,
+            execution_id TEXT NOT NULL,
+            fill_key TEXT NOT NULL,
+            created_utc TEXT NOT NULL,
+            PRIMARY KEY(account_id, execution_id),
+            FOREIGN KEY(account_id) REFERENCES portfolio_accounts(account_id),
+            FOREIGN KEY(fill_key) REFERENCES portfolio_transactions(fill_key)
+        );
         """)
         conn.execute(
             """INSERT OR IGNORE INTO portfolio_accounts
@@ -104,7 +113,8 @@ def create_account(account_id: str, account_name: str, initial_cash: float,
 
 def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
               fees: float = 0.0, path: str | Path | None = None,
-              idempotency_key: str | None = None) -> dict[str, Any]:
+              idempotency_key: str | None = None,
+              execution_ids: list[str] | tuple[str, ...] | None = None) -> dict[str, Any]:
     account_id = str(account_id or "PAPER-DEFAULT").strip().upper()
     try:
         qty = float(event.get("Fill Quantity") or 0)
@@ -126,10 +136,34 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
     fill_key = str(idempotency_key or f"{order_id}:{cumulative:.10f}").strip()
     if not fill_key or len(fill_key) > 240:
         raise ValueError("Fill idempotency key must be non-empty and at most 240 characters.")
+    normalized_execution_ids: list[str] = []
+    if execution_ids is not None:
+        if not isinstance(execution_ids, (list, tuple)) or not execution_ids:
+            raise ValueError("Execution IDs must be a non-empty list for execution-level idempotency.")
+        normalized_execution_ids = [str(value).strip() for value in execution_ids]
+        if any(not value or len(value) > 200 for value in normalized_execution_ids):
+            raise ValueError("Every Execution ID must be non-empty and at most 200 characters.")
+        if len(normalized_execution_ids) != len(set(normalized_execution_ids)):
+            raise ValueError("Duplicate Execution IDs are not allowed in one posting.")
     initialize_ledger(path)
     with _db(path) as conn:
         if conn.execute("SELECT 1 FROM portfolio_transactions WHERE fill_key=?", (fill_key,)).fetchone():
             return {"status": "duplicate", "fill_key": fill_key}
+        if normalized_execution_ids:
+            placeholders = ",".join("?" for _ in normalized_execution_ids)
+            known = conn.execute(
+                f"SELECT execution_id, fill_key FROM portfolio_execution_ids WHERE account_id=? AND execution_id IN ({placeholders})",
+                [account_id, *normalized_execution_ids],
+            ).fetchall()
+            known_ids = {str(row["execution_id"]) for row in known}
+            if known_ids:
+                if known_ids == set(normalized_execution_ids):
+                    prior_keys = sorted({str(row["fill_key"]) for row in known})
+                    return {"status": "duplicate", "fill_key": prior_keys[0] if len(prior_keys) == 1 else None,
+                            "duplicate_execution_ids": sorted(known_ids)}
+                raise ValueError(
+                    "Incremental EMS report overlaps previously posted Execution IDs; submit only unseen executions."
+                )
         account = conn.execute(
             "SELECT * FROM portfolio_accounts WHERE account_id=?", (account_id,)
         ).fetchone()
@@ -186,8 +220,14 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
             (fill_key, account_id, order_id, _now(), symbol, side, qty, price,
              fees, cash_delta, realized, json.dumps(payload, allow_nan=False)),
         )
+        if normalized_execution_ids:
+            conn.executemany(
+                """INSERT INTO portfolio_execution_ids(account_id, execution_id, fill_key, created_utc)
+                   VALUES (?, ?, ?, ?)""",
+                [(account_id, execution_id, fill_key, _now()) for execution_id in normalized_execution_ids],
+            )
     return {"status": "posted", "fill_key": fill_key, "realized_pnl": realized,
-            "cash_delta": cash_delta}
+            "cash_delta": cash_delta, "execution_count": len(normalized_execution_ids)}
 
 
 
