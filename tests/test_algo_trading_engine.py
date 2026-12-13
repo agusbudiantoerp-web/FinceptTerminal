@@ -2,7 +2,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from streamlit_app.algo_trading_engine import strategy_signal, run_paper_backtest
+from streamlit_app.algo_trading_engine import strategy_signal, run_paper_backtest, validate_ohlcv
 
 
 def sample_ohlcv(n=180):
@@ -47,6 +47,22 @@ class AlgoStrategyTests(unittest.TestCase):
             self.assertIn("Equity", result.columns)
             self.assertGreater(metrics["Ending Equity"], 0)
             self.assertIn("Order Status", orders.columns)
+
+    def test_paper_backtest_rejects_duplicate_dates_and_nonfinite_ohlcv(self):
+        duplicate = self.frame.copy()
+        duplicate.loc[1, "Date"] = duplicate.loc[0, "Date"]
+        with self.assertRaises(ValueError):
+            run_paper_backtest(duplicate)
+        invalid = self.frame.copy()
+        invalid.loc[5, "Close"] = np.inf
+        with self.assertRaises(ValueError):
+            run_paper_backtest(invalid)
+
+    def test_strategy_rejects_boolean_windows_and_invalid_thresholds(self):
+        with self.assertRaises(ValueError):
+            strategy_signal(self.frame, "MACD Crossover", fast=True, slow=21)
+        with self.assertRaises(ValueError):
+            strategy_signal(self.frame, "RSI Mean Reversion", rsi_entry=80, rsi_exit=20)
 
     def test_macd_requires_fast_less_than_slow(self):
         with self.assertRaises(ValueError):
