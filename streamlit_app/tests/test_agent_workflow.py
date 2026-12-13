@@ -33,7 +33,7 @@ def test_run_rejects_out_of_order_agent_result():
         record_agent_result(run, "Macro Strategist", "Note")
 
 
-@pytest.mark.parametrize("roles", [[], [" "], ["A"] * 21])
+@pytest.mark.parametrize("roles", [[], [" "], [f"Agent {i}" for i in range(21)]])
 def test_run_rejects_empty_or_oversized_plan(roles):
     with pytest.raises(ValueError):
         create_agent_run("fingerprint", roles)
