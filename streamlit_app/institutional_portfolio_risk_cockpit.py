@@ -150,6 +150,10 @@ def institutional_portfolio_risk_cockpit_page() -> None:
     c[1].metric("CAGR", f'{result["cagr"]:.2%}')
     c[2].metric("ANNUALIZED VOL", f'{result["annualized_volatility"]:.2%}')
     c[3].metric("MAX DRAWDOWN", f'{result["max_drawdown"]:.2%}')
+    tail_metrics = st.columns(3)
+    tail_metrics[0].metric('HISTORICAL VaR 95%', f'{result["historical_var_95"]:.2%}')
+    tail_metrics[1].metric('HISTORICAL CVaR 95%', f'{result["historical_cvar_95"]:.2%}')
+    tail_metrics[2].metric('TAIL OBSERVATIONS', str(result["cvar_tail_observations"]))
     d = st.columns(4)
     d[0].metric("SHARPE", f'{result["sharpe"]:.2f}' if np.isfinite(result["sharpe"]) else "N/A")
     d[1].metric("SORTINO", f'{result["sortino"]:.2f}' if np.isfinite(result["sortino"]) else "N/A")
@@ -170,4 +174,43 @@ def institutional_portfolio_risk_cockpit_page() -> None:
     st.dataframe(result["series"], use_container_width=True, hide_index=True)
     st.download_button("EXPORT PERFORMANCE & RISK SERIES",
         result["series"].to_csv(index=False).encode(), "ulil_institutional_performance_risk.csv", "text/csv")
-    st.caption("Sharpe/Sortino and tracking metrics depend on the selected observation frequency. CAGR uses actual elapsed calendar days. Max drawdown duration measures the longest observed underwater interval; recovery beyond the final snapshot remains open.")
+    st.divider()
+    st.subheader("Integrated portfolio risk layers")
+    st.caption("Optional CSV inputs add holdings concentration and counterparty exposure/XVA. Each layer is independently validated; no currency conversion or legal netting eligibility is inferred.")
+    holdings_file = st.file_uploader("Holdings concentration CSV", type=["csv"], key="ulil_risk_cockpit_holdings")
+    trades_file = st.file_uploader("Counterparty trades / collateral CSV", type=["csv"], key="ulil_risk_cockpit_trades")
+    profile_file = st.file_uploader("Counterparty EE/ENE profile CSV", type=["csv"], key="ulil_risk_cockpit_xva")
+    try:
+        holdings_data = pd.read_csv(holdings_file) if holdings_file is not None else None
+        trades_data = pd.read_csv(trades_file) if trades_file is not None else None
+        profile_data = pd.read_csv(profile_file) if profile_file is not None else None
+        integrated = build_integrated_risk_snapshot(result, holdings_data, trades_data, profile_data)
+        if "concentration" in integrated:
+            concentration = integrated["concentration"]
+            st.markdown("**Holdings concentration**")
+            a, b, c, d = st.columns(4)
+            a.metric("HHI", f"{concentration["hhi"]:.0f}")
+            b.metric("Effective holdings", f"{concentration["effective_holdings"]:.2f}")
+            c.metric("Top 5 weight", f"{concentration["top5_weight"]:.1%}")
+            d.metric("Sector HHI", f"{concentration["sector_hhi"]:.0f}")
+            st.dataframe(concentration["holdings"].head(20), use_container_width=True, hide_index=True)
+        if "counterparty_summary" in integrated:
+            st.markdown("**Counterparty exposure**")
+            st.dataframe(integrated["counterparty_summary"], use_container_width=True, hide_index=True)
+            st.metric("Aggregate current exposure", f"{integrated["counterparty_summary"]["current_exposure"].sum():,.2f}")
+            st.metric("Aggregate PFE proxy", f"{integrated["counterparty_summary"]["pfe_proxy"].sum():,.2f}")
+        if "xva_summary" in integrated:
+            st.markdown("**XVA / wrong-way stress**")
+            st.json(integrated["xva_summary"])
+            st.dataframe(integrated["xva_stress"], use_container_width=True, hide_index=True)
+        export = {
+            "performance_risk": integrated["performance"],
+            "concentration": ({key: value for key, value in integrated["concentration"].items() if key not in {"holdings", "sector", "industry", "issuer", "account"}} if "concentration" in integrated else None),
+            "counterparty_summary": (integrated["counterparty_summary"].to_dict("records") if "counterparty_summary" in integrated else None),
+            "xva_summary": integrated.get("xva_summary"),
+            "xva_stress": (integrated["xva_stress"].to_dict("records") if "xva_stress" in integrated else None),
+        }
+        st.download_button("EXPORT INTEGRATED RISK COCKPIT JSON", json.dumps(export, indent=2, ensure_ascii=False, default=str).encode("utf-8"), "ulil_integrated_portfolio_risk_cockpit.json", "application/json")
+    except (ValueError, KeyError, TypeError, pd.errors.ParserError) as exc:
+        st.error(f"Integrated risk layer: {exc}")
+    st.caption("Historical VaR/CVaR are empirical one-observation loss estimates on NAV returns, not forecasts. CAGR uses actual elapsed calendar days. Concentration requires a single base currency; counterparty netting and XVA outputs depend on supplied legal netting and calibrated exposure assumptions.")
