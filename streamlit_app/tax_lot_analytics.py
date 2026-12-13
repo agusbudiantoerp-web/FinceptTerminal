@@ -47,7 +47,7 @@ def calculate_tax_lots(transactions: pd.DataFrame, method: str = "FIFO") -> tupl
             fee_per_unit = fees / qty
             unit_basis = price + fee_per_unit
             if not np.isfinite([fee_per_unit, unit_basis, qty * unit_basis]).all():
-                raise ValueError("Perhitungan cost basis BUY overflowed.")
+                raise ValueError("Perhitungan cost basis BUY tidak valid: overflowed.")
             lots.append({"acquired": row["timestamp_utc"], "remaining": qty,
                          "unit_basis": unit_basis, "buy_price": price,
                          "buy_fee_per_unit": fee_per_unit})

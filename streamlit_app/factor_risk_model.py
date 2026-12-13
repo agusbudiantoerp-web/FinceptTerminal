@@ -49,8 +49,13 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
             raise ValueError(f"{label} returns cannot contain boolean values.")
         if any(not str(column).strip() for column in frame.columns):
             raise ValueError(f"{label} names cannot be blank.")
-    assets = asset_returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
-    factors = factor_returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    raw_assets = asset_returns.apply(pd.to_numeric, errors="coerce")
+    raw_factors = factor_returns.apply(pd.to_numeric, errors="coerce")
+    if (np.isinf(raw_assets.to_numpy(dtype=float)).any()
+            or np.isinf(raw_factors.to_numpy(dtype=float)).any()):
+        raise ValueError("Aligned asset and factor returns must be finite.")
+    assets = raw_assets.replace([np.inf, -np.inf], np.nan)
+    factors = raw_factors.replace([np.inf, -np.inf], np.nan)
     if assets.columns.has_duplicates or factors.columns.has_duplicates:
         raise ValueError("Asset and factor names must be unique.")
     if assets.index.has_duplicates or factors.index.has_duplicates:
@@ -74,13 +79,15 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         raise ValueError("Returns must be greater than -100%.")
     x = x_frame.to_numpy(dtype=float)
     design = np.column_stack([np.ones(len(x)), x])
-    if np.linalg.matrix_rank(design) < design.shape[1]:
-        raise ValueError("Factor matrix is rank deficient; remove duplicate or collinear factors.")
-    factor_cov = np.cov(x, rowvar=False, ddof=1)
+    with np.errstate(over="ignore", invalid="ignore"):
+        factor_cov = np.cov(x, rowvar=False, ddof=1)
     if np.ndim(factor_cov) == 0:
         factor_cov = np.array([[float(factor_cov)]])
     if not np.isfinite(factor_cov).all():
         raise ValueError("Factor covariance contains non-finite values; check return scales.")
+    scaled_design = design / np.maximum(np.linalg.norm(design, axis=0), 1e-300)
+    if np.linalg.matrix_rank(scaled_design) < design.shape[1]:
+        raise ValueError("Factor matrix is rank deficient; remove duplicate or collinear factors.")
     rows, betas, contributions = [], [], []
     annualizer = np.sqrt(252.0)
     for asset in y_frame.columns:

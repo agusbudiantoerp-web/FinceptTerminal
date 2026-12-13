@@ -33,7 +33,7 @@ def calculate_netting_exposure(trades, pfe_multiplier=2.33):
     """Aggregate trades by enforceable netting set and apply collateral terms once."""
     frame = pd.DataFrame(trades).copy()
     if frame.columns.has_duplicates:
-        raise ValueError("Trade columns must be unique.")
+        raise ValueError("Trade unique columns are required.")
     missing = TRADE_REQUIRED - set(frame.columns)
     if missing:
         raise ValueError("Trade file missing: " + ", ".join(sorted(missing)))

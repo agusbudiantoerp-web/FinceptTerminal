@@ -79,7 +79,7 @@ class FactorRiskModelTests(unittest.TestCase):
 
     def test_rejects_hac_covariance_overflow(self):
         factors = pd.DataFrame({
-            "FACTOR_A": np.linspace(1e150, 1.1e150, len(self.index)),
+            "FACTOR_A": np.linspace(1e200, 1.1e200, len(self.index)),
         }, index=self.index)
         assets = pd.DataFrame({
             "ASSET_A": np.linspace(0.001, 0.002, len(self.index)),

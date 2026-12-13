@@ -101,12 +101,13 @@ def _bond_price_duration(face, coupon_rate, ytm, maturity, frequency):
     face, coupon_rate, ytm, maturity = values.tolist()
     if face <= 0 or coupon_rate < 0 or maturity <= 0:
         raise ValueError("Bond inputs must be finite; face/maturity positive and coupon non-negative.")
-    if (maturity > 100 or abs(ytm) > 5 or isinstance(frequency, (bool, np.bool_))
-            or not isinstance(frequency, (int, np.integer)) or frequency not in (1, 2, 4)):
+    if (isinstance(frequency, (bool, np.bool_)) or not isinstance(frequency, (int, np.integer)) or frequency not in (1, 2, 4):
         raise ValueError("Bond maturity, yield or coupon frequency is outside the supported range.")
     periods_float = maturity * frequency
     if periods_float > 1200:
         raise ValueError("Bond schedule exceeds 1,200 coupon periods.")
+    if maturity > 100 or abs(ytm) > 5:
+        raise ValueError("Bond maturity, yield or coupon frequency is outside the supported range.")
     n = max(1, int(round(periods_float)))
     period_yield = ytm / frequency
     if period_yield <= -1:

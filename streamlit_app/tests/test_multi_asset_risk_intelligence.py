@@ -54,10 +54,12 @@ class MultiAssetRiskIntelligenceTests(unittest.TestCase):
             calculate_multi_asset_risk(self.returns, self.weights, factor_frame=factors)
 
     def test_rejects_duplicate_factor_names(self):
-        factors = pd.DataFrame(np.column_stack([
-            self.dates, np.linspace(-0.01, 0.01, len(self.dates)),
-            np.sin(np.arange(len(self.dates))/4) * 0.01
-        ]), columns=["Date", "F1", "F1"])
+        factors = pd.DataFrame({
+            "Date": self.dates,
+            "F1": np.linspace(-0.01, 0.01, len(self.dates)),
+            "F2": np.sin(np.arange(len(self.dates))/4) * 0.01,
+        })
+        factors.columns = ["Date", "F1", "F1"]
         with self.assertRaisesRegex(ValueError, "unique"):
             calculate_multi_asset_risk(self.returns, self.weights, factor_frame=factors)
 
