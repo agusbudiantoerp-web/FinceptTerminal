@@ -12,15 +12,23 @@ BOOK_BASE = {"Timestamp", "Symbol"}
 
 def parse_trade_tape(upload) -> pd.DataFrame:
     frame = pd.read_csv(upload)
+    if not frame.columns.is_unique:
+        raise ValueError("Trade tape columns must be unique.")
     missing = TRADE_REQUIRED.difference(frame.columns)
     if missing:
         raise ValueError("Trade tape missing: " + ", ".join(sorted(missing)))
+    if frame.empty:
+        raise ValueError("Trade tape must contain at least one row.")
     frame["Timestamp"] = pd.to_datetime(frame["Timestamp"], errors="coerce")
-    frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
-    frame["Price"] = pd.to_numeric(frame["Price"], errors="coerce")
-    frame["Size"] = pd.to_numeric(frame["Size"], errors="coerce")
-    frame = frame.dropna(subset=list(TRADE_REQUIRED))
-    frame = frame[(frame["Price"] > 0) & (frame["Size"] > 0) & (frame["Symbol"] != "")]
+    frame["Symbol"] = frame["Symbol"].astype("string").str.strip().str.upper()
+    for col in ("Price", "Size"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    if frame[["Timestamp", "Symbol", "Price", "Size"]].isna().any().any():
+        raise ValueError("Trade timestamps, symbols, prices and sizes must be populated.")
+    if frame["Symbol"].eq("").any() or not np.isfinite(frame[["Price", "Size"]].to_numpy(dtype=float)).all():
+        raise ValueError("Trade symbols must be nonempty and price/size values finite.")
+    if (frame[["Price", "Size"]] <= 0).any().any():
+        raise ValueError("Trade prices and sizes must be positive.")
     if "AggressorSide" in frame:
         frame["AggressorSide"] = frame["AggressorSide"].astype(str).str.upper().str.strip()
         frame["AggressorSide"] = frame["AggressorSide"].replace({"B": "BUY", "S": "SELL", "1": "BUY", "-1": "SELL"})
@@ -43,9 +51,13 @@ def parse_trade_tape(upload) -> pd.DataFrame:
     frame = frame.sort_values("Timestamp").reset_index(drop=True)
     frame["Signed Volume"] = np.where(frame["AggressorSide"] == "BUY", frame["Size"],
                                 np.where(frame["AggressorSide"] == "SELL", -frame["Size"], 0))
-    frame["Notional"] = frame["Price"] * frame["Size"]
-    frame["Cumulative Delta"] = frame["Signed Volume"].cumsum()
-    frame["Trade VWAP"] = frame["Notional"].cumsum() / frame["Size"].cumsum()
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        frame["Notional"] = frame["Price"] * frame["Size"]
+        frame["Cumulative Delta"] = frame["Signed Volume"].cumsum()
+        frame["Trade VWAP"] = frame["Notional"].cumsum() / frame["Size"].cumsum()
+    derived = frame[["Signed Volume", "Notional", "Cumulative Delta", "Trade VWAP"]].to_numpy(dtype=float)
+    if not np.isfinite(derived).all():
+        raise ValueError("Trade-flow notionals and cumulative metrics overflowed or are non-finite.")
     frame["Trade Direction"] = frame["AggressorSide"].fillna("UNKNOWN")
     return frame
 
@@ -59,6 +71,10 @@ def parse_l2_book(upload, levels: int | None = None) -> tuple[pd.DataFrame, pd.D
             available.append(level)
         elif any(name in frame.columns for name in names):
             raise ValueError(f"L2 level {level} is incomplete; each level needs Bid/Ask Price and Size.")
+    if not frame.columns.is_unique:
+        raise ValueError("L2 book columns must be unique.")
+    if frame.empty:
+        raise ValueError("L2 book must contain at least one snapshot.")
     if not available:
         raise ValueError("No complete Level-2 columns found. Provide BidPrice1, BidSize1, AskPrice1, AskSize1.")
     detected_levels = max(available)
@@ -101,8 +117,12 @@ def parse_l2_book(upload, levels: int | None = None) -> tuple[pd.DataFrame, pd.D
     frame["Ask Depth"] = frame[ask_cols].fillna(0).sum(axis=1)
     total = frame["Bid Depth"] + frame["Ask Depth"]
     frame["Depth Imbalance"] = np.where(total > 0, (frame["Bid Depth"] - frame["Ask Depth"]) / total, np.nan)
-    frame["Bid Notional"] = sum(frame[f"BidPrice{i}"].fillna(0) * frame[f"BidSize{i}"].fillna(0) for i in range(1, levels + 1))
-    frame["Ask Notional"] = sum(frame[f"AskPrice{i}"].fillna(0) * frame[f"AskSize{i}"].fillna(0) for i in range(1, levels + 1))
+    with np.errstate(over="ignore", invalid="ignore"):
+        frame["Bid Notional"] = sum(frame[f"BidPrice{i}"].fillna(0) * frame[f"BidSize{i}"].fillna(0) for i in range(1, levels + 1))
+        frame["Ask Notional"] = sum(frame[f"AskPrice{i}"].fillna(0) * frame[f"AskSize{i}"].fillna(0) for i in range(1, levels + 1))
+    depth_metrics = frame[["Bid Depth", "Ask Depth", "Bid Notional", "Ask Notional"]].to_numpy(dtype=float)
+    if not np.isfinite(depth_metrics).all():
+        raise ValueError("L2 depth or notional metrics overflowed or are non-finite.")
     bid_weighted = sum(frame[f"BidSize{i}"].fillna(0) / np.sqrt(i) for i in range(1, levels + 1))
     ask_weighted = sum(frame[f"AskSize{i}"].fillna(0) / np.sqrt(i) for i in range(1, levels + 1))
     weighted_total = bid_weighted + ask_weighted
@@ -181,16 +201,22 @@ def simulate_book_sweep(depth: pd.DataFrame, side: str, quantity: float, mid_pri
 def market_maker_quotes(mid: float, volatility_bps: float, inventory: float,
                         risk_aversion: float, base_half_spread_bps: float,
                         max_inventory: float) -> dict:
-    if mid <= 0 or max_inventory <= 0:
-        raise ValueError("Mid price and maximum inventory must be positive.")
+    values = np.asarray([mid, volatility_bps, inventory, risk_aversion, base_half_spread_bps, max_inventory], dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("Market-maker inputs must be finite numeric values.")
+    if mid <= 0 or max_inventory <= 0 or volatility_bps < 0 or risk_aversion < 0 or base_half_spread_bps <= 0:
+        raise ValueError("Mid/max inventory must be positive; volatility and risk aversion nonnegative; base half-spread positive.")
     inventory_ratio = float(np.clip(inventory / max_inventory, -1, 1))
-    half = base_half_spread_bps + max(volatility_bps, 0) * 0.5
+    half = base_half_spread_bps + volatility_bps * 0.5
     reservation = mid * (1 - risk_aversion * inventory_ratio * 0.0001)
     bid = reservation * (1 - half / 10000)
     ask = reservation * (1 + half / 10000)
-    return {"Reservation Price": reservation, "Indicative Bid": bid, "Indicative Ask": ask,
-            "Quoted Spread (bps)": (ask - bid) / reservation * 10000,
-            "Inventory Skew (bps)": risk_aversion * inventory_ratio}
+    result = {"Reservation Price": reservation, "Indicative Bid": bid, "Indicative Ask": ask,
+              "Quoted Spread (bps)": (ask - bid) / reservation * 10000,
+              "Inventory Skew (bps)": risk_aversion * inventory_ratio}
+    if not np.isfinite(list(result.values())).all() or reservation <= 0 or bid <= 0 or ask <= bid:
+        raise ValueError("Market-maker quote calculation produced invalid prices; reduce risk or spread inputs.")
+    return result
 
 
 def market_maker_intelligence_page():
