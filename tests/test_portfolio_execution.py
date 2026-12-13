@@ -54,3 +54,27 @@ class PortfolioExecutionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_rejects_boolean_nonfinite_duplicate_and_overflowing_orders(self):
+        for column, value in [("Quantity", True), ("Reference Price", float("inf")),
+                              ("ADV", float("nan")), ("Volatility", float("inf")),
+                              ("Lot Size", 1.5)]:
+            orders = self.orders.copy()
+            orders.loc[0, column] = value
+            with self.assertRaises(ValueError):
+                validate_orders(orders)
+        duplicate = pd.concat([self.orders, self.orders[["ADV"]]], axis=1)
+        with self.assertRaises(ValueError):
+            validate_orders(duplicate)
+        orders = self.orders.copy()
+        orders.loc[0, "Quantity"] = 1e308
+        orders.loc[0, "Reference Price"] = 1e308
+        with self.assertRaises(ValueError):
+            validate_orders(orders)
+
+    def test_rejects_invalid_execution_assumptions(self):
+        for kwargs in [{"slices": True}, {"slices": 101}, {"participation": float("nan")},
+                       {"fee_bps": float("inf")}, {"impact_bps": -1}]:
+            with self.assertRaises(ValueError):
+                build_execution_schedule(self.orders, **kwargs)
