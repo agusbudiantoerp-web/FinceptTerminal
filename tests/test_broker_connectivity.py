@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 from streamlit_app.broker_connectivity import (
-    PaperBrokerAdapter, AlpacaAdapter, BinancePublicAdapter, run_diagnostics,
+    PaperBrokerAdapter, AlpacaAdapter, BinancePublicAdapter, IBKRAdapter, run_diagnostics,
     _alpaca_paper_endpoint
 )
 
@@ -73,6 +73,37 @@ class BrokerConnectivityTests(unittest.TestCase):
         frame = run_diagnostics([PaperBrokerAdapter()])
         self.assertEqual(len(frame), 1)
         self.assertIn("Provider", frame.columns)
+
+    def test_ibkr_redirect_is_blocked_without_following(self):
+        from unittest.mock import patch
+        response = Mock(status_code=302)
+        session = Mock()
+        session.get.return_value = response
+        with patch.dict("os.environ", {"IBKR_GATEWAY_URL": "https://127.0.0.1:5000"}, clear=True):
+            result = IBKRAdapter(session=session).check()
+        self.assertEqual(result.status, "BLOCKED")
+        self.assertFalse(session.get.call_args.kwargs.get("allow_redirects", True))
+
+    def test_ibkr_requires_explicit_boolean_true_for_session(self):
+        from unittest.mock import patch
+        response = Mock(status_code=200)
+        response.json.return_value = {"authenticated": "false", "connected": 1}
+        session = Mock()
+        session.get.return_value = response
+        with patch.dict("os.environ", {"IBKR_GATEWAY_URL": "https://127.0.0.1:5000"}, clear=True):
+            result = IBKRAdapter(session=session).check()
+        self.assertEqual(result.status, "SESSION NOT READY")
+
+    def test_ibkr_malformed_payload_returns_safe_error(self):
+        from unittest.mock import patch
+        response = Mock(status_code=200)
+        response.json.side_effect = ValueError("private payload detail")
+        session = Mock()
+        session.get.return_value = response
+        with patch.dict("os.environ", {"IBKR_GATEWAY_URL": "https://127.0.0.1:5000"}, clear=True):
+            result = IBKRAdapter(session=session).check()
+        self.assertEqual(result.status, "ERROR")
+        self.assertNotIn("private payload detail", result.detail)
 
 if __name__ == "__main__":
     unittest.main()
