@@ -509,7 +509,7 @@
     {
       "name": "Portfolio Performance Attribution",
       "category": "Portfolio & Risk",
-      "scope": "NAV-based performance scorecard, CAGR, volatility, Sharpe/Sortino, drawdown, benchmark-relative beta, tracking error and information ratio; holdings contribution analysis; single-period Brinson-Fachler sector allocation, selection and interaction effects with exact active-return reconciliation; CSV templates and exports; multi-period geometrically linked Brinson analysis remains in the dedicated institutional attribution module",
+      "scope": "NAV-based performance scorecard, CAGR, volatility, Sharpe/Sortino, drawdown, benchmark-relative beta, tracking error and information ratio; holdings contribution analysis; single-period Brinson-Fachler sector allocation, selection and interaction effects with exact active-return reconciliation; CSV templates and exports; multi-period geometrically linked Brinson analysis remains in the dedicated institutional attribution module; direct Historical Market Data Warehouse workflow for equal-weight portfolio versus a separate benchmark, daily/weekly/monthly archived OHLCV, strict synchronized timestamps without forward-fill, minimum-history validation, NAV generation, benchmark-relative metrics, holdings contribution attribution and CSV exports",
       "status": "partial"
     },
     {
