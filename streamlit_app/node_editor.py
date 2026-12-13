@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -37,6 +38,8 @@ def _apply_step(frame: pd.DataFrame, step: dict) -> pd.DataFrame:
         if operator in ("greater than", "less than", "greater or equal", "less or equal"):
             numeric = pd.to_numeric(series, errors="coerce")
             target = float(value)
+            if not math.isfinite(target):
+                raise ValueError("Numeric filter value must be finite.")
             mask = {
                 "greater than": numeric > target,
                 "less than": numeric < target,
@@ -44,14 +47,19 @@ def _apply_step(frame: pd.DataFrame, step: dict) -> pd.DataFrame:
                 "less or equal": numeric <= target,
             }[operator]
         elif operator == "contains":
-            mask = series.astype(str).str.contains(str(value), case=False, na=False)
+            mask = series.astype(str).str.contains(str(value), case=False, na=False, regex=False)
         elif operator == "not empty":
             mask = series.notna() & series.astype(str).str.strip().ne("")
-        else:
+        elif operator == "equals":
             mask = series.astype(str).eq(str(value))
+        else:
+            raise ValueError(f"Unsupported filter operator: {operator}")
         return out.loc[mask].copy()
     if op == "Create calculated column":
         left, right = step["left"], step["right"]
+        new_column = str(step.get("new_column", "")).strip()
+        if not new_column or len(new_column) > 128:
+            raise ValueError("Calculated column name must contain 1-128 characters.")
         if left not in out or right not in out:
             raise ValueError("Calculated-column input field not found.")
         a = pd.to_numeric(out[left], errors="coerce")
@@ -63,25 +71,53 @@ def _apply_step(frame: pd.DataFrame, step: dict) -> pd.DataFrame:
             result = a - b
         elif operator == "multiply":
             result = a * b
-        else:
+        elif operator == "divide":
             result = a / b.where(b != 0)
-        out[step["new_column"]] = result
+        else:
+            raise ValueError(f"Unsupported calculated-column operator: {operator}")
+        out[new_column] = result
         return out
     if op == "Sort rows":
         col = step["column"]
         if col not in out:
             raise ValueError(f"Sort field not found: {col}")
-        return out.sort_values(col, ascending=bool(step.get("ascending", True)), na_position="last")
+        ascending = step.get("ascending", True)
+        if not isinstance(ascending, bool):
+            raise ValueError("Sort ascending flag must be boolean.")
+        return out.sort_values(col, ascending=ascending, na_position="last")
     if op == "Group and aggregate":
         group, value = step["group"], step["value_column"]
         if group not in out or value not in out:
             raise ValueError("Group or aggregation field not found.")
+        aggregation = step.get("aggregation", "sum")
+        if aggregation not in {"sum", "mean", "median", "min", "max", "count"}:
+            raise ValueError(f"Unsupported aggregation: {aggregation}")
         out[value] = pd.to_numeric(out[value], errors="coerce")
-        return out.groupby(group, dropna=False)[value].agg(step.get("aggregation", "sum")).reset_index()
+        return out.groupby(group, dropna=False)[value].agg(aggregation).reset_index()
     if op == "Drop missing rows":
         cols = step.get("columns") or list(out.columns)
         return out.dropna(subset=[c for c in cols if c in out.columns])
     raise ValueError(f"Unsupported operation: {op}")
+
+
+def validate_workflow_config(config: dict) -> dict:
+    if not isinstance(config, dict):
+        raise ValueError("Workflow configuration must be an object.")
+    if config.get("format") != "ulil-workflow-v1":
+        raise ValueError("Unsupported workflow configuration format.")
+    name = str(config.get("name", "")).strip()
+    steps = config.get("operations")
+    if not name or len(name) > 120:
+        raise ValueError("Workflow name must contain 1-120 characters.")
+    if not isinstance(steps, list) or len(steps) > 50:
+        raise ValueError("Workflow must contain between 0 and 50 processing nodes.")
+    allowed = set(OPERATIONS)
+    for index, step in enumerate(steps, start=1):
+        if not isinstance(step, dict) or step.get("operation") not in allowed:
+            raise ValueError(f"Node {index} has an unsupported operation.")
+        if len(json.dumps(step, ensure_ascii=False)) > 10000:
+            raise ValueError(f"Node {index} configuration is too large.")
+    return {"name": name, "operations": steps, "format": "ulil-workflow-v1"}
 
 
 def execute_workflow(source: pd.DataFrame, steps: list[dict]) -> tuple[pd.DataFrame, list[dict]]:
@@ -104,6 +140,18 @@ def node_editor_page() -> None:
 
     with st.expander("Workflow configuration", expanded=True):
         st.text_input("Workflow name", value="Ulil Research Pipeline", key="workflow_name")
+        workflow_upload = st.file_uploader("Import saved workflow JSON", type=["json"], key="workflow_config_upload")
+        if workflow_upload is not None:
+            try:
+                imported = validate_workflow_config(json.loads(workflow_upload.getvalue().decode("utf-8")))
+                if st.button("LOAD VALIDATED WORKFLOW", key="load_imported_workflow"):
+                    st.session_state["workflow_name"] = imported["name"]
+                    st.session_state["workflow_steps"] = imported["operations"]
+                    st.session_state["workflow_output"] = None
+                    st.success("Workflow configuration loaded. Review each node before execution.")
+                    st.rerun()
+            except Exception as exc:
+                st.error(f"Workflow JSON rejected: {type(exc).__name__}: {exc}")
         uploaded = st.file_uploader("CSV source node", type=["csv"], key="workflow_source_csv")
         if uploaded is not None:
             try:
