@@ -42,3 +42,28 @@ def test_allocation_export_is_valid_and_sorted():
     assert result["Target Weight"].sum() == pytest.approx(1.0)
     with pytest.raises(ValueError, match="sum"):
         optimizer_weights_frame({"AAA": 0.2, "BBB": 0.2}, "Risk Parity")
+
+
+def test_portfolio_backtest_supports_buy_hold_and_monthly_rebalance():
+    from portfolio_optimizer_bridge import simulate_optimizer_allocation
+    data = pd.DataFrame({
+        "Date": ["2026-02-02", "2026-01-02", "2026-01-30", "2026-02-03"],
+        "AAA": [0.10, 0.10, 0.00, -0.05],
+        "BBB": [0.00, 0.00, 0.10, 0.10],
+    })
+    weights = {"AAA": 0.5, "BBB": 0.5}
+    buy_hold = simulate_optimizer_allocation(data, weights, rebalance="never", transaction_cost_bps=0)
+    monthly = simulate_optimizer_allocation(data, weights, rebalance="monthly", transaction_cost_bps=10)
+    assert buy_hold["Date"].is_monotonic_increasing
+    assert len(buy_hold) == 4
+    assert monthly.loc[2, "Turnover"] == pytest.approx(0.0)
+    assert monthly.loc[3, "Turnover"] > 0
+    assert monthly.loc[3, "Transaction Cost"] > 0
+
+
+def test_portfolio_backtest_rejects_bad_rebalance_and_capital():
+    from portfolio_optimizer_bridge import simulate_optimizer_allocation
+    with pytest.raises(ValueError, match="Rebalance"):
+        simulate_optimizer_allocation(sample(), {"AAA": 0.5, "BBB": 0.5}, rebalance="weekly")
+    with pytest.raises(ValueError, match="Capital"):
+        simulate_optimizer_allocation(sample(), {"AAA": 0.5, "BBB": 0.5}, initial_capital=0)
