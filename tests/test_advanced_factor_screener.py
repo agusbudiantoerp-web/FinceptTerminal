@@ -31,7 +31,7 @@ class AdvancedFactorScreenerTests(unittest.TestCase):
     def test_missing_factor_is_not_imputed_and_minimum_is_applied(self):
         frame = self.frame.copy()
         frame.loc[0, "ROE %"] = np.nan
-        frame.loc[1, "Earnings Yield %"] = np.nan
+        frame.loc[1, ["Earnings Yield %", "ROE %", "Annualized Volatility %"]] = np.nan
         result = calculate_factor_scores(frame, min_factors=3)
         self.assertTrue(np.isnan(result.loc[result["Ticker"] == "BBB", "Composite Factor Score"].iloc[0]))
         self.assertTrue(np.isfinite(result.loc[result["Ticker"] == "AAA", "Composite Factor Score"].iloc[0]))
