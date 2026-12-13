@@ -306,7 +306,7 @@ def ai_agents_page():
         st.download_button("EXPORT AGENT DOSSIER", export.encode("utf-8"),
             "ai_agent_dossier.md", "text/markdown")
     st.caption("Agents execute sequentially through the configured Groq-compatible endpoint. Completed notes are checkpointed per agent so interrupted runs can resume. No autonomous trade execution.")
-patible endpoint. This is not autonomous trade execution; review all output and verify source facts.")
+
 
 
 @st.cache_data(ttl=600, show_spinner=False)
