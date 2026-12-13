@@ -24,11 +24,17 @@ def normalize_quote(symbol: str, provider: str, payload: dict[str, Any], timesta
         raise ValueError("Quote symbol must be non-empty, at most 40 characters, and contain no spaces.")
     if not isinstance(provider, str) or not provider.strip():
         raise ValueError("Quote provider name must be non-empty.")
+    if not isinstance(payload, dict):
+        raise ValueError("Quote payload must be a mapping of provider fields.")
+    raw_values = [payload.get("last", payload.get("price", np.nan)),
+                  payload.get("change", 0.0), payload.get("change_pct", 0.0)]
+    volume_raw = payload.get("volume")
+    if any(isinstance(value, (bool, np.bool_)) for value in raw_values + ([volume_raw] if volume_raw not in (None, "") else [])):
+        raise ValueError("Quote numeric fields cannot contain boolean values.")
     try:
-        last = float(payload.get("last", payload.get("price", np.nan)))
-        change = float(payload.get("change", 0.0))
-        change_pct = float(payload.get("change_pct", 0.0))
-        volume_raw = payload.get("volume")
+        last = float(raw_values[0])
+        change = float(raw_values[1])
+        change_pct = float(raw_values[2])
         volume = float(volume_raw) if volume_raw not in (None, "") else np.nan
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Quote numeric fields must contain valid numbers.") from exc
@@ -36,7 +42,7 @@ def normalize_quote(symbol: str, provider: str, payload: dict[str, Any], timesta
         raise ValueError("Quote price must be finite and positive.")
     if not np.isfinite(change) or not np.isfinite(change_pct):
         raise ValueError("Quote change and change percentage must be finite.")
-    if not np.isnan(volume) and (not np.isfinite(volume) or volume < 0):
+    if not np.isnan(volume) and (not np.isfinite(volume) or volume < 0 or not float(volume).is_integer()):
         raise ValueError("Quote volume must be finite and non-negative when supplied.")
     stamp = payload.get("timestamp") or now
     try:
@@ -62,9 +68,12 @@ def normalize_quote(symbol: str, provider: str, payload: dict[str, Any], timesta
 
 def validate_quote_frame(frame: pd.DataFrame) -> pd.DataFrame:
     """Validate imported quote snapshots; reject malformed prices and normalize fields."""
-    if frame is None or frame.empty:
-        raise ValueError("Uploaded quote file is empty.")
-    lower = {str(c).strip().lower(): c for c in frame.columns}
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("Uploaded quote file is empty or is not a DataFrame.")
+    normalized_columns = [str(c).strip().lower() for c in frame.columns]
+    if len(set(normalized_columns)) != len(normalized_columns):
+        raise ValueError("Uploaded quote columns must be unique after normalization.")
+    lower = dict(zip(normalized_columns, frame.columns))
     symbol_col = lower.get("symbol") or lower.get("ticker")
     price_col = lower.get("last") or lower.get("price") or lower.get("close")
     if not symbol_col or not price_col:
