@@ -84,6 +84,7 @@ def test_prepare_flows_rejects_boolean_invalid_rows_and_aggregation_overflow():
 def test_xirr_and_dietz_reject_boolean_values_and_invalid_rows():
     flows = sample_flows()
     bad = flows.copy()
+    bad["External Flow"] = bad["External Flow"].astype(object)
     bad.loc[0, "External Flow"] = True
     with pytest.raises(ValueError, match="boolean"):
         xirr(bad, 100_000, 130_000, "2026-01-01")
