@@ -22,3 +22,55 @@ def test_tba_settlement_net_cash_signs():
                     {"trade_id":"S1","side":"SELL","face":50000,"price":100,"settlement_date":"2027-01-15","coupon_pct":5.5,"agency":"FNMA"}])
     r=tba_settlement_check(d)
     assert r.net_dollar.sum()<0
+
+
+def test_dollar_roll_rejects_boolean_and_nonfinite_inputs():
+    with pytest.raises(ValueError):
+        dollar_roll(True, 100, 5)
+    with pytest.raises(ValueError):
+        dollar_roll(101, 100, 5, days=30.5)
+    with pytest.raises(ValueError):
+        dollar_roll(101, 100, 5, annual_funding_pct=float("inf"))
+
+
+def test_specified_pool_rejects_duplicate_columns_and_boolean_values():
+    d=sample_pools()
+    d["duplicate"]=d["price"]
+    d.columns=list(sample_pools().columns)+["price"]
+    with pytest.raises(ValueError, match="duplicate"):
+        specified_pool_analysis(d, 101)
+    d=sample_pools()
+    d.loc[0,"upb"]=True
+    with pytest.raises(ValueError, match="booleans"):
+        specified_pool_analysis(d, 101)
+
+
+def test_specified_pool_rejects_fractional_terms_and_duplicate_pool_ids():
+    d=sample_pools()
+    d.loc[0,"wam_months"]=30.5
+    with pytest.raises(ValueError, match="whole number"):
+        specified_pool_analysis(d, 101)
+    d=sample_pools()
+    d.loc[1,"pool_id"]=d.loc[0,"pool_id"]
+    with pytest.raises(ValueError, match="unique"):
+        specified_pool_analysis(d, 101)
+
+
+def test_tba_blotter_rejects_boolean_cash_fields_and_duplicate_ids():
+    d=pd.DataFrame([{"trade_id":"B1","side":"BUY","face":100000,"price":101,"settlement_date":"2027-01-15","coupon_pct":5.5,"agency":"FNMA"}])
+    bad=d.copy()
+    bad.loc[0,"face"]=True
+    with pytest.raises(ValueError, match="booleans"):
+        tba_settlement_check(bad)
+    bad=pd.concat([d,d],ignore_index=True)
+    with pytest.raises(ValueError, match="unique"):
+        tba_settlement_check(bad)
+
+
+def test_tba_blotter_rejects_invalid_dates_and_overflow():
+    d=pd.DataFrame([{"trade_id":"B1","side":"BUY","face":1e308,"price":1e308,"settlement_date":"not-a-date","coupon_pct":5.5,"agency":"FNMA"}])
+    with pytest.raises(ValueError):
+        tba_settlement_check(d)
+    d.loc[0,"settlement_date"]="2027-01-15"
+    with pytest.raises(ValueError, match="overflow"):
+        tba_settlement_check(d)
