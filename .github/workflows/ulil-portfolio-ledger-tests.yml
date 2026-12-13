@@ -6,6 +6,7 @@ on:
       - "streamlit_app/portfolio_ledger.py"
       - "streamlit_app/order_management.py"
       - "tests/test_portfolio_ledger.py"
+      - "streamlit_app/tests/test_portfolio_ledger_numeric_safety.py"
       - ".github/workflows/ulil-portfolio-ledger-tests.yml"
   pull_request:
     branches: [streamlit-web-terminal]
@@ -23,4 +24,4 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip pandas streamlit pytest
       - run: python -m compileall -q streamlit_app
-      - run: python -m pytest -q tests/test_portfolio_ledger.py tests/test_oms_persistence.py tests/test_order_management.py
+      - run: python -m pytest -q tests/test_portfolio_ledger.py tests/test_oms_persistence.py tests/test_order_management.py streamlit_app/tests/test_portfolio_ledger_numeric_safety.py
