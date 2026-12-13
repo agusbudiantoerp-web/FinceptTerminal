@@ -9,7 +9,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from execution_intelligence import parse_fills, summarize_fills, build_execution_schedule
+from execution_intelligence import parse_fills, summarize_fills, build_execution_schedule, build_rebalance_execution_preview
 
 
 class ExecutionTcaTests(unittest.TestCase):
@@ -207,3 +207,44 @@ class ExecutionTcaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class RebalancingExecutionHandoffTests(unittest.TestCase):
+    def test_builds_value_based_buy_sell_preview_and_omits_hold(self):
+        source = {"trades": pd.DataFrame({
+            "Ticker": ["BBCA.JK", "TLKM.JK", "ASII.JK"],
+            "Trade Value": [250000.0, -100000.0, 0.0],
+            "Action": ["BUY", "SELL", "HOLD"],
+            "Estimated Cost": [250.0, 100.0, 0.0],
+        })}
+        preview = build_rebalance_execution_preview(source)
+        self.assertEqual(preview["Symbol"].tolist(), ["BBCA.JK", "TLKM.JK"])
+        self.assertEqual(preview["Side"].tolist(), ["BUY", "SELL"])
+        self.assertEqual(preview["Estimated Notional"].tolist(), [250000.0, 100000.0])
+        self.assertEqual(preview["Estimated Cost"].tolist(), [250.0, 100.0])
+
+    def test_rejects_action_value_mismatch_and_nonfinite_trade_values(self):
+        mismatch = {"trades": pd.DataFrame({
+            "Ticker": ["AAA"], "Trade Value": [100.0], "Action": ["SELL"]
+        })}
+        with self.assertRaisesRegex(ValueError, "does not reconcile"):
+            build_rebalance_execution_preview(mismatch)
+        invalid = {"trades": pd.DataFrame({
+            "Ticker": ["AAA"], "Trade Value": [float("inf")], "Action": ["BUY"]
+        })}
+        with self.assertRaisesRegex(ValueError, "finite"):
+            build_rebalance_execution_preview(invalid)
+
+    def test_rejects_duplicate_tickers_and_boolean_trade_values(self):
+        duplicate = {"trades": pd.DataFrame({
+            "Ticker": ["aaa", "AAA"], "Trade Value": [1.0, -1.0],
+            "Action": ["BUY", "SELL"]
+        })}
+        with self.assertRaisesRegex(ValueError, "unique"):
+            build_rebalance_execution_preview(duplicate)
+        boolean = {"trades": pd.DataFrame({
+            "Ticker": ["AAA"], "Trade Value": [True], "Action": ["BUY"]
+        })}
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            build_rebalance_execution_preview(boolean)
