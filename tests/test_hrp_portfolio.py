@@ -53,3 +53,34 @@ def test_hrp_supports_all_documented_linkage_methods():
     for method in ["single", "complete", "average", "ward"]:
         result = hierarchical_risk_parity(data, linkage_method=method)
         assert np.isclose(result["weights"].sum(), 1.0)
+
+
+
+def test_hrp_rejects_boolean_returns_and_controls():
+    data = sample_returns()
+    data.iloc[0, 0] = True
+    with pytest.raises(ValueError, match="boolean"):
+        hierarchical_risk_parity(data)
+    data = sample_returns()
+    with pytest.raises(ValueError, match="boolean"):
+        hierarchical_risk_parity(data, max_weight=True)
+    with pytest.raises(ValueError, match="boolean"):
+        hierarchical_risk_parity(data, ridge=True)
+
+
+def test_hrp_rejects_duplicate_observations_and_empty_asset_names():
+    data = sample_returns()
+    data.index = [0] * len(data)
+    with pytest.raises(ValueError, match="index must be unique"):
+        hierarchical_risk_parity(data)
+    data = sample_returns()
+    data.columns = ["AAA", "BBB", "CCC", " "]
+    with pytest.raises(ValueError, match="non-empty"):
+        hierarchical_risk_parity(data)
+
+
+def test_hrp_rejects_nonfinite_covariance_overflow():
+    data = sample_returns()
+    data["EXTREME"] = np.linspace(1e200, 1.1e200, len(data))
+    with pytest.raises(ValueError, match="covariance or correlation"):
+        hierarchical_risk_parity(data)
