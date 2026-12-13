@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
-from tax_lot_analytics import calculate_tax_lots
+from tax_lot_analytics import calculate_tax_lots, ledger_trade_transactions
 
 
 def sample():
@@ -53,3 +53,27 @@ def test_multiple_symbols_are_isolated():
     realized, open_lots = calculate_tax_lots(tx)
     assert realized.empty
     assert set(open_lots["Symbol"]) == {"ABC", "XYZ"}
+
+
+def test_ledger_trade_bridge_excludes_dividend_and_cash_movements():
+    snapshot = {"transactions": [
+        {"transaction_id": 4, "timestamp_utc": "2026-01-04T00:00:00Z", "symbol": "CASH",
+         "side": "CASH_ADJUSTMENT", "quantity": 0, "price": 0, "fees": 0},
+        {"transaction_id": 3, "timestamp_utc": "2026-01-03T00:00:00Z", "symbol": "CASH",
+         "side": "DIVIDEND", "quantity": 0, "price": 0, "fees": 0},
+        {"transaction_id": 2, "timestamp_utc": "2026-01-02T00:00:00Z", "symbol": "ABC",
+         "side": "SELL", "quantity": 2, "price": 12, "fees": 1},
+        {"transaction_id": 1, "timestamp_utc": "2026-01-01T00:00:00Z", "symbol": "ABC",
+         "side": "BUY", "quantity": 2, "price": 10, "fees": 1},
+    ]}
+    trades = ledger_trade_transactions(snapshot)
+    assert trades["side"].tolist() == ["SELL", "BUY"]
+    realized, open_lots = calculate_tax_lots(trades.sort_values("transaction_id"))
+    assert len(realized) == 1
+    assert realized.iloc[0]["Realized Gain/Loss"] == pytest.approx(1.0)
+    assert open_lots.empty
+
+
+def test_ledger_trade_bridge_rejects_invalid_snapshot():
+    with pytest.raises(ValueError, match="snapshot"):
+        ledger_trade_transactions({})
