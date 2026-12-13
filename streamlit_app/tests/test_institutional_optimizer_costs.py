@@ -55,6 +55,16 @@ class InstitutionalOptimizerCostTests(unittest.TestCase):
         self.assertTrue((weights >= 0.05 - 1e-7).all())
         self.assertTrue((weights <= 0.70 + 1e-7).all())
         self.assertGreater(result["cvar"]["cvar"], 0.0)
+        self.assertAlmostEqual(
+            float(np.sum(result["cvar"]["component_cvar"])),
+            float(result["cvar"]["cvar"]),
+            places=10,
+        )
+        self.assertAlmostEqual(
+            float(np.nansum(result["cvar"]["risk_contribution_pct"])),
+            100.0,
+            places=7,
+        )
 
     def test_cvar_target_return_constraint_is_enforced(self):
         result = optimize_institutional_portfolio(
