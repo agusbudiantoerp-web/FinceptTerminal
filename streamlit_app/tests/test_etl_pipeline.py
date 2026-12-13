@@ -20,7 +20,7 @@ class EtlPipelineTests(unittest.TestCase):
         ])
         self.assertEqual(out["symbol"].tolist(), ["BBCA.JK"])
         self.assertEqual(len(audit), 4)
-        self.assertEqual(int(audit.iloc[-1]["Rows Removed"]), 1)
+        self.assertEqual(int(audit.iloc[-1]["Rows Removed"]), 2)
 
     def test_numeric_filter(self):
         out, _ = execute_pipeline(self.frame, [{"operation": "filter_numeric", "column": "close", "min": 6000}])

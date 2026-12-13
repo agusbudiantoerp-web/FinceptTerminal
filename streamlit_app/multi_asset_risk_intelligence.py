@@ -123,7 +123,7 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
             "Annualized Alpha / Factor Beta": np.r_[coef[0]*periods_per_year, coef[1:]]})
         factor_result.attrs["r_squared"] = r2
         factor_result.attrs["residual_volatility"] = float(np.std(resid, ddof=1)*np.sqrt(periods_per_year))
-        if (not np.isfinite(factor_result.to_numpy(dtype=float)).all()
+        if (not np.isfinite(factor_result[["Regression Coefficient", "Annualized Alpha / Factor Beta"]].to_numpy(dtype=float)).all()
                 or not np.isfinite([r2, factor_result.attrs["residual_volatility"]]).all()):
             raise ValueError("Factor regression menghasilkan output non-finite.")
     benchmark_result = None

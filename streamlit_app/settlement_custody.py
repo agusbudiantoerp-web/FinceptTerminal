@@ -80,7 +80,8 @@ def reconcile_settlements(internal: pd.DataFrame, custodian: pd.DataFrame,
                 checks.append("Net Amount")
             if abs(r["Price_Internal"] - r["Price_Custodian"]) > 1e-8:
                 checks.append("Price")
-            settlement_status = str(r["Settlement Status_Custodian"]).upper()
+            status_column = "Settlement Status_Custodian" if "Settlement Status_Custodian" in r.index else "Settlement Status"
+            settlement_status = str(r.get(status_column, "")).upper()
             if checks:
                 status, reason = "BREAK", "Mismatch: " + ", ".join(checks)
             elif settlement_status not in {"SETTLED", "COMPLETED"}:

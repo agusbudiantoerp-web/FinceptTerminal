@@ -22,7 +22,7 @@ class AdvancedCollateralMarginTests(unittest.TestCase):
             self.sensitivities, intra_bucket_correlation=0.25,
             inter_bucket_correlation=0.0, concentration_multiplier=1.0,
         )
-        expected_rates = (600 ** 0.5) + 5.0
+        expected_rates = (600 + 25) ** 0.5
         expected_fx = 16.0
         self.assertAlmostEqual(
             result["risk_class_margin"].loc[

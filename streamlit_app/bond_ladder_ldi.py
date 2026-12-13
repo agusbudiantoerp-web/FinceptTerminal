@@ -4,6 +4,18 @@ import numpy as np
 import pandas as pd
 
 
+def _finite(value, label):
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{label} must be numeric, not boolean.")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be finite numeric.") from exc
+    if not np.isfinite(number):
+        raise ValueError(f"{label} must be finite numeric.")
+    return number
+
+
 def _date(value, label):
     d = pd.to_datetime(value, errors="coerce")
     if pd.isna(d):
