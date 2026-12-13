@@ -20,12 +20,18 @@ def parse_credit_history(frame: pd.DataFrame) -> pd.DataFrame:
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise ValueError("Credit-spread history is empty.")
     out = frame.copy()
+    if out.columns.duplicated().any():
+        raise ValueError("Credit-spread history contains duplicate columns.")
     if "DATE" in out.columns:
         out["DATE"] = pd.to_datetime(out["DATE"], errors="coerce")
         out = out.set_index("DATE")
     out.index = pd.to_datetime(out.index, errors="coerce")
     out = out.loc[~out.index.isna()].sort_index()
+    if out.index.has_duplicates:
+        raise ValueError("Credit-spread history contains duplicate observation dates.")
     for col in out.columns:
+        if out[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"Credit-spread series {col!r} contains boolean observations.")
         out[col] = pd.to_numeric(out[col], errors="coerce")
     out = out.replace([np.inf, -np.inf], np.nan).dropna(how="all")
     if out.empty:
@@ -58,6 +64,8 @@ def parse_sovereign_yields(upload) -> pd.DataFrame:
     missing = required.difference(frame.columns)
     if missing:
         raise ValueError("Missing columns: " + ", ".join(sorted(missing)))
+    if frame["Yield (%)"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Yield (%) must contain numeric percentage values, not booleans.")
     frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
     frame["Yield (%)"] = pd.to_numeric(frame["Yield (%)"], errors="coerce")
     frame["Country"] = frame["Country"].astype(str).str.strip()
@@ -68,6 +76,8 @@ def parse_sovereign_yields(upload) -> pd.DataFrame:
         raise ValueError("No valid sovereign yield observations.")
     if (frame["Yield (%)"] < -5).any() or (frame["Yield (%)"] > 100).any():
         raise ValueError("Yield (%) must use percentage points, e.g. 6.25.")
+    if frame.duplicated(["Date", "Country", "Tenor"]).any():
+        raise ValueError("Sovereign yield data contains duplicate Date/Country/Tenor observations.")
     return frame.sort_values(["Date", "Country", "Tenor"])
 
 
@@ -95,6 +105,9 @@ def parse_sovereign_debt(upload) -> pd.DataFrame:
     missing = required.difference(frame.columns)
     if missing:
         raise ValueError("Missing columns: " + ", ".join(sorted(missing)))
+    if (frame["Year"].map(lambda value: isinstance(value, (bool, np.bool_))).any()
+            or frame["Government Debt (% GDP)"].map(lambda value: isinstance(value, (bool, np.bool_))).any()):
+        raise ValueError("Debt year and ratio fields must be numeric values, not booleans.")
     frame["Country"] = frame["Country"].astype(str).str.strip()
     frame["Year"] = pd.to_numeric(frame["Year"], errors="coerce")
     frame["Government Debt (% GDP)"] = pd.to_numeric(frame["Government Debt (% GDP)"], errors="coerce")
@@ -105,6 +118,8 @@ def parse_sovereign_debt(upload) -> pd.DataFrame:
             or (frame["Year"] % 1 != 0).any()
             or frame["Country"].eq("").any()):
         raise ValueError("Debt data requires nonblank countries, integer years and finite non-negative debt percentages.")
+    if frame.duplicated(["Country", "Year"]).any():
+        raise ValueError("Debt data contains duplicate Country/Year observations.")
     return frame.sort_values(["Country", "Year"])
 
 
