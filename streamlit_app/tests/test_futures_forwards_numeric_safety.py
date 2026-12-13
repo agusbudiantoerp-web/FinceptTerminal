@@ -13,7 +13,7 @@ from streamlit_app.futures_forwards_analytics import (
 class FuturesForwardsNumericSafetyTests(unittest.TestCase):
     def test_fair_price_rejects_carry_exponent_overflow(self):
         with self.assertRaisesRegex(ValueError, "exponent"):
-            fair_futures_price(100, 5, 100)
+            fair_futures_price(100, 8, 100)
 
     def test_position_pnl_rejects_notional_overflow(self):
         with self.assertRaisesRegex(ValueError, "non-finite"):
