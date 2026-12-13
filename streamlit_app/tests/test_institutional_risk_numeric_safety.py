@@ -11,6 +11,37 @@ from streamlit_app.institutional_risk import (
 
 
 class InstitutionalRiskNumericSafetyTests(unittest.TestCase):
+    def test_rejects_boolean_return_values_and_duplicate_dates(self):
+        returns = pd.DataFrame({
+            "AAA": np.linspace(-0.01, 0.01, 40),
+            "BBB": np.linspace(0.01, -0.01, 40),
+        })
+        returns.iloc[0, 0] = True
+        with self.assertRaisesRegex(ValueError, "Boolean"):
+            calculate_portfolio_risk(returns, {"AAA": 0.5, "BBB": 0.5})
+        returns.iloc[0, 0] = 0.0
+        returns.index = [0] * len(returns)
+        with self.assertRaisesRegex(ValueError, "index must be unique"):
+            calculate_portfolio_risk(returns, {"AAA": 0.5, "BBB": 0.5})
+
+    def test_rejects_boolean_weights_and_controls(self):
+        returns = pd.DataFrame({
+            "AAA": np.linspace(-0.01, 0.01, 40),
+            "BBB": np.linspace(0.01, -0.01, 40),
+        })
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            calculate_portfolio_risk(returns, {"AAA": True, "BBB": 0.5})
+        with self.assertRaisesRegex(ValueError, "Confidence"):
+            calculate_portfolio_risk(returns, {"AAA": 0.5, "BBB": 0.5}, confidence=True)
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            calculate_portfolio_risk(returns, {"AAA": 0.5, "BBB": 0.5}, annualization=True)
+
+    def test_rejects_boolean_stress_shocks(self):
+        with self.assertRaisesRegex(ValueError, "Boolean"):
+            calculate_stress_scenarios(
+                {"AAA": 1.0}, pd.DataFrame({"AAA": [True]}, index=["Boolean shock"])
+            )
+
     def test_rejects_weight_sum_overflow_in_risk_calculation(self):
         returns = pd.DataFrame({
             "AAA": np.linspace(-0.01, 0.01, 40),
