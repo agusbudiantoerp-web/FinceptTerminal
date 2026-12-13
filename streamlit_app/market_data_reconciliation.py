@@ -14,7 +14,22 @@ OPTIONAL_COLUMNS = ["Bid", "Ask", "Volume"]
 
 
 def _column_map(frame: pd.DataFrame) -> dict[str, str]:
-    return {str(col).strip().lower().replace("_", " "): col for col in frame.columns}
+    keys = [str(col).strip().lower().replace("_", " ") for col in frame.columns]
+    if len(keys) != len(set(keys)):
+        raise ValueError("Duplicate columns after normalization are not allowed.")
+    return dict(zip(keys, frame.columns))
+
+
+def _finite_nonnegative(value, label: str) -> float:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{label} must be a finite non-negative number, not boolean.")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be a finite non-negative number.") from exc
+    if not np.isfinite(number) or number < 0:
+        raise ValueError(f"{label} must be a finite non-negative number.")
+    return number
 
 
 def normalize_provider_quotes(frame: pd.DataFrame) -> pd.DataFrame:
@@ -39,6 +54,9 @@ def normalize_provider_quotes(frame: pd.DataFrame) -> pd.DataFrame:
     missing = [name for name in ("symbol", "provider", "last", "timestamp") if name not in selected]
     if missing:
         raise ValueError("Missing required quote columns: " + ", ".join(missing))
+    for field in ("last", "bid", "ask", "volume"):
+        if field in selected and frame[selected[field]].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{field.title()} values cannot be boolean.")
     out = pd.DataFrame({
         "Symbol": frame[selected["symbol"]].astype(str).str.strip().str.upper(),
         "Provider": frame[selected["provider"]].astype(str).str.strip(),
@@ -74,9 +92,9 @@ def reconcile_quotes(
     as_of: datetime | None = None,
 ) -> pd.DataFrame:
     """Compare each provider with per-symbol median; flags are quality diagnostics, not trade signals."""
-    tolerances = [price_tolerance_bps, max_timestamp_skew_seconds, stale_after_seconds]
-    if not all(pd.notna(value) and float(value) >= 0 and float(value) < float("inf") for value in tolerances):
-        raise ValueError("Tolerances must be finite and non-negative.")
+    price_tolerance_bps = _finite_nonnegative(price_tolerance_bps, "Price tolerance")
+    max_timestamp_skew_seconds = _finite_nonnegative(max_timestamp_skew_seconds, "Timestamp skew")
+    stale_after_seconds = _finite_nonnegative(stale_after_seconds, "Stale threshold")
     quotes = normalize_provider_quotes(frame)
     now = pd.Timestamp(as_of or datetime.now().astimezone())
     now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
@@ -86,15 +104,22 @@ def reconcile_quotes(
         min_time, max_time = group["Timestamp"].min(), group["Timestamp"].max()
         skew = float((max_time - min_time).total_seconds())
         for _, quote in group.iterrows():
-            divergence = ((float(quote["Last"]) / reference) - 1.0) * 10000 if reference else float("nan")
-            age = max(0.0, float((now - quote["Timestamp"]).total_seconds()))
+            with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+                divergence = ((float(quote["Last"]) / reference) - 1.0) * 10000 if reference else float("nan")
+            age_raw = float((now - quote["Timestamp"]).total_seconds())
+            future_timestamp = age_raw < 0
+            age = max(0.0, age_raw)
             flags = []
-            if abs(divergence) > price_tolerance_bps:
+            if not np.isfinite(divergence):
+                flags.append("NONFINITE_DIVERGENCE")
+            elif abs(divergence) > price_tolerance_bps:
                 flags.append("PRICE_OUTLIER")
             if skew > max_timestamp_skew_seconds:
                 flags.append("TIMESTAMP_SKEW")
             if age > stale_after_seconds:
                 flags.append("STALE")
+            if future_timestamp:
+                flags.append("FUTURE_TIMESTAMP")
             rows.append({
                 **quote.to_dict(),
                 "Consensus Median": reference,
