@@ -44,6 +44,22 @@ class GlobalBondIntelligenceTests(unittest.TestCase):
             parse_sovereign_debt(raw)
 
 
+
+    def test_credit_history_long_frame_handles_named_and_unnamed_indexes(self):
+        from streamlit_app.global_bond_intelligence import credit_history_long_frame
+        dates = pd.to_datetime(["2026-01-01", "2026-01-02"])
+        for index in [dates.rename(None), dates.rename("observation_date"), dates.rename("DATE")]:
+            history = pd.DataFrame({"HY OAS": [3.7, 3.8], "BBB OAS": [1.2, 1.3]}, index=index)
+            long = credit_history_long_frame(history)
+            self.assertEqual(set(long.columns), {"Date", "Spread", "Spread (%)"})
+            self.assertEqual(len(long), 4)
+            self.assertTrue(pd.api.types.is_datetime64_any_dtype(long["Date"]))
+
+    def test_credit_history_long_frame_rejects_empty_history(self):
+        from streamlit_app.global_bond_intelligence import credit_history_long_frame
+        with self.assertRaisesRegex(ValueError, "empty"):
+            credit_history_long_frame(pd.DataFrame())
+
     def test_credit_history_rejects_duplicate_columns(self):
         frame = pd.DataFrame([[1.0, 2.0]], columns=["Spread", "Spread"],
                              index=pd.to_datetime(["2025-01-01"]))
