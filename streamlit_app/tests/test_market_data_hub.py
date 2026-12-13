@@ -10,6 +10,42 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from market_data_hub import (normalize_history, normalize_uploaded_history, build_close_matrix, normalize_performance, calculate_cross_asset_risk, annualization_for_interval)
 
 
+
+class MarketHistoryWarehouseBridgeTests(unittest.TestCase):
+    def test_archives_multi_symbol_history_into_shared_warehouse(self):
+        import tempfile
+        from pathlib import Path
+        from market_data_hub import archive_market_history_to_warehouse
+        from market_data_warehouse import read_bars
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "market.sqlite3")
+            bars = pd.DataFrame([
+                {"Date":"2026-01-02","Symbol":"AAA","Open":100,"High":110,"Low":95,"Close":105,"Volume":1000},
+                {"Date":"2026-01-03","Symbol":"AAA","Open":105,"High":112,"Low":103,"Close":110,"Volume":1200},
+                {"Date":"2026-01-02","Symbol":"BBB","Open":50,"High":55,"Low":48,"Close":53,"Volume":2000},
+            ])
+            result = archive_market_history_to_warehouse(bars, "1d", path=db)
+            self.assertEqual(result["instruments"], 2)
+            self.assertEqual(result["bars_validated"], 3)
+            self.assertEqual(result["rows_inserted_or_updated"], 3)
+            stored = read_bars(["AAA", "BBB"], "1d", path=db)
+            self.assertEqual(len(stored), 3)
+            self.assertEqual(set(stored["provider"]), {"Yahoo Finance"})
+
+    def test_archive_is_idempotent_and_rejects_empty_history(self):
+        import tempfile
+        from pathlib import Path
+        from market_data_hub import archive_market_history_to_warehouse
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "market.sqlite3")
+            bars = pd.DataFrame([{"Date":"2026-01-02","Symbol":"AAA","Open":100,"High":110,"Low":95,"Close":105}])
+            first = archive_market_history_to_warehouse(bars, "1d", path=db)
+            second = archive_market_history_to_warehouse(bars, "1d", path=db)
+            self.assertEqual(first["rows_inserted_or_updated"], 1)
+            self.assertEqual(second["rows_inserted_or_updated"], 0)
+            with self.assertRaisesRegex(ValueError, "no market bars"):
+                archive_market_history_to_warehouse(pd.DataFrame(), "1d", path=db)
+
 class UploadedMarketHistoryTests(unittest.TestCase):
     def test_normalizes_valid_multi_symbol_rows(self):
         source = pd.DataFrame([
