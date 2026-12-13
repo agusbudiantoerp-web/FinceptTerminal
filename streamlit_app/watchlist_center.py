@@ -129,9 +129,9 @@ def evaluate_price_alerts(prices: dict[str, float], db_path: str | Path | None =
                 continue
             state = price >= alert["threshold"] if alert["direction"] == "ABOVE" else price <= alert["threshold"]
             previous = alert["last_state"]
-            # Notify when the first observed quote already satisfies the alert,
-            # then only on later transitions back into the triggered state.
-            crossed = state and (previous is None or int(previous) == 0)
+            # The first quote establishes a baseline; emit only on a later
+            # transition from the non-triggered state into the triggered state.
+            crossed = previous is not None and state and int(previous) == 0
             con.execute("UPDATE price_alerts SET last_price=?,last_state=? WHERE alert_id=?",
                         (price, int(state), alert["alert_id"]))
             if crossed:
