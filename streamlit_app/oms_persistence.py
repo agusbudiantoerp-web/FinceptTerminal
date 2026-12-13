@@ -93,6 +93,49 @@ def save_order_event(order: dict[str, Any], event: dict[str, Any], path: str | P
         )
 
 
+
+def save_order_events_batch(
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]],
+    path: str | Path | None = None,
+) -> None:
+    """Persist a group of OMS order snapshots and CREATE events in one SQLite transaction."""
+    if not isinstance(pairs, list) or not pairs:
+        raise ValueError("OMS batch must contain at least one order/event pair.")
+    prepared = []
+    seen_ids: set[str] = set()
+    for order, event in pairs:
+        if not isinstance(order, dict) or not isinstance(event, dict):
+            raise ValueError("Every OMS batch item must contain an order and event mapping.")
+        order_id = str(order.get("Order ID", "")).strip()
+        event_order_id = str(event.get("Order ID", "")).strip()
+        if not order_id or event_order_id != order_id:
+            raise ValueError("Order and audit event must have the same non-empty Order ID.")
+        if order_id in seen_ids:
+            raise ValueError("OMS batch cannot contain duplicate Order IDs.")
+        seen_ids.add(order_id)
+        created = str(order.get("Created UTC", ""))
+        updated = str(order.get("Updated UTC", created))
+        timestamp = str(event.get("Timestamp UTC", ""))
+        action = str(event.get("Action", "UNKNOWN"))
+        order_payload = json.dumps(order, ensure_ascii=False, allow_nan=False)
+        event_payload = json.dumps(event, ensure_ascii=False, allow_nan=False)
+        prepared.append((order_id, created, updated, order_payload, timestamp, action, event_payload))
+    initialize_database(path)
+    with _connect(path) as db:
+        db.executemany(
+            """INSERT INTO oms_orders(order_id, created_utc, updated_utc, payload_json)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(order_id) DO UPDATE SET
+                 updated_utc=excluded.updated_utc,
+                 payload_json=excluded.payload_json""",
+            [(row[0], row[1], row[2], row[3]) for row in prepared],
+        )
+        db.executemany(
+            """INSERT INTO oms_order_events(order_id, timestamp_utc, action, payload_json)
+               VALUES (?, ?, ?, ?)""",
+            [(row[0], row[4], row[5], row[6]) for row in prepared],
+        )
+
 def append_event(event: dict[str, Any], path: str | Path | None = None) -> None:
     order_id = str(event.get("Order ID", "")).strip()
     if not order_id:
