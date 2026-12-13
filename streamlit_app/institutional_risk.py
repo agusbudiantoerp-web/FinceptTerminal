@@ -9,6 +9,29 @@ import plotly.express as px
 import streamlit as st
 
 
+def _validated_return_frame(returns: pd.DataFrame, minimum: int = 30) -> pd.DataFrame:
+    if not isinstance(returns, pd.DataFrame) or returns.empty or returns.shape[1] < 1:
+        raise ValueError("Provide a non-empty wide returns table with one column per asset.")
+    if returns.columns.has_duplicates or any(not str(column).strip() for column in returns.columns):
+        raise ValueError("Return columns must be unique and non-empty.")
+    if returns.index.has_duplicates:
+        raise ValueError("Return observation index must be unique.")
+    if returns.apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Boolean values are not valid asset returns.")
+    try:
+        frame = returns.apply(pd.to_numeric, errors="raise")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Asset returns must contain numeric values only.") from exc
+    if np.isinf(frame.to_numpy(dtype=float)).any():
+        raise ValueError("Asset returns cannot contain infinite values.")
+    frame = frame.dropna(how="any")
+    if len(frame) < minimum:
+        raise ValueError(f"At least {minimum} complete daily observations are required.")
+    if (frame <= -1).any().any():
+        raise ValueError("Daily asset returns must be greater than -100%.")
+    return frame
+
+
 def _normalized_weights(columns: list[str], weights: dict[str, float]) -> pd.Series:
     if not isinstance(weights, dict) or set(columns) != set(weights):
         raise ValueError("Weights must be supplied for exactly the return columns.")
@@ -34,22 +57,13 @@ def calculate_portfolio_risk(
     annualization: int = 252,
 ) -> dict:
     """Historical and Gaussian VaR/CVaR plus Euler component parametric VaR."""
-    if not isinstance(returns, pd.DataFrame) or returns.empty or returns.shape[1] < 1:
-        raise ValueError("Provide a non-empty wide returns table with one column per asset.")
-    if not 0.90 <= float(confidence) <= 0.99:
+    if isinstance(confidence, (bool, np.bool_)) or not np.isscalar(confidence) or not np.isfinite(confidence) or not 0.90 <= float(confidence) <= 0.99:
         raise ValueError("Confidence must be between 90% and 99%.")
-    if not isinstance(annualization, int) or annualization < 1:
+    if isinstance(annualization, (bool, np.bool_)) or not isinstance(annualization, int) or annualization < 1:
         raise ValueError("Annualization must be a positive integer.")
-    cols = list(returns.columns)
+    frame = _validated_return_frame(returns)
+    cols = list(frame.columns)
     w = _normalized_weights(cols, weights)
-    frame = returns.apply(pd.to_numeric, errors="coerce")
-    frame = frame.replace([np.inf, -np.inf], np.nan).dropna(how="any")
-    if len(frame) < 30:
-        raise ValueError("At least 30 complete daily observations are required.")
-    if not np.isfinite(frame.to_numpy()).all():
-        raise ValueError("Returns contain non-finite values.")
-    if (frame <= -1).any().any():
-        raise ValueError("Daily asset returns must be greater than -100%.")
     portfolio = frame.mul(w, axis=1).sum(axis=1)
     if not np.isfinite(portfolio.to_numpy()).all():
         raise ValueError("Portfolio returns overflowed; check the input scale.")
@@ -112,16 +126,12 @@ def backtest_historical_var(
     window: int = 250,
 ) -> dict:
     """One-step-ahead rolling historical VaR backtest with Kupiec POF diagnostic."""
-    if not isinstance(window, int) or window < 30:
+    if isinstance(window, (bool, np.bool_)) or not isinstance(window, int) or window < 30:
         raise ValueError("Backtest window must be an integer of at least 30 observations.")
-    if not 0.90 <= float(confidence) <= 0.99:
+    if isinstance(confidence, (bool, np.bool_)) or not np.isscalar(confidence) or not np.isfinite(confidence) or not 0.90 <= float(confidence) <= 0.99:
         raise ValueError("Confidence must be between 90% and 99%.")
-    if not isinstance(returns, pd.DataFrame) or returns.empty:
-        raise ValueError("Provide a non-empty returns table.")
-    w = _normalized_weights(list(returns.columns), weights)
-    frame = returns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna(how="any")
-    if len(frame) <= window:
-        raise ValueError(f"At least {window + 1} complete observations are required for this backtest.")
+    frame = _validated_return_frame(returns, minimum=window + 1)
+    w = _normalized_weights(list(frame.columns), weights)
     portfolio = frame.mul(w, axis=1).sum(axis=1).reset_index(drop=True)
     if not np.isfinite(portfolio.to_numpy()).all():
         raise ValueError("Portfolio returns overflowed; check the input scale.")
@@ -173,6 +183,10 @@ def calculate_stress_scenarios(
     """Calculate transparent one-period linear portfolio shocks; not a repricing engine."""
     if not isinstance(shocks, pd.DataFrame) or shocks.empty:
         raise ValueError("Provide at least one named stress scenario.")
+    if shocks.columns.has_duplicates or any(not str(column).strip() for column in shocks.columns):
+        raise ValueError("Stress scenario columns must be unique and non-empty.")
+    if any(isinstance(value, (bool, np.bool_)) for value in shocks.to_numpy(dtype=object).flat):
+        raise ValueError("Boolean values are not valid stress shocks.")
     columns = list(shocks.columns)
     if set(columns) != set(weights):
         raise ValueError("Stress shock columns must match portfolio weight tickers exactly.")
