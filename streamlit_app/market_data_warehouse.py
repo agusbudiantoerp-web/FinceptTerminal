@@ -140,6 +140,12 @@ def ingest_bars(frame: pd.DataFrame, path: str | None = None) -> int:
             ON CONFLICT(symbol, interval, timestamp) DO UPDATE SET
                 open=excluded.open, high=excluded.high, low=excluded.low,
                 close=excluded.close, volume=excluded.volume, provider=excluded.provider
+            WHERE market_bars.open IS NOT excluded.open
+               OR market_bars.high IS NOT excluded.high
+               OR market_bars.low IS NOT excluded.low
+               OR market_bars.close IS NOT excluded.close
+               OR market_bars.volume IS NOT excluded.volume
+               OR market_bars.provider IS NOT excluded.provider
         """, list(rows))
         return conn.total_changes - before
 
