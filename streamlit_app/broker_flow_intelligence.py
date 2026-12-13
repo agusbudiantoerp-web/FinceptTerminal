@@ -10,10 +10,10 @@ REQUIRED = ["Date", "Ticker", "Broker", "Buy Value", "Sell Value"]
 
 def normalize_broker_flow(frame: pd.DataFrame) -> pd.DataFrame:
     """Validate and normalize broker-flow CSV data without fabricating unavailable flow."""
-    if frame is None or frame.empty:
-        raise ValueError("Broker-flow file is empty.")
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise ValueError("Broker-flow file must be a non-empty DataFrame.")
+    if frame[["Ticker", "Broker"]].isna().any().any():
+        raise ValueError("Ticker and Broker must be populated.")
     data = frame.copy()
     data.columns = [str(c).strip() for c in data.columns]
     if data.columns.has_duplicates:
@@ -27,6 +27,8 @@ def normalize_broker_flow(frame: pd.DataFrame) -> pd.DataFrame:
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce")
     data["Ticker"] = data["Ticker"].astype(str).str.strip().str.upper()
     data["Broker"] = data["Broker"].astype(str).str.strip().str.upper()
+    if data["Ticker"].eq("").any() or data["Broker"].eq("").any():
+        raise ValueError("Ticker and Broker must be non-empty.")
     for col in ["Buy Value", "Sell Value"]:
         data[col] = pd.to_numeric(data[col], errors="coerce")
     if "Foreign Buy Value" not in data:
@@ -68,7 +70,7 @@ def summarize_broker_flow(data: pd.DataFrame, group: str) -> pd.DataFrame:
         raise ValueError("Broker-flow summary is missing required normalized fields.")
     numeric = ["Buy Value", "Sell Value", "Net Value", "Foreign Buy Value",
                "Foreign Sell Value", "Foreign Net Value"]
-    if data[numeric].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+    if data[numeric].apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
         raise ValueError("Broker-flow summary numeric fields must not be boolean.")
     result = data.groupby(group, dropna=False).agg(
         Buy_Value=("Buy Value", "sum"),
