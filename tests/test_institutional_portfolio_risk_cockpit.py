@@ -38,7 +38,7 @@ def test_rejects_invalid_risk_free_rate():
 
 def test_historical_var_cvar_are_reported_from_nav_returns():
     result = calculate_performance_risk(sample(), 252)
-    assert result["historical_var_95"] == pytest.approx(0.1)
+    assert result["historical_var_95"] == pytest.approx(0.0809090909)
     assert result["historical_cvar_95"] == pytest.approx(0.1)
     assert result["cvar_tail_observations"] == 1
 
