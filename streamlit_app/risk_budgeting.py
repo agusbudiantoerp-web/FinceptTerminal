@@ -158,6 +158,119 @@ def optimize_risk_budget(returns: pd.DataFrame, target_budgets, ridge: float = 1
             "budget_rmse": float(np.sqrt(np.mean(np.square(achieved - budget))))}
 
 
+
+def cvar_risk_contribution(returns: pd.DataFrame, weights, confidence: float = 0.95) -> dict:
+    """Historical expected-shortfall contribution by asset for a long-only portfolio."""
+    frame = _validated_returns(returns)
+    w = _numeric_vector(weights, "Weights")
+    if w.shape != (frame.shape[1],) or (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Weights must be finite, non-negative, and match the asset columns.")
+    if isinstance(confidence, (bool, np.bool_)) or not np.isfinite(float(confidence)) or not 0.50 < float(confidence) < 1.0:
+        raise ValueError("CVaR confidence must be greater than 50% and less than 100%.")
+    w = w / w.sum()
+    matrix = frame.to_numpy(dtype=float)
+    losses = -(matrix @ w)
+    var = float(np.quantile(losses, float(confidence), method="linear"))
+    tail_mask = losses >= var
+    if not tail_mask.any():
+        raise ValueError("CVaR tail sample is empty.")
+    tail_asset_returns = matrix[tail_mask].mean(axis=0)
+    cvar = float(losses[tail_mask].mean())
+    component = -w * tail_asset_returns
+    if not np.isfinite([var, cvar]).all() or not np.isfinite(component).all():
+        raise ValueError("CVaR contribution results must be finite.")
+    if abs(float(component.sum()) - cvar) > 1e-8 * max(1.0, abs(cvar)):
+        raise RuntimeError("CVaR asset contributions do not reconcile to portfolio CVaR.")
+    shares = component / cvar if abs(cvar) > 1e-12 else np.full(len(w), np.nan)
+    table = pd.DataFrame({
+        "Ticker": frame.columns,
+        "Weight %": w * 100.0,
+        "Component CVaR": component,
+        "CVaR Risk Contribution %": shares * 100.0,
+        "Tail Average Asset Return": tail_asset_returns,
+    })
+    return {
+        "weights": w, "var": var, "cvar": cvar, "contributions": table,
+        "component_cvar": component, "risk_shares": shares,
+        "tail_observations": int(tail_mask.sum()), "confidence": float(confidence),
+        "observations": len(frame), "returns": frame,
+    }
+
+
+def optimize_cvar_risk_budget(
+    returns: pd.DataFrame, target_budgets, confidence: float = 0.95,
+    min_weight: float = 0.0, max_weight: float = 1.0,
+) -> dict:
+    """Optimize long-only fully-invested weights to match historical CVaR risk shares."""
+    frame = _validated_returns(returns)
+    budget = _numeric_vector(target_budgets, "Target CVaR risk budgets")
+    n = frame.shape[1]
+    if budget.shape != (n,) or (budget <= 0).any() or not np.isfinite(budget.sum()):
+        raise ValueError("Each asset needs a finite, positive target CVaR risk budget.")
+    bounds = _numeric_vector([min_weight, max_weight], "Weight bounds")
+    min_weight, max_weight = map(float, bounds)
+    if min_weight < 0 or max_weight > 1 or min_weight > max_weight:
+        raise ValueError("Weight bounds must satisfy 0 <= minimum <= maximum <= 1.")
+    if n * min_weight > 1 + 1e-12 or n * max_weight < 1 - 1e-12:
+        raise ValueError("Weight bounds are infeasible for a fully invested portfolio.")
+    if isinstance(confidence, (bool, np.bool_)) or not np.isfinite(float(confidence)) or not 0.50 < float(confidence) < 1.0:
+        raise ValueError("CVaR confidence must be greater than 50% and less than 100%.")
+    budget = budget / budget.sum()
+    matrix = frame.to_numpy(dtype=float)
+
+    def objective(weights):
+        losses = -(matrix @ weights)
+        threshold = float(np.quantile(losses, float(confidence), method="linear"))
+        tail = losses >= threshold
+        if not tail.any():
+            return 1e6
+        cvar = float(losses[tail].mean())
+        component = -weights * matrix[tail].mean(axis=0)
+        if not np.isfinite(component).all() or abs(cvar) <= 1e-12:
+            return 1e6
+        shares = component / cvar
+        return float(np.sum(np.square(shares - budget)))
+
+    starts = [np.full(n, 1.0 / n)]
+    try:
+        from streamlit_app.portfolio_optimization_engine import optimize_historical_cvar
+        seed = optimize_historical_cvar(
+            matrix, min_weight=min_weight, max_weight=max_weight,
+            confidence=float(confidence),
+        )["weights"]
+        starts.append(np.asarray(seed, dtype=float))
+    except (ValueError, RuntimeError):
+        pass
+    candidates = []
+    for initial in starts:
+        result = minimize(
+            objective, initial, method="SLSQP",
+            bounds=[(min_weight, max_weight)] * n,
+            constraints=[{"type": "eq", "fun": lambda weights: float(np.sum(weights) - 1.0)}],
+            options={"maxiter": 1500, "ftol": 1e-10},
+        )
+        if np.isfinite(result.x).all():
+            candidates.append(result)
+    if not candidates:
+        raise ValueError("CVaR risk-budget optimizer did not produce finite candidate weights.")
+    best = min(candidates, key=lambda result: objective(result.x))
+    weights = np.asarray(best.x, dtype=float)
+    if (weights < min_weight - 1e-7).any() or (weights > max_weight + 1e-7).any() or abs(float(weights.sum()) - 1.0) > 1e-7:
+        raise RuntimeError("CVaR risk-budget optimizer returned infeasible weights.")
+    report = cvar_risk_contribution(frame, weights, confidence)
+    achieved = report["risk_shares"]
+    if not np.isfinite(achieved).all():
+        raise ValueError("CVaR risk shares are undefined for this portfolio sample.")
+    deviations = achieved - budget
+    return {
+        **report, "target_budgets": budget, "achieved_budgets": achieved,
+        "objective": float(np.sum(np.square(deviations))),
+        "success": bool(best.success), "message": str(best.message),
+        "min_weight": min_weight, "max_weight": max_weight,
+        "max_budget_deviation": float(np.max(np.abs(deviations))),
+        "budget_rmse": float(np.sqrt(np.mean(np.square(deviations)))),
+    }
+
 def risk_budgeting_page():
     st.title("PORTFOLIO RISK BUDGETING")
     st.caption("Covariance-based Euler risk decomposition and long-only risk-budget optimization. Upload aligned daily asset returns; estimates are historical, not forecasts.")
