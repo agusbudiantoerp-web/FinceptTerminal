@@ -23,15 +23,19 @@ def calculate_strategy_attribution(returns: pd.DataFrame, weights, benchmark: st
     if not strategies:
         raise ValueError("At least one strategy column is required besides the benchmark.")
     w=np.asarray(weights,dtype=float)
-    if w.shape!=(len(strategies),) or not np.isfinite(w).all() or (w<0).any() or w.sum()<=0:
-        raise ValueError("Strategy weights must be finite, nonnegative, match strategies and sum above zero.")
-    w=w/w.sum()
-    if annualization not in (250,252,365):
+    weight_total = float(w.sum()) if w.ndim == 1 and np.isfinite(w).all() else np.nan
+    if (w.shape!=(len(strategies),) or not np.isfinite(w).all() or (w<0).any()
+            or not np.isfinite(weight_total) or weight_total<=0):
+        raise ValueError("Strategy weights must be finite, nonnegative, match strategies and have a finite positive total.")
+    w=w/weight_total
+    if not isinstance(annualization, (int, np.integer)) or isinstance(annualization, bool) or annualization not in (250,252,365):
         raise ValueError("Annualization must be 250, 252, or 365.")
     if not np.isfinite(risk_free_rate) or not -0.5<=risk_free_rate<=1:
         raise ValueError("Annual risk-free rate must be between -50% and 100%.")
     strat=frame[strategies]
-    port_daily=strat.to_numpy()@w
+    port_daily=strat.to_numpy(dtype=float)@w
+    if not np.isfinite(port_daily).all() or (port_daily <= -1).any():
+        raise ValueError("Weighted portfolio daily returns are outside the supported numeric range.")
     port=pd.Series(port_daily,index=frame.index,name="Strategy Portfolio")
     benchmark_returns=frame[benchmark] if benchmark else None
     rows=[]
@@ -88,6 +92,17 @@ def calculate_strategy_attribution(returns: pd.DataFrame, weights, benchmark: st
                           "Information Ratio":float(active.mean()*annualization/tracking) if tracking>1e-12 else np.nan,
                           "Beta":beta,
                           "Annualized Alpha %":float((port.mean()-rf_daily-beta*(benchmark_returns.mean()-rf_daily))*annualization*100) if np.isfinite(beta) else np.nan})
+    numeric_outputs = [
+        portfolio_wealth.to_numpy(dtype=float), portfolio_dd.to_numpy(dtype=float),
+        np.asarray([portfolio_vol, portfolio_sharpe, portfolio_cagr], dtype=float),
+        contribution.select_dtypes(include=[np.number]).to_numpy(dtype=float),
+    ]
+    if not all(np.isfinite(values).all() for values in numeric_outputs):
+        raise ValueError("Strategy attribution calculations overflowed; review return history and weight scales.")
+    for row in rows:
+        row_values = [value for value in row.values() if isinstance(value, (int, float, np.integer, np.floating))]
+        if row_values and not np.isfinite(np.asarray(row_values, dtype=float)).all():
+            raise ValueError("Strategy-level performance metrics contain non-finite values.")
     daily=pd.DataFrame({"Portfolio Return":port,"Portfolio Equity":portfolio_wealth,"Drawdown":portfolio_dd})
     rolling = pd.DataFrame(index=frame.index)
     rolling["Rolling Volatility %"] = port.rolling(63, min_periods=20).std(ddof=1) * np.sqrt(annualization) * 100
