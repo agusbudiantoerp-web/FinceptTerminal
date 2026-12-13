@@ -85,3 +85,10 @@ def test_monte_carlo_rejects_wealth_overflow():
             data, [0.5, 0.5], initial_value=1e308,
             horizon_days=365, paths=1000
         )
+
+
+def test_monte_carlo_rejects_mixed_boolean_weights():
+    with pytest.raises(ValueError, match="boolean"):
+        simulate_portfolio_paths(
+            sample_returns(), [True, 0.5], horizon_days=5, paths=1000
+        )
