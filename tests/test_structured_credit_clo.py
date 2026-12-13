@@ -52,3 +52,20 @@ def test_invalid_capital_stack_and_stress():
         run_clo_waterfall(loans,bad)
     with pytest.raises(ValueError):
         run_clo_waterfall(loans,stack(loans.balance.sum()),recovery_haircut=1.5)
+
+
+def test_collateral_and_tranche_numeric_fields_reject_booleans():
+    loans = sample_collateral(); loans.loc[0, "balance"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        validate_collateral(loans)
+    loans = sample_collateral(); tranches = stack(loans.balance.sum()); tranches.loc[0, "coupon"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        run_clo_waterfall(loans, tranches)
+
+
+def test_clo_rejects_boolean_horizons_and_nonfinite_stress():
+    loans = sample_collateral(); tranches = stack(loans.balance.sum())
+    with pytest.raises(ValueError, match="whole numbers"):
+        run_clo_waterfall(loans, tranches, years=True)
+    with pytest.raises(ValueError, match="non-finite"):
+        run_clo_waterfall(loans, tranches, annual_expenses=float("inf"))
