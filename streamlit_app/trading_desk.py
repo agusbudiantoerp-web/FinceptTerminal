@@ -265,14 +265,23 @@ def equity_trading_page() -> None:
 
 def paper_blotter_page() -> None:
     st.title("PAPER TRADING BLOTTER")
-    blotter = st.session_state.get("ulil_paper_blotter", [])
-    if not blotter:
-        st.info("No paper orders in this browser session.")
+    try:
+        frame = get_paper_orders()
+    except (OSError, sqlite3.Error, ValueError, json.JSONDecodeError) as exc:
+        st.error(f"Paper ledger unavailable: {type(exc).__name__}")
         return
-    frame = pd.DataFrame(blotter)
+    if frame.empty:
+        st.info("No paper orders have been recorded yet.")
+        return
+    st.caption(f"{len(frame)} simulated order(s) · persistent local SQLite ledger · no broker execution")
     st.dataframe(frame, use_container_width=True, hide_index=True)
     st.download_button("EXPORT PAPER BLOTTER CSV", frame.to_csv(index=False).encode("utf-8"),
                        "ulil_paper_trading_blotter.csv", "text/csv")
     if st.button("CLEAR PAPER BLOTTER"):
-        st.session_state["ulil_paper_blotter"] = []
-        st.rerun()
+        try:
+            deleted = clear_paper_orders()
+            st.session_state["ulil_paper_blotter"] = []
+            st.success(f"Deleted {deleted} paper order(s).")
+            st.rerun()
+        except (OSError, sqlite3.Error) as exc:
+            st.error(f"Could not clear paper ledger: {type(exc).__name__}")
