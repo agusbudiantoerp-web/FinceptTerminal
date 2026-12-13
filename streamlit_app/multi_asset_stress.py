@@ -11,12 +11,20 @@ REQUIRED_SHOCK_COLUMNS = {"Asset Class", "Shock %"}
 
 
 def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("Holdings must be supplied as a DataFrame.")
+    if frame.columns.has_duplicates:
+        raise ValueError("Holding input columns must be unique.")
     missing = REQUIRED_HOLDING_COLUMNS - set(frame.columns)
     if missing:
         raise ValueError("Missing holding columns: " + ", ".join(sorted(missing)))
     out = frame[["Ticker", "Asset Class", "Market Value"]].copy()
+    if out[["Ticker", "Asset Class"]].isna().any().any():
+        raise ValueError("Holdings must contain ticker and asset class values.")
     out["Ticker"] = out["Ticker"].astype(str).str.strip().str.upper()
     out["Asset Class"] = out["Asset Class"].astype(str).str.strip()
+    if out["Market Value"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Market values cannot contain boolean values.")
     out["Market Value"] = pd.to_numeric(out["Market Value"], errors="coerce")
     if out.empty or out["Ticker"].eq("").any() or out["Asset Class"].eq("").any():
         raise ValueError("Holdings must contain ticker and asset class values.")
@@ -26,17 +34,27 @@ def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Negative market values are not supported in this long-only stress model.")
     if out["Ticker"].duplicated().any():
         raise ValueError("Each ticker must appear once; aggregate duplicate holdings first.")
-    if float(out["Market Value"].sum()) <= 0:
-        raise ValueError("Total portfolio market value must be positive.")
+    with np.errstate(over="ignore", invalid="ignore"):
+        total_value = float(out["Market Value"].sum())
+    if not np.isfinite(total_value) or total_value <= 0:
+        raise ValueError("Total portfolio market value must be positive and finite.")
     return out.reset_index(drop=True)
 
 
 def normalize_shocks(frame: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("Shocks must be supplied as a DataFrame.")
+    if frame.columns.has_duplicates:
+        raise ValueError("Shock input columns must be unique.")
     missing = REQUIRED_SHOCK_COLUMNS - set(frame.columns)
     if missing:
         raise ValueError("Missing shock columns: " + ", ".join(sorted(missing)))
     out = frame[["Asset Class", "Shock %"]].copy()
+    if out["Asset Class"].isna().any():
+        raise ValueError("Each shock needs an asset class and numeric percentage.")
     out["Asset Class"] = out["Asset Class"].astype(str).str.strip()
+    if out["Shock %"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Shock percentages cannot contain boolean values.")
     out["Shock %"] = pd.to_numeric(out["Shock %"], errors="coerce")
     if out["Asset Class"].eq("").any() or out["Shock %"].isna().any():
         raise ValueError("Each shock needs an asset class and numeric percentage.")
@@ -63,8 +81,13 @@ def calculate_portfolio_stress(holdings: pd.DataFrame, shocks: pd.DataFrame) -> 
     merged["P&L Impact"] = merged["Market Value"] * merged["Shock %"] / 100
     merged["Stressed Value"] = merged["Market Value"] + merged["P&L Impact"]
     merged["Contribution to Portfolio P&L %"] = merged["P&L Impact"] / merged["Market Value"].sum() * 100
-    total = float(merged["Market Value"].sum())
-    pnl = float(merged["P&L Impact"].sum())
+    with np.errstate(over="ignore", invalid="ignore"):
+        total = float(merged["Market Value"].sum())
+        pnl = float(merged["P&L Impact"].sum())
+        stressed_total = float(merged["Stressed Value"].sum())
+    derived = merged[["Base Weight %", "P&L Impact", "Stressed Value", "Contribution to Portfolio P&L %"]].to_numpy(dtype=float)
+    if not np.isfinite([total, pnl, stressed_total]).all() or not np.isfinite(derived).all():
+        raise ValueError("Stress calculation produced non-finite or overflowed portfolio values.")
     by_class = (merged.groupby("Asset Class", as_index=False)
                 .agg(**{"Base Value":("Market Value","sum"),
                         "P&L Impact":("P&L Impact","sum"),
@@ -77,7 +100,7 @@ def calculate_portfolio_stress(holdings: pd.DataFrame, shocks: pd.DataFrame) -> 
         "positions": merged,
         "by_asset_class": by_class.sort_values("P&L Impact").reset_index(drop=True),
         "base_value": total,
-        "stressed_value": float(merged["Stressed Value"].sum()),
+        "stressed_value": stressed_total,
         "pnl": pnl,
         "return_pct": pnl / total * 100,
         "loss_pct": max(0.0, -pnl / total * 100),
