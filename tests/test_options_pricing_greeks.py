@@ -49,3 +49,31 @@ def test_invalid_inputs_and_market_price_rejected():
         black_scholes_price(0,100,1,0.03,0,0.2)
     with pytest.raises(ValueError):
         implied_volatility(0.01,100,100,1,0.03,0,"CALL")
+
+
+@pytest.mark.parametrize("value", [True, __import__("numpy").bool_(True)])
+def test_black_scholes_rejects_boolean_pricing_inputs(value):
+    with pytest.raises(ValueError, match="boolean"):
+        black_scholes_price(value, 100, 1, 0.03, 0, 0.2)
+
+
+def test_implied_volatility_validates_solver_controls():
+    with pytest.raises(ValueError, match="tolerance"):
+        implied_volatility(10, 100, 100, 1, 0.03, 0, tolerance=0)
+    with pytest.raises(ValueError, match="max_iter"):
+        implied_volatility(10, 100, 100, 1, 0.03, 0, max_iter=True)
+
+
+def test_scenario_grid_rejects_invalid_shocks_and_elapsed_days():
+    with pytest.raises(ValueError, match="spot shock"):
+        option_scenario_grid(100, 100, 0.5, 0.03, 0, 0.2, spot_shocks=(-1.0,))
+    with pytest.raises(ValueError, match="elapsed days"):
+        option_scenario_grid(100, 100, 0.5, 0.03, 0, 0.2, day_steps=(True,))
+
+
+def test_option_portfolio_rejects_boolean_contract_quantity():
+    positions = pd.DataFrame([{"option_type":"CALL","side":"LONG","quantity":True,"multiplier":100,
+        "spot":100,"strike":100,"maturity_years":1,"risk_free_rate":0.03,"dividend_yield":0,
+        "implied_volatility":0.2}])
+    with pytest.raises(ValueError, match="boolean"):
+        aggregate_option_portfolio(positions)
