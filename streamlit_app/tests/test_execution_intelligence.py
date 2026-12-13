@@ -155,6 +155,31 @@ class ExecutionTcaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Total market volume"):
             build_execution_schedule(bars, "BUY", 10.0, "VWAP")
 
+    def test_execution_schedule_rejects_boolean_numeric_assumptions(self):
+        bars = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=2, freq="D"),
+            "Close": [100.0, 101.0], "Volume": [100.0, 200.0],
+        })
+        with self.assertRaisesRegex(ValueError, "not boolean"):
+            build_execution_schedule(bars, "BUY", True, "TWAP")
+        with self.assertRaisesRegex(ValueError, "not boolean"):
+            build_execution_schedule(bars, "BUY", 10.0, "TWAP", participation=True)
+
+    def test_execution_schedule_rejects_duplicate_market_timestamps(self):
+        bars = pd.DataFrame({
+            "Date": ["2026-01-01", "2026-01-01"],
+            "Close": [100.0, 101.0], "Volume": [100.0, 200.0],
+        })
+        with self.assertRaisesRegex(ValueError, "unique timestamps"):
+            build_execution_schedule(bars, "BUY", 10.0, "TWAP")
+
+    def test_execution_schedule_rejects_impact_model_overflow(self):
+        bars = pd.DataFrame({
+            "Date": ["2026-01-01"], "Close": [1e308], "Volume": [100.0],
+        })
+        with self.assertRaisesRegex(ValueError, "impact model"):
+            build_execution_schedule(bars, "BUY", 10.0, "TWAP", half_spread_bps=1e308)
+
 
 if __name__ == "__main__":
     unittest.main()
