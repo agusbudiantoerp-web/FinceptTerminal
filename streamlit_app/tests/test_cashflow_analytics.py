@@ -51,7 +51,7 @@ class PortfolioCashFlowAnalyticsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "boolean"):
             xirr(pd.DataFrame({"Date": ["2025-01-01"], "External Flow": [True]}),
                  100.0, 110.0, "2026-01-01")
-        with self.assertRaisesRegex(ValueError, "after"):
+        with self.assertRaisesRegex(ValueError, "setelah"):
             xirr(self.flows, 100.0, 110.0, "2025-01-01")
 
     def test_modified_dietz_matches_weighted_external_flow_formula(self):
