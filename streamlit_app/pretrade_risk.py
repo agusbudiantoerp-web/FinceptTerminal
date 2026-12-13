@@ -398,11 +398,11 @@ def pretrade_risk_page() -> None:
                 oms_tickets = build_oms_paper_order_handoff(result)
                 try:
                     from .order_management import create_order
-                    from .oms_persistence import save_order_event, load_state
+                    from .oms_persistence import save_order_events_batch, load_state
                     from .portfolio_ledger import list_accounts
                 except ImportError:
                     from order_management import create_order
-                    from oms_persistence import save_order_event, load_state
+                    from oms_persistence import save_order_events_batch, load_state
                     from portfolio_ledger import list_accounts
                 account_rows = list_accounts()
                 account_options = [row["account_id"] for row in account_rows]
@@ -446,9 +446,9 @@ def pretrade_risk_page() -> None:
                                     "Remaining Quantity": order["Remaining Quantity"],
                                     "Source": "PRETRADE_APPROVED_HANDOFF", "Pre-Trade Batch Key": batch_key,
                                 }
-                                save_order_event(order, event)
                                 created.append((order, event))
                                 existing_ids.add(order["Order ID"])
+                            save_order_events_batch(created)
                             for order, event in created:
                                 orders.insert(0, order)
                                 events.append(event)
