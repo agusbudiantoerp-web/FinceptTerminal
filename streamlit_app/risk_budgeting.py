@@ -6,7 +6,12 @@ import plotly.express as px
 import streamlit as st
 from scipy.optimize import minimize
 
-from streamlit_app.portfolio_optimization_engine import project_bounded_simplex
+try:
+    from .portfolio_optimization_engine import project_bounded_simplex
+except ImportError:
+    # Streamlit Cloud launches app.py from inside streamlit_app, where modules
+    # are imported as top-level files rather than through the package namespace.
+    from portfolio_optimization_engine import project_bounded_simplex
 
 
 def _validated_returns(returns: pd.DataFrame) -> pd.DataFrame:
