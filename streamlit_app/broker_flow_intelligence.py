@@ -109,15 +109,23 @@ def summarize_broker_flow(data: pd.DataFrame, group: str) -> pd.DataFrame:
         raise ValueError("Broker-flow summary foreign net values do not reconcile.")
     clean_data = data.copy()
     clean_data[numeric] = numeric_data
-    result = clean_data.groupby(group, dropna=False).agg(
+    grouped = clean_data.groupby(group, dropna=False)
+    result = grouped.agg(
         Buy_Value=("Buy Value", "sum"),
         Sell_Value=("Sell Value", "sum"),
         Net_Value=("Net Value", "sum"),
-        Foreign_Buy_Value=("Foreign Buy Value", "sum"),
-        Foreign_Sell_Value=("Foreign Sell Value", "sum"),
-        Foreign_Net_Value=("Foreign Net Value", "sum"),
         Records=("Net Value", "size"),
     ).reset_index()
+    # Preserve unavailable foreign-flow coverage: pandas' default sum turns an
+    # all-NaN group into zero, which would falsely imply reported zero activity.
+    foreign = grouped.agg(
+        Foreign_Buy_Value=("Foreign Buy Value", lambda values: values.sum(min_count=1)),
+        Foreign_Sell_Value=("Foreign Sell Value", lambda values: values.sum(min_count=1)),
+        Foreign_Net_Value=("Foreign Net Value", lambda values: values.sum(min_count=1)),
+        Foreign_Records=("Foreign Buy Value", "count"),
+    ).reset_index()
+    result = result.merge(foreign, on=group, how="left", validate="one_to_one")
+    result["Foreign_Coverage_%"] = result["Foreign_Records"] / result["Records"] * 100.0
     aggregate_values = result[["Buy_Value", "Sell_Value", "Net_Value", "Foreign_Buy_Value",
                                "Foreign_Sell_Value", "Foreign_Net_Value"]].to_numpy(dtype=float)
     if not np.isfinite(aggregate_values[:, :3]).all() or np.isinf(aggregate_values[:, 3:]).any():
