@@ -38,3 +38,36 @@ def test_return_boundary_and_short_history():
     d=sample(); d.loc[0,"A"]=-1
     with pytest.raises(ValueError): normalize_asset_returns(d)
     with pytest.raises(ValueError): normalize_asset_returns(sample().head(10))
+
+
+def test_date_column_order_is_normalized_without_mislabeling():
+    d = sample()[["A", "Date", "B"]]
+    cleaned = normalize_asset_returns(d)
+    assert cleaned.columns.tolist() == ["Date", "A", "B"]
+    assert np.allclose(cleaned["A"], d["A"])
+    assert np.allclose(cleaned["B"], d["B"])
+
+
+def test_rejects_boolean_frequency_and_confidence():
+    with pytest.raises(ValueError, match="integer"):
+        calculate_multi_asset_risk(sample(), {"A": 50, "B": 50}, periods_per_year=True)
+    with pytest.raises(ValueError, match="Confidence"):
+        calculate_multi_asset_risk(sample(), {"A": 50, "B": 50}, confidence=True)
+
+
+def test_rejects_overflowed_weight_total():
+    with pytest.raises(ValueError, match="total positif"):
+        calculate_multi_asset_risk(sample(), {"A": 1e308, "B": 1e308})
+
+
+def test_rejects_invalid_benchmark_type():
+    with pytest.raises(ValueError, match="pandas Series"):
+        calculate_multi_asset_risk(sample(), {"A": 50, "B": 50}, benchmark=[0.01] * 90)
+
+
+def test_rejects_duplicate_factor_dates():
+    d = sample()
+    factors = pd.DataFrame({"Date": d.Date, "Market": d.A})
+    factors.loc[1, "Date"] = factors.loc[0, "Date"]
+    with pytest.raises(ValueError, match="Tanggal faktor"):
+        calculate_multi_asset_risk(d, {"A": 50, "B": 50}, factor_frame=factors)
