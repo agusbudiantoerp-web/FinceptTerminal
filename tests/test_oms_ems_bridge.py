@@ -72,7 +72,7 @@ class OMSEMSBridgeTests(unittest.TestCase):
             max_symbol_concentration_pct=100, max_adv_participation_pct=100,
         )
         self.assertTrue(gated["Risk Decision"].eq("APPROVE").all())
-        self.assertEqual(report["Gate Status"], "PASS")
+        self.assertEqual(report["Gate Status"], "MATCHED")
         self.assertFalse(report["Broker Routed"])
 
     def test_pretrade_gate_blocks_restricted_symbol(self):
