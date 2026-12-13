@@ -154,6 +154,87 @@ def _call_remote_tool(endpoint: str, token: str, session_id: str | None,
     return payload["result"], session_id
 
 
+
+def _validate_tool_arguments(arguments: dict, schema: dict) -> None:
+    """Validate the JSON object against the MCP tool's advertised input schema.
+
+    This intentionally supports the common JSON Schema constraints used by MCP
+    tools without evaluating arbitrary schema extensions or remote references.
+    """
+    if not isinstance(arguments, dict):
+        raise ValueError("Tool arguments must be a JSON object.")
+    if not isinstance(schema, dict) or schema.get("type", "object") != "object":
+        raise ValueError("MCP tool input schema must describe a JSON object.")
+    properties = schema.get("properties", {})
+    required = schema.get("required", [])
+    if not isinstance(properties, dict) or not isinstance(required, list):
+        raise ValueError("MCP tool input schema is malformed.")
+    missing = [key for key in required if isinstance(key, str) and key not in arguments]
+    if missing:
+        raise ValueError("Missing required argument(s): " + ", ".join(missing))
+    if schema.get("additionalProperties") is False:
+        extra = sorted(set(arguments) - set(properties))
+        if extra:
+            raise ValueError("Unsupported argument(s): " + ", ".join(extra))
+
+    def check(value, rule, path):
+        if not isinstance(rule, dict):
+            raise ValueError(f"Invalid schema for {path}.")
+        kind = rule.get("type")
+        checks = {
+            "object": lambda v: isinstance(v, dict),
+            "array": lambda v: isinstance(v, list),
+            "string": lambda v: isinstance(v, str),
+            "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+            "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+            "boolean": lambda v: isinstance(v, bool),
+            "null": lambda v: v is None,
+        }
+        if kind in checks and not checks[kind](value):
+            raise ValueError(f"{path} must be {kind}.")
+        if "enum" in rule and value not in rule["enum"]:
+            raise ValueError(f"{path} must be one of the advertised enum values.")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if "minimum" in rule and value < rule["minimum"]:
+                raise ValueError(f"{path} is below its minimum.")
+            if "maximum" in rule and value > rule["maximum"]:
+                raise ValueError(f"{path} exceeds its maximum.")
+        if isinstance(value, str):
+            if "minLength" in rule and len(value) < rule["minLength"]:
+                raise ValueError(f"{path} is shorter than allowed.")
+            if "maxLength" in rule and len(value) > rule["maxLength"]:
+                raise ValueError(f"{path} exceeds the maximum length.")
+        if isinstance(value, list):
+            if "minItems" in rule and len(value) < rule["minItems"]:
+                raise ValueError(f"{path} has too few items.")
+            if "maxItems" in rule and len(value) > rule["maxItems"]:
+                raise ValueError(f"{path} has too many items.")
+            item_rule = rule.get("items")
+            if isinstance(item_rule, dict):
+                for index, item in enumerate(value):
+                    check(item, item_rule, f"{path}[{index}]")
+        if isinstance(value, dict):
+            child_props = rule.get("properties", {})
+            child_required = rule.get("required", [])
+            if not isinstance(child_props, dict) or not isinstance(child_required, list):
+                raise ValueError(f"{path} has a malformed object schema.")
+            absent = [key for key in child_required if isinstance(key, str) and key not in value]
+            if absent:
+                raise ValueError(f"{path} is missing: " + ", ".join(absent))
+            if rule.get("additionalProperties") is False:
+                extra = sorted(set(value) - set(child_props))
+                if extra:
+                    raise ValueError(f"{path} contains unsupported field(s): " + ", ".join(extra))
+            for key, child in value.items():
+                if key in child_props:
+                    check(child, child_props[key], f"{path}.{key}")
+
+    for key, value in arguments.items():
+        if key in properties:
+            check(value, properties[key], key)
+
+
+
 def mcp_servers_page() -> None:
     st.title("MCP SERVER CONNECTION MANAGER")
     st.caption("Connect to remote Model Context Protocol servers over HTTPS, inspect their tools and invoke a selected tool with explicit user confirmation. Local stdio processes are not available in this hosted app.")
@@ -237,8 +318,7 @@ def mcp_servers_page() -> None:
                           disabled=not authorize, key=f"ulil_mcp_invoke_{index}_{selected_name}"):
                 try:
                     arguments = json.loads(raw_args or "{}")
-                    if not isinstance(arguments, dict):
-                        raise ValueError("Tool arguments must be a JSON object.")
+                    _validate_tool_arguments(arguments, schema)
                     result, session_id = _call_remote_tool(
                         endpoint, token, active.get("session_id"), selected_name, arguments
                     )
