@@ -72,11 +72,6 @@ class PortfolioLedgerNumericSafetyTests(unittest.TestCase):
         self.assertEqual(first["status"], "posted")
         self.assertEqual(second["status"], "duplicate")
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_execution_ids_block_cumulative_snapshot_overlap(self):
         first = post_fill(
             "TEST", {"Side": "BUY", "Symbol": "AAA", "Order ID": "EMS-1", "Filled Quantity": 2},
@@ -115,3 +110,6 @@ if __name__ == "__main__":
                     {"Fill Quantity": 1, "Fill Price": 100}, path=self.db,
                     idempotency_key="EMS-3:" + str(values), execution_ids=values,
                 )
+
+if __name__ == "__main__":
+    unittest.main()
