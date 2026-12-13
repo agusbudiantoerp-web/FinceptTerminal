@@ -13,6 +13,7 @@ from market_feed_engine import (
     compare_provider_quotes,
     normalize_quote,
     validate_quote_frame,
+    fetch_with_failover,
 )
 
 
@@ -103,6 +104,41 @@ class MarketFeedEngineTests(unittest.TestCase):
         self.assertEqual(frame.iloc[0]["Provider"], "Healthy")
         self.assertEqual(audit[0]["Status"], "FAILED")
         self.assertEqual(audit[1]["Status"], "SUCCESS")
+
+    def test_failover_skips_stale_quote_and_uses_fresh_provider(self):
+        adapters = [
+            StaticAdapter("Stale", {"last": 100, "timestamp": self.now - timedelta(hours=2)}),
+            StaticAdapter("Fresh", {"last": 101, "timestamp": self.now}),
+        ]
+        quote, audit = fetch_with_failover("TEST", adapters, now=self.now)
+        self.assertEqual(quote["Provider"], "Fresh")
+        self.assertEqual(quote["Status"], "FRESH")
+        self.assertEqual(audit[0]["Status"], "FAILED")
+        self.assertIn("STALE", audit[0]["Message"])
+        self.assertEqual(audit[1]["Status"], "SUCCESS")
+
+    def test_failover_returns_none_when_all_quotes_are_stale_or_future(self):
+        adapters = [
+            StaticAdapter("Stale", {"last": 100, "timestamp": self.now - timedelta(hours=1)}),
+            StaticAdapter("Future", {"last": 101, "timestamp": self.now + timedelta(minutes=5)}),
+        ]
+        quote, audit = fetch_with_failover("TEST", adapters, now=self.now)
+        self.assertIsNone(quote)
+        self.assertEqual([x["Status"] for x in audit], ["FAILED", "FAILED"])
+
+    def test_comparison_rejects_non_finite_or_boolean_tolerances(self):
+        for tolerance in (float("nan"), float("inf"), -1):
+            with self.subTest(tolerance=tolerance), self.assertRaises(ValueError):
+                compare_provider_quotes("TEST", [], now=self.now, price_tolerance_bps=tolerance)
+        with self.assertRaises(ValueError):
+            compare_provider_quotes("TEST", [], now=self.now, max_timestamp_skew_seconds=True)
+
+    def test_comparison_flags_future_timestamp(self):
+        adapters = [StaticAdapter("Future", {
+            "last": 100, "timestamp": self.now + timedelta(minutes=5)
+        })]
+        frame, _ = compare_provider_quotes("TEST", adapters, now=self.now)
+        self.assertIn("FUTURE_TIMESTAMP", frame.iloc[0]["Consensus Status"])
 
 
 if __name__ == "__main__":
