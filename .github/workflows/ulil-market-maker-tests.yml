@@ -44,5 +44,18 @@ jobs:
           assert len(depth) == 10 and book["Bid Depth"].iloc[0] == 150
           q = market_maker_quotes(100, 20, 1000, 2, 5, 10000)
           assert q["Indicative Bid"] < q["Reservation Price"] < q["Indicative Ask"]
+          # Reject malformed trade rows rather than silently dropping them.
+          try:
+              parse_trade_tape(StringIO("Timestamp,Symbol,Price,Size\\n2026-01-01,TEST,inf,10\\n"))
+              raise AssertionError("non-finite trade price was accepted")
+          except ValueError:
+              pass
+          # Quote model must reject non-finite and economically invalid inputs.
+          for args in ((100, float("inf"), 0, 2, 5, 10000), (100, 20, 0, 2, 6000, 10000)):
+              try:
+                  market_maker_quotes(*args)
+                  raise AssertionError("invalid quote inputs were accepted")
+              except ValueError:
+                  pass
           print("Market maker intelligence tests passed")
           PY
