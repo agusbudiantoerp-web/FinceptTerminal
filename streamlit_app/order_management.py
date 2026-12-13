@@ -14,6 +14,12 @@ except ImportError:  # Streamlit adds streamlit_app/ directly to sys.path.
     from portfolio_ledger import list_accounts, post_fill
 
 
+try:
+    from .oms_ems_bridge import build_ems_plan
+except ImportError:
+    from oms_ems_bridge import build_ems_plan
+
+
 ACTIVE = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
 TERMINAL = {"PAPER FILLED", "PAPER CANCELLED", "PAPER REJECTED", "PAPER EXPIRED"}
 
@@ -347,6 +353,37 @@ def order_management_page() -> None:
     selected = st.selectbox("Select order", range(len(existing)), format_func=lambda i: labels[i])
     order = existing[selected]
     st.json(order)
+    st.subheader("OMS to EMS execution planning")
+    st.caption("Builds simulated child-order slices from the parent order remaining quantity. This creates a plan only; it does not send orders to any broker.")
+    if order.get("Status") in ACTIVE:
+        ems_file = st.file_uploader("Upload market bars CSV (Date, Close, Volume; optional Symbol)", type=["csv"], key=f"oms_ems_bars_{order.get('Order ID')}")
+        ems_a, ems_b, ems_c = st.columns(3)
+        ems_algorithm = ems_a.selectbox("Execution algorithm", ["TWAP", "VWAP", "POV"], key=f"oms_ems_algo_{order.get('Order ID')}")
+        ems_participation = ems_b.number_input("POV / participation cap (%)", min_value=0.1, max_value=100.0, value=10.0, step=0.5, key=f"oms_ems_part_{order.get('Order ID')}")
+        ems_spread = ems_c.number_input("Half-spread assumption (bps)", min_value=0.0, max_value=500.0, value=2.0, step=0.5, key=f"oms_ems_spread_{order.get('Order ID')}")
+        ems_impact = st.number_input("Impact coefficient (bps)", min_value=0.0, max_value=1000.0, value=5.0, step=0.5, key=f"oms_ems_impact_{order.get('Order ID')}")
+        if ems_file is not None and st.button("BUILD PAPER EXECUTION PLAN", type="primary", key=f"oms_ems_build_{order.get('Order ID')}"):
+            try:
+                market_bars = pd.read_csv(ems_file)
+                schedule, ems_summary = build_ems_plan(order, market_bars, algorithm=ems_algorithm, participation=float(ems_participation) / 100.0, half_spread_bps=float(ems_spread), impact_bps=float(ems_impact))
+                st.session_state["ulil_oms_ems_plan"] = {"parent_order_id": order.get("Order ID"), "schedule": schedule.to_dict("records"), "summary": ems_summary}
+                st.success(f"Created {len(schedule)} simulated child-order slices. Broker routing: DISABLED.")
+            except (ValueError, TypeError, KeyError) as exc:
+                st.error(f"EMS plan rejected: {exc}")
+    else:
+        st.caption("EMS planning is available only for active paper parent orders.")
+    saved_plan = st.session_state.get("ulil_oms_ems_plan")
+    if saved_plan and saved_plan.get("parent_order_id") == order.get("Order ID"):
+        st.markdown("**Latest simulated execution plan**")
+        summary = saved_plan.get("summary", {})
+        metrics = st.columns(4)
+        metrics[0].metric("Requested", f"{summary.get('Requested Qty', 0):,.4g}")
+        metrics[1].metric("Planned", f"{summary.get('Filled Qty', 0):,.4g}")
+        metrics[2].metric("Unfilled", f"{summary.get('Unfilled Qty', 0):,.4g}")
+        metrics[3].metric("Estimated shortfall", f"{summary.get('Implementation Shortfall (bps)', 0):,.2f} bps")
+        plan_frame = pd.DataFrame(saved_plan.get("schedule", []))
+        st.dataframe(plan_frame, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT EMS CHILD-ORDER PLAN CSV", plan_frame.to_csv(index=False).encode("utf-8"), f"{order.get('Order ID')}_ems_child_plan.csv", "text/csv")
     status = order.get("Status")
     if status not in TERMINAL:
         action_options = ["CANCEL", "REJECT"]
