@@ -4,13 +4,13 @@ on:
     branches: [streamlit-web-terminal]
     paths:
       - "streamlit_app/market_data_warehouse.py"
-      - "tests/test_market_data_warehouse.py"
+      - "tests/test_market_data_warehouse*.py"
       - ".github/workflows/ulil-market-data-warehouse-tests.yml"
   pull_request:
     branches: [streamlit-web-terminal]
     paths:
       - "streamlit_app/market_data_warehouse.py"
-      - "tests/test_market_data_warehouse.py"
+      - "tests/test_market_data_warehouse*.py"
       - ".github/workflows/ulil-market-data-warehouse-tests.yml"
 jobs:
   test:
