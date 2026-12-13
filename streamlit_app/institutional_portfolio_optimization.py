@@ -237,6 +237,15 @@ def institutional_portfolio_optimization_page():
             st.subheader("Strategy comparison — including minimum historical CVaR")
             st.metric("Minimum CVaR", str(round(result["cvar"]["cvar"] * 100, 3)) + "% per observation")
             st.caption("CVaR confidence: " + str(result["cvar"]["confidence"]))
+            cvar_attribution = pd.DataFrame({
+                "Asset": assets,
+                "Optimized Weight": result["cvar"]["weights"],
+                "CVaR Contribution": result["cvar"]["component_cvar"],
+                "Tail Risk Share (%)": result["cvar"]["risk_contribution_pct"],
+            })
+            st.subheader("CVaR asset contribution")
+            st.dataframe(cvar_attribution, use_container_width=True, hide_index=True)
+            st.caption("Component contributions use each asset's average return on portfolio-tail observations. Their sum reconciles to portfolio historical CVaR; shares may be negative when assets hedge tail losses.")
             st.dataframe(result["allocations"],use_container_width=True,hide_index=True)
             st.subheader("Efficient frontier")
             if not result["frontier"].empty:
