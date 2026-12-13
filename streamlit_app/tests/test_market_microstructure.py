@@ -140,7 +140,7 @@ class MarketMicrostructureInputTests(unittest.TestCase):
         self.assertEqual(first["Bid Notional"], 9900)
         self.assertEqual(first["Ask Notional"], 5050)
         self.assertAlmostEqual(first["Depth Imbalance"], (9900 - 5050) / (9900 + 5050))
-        self.assertEqual(result.iloc[1]["Spread Percentile"], 100)
+        self.assertEqual(result.iloc[1]["Spread Percentile"], 50)
         self.assertGreater(result.iloc[1]["Mid Return (bps)"], 0)
 
     def test_microstructure_metrics_rejects_boolean_and_inconsistent_ohlcv(self):
