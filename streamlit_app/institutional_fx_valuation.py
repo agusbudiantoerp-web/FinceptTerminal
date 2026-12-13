@@ -14,18 +14,28 @@ FX_COLUMNS = ["Currency", "Rate to Base", "Valuation Date"]
 
 def normalize_fx_rates(frame: pd.DataFrame, base_currency: str, as_of: date,
                        max_age_days: int = 3) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("FX rates harus berupa DataFrame.")
+    if not isinstance(as_of, date):
+        raise ValueError("As-of harus berupa date.")
+    if isinstance(max_age_days, bool) or not isinstance(max_age_days, int) or max_age_days < 0:
+        raise ValueError("Batas usia FX harus integer non-negatif.")
     missing = [c for c in FX_COLUMNS if c not in frame.columns]
     if missing:
         raise ValueError("Kolom FX wajib hilang: " + ", ".join(missing))
     data = frame[FX_COLUMNS].copy()
     data["Currency"] = data["Currency"].astype(str).str.strip().str.upper()
+    if data["Rate to Base"].map(lambda value: isinstance(value, (bool,))).any():
+        raise ValueError("FX rate tidak boleh berupa boolean.")
     data["Rate to Base"] = pd.to_numeric(data["Rate to Base"], errors="coerce")
     parsed = pd.to_datetime(data["Valuation Date"], errors="coerce", utc=True)
     if data["Currency"].eq("").any() or data["Currency"].str.lower().isin(["nan", "none"]).any():
         raise ValueError("Currency FX tidak boleh kosong.")
     if data["Currency"].duplicated().any():
         raise ValueError("Setiap currency hanya boleh memiliki satu FX rate.")
-    if data["Rate to Base"].isna().any() or (data["Rate to Base"] <= 0).any():
+    if (data["Rate to Base"].isna().any()
+            or not pd.Series(data["Rate to Base"]).map(lambda x: pd.notna(x) and abs(float(x)) != float("inf")).all()
+            or (data["Rate to Base"] <= 0).any()):
         raise ValueError("FX rate harus finite dan lebih besar dari nol.")
     if parsed.isna().any() or (parsed.dt.date > as_of).any():
         raise ValueError("Tanggal FX tidak valid atau berada setelah tanggal valuasi.")
@@ -42,8 +52,14 @@ def normalize_fx_rates(frame: pd.DataFrame, base_currency: str, as_of: date,
 def build_multicurrency_valuation(account: dict, positions: list[dict],
                                   marks: pd.DataFrame, fx_rates: pd.DataFrame,
                                   as_of: date, max_age_days: int = 3) -> dict:
-    if max_age_days < 0:
-        raise ValueError("Batas usia data tidak boleh negatif.")
+    if not isinstance(account, dict) or not isinstance(positions, list):
+        raise ValueError("Account harus mapping dan positions harus list.")
+    if not isinstance(as_of, date):
+        raise ValueError("As-of harus berupa date.")
+    if isinstance(max_age_days, bool) or not isinstance(max_age_days, int) or max_age_days < 0:
+        raise ValueError("Batas usia data harus integer non-negatif.")
+    if not isinstance(marks, pd.DataFrame):
+        raise ValueError("Price marks harus berupa DataFrame.")
     base = str(account.get("currency", "")).strip().upper()
     if not base:
         raise ValueError("Base currency akun tidak tersedia.")
@@ -53,13 +69,17 @@ def build_multicurrency_valuation(account: dict, positions: list[dict],
     clean = marks[PRICE_COLUMNS].copy()
     clean["Symbol"] = clean["Symbol"].astype(str).str.strip().str.upper()
     clean["Currency"] = clean["Currency"].astype(str).str.strip().str.upper()
+    if clean["Price"].map(lambda value: isinstance(value, (bool,))).any():
+        raise ValueError("Price mark tidak boleh berupa boolean.")
     clean["Price"] = pd.to_numeric(clean["Price"], errors="coerce")
     parsed = pd.to_datetime(clean["Valuation Date"], errors="coerce", utc=True)
     if clean["Symbol"].eq("").any() or clean["Symbol"].str.lower().isin(["nan", "none"]).any():
         raise ValueError("Symbol price mark tidak boleh kosong.")
     if clean["Symbol"].duplicated().any():
         raise ValueError("Duplikasi symbol pada price mark.")
-    if clean["Price"].isna().any() or (clean["Price"] <= 0).any():
+    if (clean["Price"].isna().any()
+            or not clean["Price"].map(lambda x: pd.notna(x) and abs(float(x)) != float("inf")).all()
+            or (clean["Price"] <= 0).any()):
         raise ValueError("Price mark harus finite dan lebih besar dari nol.")
     if clean["Currency"].eq("").any() or clean["Currency"].str.lower().isin(["nan", "none"]).any():
         raise ValueError("Currency price mark wajib diisi.")
@@ -75,8 +95,10 @@ def build_multicurrency_valuation(account: dict, positions: list[dict],
     missing_symbols, missing_fx = [], set()
     for pos in positions:
         symbol = str(pos["symbol"]).strip().upper()
+        if any(isinstance(pos.get(k), bool) for k in ("quantity", "average_cost")):
+            raise ValueError(f"Quantity/average cost tidak boleh boolean untuk {symbol}.")
         qty, avg = float(pos["quantity"]), float(pos.get("average_cost", 0))
-        if qty < 0 or avg < 0:
+        if not pd.notna(qty) or not pd.notna(avg) or abs(qty) == float("inf") or abs(avg) == float("inf") or qty < 0 or avg < 0:
             raise ValueError(f"Quantity/average cost tidak valid untuk {symbol}.")
         if symbol not in mark_map:
             missing_symbols.append(symbol)
@@ -88,6 +110,10 @@ def build_multicurrency_valuation(account: dict, positions: list[dict],
             continue
         rate = float(fx_map[currency]["Rate to Base"])
         local_mv, local_cost = qty * float(mark["Price"]), qty * avg
+        values = [local_mv, local_cost, local_mv * rate, local_cost * rate,
+                  (local_mv - local_cost) * rate]
+        if not all(pd.notna(value) and abs(value) != float("inf") for value in values):
+            raise ValueError(f"Valuasi menghasilkan overflow/non-finite untuk {symbol}.")
         rows.append({
             "Symbol": symbol, "Quantity": qty, "Currency": currency,
             "Local Price": float(mark["Price"]), "Local Market Value": local_mv,
@@ -105,9 +131,11 @@ def build_multicurrency_valuation(account: dict, positions: list[dict],
     frame = pd.DataFrame(rows)
     market_value = float(frame["Market Value (Base)"].sum()) if not frame.empty else 0.0
     cash = float(account.get("cash", 0.0))
-    if not pd.notna(cash):
-        raise ValueError("Cash balance tidak valid.")
+    if isinstance(account.get("cash", 0.0), bool) or not pd.notna(cash) or abs(cash) == float("inf"):
+        raise ValueError("Cash balance harus finite dan bukan boolean.")
     nav = cash + market_value
+    if not pd.notna(nav) or abs(nav) == float("inf"):
+        raise ValueError("NAV menghasilkan overflow/non-finite.")
     if nav <= 0:
         raise ValueError("NAV harus positif.")
     if not frame.empty:
