@@ -154,6 +154,41 @@ def test_open_tax_lots_reject_duplicate_price_symbols():
     with pytest.raises(ValueError, match="unique"):
         mark_open_tax_lots(opened, marks, pd.Timestamp("2026-12-12").date())
 
+
+def test_consolidated_portfolio_pnl_income_is_grouped_by_currency():
+    from tax_lot_analytics import build_portfolio_pnl_income_summary
+    realized = pd.DataFrame([{"Realized Gain/Loss": 125.0}])
+    marked = pd.DataFrame([{"Market Value": 500.0, "Unrealized Gain/Loss": 50.0}])
+    dividends = pd.DataFrame([
+        {"account_id":"P1","currency":"IDR","gross_amount":100.0,"withholding":10.0,"net_amount":90.0,"status":"RECEIVED"},
+        {"account_id":"P1","currency":"USD","gross_amount":20.0,"withholding":2.0,"net_amount":18.0,"status":"EXPECTED"},
+        {"account_id":"P2","currency":"IDR","gross_amount":999.0,"withholding":0.0,"net_amount":999.0,"status":"RECEIVED"},
+    ])
+    result = build_portfolio_pnl_income_summary(realized, marked, dividends, "P1", "IDR")
+    idr = result[result["Currency"] == "IDR"].iloc[0]
+    usd = result[result["Currency"] == "USD"].iloc[0]
+    assert idr["Realized Gain/Loss"] == pytest.approx(125.0)
+    assert idr["Unrealized Gain/Loss"] == pytest.approx(50.0)
+    assert idr["Received Dividend Net"] == pytest.approx(90.0)
+    assert usd["Realized Gain/Loss"] is None or pd.isna(usd["Realized Gain/Loss"])
+    assert usd["Expected Dividend Net"] == pytest.approx(18.0)
+
+
+def test_consolidated_pnl_rejects_nonfinite_accounting_amounts():
+    from tax_lot_analytics import build_portfolio_pnl_income_summary
+    realized = pd.DataFrame([{"Realized Gain/Loss": float("inf")}])
+    dividends = pd.DataFrame(columns=["account_id","currency","gross_amount","withholding","net_amount","status"])
+    with pytest.raises(ValueError, match="Non-finite"):
+        build_portfolio_pnl_income_summary(realized, None, dividends, "P1", "IDR")
+
+
+def test_consolidated_pnl_requires_marked_open_lot_columns():
+    from tax_lot_analytics import build_portfolio_pnl_income_summary
+    realized = pd.DataFrame(columns=["Realized Gain/Loss"])
+    dividends = pd.DataFrame(columns=["account_id","currency","gross_amount","withholding","net_amount","status"])
+    with pytest.raises(ValueError, match="Market Value"):
+        build_portfolio_pnl_income_summary(realized, pd.DataFrame([{"Price":1}]), dividends, "P1", "IDR")
+
 def test_tax_lot_fx_rejects_nonfinite_and_boolean_age():
     realized, opened = calculate_tax_lots(sample(), "FIFO")
     rates = pd.DataFrame([
