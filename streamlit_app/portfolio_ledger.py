@@ -191,7 +191,7 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
 def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
                          currency: str, description: str,
                          path: str | Path | None = None) -> dict[str, Any]:
-    """Post an idempotent non-trade cash movement to the portfolio transaction audit."""
+    """Post an idempotent cash movement; positive amounts add cash, negative amounts debit it."""
     account_id = str(account_id or "").strip().upper()
     reference_key = str(reference_key or "").strip()
     currency = str(currency or "").strip().upper()
@@ -204,8 +204,8 @@ def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
         raise ValueError("Account, reference, dan deskripsi wajib diisi.")
     if len(reference_key) > 160 or len(description) > 240:
         raise ValueError("Reference atau deskripsi terlalu panjang.")
-    if not math.isfinite(amount) or amount <= 0:
-        raise ValueError("Nominal cash adjustment harus positif dan finite.")
+    if not math.isfinite(amount) or amount == 0:
+        raise ValueError("Nominal cash adjustment harus non-zero dan finite; positif untuk inflow, negatif untuk outflow.")
     if currency not in {"IDR", "USD", "SGD", "AUD", "EUR", "GBP"}:
         raise ValueError("Currency tidak didukung.")
     fill_key = f"CASH:{reference_key}"
@@ -221,20 +221,33 @@ def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
             if str(existing["account_id"]) != account_id or abs(float(existing["cash_delta"])-amount) > 0.01:
                 raise ValueError("Reference sudah digunakan oleh cash adjustment berbeda.")
             return {"status": "duplicate", "fill_key": fill_key}
+        current_cash = float(account["initial_cash"]) + float(conn.execute(
+            "SELECT COALESCE(SUM(cash_delta),0) FROM portfolio_transactions WHERE account_id=?",
+            (account_id,),
+        ).fetchone()[0])
+        resulting_cash = current_cash + amount
+        if not all(math.isfinite(x) for x in (current_cash, resulting_cash)):
+            raise ValueError("Cash adjustment menghasilkan saldo non-finite.")
+        if amount < 0 and resulting_cash < -1e-9:
+            raise ValueError(f"Cash debit ditolak: cash tersedia {current_cash:.2f}, debit {-amount:.2f}.")
         payload = {"type": "CASH_ADJUSTMENT", "reference_key": reference_key,
                    "account_id": account_id, "currency": currency, "amount": amount,
+                   "direction": "INFLOW" if amount > 0 else "OUTFLOW",
                    "description": description}
         conn.execute(
             """INSERT INTO portfolio_transactions
                (fill_key,account_id,order_id,timestamp_utc,symbol,side,quantity,price,
                 fees,cash_delta,realized_pnl,payload_json)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (fill_key, account_id, reference_key, _now(), "CASH", "DIVIDEND",
+            (fill_key, account_id, reference_key, _now(), "CASH", "CASH_ADJUSTMENT",
              0.0, 0.0, 0.0, amount, 0.0, json.dumps(payload, allow_nan=False)),
         )
     return {"status": "posted", "fill_key": fill_key, "cash_delta": amount}
 
 def account_snapshot(account_id: str, path: str | Path | None = None) -> dict[str, Any]:
+    account_id = str(account_id or "").strip().upper()
+    if not account_id:
+        raise ValueError("Account ID wajib diisi.")
     initialize_ledger(path)
     with _db(path) as conn:
         account = conn.execute(
