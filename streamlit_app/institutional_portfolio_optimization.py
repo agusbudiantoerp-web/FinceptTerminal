@@ -39,19 +39,57 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
     data=clean_returns(returns)
     assets=[c for c in data.columns if c!="Date"]
     n=len(assets); bounds=_bounds(n,min_weight,max_weight)
-    if periods_per_year not in (12,52,252,365): raise ValueError("Frekuensi harus 12, 52, 252, atau 365.")
-    if not np.isfinite([risk_free_rate,shrinkage,transaction_cost_bps]).all() or not 0<=shrinkage<=1 or transaction_cost_bps<0 or transaction_cost_bps>5000:
+    if (not isinstance(periods_per_year, (int, np.integer))
+            or isinstance(periods_per_year, (bool, np.bool_))
+            or periods_per_year not in (12, 52, 252, 365)):
+        raise ValueError("Frekuensi harus berupa integer 12, 52, 252, atau 365.")
+    if (not np.isfinite([risk_free_rate, shrinkage, transaction_cost_bps]).all()
+            or not 0 <= risk_free_rate <= 5
+            or not 0 <= shrinkage <= 1
+            or transaction_cost_bps < 0 or transaction_cost_bps > 5000):
         raise ValueError("Parameter risk-free, shrinkage, atau transaction cost tidak valid.")
-    if not 5<=int(frontier_points)<=40 or int(candidates)<100: raise ValueError("Frontier 5–40 titik dan minimal 100 kandidat diperlukan.")
+    if (not isinstance(frontier_points, (int, np.integer))
+            or isinstance(frontier_points, (bool, np.bool_))
+            or not 5 <= frontier_points <= 40):
+        raise ValueError("Efficient frontier harus memiliki 5–40 titik integer.")
+    if (not isinstance(candidates, (int, np.integer))
+            or isinstance(candidates, (bool, np.bool_))
+            or not 100 <= candidates <= 250000):
+        raise ValueError("Jumlah kandidat harus berupa integer 100–250.000.")
     r=data[assets]
-    mu=r.mean().to_numpy()*periods_per_year
-    sample_cov=r.cov().to_numpy()*periods_per_year
+    mu=r.mean().to_numpy(dtype=float)*periods_per_year
+    sample_cov=r.cov().to_numpy(dtype=float)*periods_per_year
+    if not np.isfinite(mu).all() or not np.isfinite(sample_cov).all():
+        raise ValueError("Estimasi return atau covariance menghasilkan nilai non-finite.")
     diagonal=np.diag(np.diag(sample_cov))
     cov=(1-shrinkage)*sample_cov+shrinkage*diagonal
     cov=(cov+cov.T)/2
-    eig=np.linalg.eigvalsh(cov)
+    if not np.isfinite(cov).all():
+        raise ValueError("Covariance hasil shrinkage tidak finite.")
+    try:
+        eig=np.linalg.eigvalsh(cov)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("Covariance eigendecomposition tidak konvergen.") from exc
+    if not np.isfinite(eig).all():
+        raise ValueError("Covariance eigendecomposition menghasilkan nilai non-finite.")
     if eig.min()<=0: cov+=np.eye(n)*(abs(float(eig.min()))+1e-10)
-    opt=optimize_long_only(mu,cov,risk_free_rate,min_weight,max_weight,candidates,2026)
+    aligned_current=None
+    if current_weights is not None:
+        if not isinstance(current_weights, dict):
+            raise ValueError("Current weights harus berupa mapping nama aset ke bobot.")
+        try:
+            aligned_current=np.array([float(current_weights.get(a,0.0)) for a in assets],dtype=float)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Current weights harus berupa angka finite.") from exc
+        total=float(aligned_current.sum())
+        if (not np.isfinite(aligned_current).all() or (aligned_current<0).any()
+                or not np.isfinite(total) or total<=0):
+            raise ValueError("Current weights harus finite, non-negative, dan total positif.")
+        aligned_current=aligned_current/total
+    opt=optimize_long_only(
+        mu, cov, risk_free_rate, min_weight, max_weight, candidates, 2026,
+        current_weights=aligned_current, transaction_cost_bps=transaction_cost_bps,
+    )
     min_w=opt["weights"][opt["minimum_volatility_index"]]
     maxs_w=opt["weights"][opt["maximum_sharpe_index"]]
     def port_metrics(w):
@@ -97,15 +135,16 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
                      **{a:float(x) for a,x in zip(assets,w)}})
     allocations=pd.DataFrame(rows)
     current=None
-    if current_weights is not None:
-        cw=np.array([float(current_weights.get(a,0)) for a in assets],dtype=float)
-        if not np.isfinite(cw).all() or (cw<0).any() or cw.sum()<=0: raise ValueError("Current weights harus finite, non-negative, dan total positif.")
-        cw=cw/cw.sum()
+    if aligned_current is not None:
+        cw=aligned_current
         target=maxs_w
         trades=target-cw
         turnover=float(np.abs(trades).sum()/2)
+        estimated_cost=turnover*transaction_cost_bps/10000
+        if not np.isfinite([turnover,estimated_cost]).all():
+            raise ValueError("Rebalance turnover atau estimasi biaya transaksi overflow.")
         current={"current_weights":cw,"target_weights":target,"trades":trades,
-                 "one_way_turnover":turnover,"estimated_cost_pct":turnover*transaction_cost_bps/10000,
+                 "one_way_turnover":turnover,"estimated_cost_pct":estimated_cost,
                  "post_trade_weights":target}
     frontier_frame=pd.DataFrame(frontier)
     return {"assets":assets,"observations":len(data),"annualized_expected_returns":pd.DataFrame({"Asset":assets,"Expected Return":mu}),
