@@ -27,6 +27,17 @@ class PortfolioCashFlowAnalyticsTests(unittest.TestCase):
         self.assertEqual(flows["External Flow"].tolist(), [100.0, -25.0])
         self.assertEqual(len(flows), 2)
 
+
+    def test_ledger_bridge_includes_positive_deposits_and_negative_withdrawals_only(self):
+        snapshot = {"transactions": [
+            {"side": "BUY", "cash_delta": -500.0, "timestamp_utc": "2025-01-02"},
+            {"side": "DIVIDEND", "cash_delta": 20.0, "timestamp_utc": "2025-02-02"},
+            {"side": "CASH_ADJUSTMENT", "cash_delta": 100.0, "timestamp_utc": "2025-03-02"},
+            {"side": "CASH_ADJUSTMENT", "cash_delta": -25.0, "timestamp_utc": "2025-04-02"},
+        ]}
+        flows = ledger_external_flows(snapshot)
+        self.assertEqual(flows["External Flow"].tolist(), [100.0, -25.0])
+
     def test_ledger_bridge_rejects_missing_external_flows_and_bad_snapshot(self):
         with self.assertRaisesRegex(ValueError, "snapshot"):
             ledger_external_flows({})
