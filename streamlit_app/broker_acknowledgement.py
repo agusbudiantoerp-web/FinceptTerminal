@@ -31,6 +31,7 @@ def normalize_broker_acknowledgements(
     expected_orders: pd.DataFrame,
     *,
     quantity_tolerance: float = 1e-8,
+    previous_acknowledgements: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """Validate broker ACK rows against OMS client order IDs and order quantities."""
     import numpy as np
@@ -146,6 +147,51 @@ def normalize_broker_acknowledgements(
             "Acknowledgement": "VALIDATED",
         })
     result = pd.DataFrame(rows)
+    result["Transition Check"] = "NO PRIOR SNAPSHOT"
+    if previous_acknowledgements is not None:
+        previous = previous_acknowledgements.copy()
+        required_previous = {"Client Order ID", "Broker Order ID", "Normalized Status", "Cumulative Filled Qty"}
+        if not isinstance(previous, pd.DataFrame) or not previous.columns.is_unique:
+            raise ValueError("Previous acknowledgement snapshot must be a DataFrame with unique columns.")
+        missing_previous = required_previous.difference(previous.columns)
+        if missing_previous:
+            raise ValueError("Previous acknowledgement snapshot missing columns: " + ", ".join(sorted(missing_previous)))
+        for column in ("Client Order ID", "Broker Order ID", "Normalized Status"):
+            if previous[column].isna().any() or previous[column].astype(str).str.strip().eq("").any():
+                raise ValueError(f"Previous {column} values cannot be empty.")
+            previous[column] = previous[column].astype(str).str.strip()
+        if previous["Client Order ID"].duplicated().any():
+            raise ValueError("Previous acknowledgement Client Order ID values must be unique.")
+        previous["Cumulative Filled Qty"] = pd.to_numeric(previous["Cumulative Filled Qty"], errors="coerce")
+        if (not np.isfinite(previous["Cumulative Filled Qty"].to_numpy(dtype=float)).all()
+                or (previous["Cumulative Filled Qty"] < 0).any()):
+            raise ValueError("Previous cumulative fill quantities must be finite and non-negative.")
+        prior = previous.set_index("Client Order ID")
+        allowed = {
+            "PENDING": {"PENDING", "ACKNOWLEDGED", "PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "EXPIRED"},
+            "ACKNOWLEDGED": {"ACKNOWLEDGED", "PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "EXPIRED"},
+            "PARTIALLY_FILLED": {"PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "EXPIRED"},
+            "CANCEL_PENDING": {"CANCEL_PENDING", "PARTIALLY_FILLED", "FILLED", "CANCELLED"},
+            "FILLED": {"FILLED"}, "CANCELLED": {"CANCELLED"},
+            "REJECTED": {"REJECTED"}, "EXPIRED": {"EXPIRED"},
+        }
+        checks = []
+        for _, current in result.iterrows():
+            client_id = current["Client Order ID"]
+            if client_id not in prior.index:
+                checks.append("NEW BROKER ORDER")
+                continue
+            old = prior.loc[client_id]
+            old_status = str(old["Normalized Status"]).strip().upper()
+            new_status = str(current["Normalized Status"]).strip().upper()
+            if str(old["Broker Order ID"]).strip() != str(current["Broker Order ID"]).strip():
+                raise ValueError(f"Broker Order ID changed for existing Client Order ID {client_id}.")
+            if new_status not in allowed.get(old_status, set()):
+                raise ValueError(f"Broker status regression or invalid terminal transition for {client_id}: {old_status} -> {new_status}.")
+            if float(current["Cumulative Filled Qty"]) + quantity_tolerance < float(old["Cumulative Filled Qty"]):
+                raise ValueError(f"Cumulative filled quantity decreased for {client_id}.")
+            checks.append("MONOTONIC")
+        result["Transition Check"] = checks
     counts = result["Normalized Status"].value_counts().to_dict()
     return result, {
         "Acknowledgements": len(result),
