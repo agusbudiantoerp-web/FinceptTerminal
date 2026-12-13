@@ -174,6 +174,15 @@ def test_consolidated_portfolio_pnl_income_is_grouped_by_currency():
     assert usd["Expected Dividend Net"] == pytest.approx(18.0)
 
 
+
+def test_consolidated_pnl_handles_empty_dividend_ledger():
+    from tax_lot_analytics import build_portfolio_pnl_income_summary
+    realized = pd.DataFrame(columns=["Realized Gain/Loss"])
+    result = build_portfolio_pnl_income_summary(realized, None, pd.DataFrame(), "P1", "IDR")
+    assert result["Currency"].tolist() == ["IDR"]
+    assert result.iloc[0]["Received Dividend Net"] == 0.0
+    assert result.iloc[0]["Expected Dividend Net"] == 0.0
+
 def test_consolidated_pnl_rejects_nonfinite_accounting_amounts():
     from tax_lot_analytics import build_portfolio_pnl_income_summary
     realized = pd.DataFrame([{"Realized Gain/Loss": float("inf")}])
