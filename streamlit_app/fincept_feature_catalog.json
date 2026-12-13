@@ -503,7 +503,7 @@
     {
       "name": "Pre-Trade Risk Controls & Compliance Gate",
       "category": "Trading, Risk & Compliance",
-      "scope": "Sequential pre-trade paper-order policy checks for order notional, cash reservation, gross exposure, symbol concentration, position sufficiency, ADV participation, restricted-symbol and optional allowlist rules; decision ledger and CSV audit; local policy only, no broker or exchange approval",
+      "scope": "Sequential pre-trade paper-order policy checks for order notional, cash reservation, gross exposure, symbol concentration, position sufficiency, ADV participation, restricted-symbol and optional allowlist rules; decision ledger and CSV audit; local policy only, no broker or exchange approval; direct portfolio-rebalancing handoff converts signed trade notionals to order quantities only with user-entered reference prices, accepts optional ADV, validates symbol/action reconciliation and feeds the sequential pre-trade policy gate; no broker routing",
       "status": "partial"
     },
     {
