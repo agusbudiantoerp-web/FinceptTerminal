@@ -67,3 +67,23 @@ def test_settlement_rejects_unknown_cash_account():
     columns=["Settlement ID","Accrual ID","Settlement Date","Foreign Amount Settled","Settlement FX to Base","Cash Account"])
     _,errors=validate_settlements(s,a,CODES)
     assert any("Unknown cash accounts" in e for e in errors)
+
+
+def test_accrual_journal_rejects_overflowed_base_amount():
+    a = accruals().copy()
+    a.loc[0, "Foreign Amount"] = 1e308
+    a.loc[0, "Booking FX to Base"] = 1e308
+    import pytest
+    with pytest.raises(ValueError, match="overflowed"):
+        build_accrual_journal(a, "USD")
+
+
+def test_generated_journal_rejects_boolean_and_negative_amounts():
+    import pytest
+    a = accruals()
+    journal = build_accrual_journal(a, "USD")
+    journal.loc[0, "Debit"] = True
+    assert any("finite numeric" in error for error in validate_generated_journals(journal, CODES))
+    journal = build_accrual_journal(a, "USD")
+    journal.loc[0, "Debit"] = -1
+    assert any("cannot be negative" in error for error in validate_generated_journals(journal, CODES))
