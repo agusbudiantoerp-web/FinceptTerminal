@@ -20,6 +20,11 @@ try:
 except ImportError:
     from oms_ems_bridge import build_ems_plan, apply_pretrade_gate, reconcile_ems_fills, summarize_parent_fill
 
+try:
+    from .broker_acknowledgement import normalize_broker_acknowledgements
+except ImportError:
+    from broker_acknowledgement import normalize_broker_acknowledgements
+
 
 ACTIVE = {"PAPER NEW", "PAPER OPEN", "PAPER PARTIALLY FILLED", "PAPER TRIGGERED"}
 TERMINAL = {"PAPER FILLED", "PAPER CANCELLED", "PAPER REJECTED", "PAPER EXPIRED"}
@@ -530,6 +535,33 @@ def order_management_page() -> None:
     st.subheader("Order blotter")
     frame = pd.DataFrame(st.session_state.get("ulil_oms_orders", []))
     st.dataframe(frame, use_container_width=True, hide_index=True)
+
+    st.subheader("Broker acknowledgement import · read-only")
+    st.caption("Import broker ACK/NACK status reports and validate them against the OMS blotter. This does not route orders or change OMS status.")
+    ack_file = st.file_uploader(
+        "Upload broker acknowledgement CSV (Client Order ID, Broker Order ID, Status)",
+        type=["csv"], key="oms_broker_ack_file",
+    )
+    if ack_file is not None and st.button("VALIDATE BROKER ACKNOWLEDGEMENTS", key="oms_broker_ack_validate"):
+        try:
+            ack_frame, ack_summary = normalize_broker_acknowledgements(
+                pd.read_csv(ack_file), frame
+            )
+            st.session_state["ulil_broker_ack_report"] = {
+                "rows": ack_frame.to_dict("records"), "summary": ack_summary,
+            }
+        except (ValueError, TypeError, KeyError) as exc:
+            st.error(f"Broker acknowledgement validation rejected: {exc}")
+    ack_saved = st.session_state.get("ulil_broker_ack_report")
+    if ack_saved:
+        ack_summary = ack_saved.get("summary", {})
+        st.metric("Validated broker acknowledgements", ack_summary.get("Validated", 0))
+        st.dataframe(pd.DataFrame(ack_saved.get("rows", [])), use_container_width=True, hide_index=True)
+        st.download_button(
+            "EXPORT BROKER ACK VALIDATION CSV",
+            pd.DataFrame(ack_saved.get("rows", [])).to_csv(index=False).encode("utf-8"),
+            "ulil_broker_ack_validation.csv", "text/csv",
+        )
     events = pd.DataFrame(st.session_state.get("ulil_oms_events", []))
     st.subheader("Persistent order event audit ledger")
     if not events.empty:
