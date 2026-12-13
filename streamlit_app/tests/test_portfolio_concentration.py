@@ -94,3 +94,20 @@ class PortfolioConcentrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_rejects_null_symbol_instead_of_stringifying_nan(self):
+        bad = self.holdings.copy()
+        bad.loc[0, "Symbol"] = None
+        with self.assertRaisesRegex(ValueError, "tidak boleh kosong"):
+            normalize_holdings(bad)
+
+    def test_position_and_classification_weights_reconcile(self):
+        result = calculate_concentration(self.holdings)
+        self.assertAlmostEqual(float(result["holdings"]["Weight"].sum()), 1.0)
+        for key in ("sector", "industry", "issuer"):
+            self.assertAlmostEqual(float(result[key]["Weight"].sum()), 1.0)
+        self.assertLessEqual(result["top5_weight"], result["top10_weight"])
+        self.assertLessEqual(result["top10_weight"], 1.0)
+        self.assertGreaterEqual(result["hhi"], 10000 / result["holdings_count"])
+        self.assertLessEqual(result["hhi"], 10000)
