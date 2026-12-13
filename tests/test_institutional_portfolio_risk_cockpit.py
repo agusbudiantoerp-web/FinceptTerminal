@@ -100,6 +100,7 @@ def test_warehouse_risk_history_rejects_duplicate_and_invalid_prices():
     duplicate = pd.concat([frame, frame.iloc[[0]]], ignore_index=True)
     with pytest.raises(ValueError, match="duplicate"):
         build_warehouse_risk_history_from_bars(duplicate, ["AAA", "BBB"], 2)
+    frame["close"] = frame["close"].astype(float)
     frame.loc[0, "close"] = float("inf")
     with pytest.raises(ValueError, match="finite and positive"):
         build_warehouse_risk_history_from_bars(frame, ["AAA", "BBB"], 2)
