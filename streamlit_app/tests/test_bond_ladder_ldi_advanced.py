@@ -74,7 +74,7 @@ class BondLadderAdvancedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "greater than -100"):
             analyze_ldi_rate_scenarios(
                 self.assets, self.liabilities, self.as_of, 0.01,
-                shocks_bps=(-200,),
+                shocks_bps=(-20000,),
             )
 
 

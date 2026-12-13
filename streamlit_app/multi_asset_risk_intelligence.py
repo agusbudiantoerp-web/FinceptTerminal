@@ -104,7 +104,7 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
         if ff["Date"].isna().any() or ff["Date"].duplicated().any(): raise ValueError("Tanggal faktor harus valid dan unik.")
         fcols = [c for c in ff.columns if c != "Date"]
         if not fcols or len(set(map(str, fcols))) != len(fcols) or any(not str(name).strip() for name in fcols):
-            raise ValueError("Nama kolom faktor harus unik dan tidak kosong.")
+            raise ValueError("Factor names must be unique and non-empty.")
         ff[fcols] = ff[fcols].apply(pd.to_numeric, errors="coerce")
         factor_values = ff[fcols].to_numpy(dtype=float)
         if not np.isfinite(factor_values).all() or (factor_values <= -1).any():
