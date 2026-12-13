@@ -62,10 +62,10 @@ def validate_spec(spec: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(values, dict) or set(values) - set(mapping):
             raise ValueError(f"{key} must reference mapped target fields only.")
     allowed_transforms = {"upper", "lower", "trim", "abs", "abs_value"}
-    if any(value not in allowed_transforms for value in spec.get("transforms", {}).values()):
+    if any(value is not None and value not in allowed_transforms for value in spec.get("transforms", {}).values()):
         raise ValueError("Mapping spec contains an unsupported field transform.")
     for value in spec.get("date_formats", {}).values():
-        if not isinstance(value, str) or len(value) > 80:
+        if value is not None and (not isinstance(value, str) or len(value) > 80):
             raise ValueError("Date formats must be strings of at most 80 characters.")
     for value in spec.get("scales", {}).values():
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not __import__("math").isfinite(value):
