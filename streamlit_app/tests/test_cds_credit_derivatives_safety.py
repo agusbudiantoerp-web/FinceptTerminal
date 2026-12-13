@@ -38,7 +38,10 @@ class CDSCreditDerivativesSafetyTests(unittest.TestCase):
 
     def test_portfolio_aggregate_overflow_rejected(self):
         positions = sample_cds_positions()
-        positions.loc[:, "notional"] = 1e308
+        positions.loc[:, "notional"] = 1.79e308
+        positions.loc[:, "maturity"] = 100
+        positions.loc[:, "coupon_rate"] = 5.0
+        positions.loc[:, "hazard_rate"] = 0.0001
         with self.assertRaisesRegex(ValueError, "overflowed"):
             cds_portfolio(positions)
 
