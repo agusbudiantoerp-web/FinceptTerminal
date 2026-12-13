@@ -187,17 +187,57 @@ def _num(value):
         return None
 
 
-def read_bars(symbols: Iterable[str] | None = None, interval: str | None = None, path: str | None = None) -> pd.DataFrame:
+def read_bars(symbols: Iterable[str] | None = None, interval: str | None = None,
+              path: str | None = None, start: str | None = None,
+              end: str | None = None, limit: int = 100000) -> pd.DataFrame:
+    """Read a bounded, parameterized OHLCV slice from the local warehouse."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1_000_000:
+        raise ValueError("Warehouse row limit must be an integer from 1 to 1,000,000.")
     query = "SELECT symbol, interval, timestamp, open, high, low, close, volume, provider FROM market_bars WHERE 1=1"
     params: list = []
-    if symbols:
-        values = [str(s).upper() for s in symbols]
+    if symbols is not None:
+        values = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
+        if not values:
+            return pd.DataFrame(columns=BAR_COLUMNS)
+        if len(values) > 500:
+            raise ValueError("At most 500 symbols can be queried at once.")
         query += " AND symbol IN (" + ",".join(["?"] * len(values)) + ")"
         params.extend(values)
     if interval:
         query += " AND interval=?"
-        params.append(interval)
-    query += " ORDER BY timestamp, symbol"
+        params.append(str(interval))
+    for label, value, operator in (("start", start, ">="), ("end", end, "<=")):
+        if value:
+            parsed = pd.to_datetime(value, utc=True, errors="coerce")
+            if pd.isna(parsed):
+                raise ValueError(f"Warehouse {label} date is invalid.")
+            query += f" AND timestamp {operator} ?"
+            params.append(parsed.strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+    if start and end and pd.to_datetime(start, utc=True) > pd.to_datetime(end, utc=True):
+        raise ValueError("Warehouse start date must not be after end date.")
+    query += " ORDER BY timestamp DESC, symbol LIMIT ?"
+    params.append(limit)
+    with connect_store(path) as conn:
+        result = pd.read_sql_query(query, conn, params=params)
+    return result.sort_values(["timestamp", "symbol"]).reset_index(drop=True)
+
+
+def read_quotes(symbols: Iterable[str] | None = None, path: str | None = None,
+                limit: int = 100000) -> pd.DataFrame:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1_000_000:
+        raise ValueError("Quote row limit must be an integer from 1 to 1,000,000.")
+    query = "SELECT symbol, timestamp, last, change, change_pct, volume, provider FROM quote_snapshots WHERE 1=1"
+    params: list = []
+    if symbols is not None:
+        values = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
+        if not values:
+            return pd.DataFrame(columns=["symbol", "timestamp", "last", "change", "change_pct", "volume", "provider"])
+        if len(values) > 500:
+            raise ValueError("At most 500 symbols can be queried at once.")
+        query += " AND symbol IN (" + ",".join(["?"] * len(values)) + ")"
+        params.extend(values)
+    query += " ORDER BY timestamp DESC, symbol LIMIT ?"
+    params.append(limit)
     with connect_store(path) as conn:
         return pd.read_sql_query(query, conn, params=params)
 
