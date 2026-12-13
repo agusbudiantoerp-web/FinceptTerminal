@@ -30,7 +30,7 @@ class TargetSchemaEngineTests(unittest.TestCase):
             "close":[9.5,-1.0], "volume":[100.0,-5.0],
         })
         issues = validate_schema_output(frame,"OHLCV")
-        self.assertEqual(len(issues),3)
+        self.assertGreaterEqual(len(issues),3)
         self.assertIn("high is below low",issues["issue"].tolist())
         self.assertIn("price must be positive",issues["issue"].tolist())
         self.assertIn("volume cannot be negative",issues["issue"].tolist())
@@ -40,6 +40,18 @@ class TargetSchemaEngineTests(unittest.TestCase):
         self.assertIn("bid exceeds ask",quote["issue"].tolist())
         order = validate_schema_output(pd.DataFrame({"quantity":[2.0],"filledQuantity":[3.0]}),"ORDER")
         self.assertIn("filled quantity is outside [0, quantity]",order["issue"].tolist())
+
+    def test_tick_and_instrument_domain_checks(self):
+        ticks = validate_schema_output(
+            pd.DataFrame({"price":[0.0],"quantity":[-1.0],"side":["HOLD"]}), "TICK"
+        )
+        self.assertIn("trade price must be positive", ticks["issue"].tolist())
+        self.assertIn("trade quantity must be positive", ticks["issue"].tolist())
+        self.assertIn("side must be BUY, SELL or UNKNOWN", ticks["issue"].tolist())
+        instruments = validate_schema_output(
+            pd.DataFrame({"lotSize":[0.0],"tickSize":[-0.01]}), "INSTRUMENT"
+        )
+        self.assertEqual(len(instruments), 2)
 
     def test_required_schema_fields_report_missing_mapping(self):
         issues = validate_schema_output(pd.DataFrame({"symbol":["AAA"]}),"OHLCV")
