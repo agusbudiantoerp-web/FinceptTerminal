@@ -66,3 +66,39 @@ def test_dietz_rejects_nonpositive_denominator():
                           "External Flow": [-200.0]})
     with pytest.raises(ValueError):
         modified_dietz(flows, 100.0, 50.0, "2026-01-01")
+
+
+
+def test_prepare_flows_rejects_boolean_invalid_rows_and_aggregation_overflow():
+    with pytest.raises(ValueError, match="boolean"):
+        prepare_external_flows(pd.DataFrame({"Date": ["2025-01-01"], "External Flow": [True]}))
+    with pytest.raises(ValueError, match="valid"):
+        prepare_external_flows(pd.DataFrame({"Date": ["bad-date"], "External Flow": [10]}))
+    with pytest.raises(ValueError, match="overflowed"):
+        prepare_external_flows(pd.DataFrame({
+            "Date": ["2025-01-01", "2025-01-01"],
+            "External Flow": [1e308, 1e308],
+        }))
+
+
+def test_xirr_and_dietz_reject_boolean_values_and_invalid_rows():
+    flows = sample_flows()
+    bad = flows.copy()
+    bad.loc[0, "External Flow"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        xirr(bad, 100_000, 130_000, "2026-01-01")
+    with pytest.raises(ValueError, match="boolean"):
+        modified_dietz(bad, 100_000, 130_000, "2026-01-01")
+    bad = flows.copy()
+    bad.loc[0, "External Flow"] = np.inf
+    with pytest.raises(ValueError, match="finite"):
+        xirr(bad, 100_000, 130_000, "2026-01-01")
+
+
+def test_modified_dietz_rejects_overflowing_aggregations():
+    flows = pd.DataFrame({
+        "Date": pd.to_datetime(["2025-01-01", "2025-06-01"], utc=True),
+        "External Flow": [1e308, 1e308],
+    })
+    with pytest.raises(ValueError, match="overflowed"):
+        modified_dietz(flows, 100, 200, "2026-01-01")
