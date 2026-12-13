@@ -32,6 +32,7 @@ class TaxLotAnalyticsTests(unittest.TestCase):
 
     def test_rejects_boolean_or_nonfinite_numeric_inputs(self):
         bad = self.transactions.copy()
+        bad["quantity"] = bad["quantity"].astype(object)
         bad.loc[0, "quantity"] = True
         with self.assertRaisesRegex(ValueError, "boolean"):
             calculate_tax_lots(bad)
