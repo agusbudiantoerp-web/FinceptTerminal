@@ -114,26 +114,112 @@ def simulate_portfolio_paths(returns: pd.DataFrame, weights, initial_value: floa
     }
 
 
+def build_monte_carlo_returns_from_warehouse(
+    symbols, interval: str = "1d", start: str | None = None,
+    end: str | None = None, path: str | None = None,
+    min_observations: int = 60,
+) -> pd.DataFrame:
+    """Build strict synchronized simple returns from shared warehouse OHLCV."""
+    from market_data_warehouse import read_bars
+
+    if not isinstance(symbols, (list, tuple)) or not 1 <= len(symbols) <= 40:
+        raise ValueError("Select between 1 and 40 warehouse instruments.")
+    normalized = [str(symbol).strip().upper() for symbol in symbols]
+    if any(not symbol or any(ch.isspace() for ch in symbol) for symbol in normalized):
+        raise ValueError("Warehouse symbols must be non-empty and contain no spaces.")
+    if len(set(normalized)) != len(normalized):
+        raise ValueError("Warehouse symbols must be unique.")
+    if interval not in {"1d", "1wk", "1mo"}:
+        raise ValueError("Monte Carlo warehouse interval must be 1d, 1wk or 1mo.")
+    if isinstance(min_observations, bool) or not isinstance(min_observations, int) or min_observations < 2:
+        raise ValueError("Minimum observations must be an integer of at least 2.")
+    bars = read_bars(normalized, interval=interval, path=path, start=start, end=end)
+    if bars.empty:
+        raise ValueError("No matching OHLCV bars found in the Historical Market Data Warehouse.")
+    missing = sorted(set(normalized) - set(bars["symbol"].astype(str).str.upper()))
+    if missing:
+        raise ValueError("Warehouse is missing selected instruments: " + ", ".join(missing))
+    bars = bars[bars["symbol"].astype(str).str.upper().isin(normalized)].copy()
+    bars["timestamp"] = pd.to_datetime(bars["timestamp"], utc=True, errors="coerce")
+    bars["close"] = pd.to_numeric(bars["close"], errors="coerce")
+    if bars["timestamp"].isna().any() or not np.isfinite(bars["close"].to_numpy(dtype=float)).all() or bars["close"].le(0).any():
+        raise ValueError("Warehouse closes must have valid timestamps and finite positive prices.")
+    if bars.duplicated(["symbol", "timestamp"]).any():
+        raise ValueError("Duplicate warehouse symbol/timestamp bars cannot be synchronized.")
+    closes = bars.pivot(index="timestamp", columns="symbol", values="close").sort_index()
+    closes = closes.reindex(columns=normalized).dropna(how="any")
+    returns = closes.pct_change(fill_method=None).dropna(how="any")
+    if len(returns) < min_observations:
+        raise ValueError(
+            f"Only {len(returns)} synchronized return observations; at least {min_observations} are required."
+        )
+    values = returns.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= -1).any():
+        raise ValueError("Warehouse produced invalid simple returns; inspect source prices.")
+    returns.columns = [str(column).upper() for column in returns.columns]
+    returns.index.name = "Date"
+    return returns
+
+
 def monte_carlo_portfolio_page():
     st.title("MONTE CARLO PORTFOLIO SIMULATION")
     st.caption("Correlated multi-asset scenario simulation, terminal wealth distribution, loss probability, VaR/CVaR and drawdown analysis.")
-    upload = st.file_uploader("Daily asset returns CSV (Date + ticker columns)", type=["csv"], key="ulil_mc_returns")
-    if upload is None:
-        st.info("Upload at least 60 aligned daily return observations. Use decimal returns unless the percentage option is selected.")
-        return
-    try:
-        raw = pd.read_csv(upload)
-        if "Date" not in raw:
-            raise ValueError("CSV must contain a Date column.")
-        raw["Date"] = pd.to_datetime(raw["Date"], errors="coerce")
-        if raw["Date"].isna().any() or raw["Date"].duplicated().any():
-            raise ValueError("Date values must be valid and unique.")
-        returns = raw.set_index("Date").sort_index()
-        returns.columns = [str(c).strip().upper() for c in returns.columns]
-        if returns.columns.has_duplicates or not len(returns.columns):
-            raise ValueError("Ticker columns must be unique and non-empty.")
-        if st.checkbox("Returns are entered as percentages", key="ulil_mc_pct"):
-            returns = returns / 100
+    source_mode = st.radio("Historical return source", ["Warehouse OHLCV", "CSV returns"], horizontal=True, key="ulil_mc_source")
+    returns = None
+    if source_mode == "Warehouse OHLCV":
+        try:
+            from market_data_warehouse import store_inventory
+            inventory, _ = store_inventory()
+            available = sorted(inventory.loc[inventory["interval"].isin(["1d", "1wk", "1mo"]), "symbol"].astype(str).str.upper().unique())
+            if not available:
+                st.info("Warehouse belum memiliki OHLCV daily/weekly/monthly. Arsipkan data melalui Market Data Hub terlebih dahulu, atau pilih CSV returns.")
+                return
+            w1, w2 = st.columns([2, 1])
+            with w1:
+                selected_symbols = st.multiselect("Warehouse instruments", available, default=available[:min(3, len(available))], max_selections=40, key="ulil_mc_wh_symbols")
+            with w2:
+                interval = st.selectbox("Bar interval", ["1d", "1wk", "1mo"], key="ulil_mc_wh_interval")
+            d1, d2 = st.columns(2)
+            with d1:
+                start_date = st.date_input("Start date", value=None, key="ulil_mc_wh_start")
+            with d2:
+                end_date = st.date_input("End date", value=None, key="ulil_mc_wh_end")
+            if st.button("LOAD SYNCHRONIZED WAREHOUSE RETURNS", type="primary", key="ulil_mc_wh_load"):
+                returns = build_monte_carlo_returns_from_warehouse(
+                    selected_symbols, interval=interval,
+                    start=start_date.isoformat() if start_date else None,
+                    end=end_date.isoformat() if end_date else None,
+                )
+                st.session_state["ulil_mc_warehouse_returns"] = returns
+                st.session_state["ulil_mc_warehouse_config"] = (tuple(selected_symbols), interval, start_date, end_date)
+            config = (tuple(selected_symbols), interval, start_date, end_date)
+            if st.session_state.get("ulil_mc_warehouse_config") == config:
+                returns = st.session_state.get("ulil_mc_warehouse_returns")
+            if returns is None:
+                st.info("Pilih instrumen lalu muat data. Hanya tanggal yang tersedia lengkap untuk semua aset yang digunakan; tidak ada forward-fill.")
+                return
+            st.caption(f"Warehouse source · {len(returns)} synchronized returns · {interval} · no forward-fill")
+        except Exception as exc:
+            st.error(f"Warehouse data could not be loaded: {exc}")
+            return
+    else:
+        upload = st.file_uploader("Daily asset returns CSV (Date + ticker columns)", type=["csv"], key="ulil_mc_returns")
+        if upload is None:
+            st.info("Upload at least 60 aligned daily return observations. Use decimal returns unless the percentage option is selected.")
+            return
+        try:
+            raw = pd.read_csv(upload)
+            if "Date" not in raw:
+                raise ValueError("CSV must contain a Date column.")
+            raw["Date"] = pd.to_datetime(raw["Date"], errors="coerce")
+            if raw["Date"].isna().any() or raw["Date"].duplicated().any():
+                raise ValueError("Date values must be valid and unique.")
+            returns = raw.set_index("Date").sort_index()
+            returns.columns = [str(c).strip().upper() for c in returns.columns]
+            if returns.columns.has_duplicates or not len(returns.columns):
+                raise ValueError("Ticker columns must be unique and non-empty.")
+            if st.checkbox("Returns are entered as percentages", key="ulil_mc_pct"):
+                returns = returns / 100
         assets = list(returns.columns)
         st.subheader("Portfolio assumptions")
         default_weights = np.repeat(100.0 / len(assets), len(assets))
