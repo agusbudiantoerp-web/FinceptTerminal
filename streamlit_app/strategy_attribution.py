@@ -11,8 +11,16 @@ def calculate_strategy_attribution(returns: pd.DataFrame, weights, benchmark: st
     """Performance and arithmetic contribution attribution for a fixed-weight strategy portfolio."""
     if not isinstance(returns, pd.DataFrame) or returns.shape[1] < 1:
         raise ValueError("Provide a daily returns DataFrame with at least one strategy.")
-    frame=returns.apply(pd.to_numeric,errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
-    if len(frame)<30 or frame.columns.has_duplicates:
+    if returns.columns.has_duplicates or any(not str(column).strip() for column in returns.columns):
+        raise ValueError("Strategy and benchmark columns must be unique and non-empty.")
+    if returns.index.has_duplicates or returns.index.hasnans:
+        raise ValueError("Return observations must have unique, non-missing dates or index values.")
+    if returns.apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Strategy and benchmark returns cannot contain boolean values.")
+    frame=returns.apply(pd.to_numeric,errors="coerce")
+    if frame.isna().any().any():
+        raise ValueError("Return history must be complete; correct missing or non-numeric observations.")
+    if len(frame)<30:
         raise ValueError("At least 30 complete observations and unique strategy columns are required.")
     if (frame<=-1).any().any() or not np.isfinite(frame.to_numpy()).all():
         raise ValueError("All daily simple returns must be finite and greater than -100%.")
@@ -22,14 +30,26 @@ def calculate_strategy_attribution(returns: pd.DataFrame, weights, benchmark: st
     strategies=[c for c in cols if c!=benchmark]
     if not strategies:
         raise ValueError("At least one strategy column is required besides the benchmark.")
-    w=np.asarray(weights,dtype=float)
+    raw_weights=np.asarray(weights,dtype=object)
+    if any(isinstance(value, (bool, np.bool_)) for value in raw_weights.reshape(-1)):
+        raise ValueError("Strategy weights must be numeric, not boolean.")
+    try:
+        w=np.asarray(weights,dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Strategy weights must be finite numeric values.") from exc
     weight_total = float(w.sum()) if w.ndim == 1 and np.isfinite(w).all() else np.nan
     if (w.shape!=(len(strategies),) or not np.isfinite(w).all() or (w<0).any()
             or not np.isfinite(weight_total) or weight_total<=0):
         raise ValueError("Strategy weights must be finite, nonnegative, match strategies and have a finite positive total.")
     w=w/weight_total
-    if not isinstance(annualization, (int, np.integer)) or isinstance(annualization, bool) or annualization not in (250,252,365):
+    if not isinstance(annualization, (int, np.integer)) or isinstance(annualization, (bool, np.bool_)) or annualization not in (250,252,365):
         raise ValueError("Annualization must be 250, 252, or 365.")
+    if isinstance(risk_free_rate, (bool, np.bool_)) or not np.isscalar(risk_free_rate):
+        raise ValueError("Annual risk-free rate must be a numeric scalar, not boolean.")
+    try:
+        risk_free_rate = float(risk_free_rate)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Annual risk-free rate must be finite.") from exc
     if not np.isfinite(risk_free_rate) or not -0.5<=risk_free_rate<=1:
         raise ValueError("Annual risk-free rate must be between -50% and 100%.")
     strat=frame[strategies]
