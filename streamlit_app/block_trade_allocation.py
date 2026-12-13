@@ -151,13 +151,23 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
              gross_notional=("Gross Notional", "sum"),
              allocated_commission=("Allocated Commission", "sum"))
     )
-    for table, label in ((currency_summary, "Currency"), (instrument_summary, "Instrument")):
+    account_summary = (
+        detail.groupby(["Account", "Currency"], as_index=False, sort=True)
+        .agg(blocks=("Trade Ref", "nunique"),
+             allocated_quantity=("Allocated Quantity", "sum"),
+             allocated_notional=("Allocated Notional", "sum"),
+             allocated_commission=("Allocated Commission", "sum"))
+    )
+    account_summary["weighted_average_price"] = (
+        account_summary["allocated_notional"] / account_summary["allocated_quantity"]
+    )
+    for table, label in ((currency_summary, "Currency"), (instrument_summary, "Instrument"), (account_summary, "Account")):
         numeric = table.select_dtypes(include=[np.number]).to_numpy(dtype=float)
         if not np.isfinite(numeric).all():
             raise ValueError(f"{label} summary contains non-finite totals.")
     return {"allocations": detail, "summary": summary,
             "currency_summary": currency_summary,
-            "instrument_summary": instrument_summary,
+            "instrument_summary": instrument_summary,\n            "account_summary": account_summary,
             "total_filled_quantity": float(summary["Filled Quantity"].sum()),
             "total_allocated_quantity": float(summary["Allocated Quantity"].sum()),
             "total_commission": float(summary["Allocated Commission"].sum()),
@@ -198,7 +208,7 @@ def block_trade_allocation_page() -> None:
     k[1].metric("ALLOCATED ACCOUNTS", detail["Account"].nunique())
     k[2].metric("CURRENCIES", summary["Currency"].nunique())
     k[3].metric("EXCEPTIONS", len(result["exceptions"]))
-    t1,t2,t3,t4=st.tabs(["Allocation Book","Block Reconciliation","Currency & Instrument","Method & Controls"])
+    t1,t2,t3,t4,t5=st.tabs(["Allocation Book","Block Reconciliation","Currency & Instrument","Account Attribution","Method & Controls"])
     with t1:
         st.dataframe(detail,use_container_width=True,hide_index=True)
         st.download_button("EXPORT ALLOCATION BOOK CSV",detail.to_csv(index=False).encode(),"ulil_block_allocation_book.csv","text/csv")
