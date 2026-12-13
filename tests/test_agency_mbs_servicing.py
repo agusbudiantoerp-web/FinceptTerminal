@@ -42,3 +42,14 @@ def test_reject_fractional_month_fields_and_projection_horizon():
 
 def test_reject_boolean_assumptions():
     with pytest.raises(ValueError): run_servicing(sample_tape(),cpr=True)
+
+
+def test_90_plus_default_transition_is_removed_once():
+    d=sample_tape().iloc[[0]].copy()
+    d["upb"]=1000.0
+    d["dq30_pct"]=0.0; d["dq60_pct"]=0.0; d["dq90_pct"]=10.0
+    d["rate"]=0.0; d["remaining_months"]=12
+    cf,_=run_servicing(d,months=1,cpr=0,default_annual=0,recovery_pct=0,
+                       roll_90_default=50,servicing_bps=0)
+    assert cf.loc[0,"defaults"]==pytest.approx(50.0)
+    assert cf.loc[0,"delinquent_90_plus"]==pytest.approx(50.0)
