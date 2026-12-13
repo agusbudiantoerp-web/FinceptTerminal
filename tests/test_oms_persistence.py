@@ -172,3 +172,32 @@ def test_batch_save_rejects_duplicate_or_mismatched_order_ids(tmp_path):
     orders, events = load_state(db)
     assert orders == []
     assert events == []
+
+
+def test_ems_plan_and_reconciliation_artifacts_survive_reload(tmp_path):
+    from streamlit_app.oms_persistence import load_latest_ems_artifact, save_ems_artifact
+
+    db = tmp_path / "oms.sqlite3"
+    order = create_order("BBCA.JK", "BUY", "MARKET", 10, 100)
+    save_order(order, db)
+    plan_payload = {"schedule": [{"Child Order ID": "CHILD-1"}], "summary": {"Child Orders": 1}}
+    recon_payload = {"rows": [{"Status": "FILLED"}], "summary": {"Gate Status": "MATCHED"}}
+    assert save_ems_artifact(order["Order ID"], "PLAN", "plan-hash-1", plan_payload, db) is True
+    assert save_ems_artifact(order["Order ID"], "RECONCILIATION", "recon-hash-1", recon_payload, db) is True
+    assert save_ems_artifact(order["Order ID"], "PLAN", "plan-hash-1", plan_payload, db) is False
+    assert load_latest_ems_artifact(order["Order ID"], "PLAN", db)["payload"] == plan_payload
+    assert load_latest_ems_artifact(order["Order ID"], "RECONCILIATION", db)["payload"] == recon_payload
+
+
+def test_ems_artifacts_require_persisted_parent_and_valid_type(tmp_path):
+    from streamlit_app.oms_persistence import load_latest_ems_artifact, save_ems_artifact
+
+    db = tmp_path / "oms.sqlite3"
+    with pytest.raises(ValueError, match="not persisted"):
+        save_ems_artifact("MISSING", "PLAN", "hash", {}, db)
+    order = create_order("TLKM.JK", "BUY", "MARKET", 2, 100)
+    save_order(order, db)
+    with pytest.raises(ValueError, match="artifact type"):
+        save_ems_artifact(order["Order ID"], "BROKER_ORDER", "hash", {}, db)
+    with pytest.raises(ValueError, match="artifact type"):
+        load_latest_ems_artifact(order["Order ID"], "BROKER_ORDER", db)
