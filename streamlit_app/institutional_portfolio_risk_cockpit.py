@@ -40,6 +40,59 @@ def normalize_performance_history(frame: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
+
+def build_warehouse_risk_history_from_bars(frame: pd.DataFrame, symbols, min_observations: int = 60) -> pd.DataFrame:
+    """Build an equal-weight, synchronized NAV history from validated warehouse closes."""
+    required = {"symbol", "timestamp", "close"}
+    if not isinstance(frame, pd.DataFrame) or not required.issubset(frame.columns):
+        raise ValueError("Warehouse bars must contain symbol, timestamp and close columns.")
+    if isinstance(min_observations, bool) or not isinstance(min_observations, int) or not 2 <= min_observations <= 100000:
+        raise ValueError("Minimum synchronized observations must be an integer from 2 to 100,000.")
+    requested = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
+    if len(requested) < 2 or len(requested) > 40:
+        raise ValueError("Warehouse risk analysis requires 2 to 40 unique instruments.")
+    data = frame[["symbol", "timestamp", "close"]].copy()
+    data["symbol"] = data["symbol"].astype(str).str.strip().str.upper()
+    data["timestamp"] = pd.to_datetime(data["timestamp"], utc=True, errors="coerce")
+    data["close"] = pd.to_numeric(data["close"], errors="coerce")
+    data = data[data["symbol"].isin(requested)]
+    if data.empty or data["timestamp"].isna().any() or data["close"].isna().any():
+        raise ValueError("Warehouse history contains no usable rows or invalid timestamps/prices.")
+    if not np.isfinite(data["close"].to_numpy(dtype=float)).all() or (data["close"] <= 0).any():
+        raise ValueError("Warehouse close prices must be finite and positive.")
+    if data.duplicated(["symbol", "timestamp"]).any():
+        raise ValueError("Warehouse contains duplicate symbol/timestamp bars; resolve duplicates first.")
+    found = set(data["symbol"].unique())
+    missing = sorted(set(requested) - found)
+    if missing:
+        raise ValueError("Missing warehouse history for: " + ", ".join(missing))
+    prices = data.pivot(index="timestamp", columns="symbol", values="close").reindex(columns=requested).sort_index()
+    returns = prices.pct_change(fill_method=None).dropna(how="any")
+    if len(returns) < min_observations:
+        raise ValueError(f"Only {len(returns)} synchronized return observations; at least {min_observations} are required.")
+    portfolio_returns = returns.mean(axis=1).to_numpy(dtype=float)
+    if not np.isfinite(portfolio_returns).all() or (portfolio_returns <= -1).any():
+        raise ValueError("Equal-weight warehouse portfolio returns are invalid.")
+    nav = 100.0 * np.cumprod(1.0 + portfolio_returns)
+    if not np.isfinite(nav).all() or (nav <= 0).any():
+        raise ValueError("Warehouse-derived NAV is not finite and positive.")
+    return pd.DataFrame({"Date": returns.index, "NAV": nav})
+
+
+def build_warehouse_risk_history(symbols, interval: str = "1d", start: str | None = None,
+                                 end: str | None = None, path: str | None = None,
+                                 min_observations: int = 60) -> pd.DataFrame:
+    """Read synchronized closes from the local OHLCV warehouse and build equal-weight NAV."""
+    try:
+        from .market_data_warehouse import read_bars
+    except ImportError:
+        from market_data_warehouse import read_bars
+    if interval not in {"1d", "1wk", "1mo"}:
+        raise ValueError("Risk Cockpit warehouse interval must be 1d, 1wk or 1mo.")
+    bars = read_bars(symbols=symbols, interval=interval, path=path, start=start, end=end, limit=1000000)
+    return build_warehouse_risk_history_from_bars(bars, symbols, min_observations)
+
+
 def calculate_performance_risk(frame: pd.DataFrame, periods_per_year: int = 252) -> dict:
     if periods_per_year not in (12, 52, 252, 365):
         raise ValueError("Periods per year harus 12, 52, 252, atau 365.")
@@ -140,9 +193,47 @@ def institutional_portfolio_risk_cockpit_page() -> None:
     optimizer_returns = st.session_state.get("ulil_optimizer_source_returns")
     optimizer_weights = st.session_state.get("ulil_optimizer_handoff_weights")
     optimizer_strategy = st.session_state.get("ulil_optimizer_handoff_strategy", "Optimizer allocation")
-    generated_from_optimizer = upload is None and optimizer_returns is not None and optimizer_weights is not None
-    if upload is None and not generated_from_optimizer:
-        st.info("Upload Date,NAV CSV atau jalankan Institutional Portfolio Optimization terlebih dahulu untuk mengirim bobot dan return historis secara langsung.")
+    source_options = ["NAV CSV"]
+    if optimizer_returns is not None and optimizer_weights is not None:
+        source_options.append("Optimizer handoff")
+    source_options.append("Warehouse OHLCV")
+    risk_source = st.radio("Performance history source", source_options, horizontal=True, key="ulil_risk_cockpit_source")
+    warehouse_nav = None
+    if risk_source == "Warehouse OHLCV":
+        try:
+            try:
+                from .market_data_warehouse import store_inventory
+            except ImportError:
+                from market_data_warehouse import store_inventory
+            inventory, _ = store_inventory()
+            if inventory.empty:
+                st.info("Warehouse masih kosong. Simpan OHLCV melalui Historical Market Data Warehouse terlebih dahulu.")
+                return
+            selected = st.multiselect("Warehouse portfolio instruments (equal weight)", sorted(inventory["symbol"].unique().tolist()), default=sorted(inventory["symbol"].unique().tolist())[:min(5, inventory["symbol"].nunique())], key="ulil_risk_warehouse_symbols")
+            intervals = sorted(inventory[inventory["symbol"].isin(selected)]["interval"].unique().tolist()) if selected else []
+            interval = st.selectbox("Warehouse interval", [x for x in ["1d", "1wk", "1mo"] if x in intervals], key="ulil_risk_warehouse_interval") if intervals else "1d"
+            wc1, wc2 = st.columns(2)
+            with wc1:
+                warehouse_start = st.date_input("Warehouse start date", value=date(2019, 1, 1), key="ulil_risk_warehouse_start")
+            with wc2:
+                warehouse_end = st.date_input("Warehouse end date", value=date.today(), key="ulil_risk_warehouse_end")
+            min_obs = st.number_input("Minimum synchronized return observations", min_value=2, max_value=100000, value=60, step=1, key="ulil_risk_warehouse_min_obs")
+            if selected and st.button("LOAD WAREHOUSE HISTORY INTO RISK COCKPIT", type="primary", key="ulil_risk_warehouse_load"):
+                warehouse_nav = build_warehouse_risk_history(selected, interval, warehouse_start.isoformat(), warehouse_end.isoformat(), min_observations=int(min_obs))
+                st.session_state["ulil_risk_cockpit_warehouse_nav"] = warehouse_nav
+                st.session_state["ulil_risk_cockpit_warehouse_meta"] = {"symbols": selected, "interval": interval, "start": warehouse_start.isoformat(), "end": warehouse_end.isoformat()}
+            warehouse_nav = st.session_state.get("ulil_risk_cockpit_warehouse_nav")
+            if warehouse_nav is not None:
+                st.caption("Equal-weight portfolio NAV built from complete-case synchronized close-to-close returns; no forward-fill.")
+        except (ValueError, KeyError, RuntimeError) as exc:
+            st.error(f"Warehouse source: {exc}")
+            return
+    generated_from_optimizer = risk_source == "Optimizer handoff" and optimizer_returns is not None and optimizer_weights is not None
+    if risk_source == "NAV CSV" and upload is None:
+        st.info("Upload Date,NAV CSV atau pilih Optimizer handoff / Warehouse OHLCV sebagai sumber.")
+        return
+    if risk_source == "Warehouse OHLCV" and warehouse_nav is None:
+        st.info("Pilih instrumen dan muat data warehouse untuk melanjutkan analisis.")
         return
     periods = st.selectbox("Return frequency / annualization", [("Daily", 252), ("Weekly", 52), ("Monthly", 12), ("Calendar daily", 365)], format_func=lambda x: x[0])
     try:
@@ -151,6 +242,10 @@ def institutional_portfolio_risk_cockpit_page() -> None:
             nav_history = build_weighted_portfolio_history(optimizer_returns, optimizer_weights)
             result = calculate_performance_risk(nav_history, periods[1])
             st.success(f"Risk Cockpit menerima {optimizer_strategy} dari optimizer ({len(optimizer_weights)} aset).")
+        elif risk_source == "Warehouse OHLCV":
+            result = calculate_performance_risk(warehouse_nav, periods[1])
+            meta = st.session_state.get("ulil_risk_cockpit_warehouse_meta", {})
+            st.success(f"Risk Cockpit menerima {len(meta.get('symbols', []))} instrumen dari Warehouse ({meta.get('interval', 'n/a')}); bobot sama rata.")
         else:
             result = calculate_performance_risk(pd.read_csv(upload), periods[1])
     except (ValueError, KeyError, pd.errors.ParserError) as exc:
