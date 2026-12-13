@@ -199,8 +199,11 @@ def microstructure_metrics(bars: pd.DataFrame, bins: int = 40) -> tuple[pd.DataF
 
 def liquidity_stress(book: pd.DataFrame | None, bars: pd.DataFrame, order_notional: float,
                      spread_shock: float, impact_coefficient: float) -> pd.DataFrame:
-    if not np.isfinite([order_notional, spread_shock, impact_coefficient]).all() or order_notional < 0 or spread_shock < 0 or impact_coefficient < 0:
-        raise ValueError("Liquidity stress assumptions must be finite and non-negative.")
+    assumptions = [order_notional, spread_shock, impact_coefficient]
+    if (any(isinstance(value, (bool, np.bool_)) for value in assumptions)
+            or not np.isfinite(assumptions).all()
+            or order_notional < 0 or spread_shock < 0 or impact_coefficient < 0):
+        raise ValueError("Liquidity stress assumptions must be finite numeric values and non-negative.")
     if not isinstance(bars, pd.DataFrame) or bars.empty or not {"Close", "Volume"}.issubset(bars.columns):
         raise ValueError("Liquidity stress requires non-empty OHLCV bars with Close and Volume.")
     avg_dv = float((bars["Close"] * bars["Volume"]).replace(0, np.nan).mean())
@@ -232,8 +235,13 @@ def liquidity_stress(book: pd.DataFrame | None, bars: pd.DataFrame, order_notion
             "Order / Avg Daily Value (%)": participation * shock * 100 if np.isfinite(participation) else np.nan,
             "Top Depth Units (median)": depth, "Top Depth Notional": depth_notional,
         })
-    return pd.DataFrame(rows)
-
+    result = pd.DataFrame(rows)
+    derived = ["Spread Cost (bps)", "Impact Estimate (bps)", "Total Cost Estimate (bps)",
+               "Order / Avg Daily Value (%)", "Top Depth Units (median)", "Top Depth Notional"]
+    values = result[derived].to_numpy(dtype=float)
+    if np.isinf(values).any():
+        raise ValueError("Liquidity stress output overflowed; reduce order size or stress assumptions.")
+    return result
 
 
 @st.cache_data(ttl=60, show_spinner=False)
