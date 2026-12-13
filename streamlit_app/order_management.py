@@ -30,6 +30,8 @@ def create_order(symbol: str, side: str, order_type: str, quantity: float,
     order_type = str(order_type).strip().upper()
     tif = str(tif).strip().upper()
     account_id = str(account_id).strip().upper()
+    if any(isinstance(value, (bool,)) for value in (quantity, reference_price, limit_price, stop_price) if value is not None):
+        raise ValueError("Order quantities and prices must be numeric, not boolean.")
     try:
         quantity, reference_price = float(quantity), float(reference_price)
         limit_price = None if limit_price is None else float(limit_price)
@@ -73,6 +75,8 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
     action = action.upper()
     remaining = float(row.get("Remaining Quantity", row.get("Quantity", 0)))
     filled = float(row.get("Filled Quantity", 0))
+    if not math.isfinite(remaining) or not math.isfinite(filled) or remaining < 0 or filled < 0:
+        raise ValueError("Order remaining and filled quantities must be finite and non-negative.")
     if action == "CANCEL":
         row["Status"] = "PAPER CANCELLED"
     elif action == "EXPIRE":
@@ -88,6 +92,8 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
             raise ValueError("Order stop hanya dapat trigger dari status NEW.")
         row["Status"] = "PAPER TRIGGERED"
     elif action in {"FILL", "PARTIAL_FILL"}:
+        if isinstance(fill_quantity, bool) or isinstance(fill_price, bool):
+            raise ValueError("Fill quantity and price must be numeric, not boolean.")
         try:
             fill_quantity = float(fill_quantity)
             fill_price = float(fill_price) if fill_price is not None else None
@@ -115,8 +121,11 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
             if row.get("Side") == "SELL" and float(fill_price) < limit_price:
                 raise ValueError("SELL limit tidak boleh terisi di bawah limit price.")
         old_notional = float(row.get("Notional Filled", 0.0))
+        fill_notional = float(fill_quantity) * float(fill_price)
         new_filled = filled + float(fill_quantity)
-        new_notional = old_notional + float(fill_quantity) * float(fill_price)
+        new_notional = old_notional + fill_notional
+        if not all(math.isfinite(value) for value in (old_notional, fill_notional, new_filled, new_notional)) or old_notional < 0:
+            raise ValueError("Fill notional and cumulative order accounting must remain finite.")
         row["Filled Quantity"] = new_filled
         row["Remaining Quantity"] = max(0.0, remaining - float(fill_quantity))
         row["Notional Filled"] = new_notional
@@ -150,6 +159,8 @@ def amend_order(order: dict, new_quantity: float | None = None,
         raise ValueError("Only active paper orders can be amended.")
     filled=float(row.get("Filled Quantity",0.0))
     old_qty=float(row.get("Quantity",0.0))
+    if any(isinstance(value, bool) for value in (new_quantity, new_limit_price, new_stop_price) if value is not None):
+        raise ValueError("Amended quantities and prices must be numeric, not boolean.")
     qty=old_qty if new_quantity is None else float(new_quantity)
     if not math.isfinite(qty) or not math.isfinite(filled) or not math.isfinite(old_qty):
         raise ValueError("Order quantities must be finite.")
@@ -162,6 +173,8 @@ def amend_order(order: dict, new_quantity: float | None = None,
         raise ValueError("A positive limit price is required for this order type.")
     if order_type in {"STOP","STOP_LIMIT"} and (stop is None or not math.isfinite(stop) or stop <= 0):
         raise ValueError("A positive stop trigger price is required for this order type.")
+    if not math.isfinite(qty * float(row.get("Reference Price", 0.0))):
+        raise ValueError("Amended order notional must remain finite.")
     row["Quantity"]=qty
     row["Remaining Quantity"]=max(0.0,qty-filled)
     row["Limit Price"]=limit
