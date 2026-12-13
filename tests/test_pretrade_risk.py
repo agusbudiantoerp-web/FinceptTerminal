@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from streamlit_app.pretrade_risk import evaluate_pretrade, validate_orders
+from streamlit_app.pretrade_risk import build_rebalance_pretrade_orders, evaluate_pretrade, validate_orders
 
 
 def holdings():
@@ -122,3 +122,46 @@ def test_sequential_sell_proceeds_fund_next_buy():
        max_symbol_concentration_pct=100)
     assert list(result["Decision"]) == ["APPROVE", "APPROVE"]
     assert summary["Ending Cash Available"] == 0
+
+
+def test_rebalancing_handoff_converts_notional_to_quantity_and_keeps_adv():
+    rebalance = {"trades": pd.DataFrame([
+        {"Ticker": "aaa", "Trade Value": 2000.0, "Action": "BUY"},
+        {"Ticker": "bbb", "Trade Value": -1500.0, "Action": "SELL"},
+        {"Ticker": "ccc", "Trade Value": 0.0, "Action": "HOLD"},
+    ])}
+    result = build_rebalance_pretrade_orders(
+        rebalance, {"AAA": 100.0, "BBB": 50.0}, {"AAA": 10000}
+    )
+    assert list(result["Symbol"]) == ["AAA", "BBB"]
+    assert list(result["Side"]) == ["BUY", "SELL"]
+    assert list(result["Quantity"]) == [20.0, 30.0]
+    assert result.loc[0, "ADV"] == 10000
+    assert pd.isna(result.loc[1, "ADV"])
+
+
+def test_rebalancing_handoff_requires_user_confirmed_prices():
+    rebalance = {"trades": pd.DataFrame([
+        {"Ticker": "AAA", "Trade Value": 1000.0, "Action": "BUY"},
+    ])}
+    with pytest.raises(ValueError, match="reference prices"):
+        build_rebalance_pretrade_orders(rebalance, {})
+
+
+def test_rebalancing_handoff_rejects_action_value_mismatch_and_bad_price():
+    rebalance = {"trades": pd.DataFrame([
+        {"Ticker": "AAA", "Trade Value": 1000.0, "Action": "SELL"},
+    ])}
+    with pytest.raises(ValueError, match="reconcile"):
+        build_rebalance_pretrade_orders(rebalance, {"AAA": 100})
+    rebalance["trades"].loc[0, "Action"] = "BUY"
+    with pytest.raises(ValueError, match="greater than zero"):
+        build_rebalance_pretrade_orders(rebalance, {"AAA": 0})
+
+
+def test_rebalancing_handoff_rejects_boolean_and_overflow_values():
+    rebalance = {"trades": pd.DataFrame([
+        {"Ticker": "AAA", "Trade Value": True, "Action": "BUY"},
+    ])}
+    with pytest.raises(ValueError, match="boolean"):
+        build_rebalance_pretrade_orders(rebalance, {"AAA": 100})
