@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - "streamlit_app/institutional_portfolio_optimization.py"
+      - "streamlit_app/market_data_warehouse.py"
+      - "tests/test_optimizer_warehouse_bridge.py"
       - "streamlit_app/portfolio_optimization_engine.py"
       - "streamlit_app/tests/test_institutional_optimizer_costs.py"
       - "streamlit_app/tests/test_portfolio_optimization_engine.py"
@@ -27,4 +29,4 @@ jobs:
       - name: Run optimizer regression tests
         env:
           PYTHONPATH: streamlit_app
-        run: python -m pytest -q streamlit_app/tests/test_institutional_optimizer_costs.py streamlit_app/tests/test_portfolio_optimization_engine.py
+        run: python -m pytest -q streamlit_app/tests/test_institutional_optimizer_costs.py streamlit_app/tests/test_portfolio_optimization_engine.py tests/test_optimizer_warehouse_bridge.py
