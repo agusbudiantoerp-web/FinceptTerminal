@@ -120,3 +120,36 @@ def test_tool_schema_validation_rejects_invalid_arguments(arguments, message):
 def test_tool_schema_validation_rejects_non_object_schema():
     with pytest.raises(ValueError, match="JSON object"):
         mcp_servers._validate_tool_arguments({"x": 1}, {"type": "array"})
+
+
+
+def test_tool_call_surfaces_remote_is_error(monkeypatch):
+    def fake_post_rpc(*args, **kwargs):
+        return {
+            "jsonrpc": "2.0",
+            "id": 100,
+            "result": {
+                "isError": True,
+                "content": [{"type": "text", "text": "Permission denied by remote server"}],
+            },
+        }, "session-1"
+
+    monkeypatch.setattr(mcp_servers, "_post_rpc", fake_post_rpc)
+    with pytest.raises(RuntimeError, match="Permission denied"):
+        mcp_servers._call_remote_tool(
+            "https://mcp.example.com/rpc", "", "session-1", "restricted_tool", {}
+        )
+
+
+def test_tool_call_returns_success_payload(monkeypatch):
+    expected = {"content": [{"type": "text", "text": "pong"}], "isError": False}
+
+    def fake_post_rpc(*args, **kwargs):
+        return {"jsonrpc": "2.0", "id": 100, "result": expected}, "session-2"
+
+    monkeypatch.setattr(mcp_servers, "_post_rpc", fake_post_rpc)
+    result, session_id = mcp_servers._call_remote_tool(
+        "https://mcp.example.com/rpc", "", None, "ping", {}
+    )
+    assert result == expected
+    assert session_id == "session-2"
