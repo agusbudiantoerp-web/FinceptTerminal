@@ -140,6 +140,16 @@ class PortfolioConcentrationTests(unittest.TestCase):
         self.assertTrue(0 <= result["industry_hhi"] <= 10000)
         self.assertTrue(0 <= result["issuer_hhi"] <= 10000)
 
+    def test_account_concentration_and_history_reconcile(self):
+        frame = self.holdings.copy()
+        frame["Account"] = ["FUND-A", "FUND-A", "FUND-B", "FUND-B"] * 2
+        result = calculate_concentration(frame)
+        self.assertAlmostEqual(float(result["account"]["Weight"].sum()), 1.0)
+        self.assertGreater(result["account_hhi"], 0.0)
+        history = calculate_concentration_history(frame)
+        self.assertIn("Account HHI", history.columns)
+        self.assertTrue(np.isfinite(history["Account HHI"].to_numpy(dtype=float)).all())
+
     def test_currency_codes_are_normalized_before_snapshot_check(self):
         frame = self.holdings.copy()
         frame["Currency"] = ["idr", "IDR", "Idr", "idr"] * 2
