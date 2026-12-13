@@ -186,3 +186,17 @@ def test_fail_risk_triage_scores_old_open_delivery_fail_as_high():
     d=pd.DataFrame([{"Fail Ref":"F1","Trade Ref":"T1","Account":"A","Currency":"USD","Fail Date":pd.Timestamp.today()-pd.Timedelta(days=8),"Expected Settle Date":"2026-12-01","Open Quantity":100,"Reference Price":10,"Fail Reason":"SECURITIES_NOT_DELIVERED","Status":"OPEN"}])
     x=predict_settlement_fail_risk(d)
     assert x.iloc[0]["Risk Tier"]=="HIGH"
+
+
+def test_settlement_reconciliation_rejects_boolean_fields_and_tolerances():
+    bad = trade(); bad.loc[0, "Quantity"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        reconcile_settlements(bad, custodian())
+    with pytest.raises(ValueError, match="boolean"):
+        reconcile_settlements(trade(), custodian(), quantity_tolerance=True)
+
+
+def test_custody_position_reconciliation_rejects_duplicate_columns():
+    duplicate = pd.DataFrame([[ "A1", "C1", "BBCA", "IDR", 100, 900000, 1 ]], columns=["Account", "Custodian", "Symbol", "Currency", "Quantity", "Market Value", "Account"])
+    with pytest.raises(ValueError, match="unique"):
+        reconcile_custody_positions(duplicate, duplicate)
