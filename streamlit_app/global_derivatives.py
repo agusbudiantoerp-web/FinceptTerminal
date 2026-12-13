@@ -94,6 +94,10 @@ def bs_greeks(spot: float, strike: float, dte: float, rate: float, vol: float, k
 
 def parse_derivatives_chain(upload, spot: float, rate: float = 0.04) -> pd.DataFrame:
     try:
+        spot, _, _, rate, _ = _validate_option_inputs(spot, 1.0, 1.0, rate, 0.2, "Call")
+    except ValueError as exc:
+        raise ValueError(f"Invalid underlying or rate input: {exc}") from exc
+    try:
         frame = pd.read_csv(upload)
     except Exception as exc:
         raise ValueError(f"Unable to read chain CSV: {exc}") from exc
@@ -111,12 +115,22 @@ def parse_derivatives_chain(upload, spot: float, rate: float = 0.04) -> pd.DataF
         if col not in frame:
             frame[col] = 0 if col in ("OpenInterest", "Volume") else np.nan
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    for col in ("Bid", "Ask", "OpenInterest", "Volume"):
+        invalid = frame[col].notna() & ~np.isfinite(frame[col].astype(float))
+        if invalid.any():
+            raise ValueError(f"{col} contains non-finite values.")
+    for col in ("OpenInterest", "Volume"):
+        if (frame[col].dropna() < 0).any():
+            raise ValueError(f"{col} cannot contain negative values.")
+    for col in ("Bid", "Ask"):
+        if (frame[col].dropna() < 0).any():
+            raise ValueError(f"{col} cannot contain negative quotes.")
     frame["OptionType"] = frame["OptionType"].astype(str).str.strip().str.title()
     frame = frame.dropna(subset=["Expiry", "DTE", "Strike"])
     frame = frame[frame["OptionType"].isin(["Call", "Put"]) & (frame["DTE"] > 0) & (frame["Strike"] > 0)]
     frame = frame[(frame["IV"].isna()) | ((frame["IV"] > 0) & (frame["IV"] <= 500))]
     frame["Mid"] = np.where(frame["Bid"].notna() & frame["Ask"].notna() & (frame["Ask"] >= frame["Bid"]),
-                            (frame["Bid"] + frame["Ask"]) / 2, np.nan)
+                            (frame["Bid"] / 2 + frame["Ask"] / 2), np.nan)
     for idx, row in frame[frame["IV"].isna() & frame["Mid"].notna()].iterrows():
         iv = implied_volatility(float(row["Mid"]), spot, float(row["Strike"]), float(row["DTE"]), rate, row["OptionType"])
         frame.loc[idx, "IV"] = iv * 100 if np.isfinite(iv) else np.nan
@@ -126,6 +140,8 @@ def parse_derivatives_chain(upload, spot: float, rate: float = 0.04) -> pd.DataF
     if frame.empty:
         raise ValueError("No valid option rows. Provide IV in percent (e.g. 25) or valid bid/ask mids.")
     frame["Moneyness"] = frame["Strike"] / spot
+    if not np.isfinite(frame["Moneyness"].to_numpy(dtype=float)).all():
+        raise ValueError("Option-chain moneyness calculation produced non-finite values.")
     return frame.sort_values(["Expiry", "Strike", "OptionType"])
 
 
