@@ -45,25 +45,54 @@ def _download_fx(tickers: tuple[str, ...], period: str) -> pd.DataFrame:
         if isinstance(frame, pd.Series):
             frame = frame.to_frame(name=tickers[0])
         frame.columns = [str(x) for x in frame.columns]
-        return frame.apply(pd.to_numeric, errors="coerce").dropna(how="all").sort_index()
+        if frame.columns.duplicated().any():
+            return pd.DataFrame()
+        frame.index = pd.to_datetime(frame.index, errors="coerce")
+        frame = frame.loc[~frame.index.isna()].sort_index()
+        if frame.index.has_duplicates:
+            return pd.DataFrame()
+        if frame.apply(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+            return pd.DataFrame()
+        frame = frame.apply(pd.to_numeric, errors="coerce")
+        frame = frame.where(np.isfinite(frame) & (frame > 0))
+        return frame.dropna(how="all")
     except Exception:
         return pd.DataFrame()
 
 
 def _metrics(prices: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(prices, pd.DataFrame):
+        raise TypeError("FX prices must be supplied as a pandas DataFrame.")
+    if prices.columns.duplicated().any():
+        raise ValueError("FX prices contain duplicate pair columns.")
+    if isinstance(prices.index, pd.DatetimeIndex) and prices.index.has_duplicates:
+        raise ValueError("FX prices contain duplicate observation dates.")
     rows = []
     for ticker in prices.columns:
-        series = prices[ticker].dropna()
+        raw = prices[ticker]
+        if raw.map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"FX price series {ticker!r} contains boolean observations.")
+        series = pd.to_numeric(raw, errors="coerce")
+        series = series.where(np.isfinite(series) & (series > 0)).dropna()
         if len(series) < 2:
             continue
-        returns = series.pct_change().dropna()
+        returns = series.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+        if returns.empty:
+            continue
         last = float(series.iloc[-1])
         first = float(series.iloc[0])
+        if not np.isfinite(last / first):
+            continue
+        period_return = (last / first - 1) * 100
+        volatility = float(returns.std() * np.sqrt(252) * 100) if len(returns) > 1 else np.nan
+        drawdown = float((series / series.cummax() - 1).min() * 100)
+        if not np.isfinite(period_return) or (np.isfinite(volatility) and not np.isfinite(volatility)) or not np.isfinite(drawdown):
+            continue
         rows.append({"Ticker": ticker, "Last": last,
-                     "Period return (%)": (last / first - 1) * 100 if first else np.nan,
+                     "Period return (%)": period_return,
                      "1D change (%)": float(returns.iloc[-1] * 100),
-                     "Annualized volatility (%)": float(returns.std() * np.sqrt(252) * 100) if len(returns) > 1 else np.nan,
-                     "Max drawdown (%)": float((series / series.cummax() - 1).min() * 100),
+                     "Annualized volatility (%)": volatility,
+                     "Max drawdown (%)": drawdown,
                      "Observations": len(series)})
     return pd.DataFrame(rows)
 
