@@ -29,7 +29,66 @@ def split_backtest_window(start: date, end: date, train_fraction: float = 0.70):
     return (start, split), (split, end)
 
 
+def validate_backtest_request(payload: dict) -> None:
+    """Reject malformed or unsafe backtest requests before invoking the native engine."""
+    if not isinstance(payload, dict):
+        raise ValueError("Backtest request must be an object.")
+    symbols = payload.get("symbols")
+    if not isinstance(symbols, list) or not 1 <= len(symbols) <= 20:
+        raise ValueError("Backtest requires between 1 and 20 symbols.")
+    normalized = []
+    for symbol in symbols:
+        if not isinstance(symbol, str):
+            raise ValueError("Every backtest symbol must be text.")
+        value = symbol.strip().upper()
+        if not value or len(value) > 40 or any(ch.isspace() for ch in value):
+            raise ValueError("Backtest symbols must be non-empty, at most 40 characters, and contain no spaces.")
+        normalized.append(value)
+    if len(set(normalized)) != len(normalized):
+        raise ValueError("Backtest symbols must be unique.")
+    try:
+        start = date.fromisoformat(str(payload.get("startDate", "")))
+        end = date.fromisoformat(str(payload.get("endDate", "")))
+    except (TypeError, ValueError):
+        raise ValueError("Backtest dates must use YYYY-MM-DD format.") from None
+    if start >= end or (end - start).days > 365 * 50:
+        raise ValueError("Backtest date range must be positive and no longer than 50 years.")
+    if payload.get("interval") not in {"1d", "1h", "30m", "15m", "5m", "1m"}:
+        raise ValueError("Unsupported backtest data interval.")
+    try:
+        capital = float(payload.get("initialCapital"))
+        commission = float(payload.get("commission"))
+        slippage = float(payload.get("slippage"))
+        risk_free = float(payload.get("riskFreeRate", 0))
+        position_size = float(payload.get("positionSizeValue", 100))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Backtest capital, costs, rates and position size must be numeric.") from None
+    values = (capital, commission, slippage, risk_free, position_size)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("Backtest numeric inputs must all be finite.")
+    if not 1000 <= capital <= 1e15:
+        raise ValueError("Initial capital must be between 1,000 and 1 quadrillion.")
+    if not 0 <= commission <= 0.05 or not 0 <= slippage <= 0.05:
+        raise ValueError("Commission and slippage must each be between 0% and 5%.")
+    if not -1 <= risk_free <= 1:
+        raise ValueError("Risk-free rate must be between -100% and 100%.")
+    if not 0 < position_size <= 100:
+        raise ValueError("Position size must be greater than 0% and no more than 100%.")
+    if payload.get("fillTiming") not in {"next_open", "next_close", "same_close"}:
+        raise ValueError("Unsupported market order fill timing.")
+    benchmark = payload.get("benchmarkSymbol")
+    if not isinstance(benchmark, str) or not benchmark.strip() or len(benchmark.strip()) > 40 or any(ch.isspace() for ch in benchmark.strip()):
+        raise ValueError("Benchmark symbol is invalid.")
+    strategy = payload.get("strategy")
+    if not isinstance(strategy, dict) or not isinstance(strategy.get("type"), str) or not strategy["type"].strip():
+        raise ValueError("A registered strategy ID is required.")
+    if not isinstance(strategy.get("params", {}), dict):
+        raise ValueError("Strategy parameters must be an object.")
+
+
 def _native_backtest_call(command: str, payload: dict, timeout: int = 600):
+    if command == "run_backtest":
+        validate_backtest_request(payload)
     if not PROVIDER.is_file():
         raise FileNotFoundError("Native Fincept backtesting provider is missing from the repository.")
     env = os.environ.copy()
