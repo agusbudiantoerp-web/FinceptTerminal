@@ -71,13 +71,19 @@ def calculate_performance_risk(frame: pd.DataFrame, periods_per_year: int = 252)
         else:
             longest = max(longest, (data["Date"].iloc[i] - peak_date).days)
     max_recovery_days = int(longest)
+    losses = -returns.to_numpy(dtype=float)
+    var_95 = float(np.quantile(losses, 0.95, method="linear"))
+    tail = losses[losses >= var_95]
+    cvar_95 = float(tail.mean()) if len(tail) else float("nan")
+    if not np.isfinite([var_95, cvar_95]).all():
+        raise ValueError("Historical VaR / CVaR calculation produced non-finite values.")
     table = pd.DataFrame({"Date": data["Date"], "NAV": data["NAV"], "Return": data["NAV"].pct_change(),
                           "Drawdown": drawdown})
     result = {"history": data, "series": table, "total_return": total_return, "cagr": cagr,
               "annualized_volatility": vol, "sharpe": float(sharpe), "sortino": float(sortino),
               "max_drawdown": max_dd, "calmar": float(calmar), "max_drawdown_duration_days": max_recovery_days,
               "best_period": float(returns.max()), "worst_period": float(returns.min()),
-              "observations": int(len(returns)), "periods_per_year": periods_per_year}
+              "observations": int(len(returns)), "periods_per_year": periods_per_year,\n              "historical_var_95": var_95, "historical_cvar_95": cvar_95,\n              "cvar_tail_observations": int(len(tail))}
     if "Benchmark NAV" in data and data["Benchmark NAV"].notna().sum() >= 3:
         paired = data[["NAV", "Benchmark NAV"]].dropna().copy()
         pr = paired["NAV"].pct_change().dropna()
