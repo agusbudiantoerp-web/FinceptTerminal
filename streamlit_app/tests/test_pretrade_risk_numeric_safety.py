@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pretrade_risk import evaluate_pretrade, validate_holdings
+from pretrade_risk import evaluate_pretrade, validate_holdings, validate_orders
 
 
 class PretradeRiskNumericSafetyTests(unittest.TestCase):
@@ -39,6 +39,29 @@ class PretradeRiskNumericSafetyTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertIn(result.iloc[0]["Decision"], {"APPROVE", "WARNING", "REJECT"})
         self.assertEqual(summary["Orders Reviewed"], 1)
+
+
+    def test_holdings_reject_boolean_numeric_fields_and_null_symbol(self):
+        bad = pd.DataFrame([{"Symbol": "AAA", "Quantity": True, "Market Price": 100}])
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            validate_holdings(bad)
+        missing = pd.DataFrame([{"Symbol": None, "Quantity": 1, "Market Price": 100}])
+        with self.assertRaisesRegex(ValueError, "Symbol"):
+            validate_holdings(missing)
+
+    def test_orders_reject_duplicate_columns_and_boolean_adv(self):
+        duplicate = pd.DataFrame([[ "AAA", "BUY", 1, 100, 1000, "AAA" ]],
+            columns=["Symbol", "Side", "Quantity", "Reference Price", "ADV", "Symbol"])
+        with self.assertRaisesRegex(ValueError, "unique columns"):
+            validate_orders(duplicate)
+        bad_adv = pd.DataFrame([{"Symbol": "AAA", "Side": "BUY", "Quantity": 1,
+                                 "Reference Price": 100, "ADV": True}])
+        with self.assertRaisesRegex(ValueError, "ADV"):
+            validate_orders(bad_adv)
+
+    def test_pretrade_rejects_boolean_policy_limits(self):
+        with self.assertRaisesRegex(ValueError, "not boolean"):
+            evaluate_pretrade(self.holdings, self.orders, **{**self.limits, "cash_available": True})
 
 
 if __name__ == "__main__":
