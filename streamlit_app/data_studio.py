@@ -21,7 +21,8 @@ def data_mapping_page():
         )
     if source_mode == "Use latest native connector result":
         source = handoff_frame.copy()
-        st.success(f"Using connector result: {st.session_state.get('mapping_handoff_label', 'Native connector')} · {len(source):,} rows.")
+        source_label = str(st.session_state.get("mapping_handoff_label", "Native connector"))
+        st.success(f"Using connector result: {source_label} · {len(source):,} rows.")
         if st.button("CLEAR CONNECTOR HANDOFF", key="clear_mapping_handoff"):
             st.session_state.pop("mapping_handoff_frame", None)
             st.session_state.pop("mapping_handoff_label", None)
@@ -33,6 +34,7 @@ def data_mapping_page():
             st.code("date,symbol,close,volume\n2026-01-02,BBCA.JK,9000,12500000\n2026-01-05,BBCA.JK,9100,13000000", language="csv")
             return
         try:
+            source_label = upload.name
             suffix = Path(upload.name).suffix.casefold()
             if suffix == ".csv":
                 source = pd.read_csv(upload)
@@ -174,12 +176,13 @@ def data_mapping_page():
             )
             if default_value != "":
                 defaults[target] = default_value
-            date_formats[target] = st.text_input(
+            date_format = st.text_input(
                 f"Date format · {target}",
                 value="",
                 key=f"map_date_format_{target}",
                 placeholder="auto or e.g. %d/%m/%Y",
-            ) or None
+            ).strip()
+            date_formats[target] = None if not date_format or date_format.casefold() == "auto" else date_format
             transforms[target] = st.selectbox(
                 f"Transform · {target}",
                 ["none", "upper", "lower", "trim", "abs"],
@@ -235,6 +238,10 @@ def data_mapping_page():
     stats = result["field_stats"]
     issues_frame = result["issues"]
     schema_issues = validate_schema_output(mapped, target_schema_name)
+    if "__ulil_target_schema" not in mapped.columns:
+        mapped.insert(0, "__ulil_target_schema", target_schema_name)
+    if "__ulil_source_label" not in mapped.columns:
+        mapped.insert(1, "__ulil_source_label", source_label)
     st.subheader("Native schema validation")
     if schema_issues.empty:
         st.success(f"{target_schema_name}: no cross-field or domain integrity issues detected.")
