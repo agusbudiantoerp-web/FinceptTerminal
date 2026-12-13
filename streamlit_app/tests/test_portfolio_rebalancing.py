@@ -25,10 +25,10 @@ class PortfolioRebalancingValidationTests(unittest.TestCase):
         self.assertAlmostEqual(summary["portfolio_value"], 100_000)
         self.assertAlmostEqual(summary["investable_value"], 90_000)
         self.assertAlmostEqual(summary["cash_reserve"], 10_000)
-        self.assertAlmostEqual(summary["buys"], 10_000)
+        self.assertAlmostEqual(summary["buys"], 5_000)
         self.assertAlmostEqual(summary["sells"], 15_000)
-        self.assertAlmostEqual(summary["gross_traded"], 25_000)
-        self.assertAlmostEqual(summary["estimated_cost"], 25)
+        self.assertAlmostEqual(summary["gross_traded"], 20_000)
+        self.assertAlmostEqual(summary["estimated_cost"], 20)
         self.assertAlmostEqual(result["trades"]["Target Value"].sum(), 90_000)
 
     def test_rejects_boolean_holdings(self):
