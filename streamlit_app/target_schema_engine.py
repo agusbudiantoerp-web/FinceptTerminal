@@ -151,33 +151,84 @@ def validate_schema_output(frame: pd.DataFrame, schema_name: str) -> pd.DataFram
     """Cross-field and domain checks after type conversion; never silently edits values."""
     spec = get_schema(schema_name)
     issues: list[dict[str, Any]] = []
+
+    def add_mask(mask: pd.Series, field: str, message: str) -> None:
+        for idx in frame.index[mask.fillna(False)]:
+            issues.append({"source_row": idx, "field": field, "issue": message})
+
     for field in spec.fields:
         if field.required and field.name not in frame.columns:
             issues.append({"source_row": None, "field": field.name, "issue": "required schema field is not mapped"})
-    if schema_name == "OHLCV" and all(k in frame for k in ("high","low","open","close")):
-        bad = (frame["high"].notna() & frame["low"].notna() & (frame["high"] < frame["low"]))
-        for idx in frame.index[bad]:
-            issues.append({"source_row": idx, "field": "high/low", "issue": "high is below low"})
-        for col in ("open","high","low","close"):
-            bad = frame[col].notna() & (frame[col] <= 0)
-            for idx in frame.index[bad]:
-                issues.append({"source_row": idx, "field": col, "issue": "price must be positive"})
+
+    if schema_name == "OHLCV":
+        price_fields = [name for name in ("open","high","low","close") if name in frame]
+        for col in price_fields:
+            add_mask(frame[col].notna() & (frame[col] <= 0), col, "price must be positive")
+        if {"high","low"}.issubset(frame.columns):
+            add_mask(frame["high"].notna() & frame["low"].notna() & (frame["high"] < frame["low"]),
+                     "high/low", "high is below low")
+            for col in ("open","close"):
+                if col in frame:
+                    add_mask(frame[col].notna() & frame["high"].notna() & (frame[col] > frame["high"]),
+                             col, f"{col} is above high")
+                    add_mask(frame[col].notna() & frame["low"].notna() & (frame[col] < frame["low"]),
+                             col, f"{col} is below low")
         if "volume" in frame:
-            bad = frame["volume"].notna() & (frame["volume"] < 0)
-            for idx in frame.index[bad]:
-                issues.append({"source_row": idx, "field": "volume", "issue": "volume cannot be negative"})
-    elif schema_name == "QUOTE" and {"bid","ask"}.issubset(frame.columns):
-        bad = frame["bid"].notna() & frame["ask"].notna() & (frame["bid"] > frame["ask"])
-        for idx in frame.index[bad]:
-            issues.append({"source_row": idx, "field": "bid/ask", "issue": "bid exceeds ask"})
-    elif schema_name == "ORDER" and {"quantity","filledQuantity"}.issubset(frame.columns):
-        bad = frame["filledQuantity"].notna() & frame["quantity"].notna() & (
-            (frame["filledQuantity"] < 0) | (frame["filledQuantity"] > frame["quantity"])
-        )
-        for idx in frame.index[bad]:
-            issues.append({"source_row": idx, "field": "filledQuantity", "issue": "filled quantity is outside [0, quantity]"})
-    elif schema_name == "POSITION" and {"quantity","averagePrice"}.issubset(frame.columns):
-        bad = frame["averagePrice"].notna() & (frame["averagePrice"] <= 0)
-        for idx in frame.index[bad]:
-            issues.append({"source_row": idx, "field": "averagePrice", "issue": "average entry price must be positive"})
+            add_mask(frame["volume"].notna() & (frame["volume"] < 0), "volume", "volume cannot be negative")
+    elif schema_name == "QUOTE":
+        if "price" in frame:
+            add_mask(frame["price"].notna() & (frame["price"] <= 0), "price", "last price must be positive")
+        if {"bid","ask"}.issubset(frame.columns):
+            add_mask(frame["bid"].notna() & frame["ask"].notna() & (frame["bid"] > frame["ask"]),
+                     "bid/ask", "bid exceeds ask")
+        for col in ("bid","ask"):
+            if col in frame:
+                add_mask(frame[col].notna() & (frame[col] <= 0), col, f"{col} must be positive")
+        for col in ("bidSize","askSize","volume"):
+            if col in frame:
+                add_mask(frame[col].notna() & (frame[col] < 0), col, f"{col} cannot be negative")
+    elif schema_name == "TICK":
+        if "price" in frame:
+            add_mask(frame["price"].notna() & (frame["price"] <= 0), "price", "trade price must be positive")
+        if "quantity" in frame:
+            add_mask(frame["quantity"].notna() & (frame["quantity"] <= 0), "quantity", "trade quantity must be positive")
+        if "side" in frame:
+            allowed = {"BUY","SELL","UNKNOWN"}
+            bad = frame["side"].notna() & ~frame["side"].astype(str).str.upper().isin(allowed)
+            add_mask(bad, "side", "side must be BUY, SELL or UNKNOWN")
+    elif schema_name == "ORDER":
+        if "quantity" in frame:
+            add_mask(frame["quantity"].notna() & (frame["quantity"] <= 0), "quantity", "order quantity must be positive")
+        if {"quantity","filledQuantity"}.issubset(frame.columns):
+            add_mask(frame["filledQuantity"].notna() & frame["quantity"].notna() & (
+                (frame["filledQuantity"] < 0) | (frame["filledQuantity"] > frame["quantity"])
+            ), "filledQuantity", "filled quantity is outside [0, quantity]")
+        if "side" in frame:
+            bad = frame["side"].notna() & ~frame["side"].astype(str).str.upper().isin({"BUY","SELL"})
+            add_mask(bad, "side", "order side must be BUY or SELL")
+        if "type" in frame:
+            bad = frame["type"].notna() & ~frame["type"].astype(str).str.upper().isin(
+                {"MARKET","LIMIT","STOP","STOP_LIMIT","STOP-LIMIT"}
+            )
+            add_mask(bad, "type", "unsupported order type")
+        if "status" in frame:
+            allowed = {"PENDING","OPEN","NEW","PARTIALLY_FILLED","FILLED","CANCELLED","CANCELED",
+                       "REJECTED","EXPIRED","PENDING_CANCEL","CANCEL_PENDING"}
+            bad = frame["status"].notna() & ~frame["status"].astype(str).str.upper().isin(allowed)
+            add_mask(bad, "status", "unsupported order status")
+        for col in ("price","averagePrice"):
+            if col in frame:
+                add_mask(frame[col].notna() & (frame[col] <= 0), col, f"{col} must be positive")
+    elif schema_name == "POSITION":
+        if "averagePrice" in frame:
+            add_mask(frame["averagePrice"].notna() & (frame["averagePrice"] <= 0),
+                     "averagePrice", "average entry price must be positive")
+        if "currentPrice" in frame:
+            add_mask(frame["currentPrice"].notna() & (frame["currentPrice"] <= 0),
+                     "currentPrice", "current price must be positive")
+    elif schema_name == "INSTRUMENT":
+        for col in ("lotSize","tickSize"):
+            if col in frame:
+                add_mask(frame[col].notna() & (frame[col] <= 0), col, f"{col} must be positive")
+
     return pd.DataFrame(issues, columns=["source_row","field","issue"])
