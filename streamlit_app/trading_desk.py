@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
+import os
+import sqlite3
+import uuid
+from pathlib import Path
 import pandas as pd
 import plotly.express as px
 import requests
@@ -8,6 +13,49 @@ import streamlit as st
 import yfinance as yf
 
 BINANCE = "https://api.binance.com"
+
+def _paper_db_path() -> Path:
+    configured = os.environ.get("ULIL_PAPER_TRADING_DB", "").strip()
+    path = Path(configured).expanduser() if configured else (
+        Path(__file__).resolve().parent / ".ulil_paper_trading" / "paper_blotter.sqlite3"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def save_paper_order(order: dict) -> dict:
+    record = dict(order)
+    record.setdefault("Order ID", uuid.uuid4().hex[:16].upper())
+    payload = json.dumps(record, ensure_ascii=False, allow_nan=False)
+    with sqlite3.connect(_paper_db_path(), timeout=15) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS paper_orders (order_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL)")
+        connection.execute(
+            "INSERT INTO paper_orders(order_id, created_at, payload) VALUES (?, ?, ?)",
+            (record["Order ID"], str(record.get("Timestamp UTC", "")), payload),
+        )
+    return record
+
+
+def get_paper_orders() -> pd.DataFrame:
+    path = _paper_db_path()
+    if not path.exists():
+        return pd.DataFrame()
+    with sqlite3.connect(path, timeout=15) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS paper_orders (order_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL)")
+        rows = connection.execute("SELECT payload FROM paper_orders ORDER BY created_at DESC, rowid DESC").fetchall()
+    return pd.DataFrame([json.loads(row[0]) for row in rows])
+
+
+def clear_paper_orders() -> int:
+    path = _paper_db_path()
+    if not path.exists():
+        return 0
+    with sqlite3.connect(path, timeout=15) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS paper_orders (order_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL)")
+        cursor = connection.execute("DELETE FROM paper_orders")
+        return int(cursor.rowcount)
+
+
 
 
 @st.cache_data(ttl=20, show_spinner=False)
@@ -137,6 +185,7 @@ def _paper_order_ticket(asset_class: str, symbols: list[str], quotes: dict[str, 
                 float(stop_loss_input) if stop_loss_input > 0 else None,
                 float(take_profit_input) if take_profit_input > 0 else None,
             )
+            order = save_paper_order(order)
             st.session_state.setdefault("ulil_paper_blotter", []).insert(0, order)
             st.success(f"{order['Status']} · {order['Execution']}")
         except Exception as exc:
