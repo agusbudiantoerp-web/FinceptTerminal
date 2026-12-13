@@ -1,0 +1,25 @@
+name: Ulil Block Trade Allocation Tests
+
+on:
+  push:
+    paths:
+      - "streamlit_app/block_trade_allocation.py"
+      - "streamlit_app/tests/test_block_trade_allocation.py"
+      - ".github/workflows/ulil-block-trade-allocation-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/block_trade_allocation.py"
+      - "streamlit_app/tests/test_block_trade_allocation.py"
+      - ".github/workflows/ulil-block-trade-allocation-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install numpy pandas pytest streamlit
+      - run: python -m pytest -q streamlit_app/tests/test_block_trade_allocation.py
