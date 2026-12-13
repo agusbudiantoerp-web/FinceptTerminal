@@ -55,14 +55,14 @@ class GlobalDerivativesValidationTests(unittest.TestCase):
             header = "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume"
             row = f"2027-01-15,30,Call,100,25,1,1,10,10".split(",")
             row[header.split(",").index(column)] = value
-            csv = StringIO(header + "\\n" + ",".join(row) + "\\n")
+            csv = StringIO(header + "\n" + ",".join(row) + "\n")
             with self.subTest(column=column, value=value), self.assertRaises(ValueError):
                 parse_derivatives_chain(csv, 100, 0.04)
 
     def test_accepts_valid_uploaded_chain(self):
         csv = StringIO(
-            "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume\\n"
-            "2027-01-15,30,Call,100,25,4.9,5.1,100,20\\n"
+            "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume\n"
+            "2027-01-15,30,Call,100,25,4.9,5.1,100,20\n"
         )
         frame = parse_derivatives_chain(csv, 100, 0.04)
         self.assertEqual(len(frame), 1)
