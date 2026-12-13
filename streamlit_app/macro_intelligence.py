@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import math
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import requests
@@ -101,6 +102,50 @@ def load_macro_panel(country_codes, indicator_names, start_year: int, end_year: 
     return result, errors
 
 
+def build_macro_regime_summary(panel: pd.DataFrame) -> pd.DataFrame:
+    """Build descriptive latest-vs-prior macro momentum and trailing z-scores."""
+    required = {"Country", "Indicator", "Year", "Value", "Unit"}
+    if not isinstance(panel, pd.DataFrame) or not required.issubset(panel.columns):
+        raise ValueError("Macro panel is missing required observation columns.")
+    if panel.columns.has_duplicates:
+        raise ValueError("Macro panel columns must be unique.")
+    if panel.empty:
+        return pd.DataFrame(columns=[
+            "Country", "Indicator", "Latest Year", "Latest Value", "Prior Year",
+            "Prior Value", "Annual Change", "Trailing Z-Score", "Observations", "Unit"
+        ])
+    frame = panel[["Country", "Indicator", "Year", "Value", "Unit"]].copy()
+    if frame[["Year", "Value"]].apply(
+        lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_)))
+    ).any().any():
+        raise ValueError("Macro year and value fields cannot contain boolean values.")
+    frame["Year"] = pd.to_numeric(frame["Year"], errors="coerce")
+    frame["Value"] = pd.to_numeric(frame["Value"], errors="coerce")
+    if not np.isfinite(frame[["Year", "Value"]].to_numpy(dtype=float)).all():
+        raise ValueError("Macro panel contains non-finite years or values.")
+    if (frame["Year"] % 1 != 0).any():
+        raise ValueError("Macro observation years must be whole numbers.")
+    if frame.duplicated(["Country", "Indicator", "Year"]).any():
+        raise ValueError("Macro panel contains duplicate country-indicator-year observations.")
+    rows = []
+    for (country, indicator), group in frame.sort_values("Year").groupby(["Country", "Indicator"], sort=True):
+        values = group["Value"].to_numpy(dtype=float)
+        years = group["Year"].to_numpy(dtype=int)
+        latest, prior = float(values[-1]), float(values[-2]) if len(values) > 1 else np.nan
+        history = values[-6:]
+        std = float(np.std(history, ddof=1)) if len(history) >= 3 else np.nan
+        z_score = (latest - float(np.mean(history))) / std if np.isfinite(std) and std > 0 else np.nan
+        rows.append({
+            "Country": country, "Indicator": indicator,
+            "Latest Year": int(years[-1]), "Latest Value": latest,
+            "Prior Year": int(years[-2]) if len(years) > 1 else np.nan,
+            "Prior Value": prior, "Annual Change": latest - prior if len(years) > 1 else np.nan,
+            "Trailing Z-Score": z_score, "Observations": len(values),
+            "Unit": group["Unit"].iloc[-1],
+        })
+    return pd.DataFrame(rows)
+
+
 def macro_intelligence_page():
     st.title("GLOBAL MACRO INTELLIGENCE")
     st.caption("Cross-country macro regime monitor · World Bank Open Data · Annual observations, not live market quotes")
@@ -131,6 +176,10 @@ def macro_intelligence_page():
     latest = filtered.sort_values("Year").groupby(["Country", "Indicator"], as_index=False).tail(1)
     st.subheader("Latest available macro snapshot")
     st.dataframe(latest.sort_values(["Indicator", "Country"]), use_container_width=True, hide_index=True)
+    st.subheader("Macro momentum & historical regime")
+    regime = build_macro_regime_summary(filtered)
+    st.caption("Annual change compares the latest and immediately preceding available observations. Trailing z-score uses up to six latest annual observations; it is descriptive, not a forecast or a standardized risk signal.")
+    st.dataframe(regime.sort_values(["Indicator", "Country"]), use_container_width=True, hide_index=True)
     st.subheader("Cross-country comparison")
     chosen = st.selectbox("Indicator to compare", indicators, key="macro_compare_indicator")
     compare = filtered[filtered["Indicator"] == chosen]
