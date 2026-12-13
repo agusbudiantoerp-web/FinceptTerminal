@@ -29,6 +29,37 @@ def test_commission_allocated_by_notional():
     assert result["allocations"]["Allocated Commission"].sum() == pytest.approx(10000)
 
 
+
+def test_multi_currency_and_instrument_summaries_stay_separate():
+    fills, instructions = sample()
+    second_fill = fills.iloc[0].copy()
+    second_fill["Trade Ref"] = "T2"
+    second_fill["Symbol"] = "BBRI.JK"
+    second_fill["Currency"] = "USD"
+    second_fill["Commission"] = 25
+    second_instruction = instructions.copy()
+    second_instruction["Trade Ref"] = "T2"
+    fills = pd.concat([fills, second_fill.to_frame().T], ignore_index=True)
+    instructions = pd.concat([instructions, second_instruction], ignore_index=True)
+
+    result = allocate_block_fills(fills, instructions)
+    currencies = result["currency_summary"].set_index("Currency")
+    assert set(currencies.index) == {"IDR", "USD"}
+    assert currencies.loc["IDR", "allocated_commission"] == pytest.approx(10000)
+    assert currencies.loc["USD", "allocated_commission"] == pytest.approx(25)
+    instruments = result["instrument_summary"]
+    assert set(instruments["Symbol"]) == {"BBCA.JK", "BBRI.JK"}
+    assert instruments["filled_quantity"].sum() == pytest.approx(2000)
+
+
+def test_currency_summary_reconciles_commission_to_block_summary():
+    fills, instructions = sample()
+    result = allocate_block_fills(fills, instructions)
+    assert result["currency_summary"]["allocated_commission"].sum() == pytest.approx(
+        result["summary"]["Allocated Commission"].sum()
+    )
+
+
 def test_rejects_percentages_not_equal_to_one_hundred():
     fills, instructions = sample()
     instructions.loc[1, "Allocation %"] = 30
