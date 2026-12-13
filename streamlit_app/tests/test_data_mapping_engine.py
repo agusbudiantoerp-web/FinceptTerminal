@@ -44,6 +44,16 @@ class DataMappingEngineTests(unittest.TestCase):
         self.assertEqual(result["data"].loc[0, "Price"], 10.25)
         self.assertEqual(result["error_cells"], 0)
 
+    def test_constant_default_only_mapping(self):
+        source = pd.DataFrame({"symbol": ["AAA", "BBB"]})
+        result = apply_mapping(
+            source, {"Symbol": "symbol", "Currency": ""},
+            field_types={"Symbol": "string", "Currency": "string"},
+            defaults={"Currency": "USD"}, required_fields={"Currency"},
+        )
+        self.assertEqual(result["data"]["Currency"].tolist(), ["USD", "USD"])
+        self.assertEqual(result["error_cells"], 0)
+
     def test_period_date_and_integer_casts(self):
         source = pd.DataFrame({"period": ["FY2024", "2024Q2"], "date": ["2024-01-02", "bad"], "qty": ["2", "2.5"]})
         result = apply_mapping(
