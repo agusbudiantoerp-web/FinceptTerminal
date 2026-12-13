@@ -184,9 +184,9 @@ class ExecutionTcaTests(unittest.TestCase):
 
     def test_optional_benchmarks_calculate_decision_vwap_and_close_slippage(self):
         raw = self._csv(
-            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,Fees,DecisionPrice,VWAPPrice,ClosePrice,Venue,Algo\\n"
-            "O-1,AAA,BUY,100,100,102,50,2,99,101,103,XIDX,VWAP\\n"
-            "O-1,AAA,BUY,100,100,104,50,3,99,103,105,XIDX,VWAP\\n"
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,Fees,DecisionPrice,VWAPPrice,ClosePrice,Venue,Algo\n"
+            "O-1,AAA,BUY,100,100,102,50,2,99,101,103,XIDX,VWAP\n"
+            "O-1,AAA,BUY,100,100,104,50,3,99,103,105,XIDX,VWAP\n"
         )
         fills = parse_fills(raw)
         summary = summarize_fills(fills).iloc[0]
@@ -199,8 +199,8 @@ class ExecutionTcaTests(unittest.TestCase):
 
     def test_optional_benchmark_prices_must_be_finite_and_positive(self):
         raw = self._csv(
-            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,VWAPPrice\\n"
-            "O-1,AAA,BUY,10,100,101,10,inf\\n"
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,VWAPPrice\n"
+            "O-1,AAA,BUY,10,100,101,10,inf\n"
         )
         with self.assertRaisesRegex(ValueError, "VWAPPrice"):
             parse_fills(raw)
