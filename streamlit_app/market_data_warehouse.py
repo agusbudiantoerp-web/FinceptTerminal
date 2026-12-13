@@ -320,7 +320,7 @@ def warehouse_page() -> None:
     st.title("HISTORICAL MARKET DATA WAREHOUSE")
     st.caption("SQLite OHLCV warehouse · quote snapshot archive · deduplicated ingestion · cross-asset synchronization · data-quality controls.")
     st.info("Storage is local to the Streamlit runtime unless ULIL_MARKET_DB points to a persistent mounted volume. Streamlit-hosted ephemeral storage may reset on restart/redeploy.")
-    tab_ingest, tab_view, tab_sync, tab_quality = st.tabs(["INGEST DATA", "WAREHOUSE INVENTORY", "CROSS-ASSET ANALYTICS", "QUALITY & INTEGRITY"])
+    tab_ingest, tab_view, tab_sync, tab_quality, tab_query = st.tabs(["INGEST DATA", "WAREHOUSE INVENTORY", "CROSS-ASSET ANALYTICS", "QUALITY & INTEGRITY", "QUERY & EXPORT"])
     with tab_ingest:
         source = st.radio("Ingestion source", ["Yahoo Finance history", "OHLCV CSV", "Latest quote snapshots"], horizontal=True)
         if source == "Yahoo Finance history":
@@ -412,3 +412,33 @@ def warehouse_page() -> None:
                                report.to_csv(index=False).encode("utf-8"),
                                "ulil_market_warehouse_quality.csv", "text/csv")
             st.caption("Estimated gaps use nominal elapsed-time intervals and may flag weekends, holidays or market closures. Large returns are review thresholds, not proof of bad data.")
+    with tab_query:
+        st.subheader("Bounded warehouse query")
+        bars, quotes = store_inventory()
+        bar_symbols = set(bars["symbol"].dropna().tolist()) if not bars.empty else set()
+        quote_symbols = set(quotes["symbol"].dropna().tolist()) if not quotes.empty else set()
+        symbols = sorted(bar_symbols | quote_symbols)
+        chosen = st.multiselect("Query instruments", symbols, default=symbols[:min(10, len(symbols))])
+        mode = st.radio("Dataset", ["OHLCV bars", "Quote snapshots"], horizontal=True)
+        limit = st.number_input("Maximum rows", min_value=1, max_value=100000, value=10000, step=1000)
+        if mode == "OHLCV bars":
+            intervals = sorted(bars[bars["symbol"].isin(chosen)]["interval"].unique().tolist()) if chosen and not bars.empty else []
+            interval = st.selectbox("Bar interval filter", ["All"] + intervals)
+            start = st.date_input("Start date (UTC)", value=None)
+            end = st.date_input("End date (UTC)", value=None)
+            if st.button("RUN OHLCV QUERY", type="primary"):
+                try:
+                    frame = read_bars(chosen, None if interval == "All" else interval, start=start.isoformat() if start else None, end=end.isoformat() if end else None, limit=int(limit))
+                    st.dataframe(frame, use_container_width=True, hide_index=True)
+                    st.caption(str(len(frame)) + " rows returned. Query is parameterized and bounded.")
+                    st.download_button("EXPORT QUERY RESULT CSV", frame.to_csv(index=False).encode("utf-8"), "ulil_warehouse_query.csv", "text/csv")
+                except Exception as exc:
+                    st.error("Query rejected: " + type(exc).__name__ + ": " + str(exc))
+        elif st.button("RUN QUOTE QUERY", type="primary"):
+            try:
+                frame = read_quotes(chosen, limit=int(limit))
+                st.dataframe(frame, use_container_width=True, hide_index=True)
+                st.caption(str(len(frame)) + " quote snapshots returned.")
+                st.download_button("EXPORT QUOTE QUERY CSV", frame.to_csv(index=False).encode("utf-8"), "ulil_quote_query.csv", "text/csv")
+            except Exception as exc:
+                st.error("Query rejected: " + type(exc).__name__ + ": " + str(exc))
