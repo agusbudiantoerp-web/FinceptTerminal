@@ -10,8 +10,10 @@ def calculate_rebalance(holdings: pd.DataFrame, transaction_cost_bps: float = 10
                         min_trade_value: float = 0.0, drift_threshold_pct: float = 0.0,
                         cash_reserve_pct: float = 0.0) -> dict:
     required = {"Ticker", "Current Value", "Target Weight"}
-    if not required.issubset(holdings.columns):
-        raise ValueError("Required columns: Ticker, Current Value, Target Weight.")
+    if not isinstance(holdings, pd.DataFrame) or not required.issubset(holdings.columns):
+        raise ValueError("Required input: a DataFrame with Ticker, Current Value, Target Weight.")
+    if holdings.empty:
+        raise ValueError("Portfolio holdings cannot be empty.")
     frame = holdings.copy()
     frame["Ticker"] = frame["Ticker"].astype(str).str.strip().str.upper()
     if (frame["Ticker"] == "").any() or frame["Ticker"].duplicated().any():
@@ -32,29 +34,41 @@ def calculate_rebalance(holdings: pd.DataFrame, transaction_cost_bps: float = 10
         raise ValueError("Trade minimum and drift threshold must be finite and non-negative.")
     if not np.isfinite(cash_reserve_pct) or cash_reserve_pct < 0 or cash_reserve_pct >= 100:
         raise ValueError("Cash reserve must be finite and between 0% (inclusive) and 100% (exclusive).")
-    total = float(values.sum())
+    with np.errstate(over="ignore", invalid="ignore"):
+        total = float(values.sum())
+        target_sum = float(weights.sum())
+    if not np.isfinite([total, target_sum]).all():
+        raise ValueError("Portfolio value and target weight totals must remain finite.")
     if total <= 0:
         raise ValueError("Current portfolio value must be positive.")
-    target_sum = float(weights.sum())
     if not np.isclose(target_sum, 1.0, atol=1e-5):
         raise ValueError(f"Target weights must sum to 100%; currently {target_sum*100:.4f}%.")
-    frame["Current Weight"] = values / total
-    investable_value = total * (1.0 - cash_reserve_pct / 100.0)
-    frame["Target Value"] = investable_value * weights
-    frame["Trade Value"] = frame["Target Value"] - values
-    frame["Weight Drift (pp)"] = (weights - frame["Current Weight"]) * 100
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        frame["Current Weight"] = values / total
+        investable_value = total * (1.0 - cash_reserve_pct / 100.0)
+        frame["Target Value"] = investable_value * weights
+        frame["Trade Value"] = frame["Target Value"] - values
+        frame["Weight Drift (pp)"] = (weights - frame["Current Weight"]) * 100
+    derived = frame[["Current Weight", "Target Value", "Trade Value", "Weight Drift (pp)"]].to_numpy(dtype=float)
+    if not np.isfinite(derived).all() or not np.isfinite(investable_value):
+        raise ValueError("Rebalancing allocation produced non-finite or overflowed values.")
     frame["Action"] = np.where(frame["Trade Value"] > 0.005, "BUY",
                         np.where(frame["Trade Value"] < -0.005, "SELL", "HOLD"))
     eligible = (frame["Trade Value"].abs() >= float(min_trade_value)) & (frame["Weight Drift (pp)"].abs() >= float(drift_threshold_pct))
     frame.loc[~eligible, ["Trade Value", "Action"]] = [0.0, "HOLD"]
-    buys = float(frame.loc[frame["Trade Value"] > 0, "Trade Value"].sum())
-    sells = float(-frame.loc[frame["Trade Value"] < 0, "Trade Value"].sum())
-    turnover = (buys + sells) / (2 * total)
-    gross_traded = buys + sells
-    cost = gross_traded * transaction_cost_bps / 10000
-    frame["Estimated Cost"] = frame["Trade Value"].abs() * transaction_cost_bps / 10000
-    frame["Net Trade Value"] = frame["Trade Value"] - np.sign(frame["Trade Value"]) * frame["Estimated Cost"]
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        buys = float(frame.loc[frame["Trade Value"] > 0, "Trade Value"].sum())
+        sells = float(-frame.loc[frame["Trade Value"] < 0, "Trade Value"].sum())
+        gross_traded = buys + sells
+        turnover = gross_traded / (2 * total)
+        cost = gross_traded * transaction_cost_bps / 10000
+        frame["Estimated Cost"] = frame["Trade Value"].abs() * transaction_cost_bps / 10000
+        frame["Net Trade Value"] = frame["Trade Value"] - np.sign(frame["Trade Value"]) * frame["Estimated Cost"]
+    if not np.isfinite([buys, sells, gross_traded, turnover, cost]).all() or not np.isfinite(frame[["Estimated Cost", "Net Trade Value"]].to_numpy(dtype=float)).all():
+        raise ValueError("Rebalancing trade and transaction-cost aggregation overflowed.");
     cash_reserve = total - investable_value
+    if not np.isfinite(cash_reserve):
+        raise ValueError("Cash reserve calculation produced a non-finite value.")
     summary = {"portfolio_value": total, "investable_value": investable_value,
                "cash_reserve": cash_reserve, "cash_reserve_pct": float(cash_reserve_pct),
                "buys": buys, "sells": sells, "gross_traded": gross_traded,
