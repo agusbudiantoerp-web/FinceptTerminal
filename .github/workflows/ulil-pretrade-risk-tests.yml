@@ -23,4 +23,4 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install pandas numpy streamlit pytest
-      - run: PYTHONPATH=. python -m pytest -q streamlit_app/tests/test_pretrade_risk_numeric_safety.py
+      - run: PYTHONPATH=. python -m pytest -q streamlit_app/tests/test_pretrade_risk_numeric_safety.py tests/test_pretrade_risk.py
