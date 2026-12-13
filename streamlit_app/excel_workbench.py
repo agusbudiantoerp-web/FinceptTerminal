@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 from io import BytesIO
+import ast
+import operator
 import re
+
+import numpy as np
 
 import pandas as pd
 import streamlit as st
@@ -57,6 +61,81 @@ def _profile_frame(frame: pd.DataFrame) -> pd.DataFrame:
             "Distinct": int(series.nunique(dropna=True)),
         })
     return pd.DataFrame(rows)
+
+
+_FORMULA_BINARY = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod, ast.Pow: operator.pow,
+}
+_FORMULA_UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+_FORMULA_FUNCTIONS = {
+    "abs": np.abs, "sqrt": np.sqrt, "log": np.log, "log10": np.log10,
+    "exp": np.exp, "round": np.round, "minimum": np.minimum,
+    "maximum": np.maximum,
+}
+
+
+def _calculate_formula_column(frame: pd.DataFrame, expression: str,
+                              new_column: str) -> pd.DataFrame:
+    """Evaluate a restricted vector formula without eval/exec or arbitrary code."""
+    expression = str(expression).strip()
+    new_column = str(new_column).strip()
+    if not expression or len(expression) > 500:
+        raise ValueError("Formula must contain 1-500 characters.")
+    if not new_column or len(new_column) > 128:
+        raise ValueError("Calculated column name must contain 1-128 characters.")
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except (SyntaxError, ValueError) as exc:
+        raise ValueError("Formula syntax is invalid.") from exc
+
+    def visit(node):
+        if isinstance(node, ast.Expression):
+            return visit(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            if not np.isfinite(node.value):
+                raise ValueError("Formula constants must be finite.")
+            return node.value
+        if isinstance(node, ast.Name):
+            if node.id not in frame.columns:
+                raise ValueError(f"Unknown formula field: {node.id}")
+            return pd.to_numeric(frame[node.id], errors="coerce")
+        if isinstance(node, ast.BinOp) and type(node.op) in _FORMULA_BINARY:
+            left, right = visit(node.left), visit(node.right)
+            if isinstance(node.op, ast.Pow):
+                exponent = float(right) if np.isscalar(right) else None
+                if exponent is None or abs(exponent) > 8:
+                    raise ValueError("Exponent must be a scalar between -8 and 8.")
+            with np.errstate(all="ignore"):
+                result = _FORMULA_BINARY[type(node.op)](left, right)
+            if np.isscalar(result) and not np.isfinite(result):
+                raise ValueError("Formula produced a non-finite result.")
+            return result
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _FORMULA_UNARY:
+            return _FORMULA_UNARY[type(node.op)](visit(node.operand))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            name = node.func.id
+            if name not in _FORMULA_FUNCTIONS or node.keywords:
+                raise ValueError(f"Unsupported formula function: {name}")
+            args = [visit(arg) for arg in node.args]
+            if not args or len(args) > 2:
+                raise ValueError("Formula functions accept one or two arguments.")
+            with np.errstate(all="ignore"):
+                return _FORMULA_FUNCTIONS[name](*args)
+        raise ValueError(f"Unsupported formula expression: {type(node).__name__}")
+
+    with np.errstate(all="ignore"):
+        result = visit(tree)
+    if np.isscalar(result):
+        result = pd.Series(result, index=frame.index)
+    result = pd.Series(result, index=frame.index, name=new_column)
+    finite = result.dropna().map(lambda value: bool(np.isfinite(value)))
+    if not finite.all():
+        raise ValueError("Formula produced infinite values; check division, logarithms or powers.")
+    output = frame.copy()
+    output[new_column] = result
+    return output
 
 
 def _build_pivot(frame: pd.DataFrame, index_columns: list[str],
@@ -164,29 +243,22 @@ def excel_workbench_page() -> None:
             st.success("Exact duplicate rows removed.")
             st.rerun()
 
-    with st.expander("Calculated column"):
+    with st.expander("Calculated columns & formula engine"):
         cols = list(edited.columns)
-        if len(cols) >= 2:
-            x, y, z = st.columns(3)
-            with x: left = st.selectbox("Left numeric field", cols, key="excel_left")
-            with y: operator = st.selectbox("Operation", ["Add", "Subtract", "Multiply", "Divide"], key="excel_op")
-            with z: right = st.selectbox("Right numeric field", cols, key="excel_right")
-            new_name = st.text_input("New field name", "Calculated", key="excel_new_name")
-            if st.button("CREATE CALCULATED COLUMN"):
-                if not new_name.strip():
-                    st.error("Enter a calculated column name.")
-                else:
-                    l = pd.to_numeric(edited[left], errors="coerce")
-                    r = pd.to_numeric(edited[right], errors="coerce")
-                    if operator == "Add": result = l + r
-                    elif operator == "Subtract": result = l - r
-                    elif operator == "Multiply": result = l * r
-                    else: result = l / r.where(r != 0)
-                    edited[new_name.strip()] = result
-                    sheets[selected] = edited
-                    st.session_state["ulil_excel_sheets"] = sheets
-                    st.success("Calculated column added.")
-                    st.rerun()
+        st.caption("Safe vector formulas: use column identifiers and +, -, *, /, //, %, **, parentheses, and abs/sqrt/log/log10/exp/round/minimum/maximum. No Python eval, imports or arbitrary code.")
+        formula = st.text_input("Formula expression", "Close * Volume", key="excel_formula")
+        new_name = st.text_input("New field name", "Calculated", key="excel_new_name")
+        if st.button("CREATE FORMULA COLUMN", disabled=not cols):
+            try:
+                calculated = _calculate_formula_column(edited, formula, new_name)
+                sheets[selected] = calculated
+                st.session_state["ulil_excel_sheets"] = sheets
+                st.success(f"Calculated column {new_name} added.")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Formula could not be applied: {type(exc).__name__}: {exc}")
+        if cols:
+            st.caption("Available column identifiers: " + ", ".join(str(col) for col in cols if str(col).isidentifier()))
 
     with st.expander("Pivot table builder"):
         if len(edited.columns) >= 2 and not edited.empty:
