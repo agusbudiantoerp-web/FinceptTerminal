@@ -106,6 +106,85 @@ def calculate_tax_lots(transactions: pd.DataFrame, method: str = "FIFO") -> tupl
 
 
 
+
+def translate_tax_lot_analytics_to_base(
+    realized: pd.DataFrame,
+    open_lots: pd.DataFrame,
+    source_currency: str,
+    base_currency: str,
+    fx_rates: pd.DataFrame,
+    as_of,
+    max_age_days: int = 3,
+) -> dict:
+    """Add base-currency views using an explicit, dated FX mark; never infer a rate."""
+    import math
+    from datetime import date
+
+    source = str(source_currency or "").strip().upper()
+    base = str(base_currency or "").strip().upper()
+    if not source or not base:
+        raise ValueError("Source and base currency are required.")
+    if isinstance(max_age_days, bool) or not isinstance(max_age_days, int) or max_age_days < 0:
+        raise ValueError("Maximum FX age must be a non-negative whole number.")
+    valuation_date = pd.Timestamp(as_of).date()
+    if not isinstance(valuation_date, date):
+        raise ValueError("Valuation date must be a date.")
+    if not isinstance(realized, pd.DataFrame) or not isinstance(open_lots, pd.DataFrame):
+        raise ValueError("Tax-lot results must be DataFrames.")
+    if not isinstance(fx_rates, pd.DataFrame) or fx_rates.columns.has_duplicates:
+        raise ValueError("FX rates must be a DataFrame with unique columns.")
+    required = {"Currency", "Rate to Base", "Valuation Date"}
+    if not required.issubset(fx_rates.columns):
+        raise ValueError("FX rates require Currency, Rate to Base and Valuation Date.")
+    rates = fx_rates[list(required)].copy()
+    rates["Currency"] = rates["Currency"].astype(str).str.strip().str.upper()
+    rates["Rate to Base"] = pd.to_numeric(rates["Rate to Base"], errors="coerce")
+    parsed = pd.to_datetime(rates["Valuation Date"], errors="coerce", utc=True)
+    if rates["Currency"].eq("").any() or rates["Currency"].duplicated().any():
+        raise ValueError("FX currencies must be non-empty and unique.")
+    values = rates["Rate to Base"].to_numpy(dtype=float)
+    if not rates["Rate to Base"].notna().all() or not math.isfinite(values).all() or (values <= 0).any():
+        raise ValueError("FX rates must be finite and positive.")
+    if parsed.isna().any() or (parsed.dt.date > valuation_date).any():
+        raise ValueError("FX mark date is invalid or after valuation date.")
+    rates["FX Date"] = parsed.dt.date
+    rates["FX Age (Days)"] = [(valuation_date - value).days for value in rates["FX Date"]]
+    rate_map = rates.set_index("Currency").to_dict("index")
+    if base not in rate_map or abs(float(rate_map[base]["Rate to Base"]) - 1.0) > 1e-9:
+        raise ValueError("A base-currency FX mark equal to 1.0 is required.")
+    if source not in rate_map:
+        raise ValueError(f"Explicit FX mark is missing for {source}.")
+    mark = rate_map[source]
+    age = int(mark["FX Age (Days)"])
+    if age > max_age_days:
+        raise ValueError(f"FX mark for {source} is stale ({age} days; maximum {max_age_days}).")
+    rate = float(mark["Rate to Base"])
+    if not math.isfinite(rate):
+        raise ValueError("FX conversion rate must be finite.")
+    realized_out = realized.copy()
+    open_out = open_lots.copy()
+    realized_money = ["Buy Price", "Sell Price", "Allocated Buy Fees", "Allocated Sell Fees",
+                      "Cost Basis", "Net Proceeds", "Realized Gain/Loss"]
+    open_money = ["Unit Cost Basis", "Remaining Cost Basis"]
+    for frame, columns in ((realized_out, realized_money), (open_out, open_money)):
+        for column in columns:
+            if column in frame.columns:
+                numeric = pd.to_numeric(frame[column], errors="coerce")
+                if numeric.isna().any() or not math.isfinite(float(numeric.sum())):
+                    raise ValueError(f"Invalid or non-finite tax-lot amount in {column}.")
+                converted = numeric * rate
+                if not converted.map(math.isfinite).all():
+                    raise ValueError(f"FX conversion overflowed for {column}.")
+                frame[f"{column} ({base})"] = converted
+    return {
+        "source_currency": source, "base_currency": base, "fx_rate_to_base": rate,
+        "fx_date": mark["FX Date"].isoformat(), "fx_age_days": age,
+        "fx_status": "CURRENT", "realized": realized_out, "open_lots": open_out,
+        "realized_gain_loss_base": float(realized_out.get(f"Realized Gain/Loss ({base})", pd.Series(dtype=float)).sum()),
+        "open_cost_basis_base": float(open_out.get(f"Remaining Cost Basis ({base})", pd.Series(dtype=float)).sum()),
+    }
+
+
 def ledger_trade_transactions(snapshot: dict) -> pd.DataFrame:
     """Select only executed BUY/SELL fills from a portfolio ledger snapshot."""
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("transactions"), list):
