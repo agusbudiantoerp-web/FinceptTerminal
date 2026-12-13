@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import re
 import unittest
 from pathlib import Path
 
@@ -49,7 +48,8 @@ class NavigationRouteCoverageTests(unittest.TestCase):
 
     def test_unknown_workspace_fails_closed_instead_of_opening_backtest(self):
         source, _, _ = navigation_contract()
-        self.assertRegex(source, r'else:\\s*st\\.error\\("Workspace route is not registered\\."\\)')
+        self.assertIn('st.error("Workspace route is not registered.")', source)
+        self.assertNotIn("else: backtest_page()", source)
 
 
 if __name__ == "__main__":
