@@ -52,3 +52,43 @@ class MultiAssetStrategyExpansionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_rejects_boolean_annualization_and_nonfinite_capital(self):
+        with self.assertRaisesRegex(ValueError, "Annualization"):
+            run_multi_asset_strategy(
+                self.prices, {"AAA": 50, "BBB": 50},
+                {"AAA": "Momentum", "BBB": "Momentum"},
+                annualization=True,
+            )
+        with self.assertRaisesRegex(ValueError, "capital"):
+            run_multi_asset_strategy(
+                self.prices, {"AAA": 50, "BBB": 50},
+                {"AAA": "Momentum", "BBB": "Momentum"},
+                initial_capital=float("inf"),
+            )
+
+    def test_rejects_overflowed_allocation_total(self):
+        with self.assertRaisesRegex(ValueError, "finite positive total"):
+            run_multi_asset_strategy(
+                self.prices, {"AAA": 1e308, "BBB": 1e308},
+                {"AAA": "Momentum", "BBB": "Momentum"},
+            )
+
+    def test_rejects_duplicate_timestamps(self):
+        duplicated = self.prices.copy()
+        duplicated.index = list(duplicated.index[:-1]) + [duplicated.index[-2]]
+        with self.assertRaisesRegex(ValueError, "timestamps must be unique"):
+            run_multi_asset_strategy(
+                duplicated, {"AAA": 50, "BBB": 50},
+                {"AAA": "Momentum", "BBB": "Momentum"},
+            )
+
+    def test_rejects_invalid_benchmark_prices(self):
+        invalid = self.prices.copy()
+        invalid.loc[invalid.index[-1], "SPY"] = 0
+        with self.assertRaisesRegex(ValueError, "positive asset and benchmark"):
+            run_multi_asset_strategy(
+                invalid, {"AAA": 50, "BBB": 50},
+                {"AAA": "Momentum", "BBB": "Momentum"}, benchmark="SPY",
+            )
