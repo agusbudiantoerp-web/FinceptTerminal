@@ -135,6 +135,66 @@ def post_received_dividend(event_id: int, path: str | Path | None = None,
         path=portfolio_path, transaction_type="DIVIDEND",
     )
 
+
+def audit_dividend_ledger_reconciliation(events: pd.DataFrame, portfolio_snapshot: dict[str, Any]) -> pd.DataFrame:
+    """Reconcile dividend event lifecycle to posted portfolio cash transactions."""
+    if not isinstance(events, pd.DataFrame):
+        raise ValueError("Dividend events harus berupa DataFrame.")
+    if not isinstance(portfolio_snapshot, dict) or not isinstance(portfolio_snapshot.get("account"), dict):
+        raise ValueError("Portfolio snapshot tidak valid.")
+    account = portfolio_snapshot["account"]
+    account_id = str(account.get("account_id", "")).strip().upper()
+    account_currency = str(account.get("currency", "")).strip().upper()
+    transactions = portfolio_snapshot.get("transactions", [])
+    if not account_id or not isinstance(transactions, list):
+        raise ValueError("Portfolio snapshot tidak memiliki account atau transaction list.")
+    required = {"event_id", "account_id", "symbol", "currency", "net_amount", "status"}
+    if not required.issubset(events.columns):
+        raise ValueError("Dividend events kehilangan kolom: " + ", ".join(sorted(required - set(events.columns))))
+    dividend_tx = [row for row in transactions if isinstance(row, dict) and str(row.get("side", "")).upper() == "DIVIDEND"]
+    rows = []
+    for event in events.to_dict("records"):
+        if str(event.get("account_id", "")).strip().upper() != account_id:
+            continue
+        event_id = int(event["event_id"])
+        reference = f"DIVIDEND:{event_id}"
+        matches = [tx for tx in dividend_tx if str(tx.get("order_id", "")) == reference]
+        status = str(event.get("status", "")).strip().upper()
+        currency = str(event.get("currency", "")).strip().upper()
+        try:
+            expected_amount = float(event.get("net_amount"))
+        except (TypeError, ValueError, OverflowError):
+            expected_amount = float("nan")
+        actual_amount = float(matches[0].get("cash_delta", 0.0)) if matches else None
+        if len(matches) > 1:
+            result = "DUPLICATE_POSTING"
+        elif matches and currency != account_currency:
+            result = "ACCOUNT_CURRENCY_MISMATCH"
+        elif status == "CANCELLED" and matches:
+            result = "CANCELLED_BUT_POSTED"
+        elif status == "EXPECTED" and matches:
+            result = "UNEXPECTED_POSTING"
+        elif matches and (not pd.notna(expected_amount) or abs(actual_amount - expected_amount) > 0.01):
+            result = "AMOUNT_MISMATCH"
+        elif status == "RECEIVED" and not matches:
+            result = "MISSING_POSTING"
+        elif status == "RECEIVED" and matches:
+            result = "POSTED_MATCH"
+        elif status in {"EXPECTED", "CANCELLED"} and not matches:
+            result = "NOT_POSTED"
+        else:
+            result = "UNKNOWN_EVENT_STATUS"
+        rows.append({
+            "Event ID": event_id, "Account ID": account_id, "Symbol": str(event.get("symbol", "")),
+            "Event Status": status, "Currency": currency, "Expected Net": expected_amount,
+            "Posted Cash": actual_amount, "Portfolio Reference": reference, "Reconciliation": result,
+        })
+    return pd.DataFrame(rows, columns=[
+        "Event ID", "Account ID", "Symbol", "Event Status", "Currency", "Expected Net",
+        "Posted Cash", "Portfolio Reference", "Reconciliation",
+    ])
+
+
 def list_events(account_id: str | None = None, path: str | Path | None = None) -> pd.DataFrame:
     initialize(path)
     with _connect(path) as conn:
@@ -236,6 +296,17 @@ def dividend_page() -> None:
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
+
+    st.subheader("Portfolio cash posting reconciliation")
+    portfolio_snapshot = account_snapshot(selected)
+    reconciliation = audit_dividend_ledger_reconciliation(events, portfolio_snapshot)
+    if reconciliation.empty:
+        st.info("Tidak ada event dividen untuk akun ini yang perlu direkonsiliasi.")
+    else:
+        st.dataframe(reconciliation, use_container_width=True, hide_index=True)
+        counts = reconciliation["Reconciliation"].value_counts().to_dict()
+        st.caption(" · ".join(f"{key}: {value}" for key, value in sorted(counts.items())))
+        st.download_button("EXPORT DIVIDEND RECONCILIATION CSV", reconciliation.to_csv(index=False).encode("utf-8"), "ulil_dividend_cash_reconciliation.csv", "text/csv")
     st.subheader("Dividend history & payment calendar")
     st.dataframe(events, use_container_width=True, hide_index=True)
     st.download_button("EXPORT DIVIDEND LEDGER CSV", events.to_csv(index=False).encode("utf-8"),
