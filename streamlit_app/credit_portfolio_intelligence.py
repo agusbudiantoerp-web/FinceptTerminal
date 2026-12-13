@@ -10,10 +10,14 @@ REQUIRED = {"obligor_id", "sector", "rating", "ead", "pd", "lgd", "spread_bps", 
 
 def validate_credit_exposures(exposures):
     frame = pd.DataFrame(exposures).copy()
+    if frame.columns.has_duplicates:
+        raise ValueError("Credit exposure columns must be unique.")
     missing = REQUIRED - set(frame.columns)
     if missing:
         raise ValueError("Credit exposure data missing: " + ", ".join(sorted(missing)))
     numeric = ["ead", "pd", "lgd", "spread_bps", "spread_duration"]
+    if frame[numeric].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+        raise ValueError("Credit numeric fields must not contain boolean values.")
     frame[numeric] = frame[numeric].apply(pd.to_numeric, errors="coerce")
     if frame[numeric].isna().any().any() or not np.isfinite(frame[numeric].to_numpy(dtype=float)).all():
         raise ValueError("Credit numeric fields must be finite.")
@@ -43,9 +47,13 @@ def _concentration(frame, column):
         ead=("ead", "sum"), expected_loss=("expected_loss", "sum"), obligors=("obligor_id", "count")
     ).reset_index()
     total = float(frame.ead.sum())
+    total_expected_loss = float(frame.expected_loss.sum())
+    aggregates = grouped[["ead", "expected_loss"]].to_numpy(dtype=float)
+    if not np.isfinite([total, total_expected_loss]).all() or not np.isfinite(aggregates).all() or total <= 0:
+        raise ValueError("Credit concentration aggregation overflowed.")
     grouped["ead_weight"] = grouped.ead / total
-    grouped["expected_loss_weight"] = np.where(frame.expected_loss.sum() > 0,
-                                                 grouped.expected_loss / frame.expected_loss.sum(), 0.0)
+    grouped["expected_loss_weight"] = np.where(total_expected_loss > 0,
+                                                 grouped.expected_loss / total_expected_loss, 0.0)
     grouped = grouped.sort_values("ead", ascending=False).reset_index(drop=True)
     return grouped
 
@@ -53,16 +61,21 @@ def _concentration(frame, column):
 def analyze_credit_portfolio(exposures, pd_multiplier=1.0, lgd_uplift=0.0, spread_shock_bps=100.0,
                              default_correlation=0.15, simulations=20000, seed=42):
     frame = validate_credit_exposures(exposures)
-    multiplier = float(pd_multiplier)
-    uplift = float(lgd_uplift)
-    rho = float(default_correlation)
-    spread_shock = float(spread_shock_bps)
+    raw_parameters = (pd_multiplier, lgd_uplift, default_correlation, spread_shock_bps)
+    if any(isinstance(value, (bool, np.bool_)) for value in raw_parameters):
+        raise ValueError("Stress parameters must be numeric, not boolean.")
+    try:
+        multiplier, uplift, rho, spread_shock = map(float, raw_parameters)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Stress parameters must be numeric.") from exc
     if not np.isfinite([multiplier, uplift, rho, spread_shock]).all():
         raise ValueError("Stress parameters must be finite.")
     if multiplier < 0 or uplift < 0 or rho < 0 or rho >= 1 or spread_shock < 0:
         raise ValueError("PD multiplier/uplift/spread shock must be non-negative and correlation in [0,1).")
-    if int(simulations) < 1000 or int(simulations) > 500000:
-        raise ValueError("Simulation count must be between 1,000 and 500,000.")
+    if isinstance(simulations, (bool, np.bool_)) or not isinstance(simulations, (int, np.integer)) or not 1000 <= simulations <= 500000:
+        raise ValueError("Simulation count must be a whole number between 1,000 and 500,000.")
+    if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, (int, np.integer)) or seed < 0:
+        raise ValueError("Simulation seed must be a non-negative whole number.")
     stressed_pd = np.clip(frame.pd.to_numpy(dtype=float) * multiplier, 0.0, 1.0)
     stressed_lgd = np.clip(frame.lgd.to_numpy(dtype=float) + uplift, 0.0, 1.0)
     ead = frame.ead.to_numpy(dtype=float)
@@ -125,6 +138,8 @@ def analyze_rating_migrations(migrations):
     required = {"from_rating", "to_rating", "count"}
     if not required.issubset(frame.columns):
         raise ValueError("Migration data requires from_rating, to_rating and count.")
+    if frame[["count"]].map(lambda col: col.map(lambda value: isinstance(value, (bool, np.bool_)))).any().any():
+        raise ValueError("Migration counts must be numeric, not boolean.")
     frame["count"] = pd.to_numeric(frame["count"], errors="coerce")
     if frame["count"].isna().any() or not np.isfinite(frame["count"]).all() or (frame["count"] < 0).any():
         raise ValueError("Migration counts must be finite and non-negative.")
@@ -133,6 +148,8 @@ def analyze_rating_migrations(migrations):
     matrix = frame.pivot_table(index="from_rating", columns="to_rating", values="count",
                                aggfunc="sum", fill_value=0.0)
     row_totals = matrix.sum(axis=1)
+    if not np.isfinite(row_totals.to_numpy(dtype=float)).all():
+        raise ValueError("Rating migration count aggregation overflowed.")
     probabilities = matrix.div(row_totals.replace(0, np.nan), axis=0)
     return matrix, probabilities
 
@@ -161,8 +178,10 @@ def migration_implied_credit_loss(exposures, transition_probabilities, rating_pd
     matrix.loc[non_default] = matrix.loc[non_default].div(totals.loc[non_default], axis=0)
     matrix.loc[str(default_rating)] = 0.0
     matrix.loc[str(default_rating), str(default_rating)] = 1.0
+    if isinstance(horizon_years, (bool, np.bool_)) or not isinstance(horizon_years, (int, np.integer)):
+        raise ValueError("Projection horizon must be a whole number from 1 to 30 years.")
     horizon = int(horizon_years)
-    if horizon < 1 or horizon > 30 or horizon != horizon_years:
+    if horizon < 1 or horizon > 30:
         raise ValueError("Projection horizon must be a whole number from 1 to 30 years.")
     pd_map = {str(k).strip(): _probability(v, f"PD for rating {k}") for k, v in rating_pd_by_rating.items()}
     missing_pd = set(non_default) - set(pd_map)
@@ -196,6 +215,8 @@ def migration_implied_credit_loss(exposures, transition_probabilities, rating_pd
 
 
 def _probability(value, label):
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{label} must be numeric, not boolean.")
     try:
         probability = float(value)
     except (TypeError, ValueError):
