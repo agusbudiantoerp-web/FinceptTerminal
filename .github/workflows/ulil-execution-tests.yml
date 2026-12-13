@@ -4,6 +4,7 @@ on:
     branches: [streamlit-web-terminal]
     paths:
       - "streamlit_app/execution_intelligence.py"
+      - "streamlit_app/tests/test_execution_intelligence.py"
       - ".github/workflows/ulil-execution-tests.yml"
   pull_request:
     branches: [streamlit-web-terminal]
@@ -20,7 +21,9 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip pandas numpy plotly streamlit
       - run: python -m compileall -q streamlit_app
-      - name: Test execution scheduling and TCA
+      - name: Run execution scheduling and TCA unit tests
+        run: python -m unittest discover -s streamlit_app/tests -p "test_execution_intelligence.py" -v
+      - name: Smoke test execution scheduling and TCA
         run: |
           python - <<'PY'
           import sys
