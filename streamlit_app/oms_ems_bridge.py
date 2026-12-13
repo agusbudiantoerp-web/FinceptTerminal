@@ -269,6 +269,8 @@ def reconcile_ems_fills(schedule: pd.DataFrame, fills: pd.DataFrame,
 def summarize_parent_fill(reconciliation: pd.DataFrame, parent_order: dict) -> dict:
     """Prepare one parent OMS fill from reconciled child reports; never posts it."""
     import numpy as np
+    import hashlib
+    import json
 
     if not isinstance(parent_order, dict):
         raise ValueError("OMS parent order must be a dictionary.")
@@ -317,10 +319,17 @@ def summarize_parent_fill(reconciliation: pd.DataFrame, parent_order: dict) -> d
     notional = float((actual_qty[valid] * prices[valid]).sum())
     if not math.isfinite(notional) or notional <= 0:
         raise ValueError("Aggregated execution notional must be finite and positive.")
+    identity_rows = reconciliation[["Child Order ID", "Actual Filled Qty", "Actual Average Fill Price", "Status"]].copy()
+    identity_rows = identity_rows.sort_values("Child Order ID", kind="stable")
+    identity_payload = identity_rows.to_dict("records")
+    reconciliation_key = hashlib.sha256(
+        json.dumps(identity_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    ).hexdigest()
     return {
         "Order ID": order_id, "Symbol": symbol, "Side": side,
         "Fill Quantity": total_qty, "Fill Price": notional / total_qty,
         "Remaining After Fill": max(0.0, remaining - total_qty),
+        "Reconciliation Key": reconciliation_key,
         "Execution Mode": "PAPER LEDGER POST PREVIEW",
         "Broker Routed": False,
     }
