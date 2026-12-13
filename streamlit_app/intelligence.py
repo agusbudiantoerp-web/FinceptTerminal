@@ -412,11 +412,11 @@ def enrich_news_frame(frame: pd.DataFrame) -> pd.DataFrame:
     result = result[result["Headline"].ne("")]
     result["URL"] = result["URL"].fillna("").astype(str).str.strip().str.slice(0, 2048)
     # Provider payloads are untrusted: only expose absolute HTTP(S) article links.
-    valid_url = result["URL"].str.match(r"^https?://", case=False, na=False) & ~result["URL"].str.contains(r"\\s", regex=True, na=False)
+    valid_url = result["URL"].str.match(r"^https?://", case=False, na=False) & ~result["URL"].str.contains(r"\s", regex=True, na=False)
     result.loc[~valid_url, "URL"] = ""
     for column, maximum in (("Publisher", 200), ("Source", 100), ("Published", 100)):
         result[column] = result[column].fillna("").astype(str).str.strip().str.slice(0, maximum)
-    fallback_headline = result["Headline"].str.casefold().str.replace(r"\\s+", " ", regex=True).str.strip()
+    fallback_headline = result["Headline"].str.casefold().str.replace(r"\s+", " ", regex=True).str.strip()
     result["_dedupe"] = result["URL"].where(result["URL"].ne(""), fallback_headline)
     result = result.drop_duplicates(subset=["_dedupe"], keep="first").drop(columns=["_dedupe"])
     tags = result["Headline"].map(classify_news_headline).apply(pd.Series)
