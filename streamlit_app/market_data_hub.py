@@ -128,9 +128,10 @@ def calculate_cross_asset_risk(close_matrix: pd.DataFrame, annualization: int = 
         ])
     close = close_matrix.apply(pd.to_numeric, errors="coerce")
     close = close.replace([np.inf, -np.inf], np.nan).where(lambda frame: frame > 0)
-    returns = close.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
-    if not np.isfinite(returns.to_numpy(dtype=float)[np.isfinite(returns.to_numpy(dtype=float))]).all():
-        raise ValueError("Close-to-close returns contain non-finite values.")
+    raw_returns = close.pct_change(fill_method=None)
+    if np.isinf(raw_returns.to_numpy(dtype=float)).any():
+        raise ValueError("Close-to-close return calculation overflowed; inspect extreme price ratios.")
+    returns = raw_returns.replace([np.inf, -np.inf], np.nan)
     rows = []
     for symbol in returns.columns:
         series = returns[symbol].dropna()
