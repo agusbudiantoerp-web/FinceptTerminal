@@ -43,6 +43,18 @@ class MarketDataWarehouseTests(unittest.TestCase):
         self.assertEqual(len(stored), 2)
         self.assertAlmostEqual(float(stored.iloc[-1]["close"]), 104.0)
 
+
+    def test_identical_bar_upsert_is_idempotent_and_changed_values_update(self):
+        clean = normalize_ohlcv(self.sample(), "AAPL", "1d", "Yahoo")
+        self.assertEqual(ingest_bars(clean, self.db), 2)
+        self.assertEqual(ingest_bars(clean.copy(), self.db), 0)
+        changed = clean.copy()
+        changed.loc[0, "close"] = 103.5
+        changed.loc[0, "high"] = 105.0
+        self.assertEqual(ingest_bars(changed, self.db), 1)
+        stored = read_bars(["AAPL"], "1d", self.db)
+        self.assertAlmostEqual(float(stored.iloc[0]["close"]), 103.5)
+
     def test_normalize_rejects_blank_instrument_identity(self):
         with self.assertRaisesRegex(ValueError, "symbol"):
             normalize_ohlcv(self.sample(), " ", "1d")
