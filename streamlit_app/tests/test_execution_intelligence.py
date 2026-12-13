@@ -96,8 +96,10 @@ class ExecutionTcaTests(unittest.TestCase):
 
     def test_parse_fills_rejects_overflowing_derived_shortfall(self):
         raw = self._csv(
-            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity\\n"
-            "O-1,AAA,BUY,1e308,1,1e308,1e308\\n"
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity
+"
+            "O-1,AAA,BUY,1e308,1,1e308,1e308
+"
         )
         with self.assertRaisesRegex(ValueError, "Derived fill"):
             parse_fills(raw)
@@ -123,15 +125,19 @@ class ExecutionTcaTests(unittest.TestCase):
 
     def test_ohlcv_parser_rejects_infinite_values_and_invalid_candles(self):
         infinite = self._csv(
-            "Date,Symbol,Open,High,Low,Close,Volume\\n"
-            "2026-01-01,AAA,10,12,9,11,inf\\n"
+            "Date,Symbol,Open,High,Low,Close,Volume
+"
+            "2026-01-01,AAA,10,12,9,11,inf
+"
         )
         with self.assertRaisesRegex(ValueError, "No valid OHLCV"):
             from execution_intelligence import parse_ohlcv
             parse_ohlcv(infinite)
         invalid_candle = self._csv(
-            "Date,Symbol,Open,High,Low,Close,Volume\\n"
-            "2026-01-01,AAA,10,10.5,9,11,100\\n"
+            "Date,Symbol,Open,High,Low,Close,Volume
+"
+            "2026-01-01,AAA,10,10.5,9,11,100
+"
         )
         with self.assertRaisesRegex(ValueError, "No valid OHLCV"):
             parse_ohlcv(invalid_candle)

@@ -89,7 +89,10 @@ def validate_quote_frame(frame: pd.DataFrame) -> pd.DataFrame:
                    "timestamp": row.get(lower.get("timestamp utc", lower.get("timestamp", "")), None)}
         if payload["timestamp"] is None or pd.isna(payload["timestamp"]):
             payload["timestamp"] = datetime.now(timezone.utc)
-        rows.append(normalize_quote(symbol, "CSV REPLAY", payload))
+        try:
+            rows.append(normalize_quote(symbol, "CSV REPLAY", payload))
+        except (TypeError, ValueError, OverflowError):
+            continue
     if not rows:
         raise ValueError("No valid quote rows found.")
     return pd.DataFrame(rows, columns=QUOTE_COLUMNS)

@@ -78,6 +78,8 @@ def normalize_ohlcv(frame: pd.DataFrame, symbol: str, interval: str, provider: s
     source["timestamp"] = pd.to_datetime(source["timestamp"], utc=True, errors="coerce")
     for col in required + ["volume"]:
         source[col] = pd.to_numeric(source[col], errors="coerce")
+    if np.isinf(source[required + ["volume"]].to_numpy(dtype=float)).any():
+        raise ValueError("OHLCV prices and volume must be finite.")
     source = source.dropna(subset=["timestamp"] + required)
     numeric_cols = required + ["volume"]
     finite_mask = np.isfinite(source[numeric_cols].fillna(0).to_numpy(dtype=float)).all(axis=1)

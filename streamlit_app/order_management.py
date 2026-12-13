@@ -88,6 +88,13 @@ def transition_order(order: dict, action: str, fill_quantity: float = 0.0,
             raise ValueError("Order stop hanya dapat trigger dari status NEW.")
         row["Status"] = "PAPER TRIGGERED"
     elif action in {"FILL", "PARTIAL_FILL"}:
+        try:
+            fill_quantity = float(fill_quantity)
+            fill_price = float(fill_price) if fill_price is not None else None
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Fill quantity and price must be finite numeric values.") from exc
+        if not math.isfinite(fill_quantity) or (fill_price is not None and not math.isfinite(fill_price)):
+            raise ValueError("Fill quantity and price must be finite numeric values.")
         if status == "PAPER NEW" and row.get("Order Type") in {"STOP", "STOP_LIMIT"}:
             raise ValueError("Trigger stop order sebelum mengisi.")
         if fill_quantity <= 0 or fill_quantity > remaining:
