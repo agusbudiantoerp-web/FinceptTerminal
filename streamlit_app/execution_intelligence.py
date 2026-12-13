@@ -398,6 +398,35 @@ def execution_intelligence_page():
                 c.metric("WEIGHTED SLIPPAGE", f"{np.average(grouped['Slippage (bps)'], weights=grouped['Filled Qty']):.2f} bps")
                 d.metric("ALL-IN SHORTFALL", f"{grouped['All-in Shortfall'].sum():,.2f}")
                 st.plotly_chart(px.bar(grouped, x="OrderID", y="All-in Shortfall (bps)", color="Side", title="All-in Implementation Shortfall by Parent Order", template="plotly_dark"), use_container_width=True)
+                benchmark_columns = {
+                    "Arrival": "Slippage (bps)",
+                    "Decision": "Decision Slippage (bps)",
+                    "Market VWAP": "Market VWAP Slippage (bps)",
+                    "Market Close": "Market Close Slippage (bps)",
+                }
+                available_benchmarks = {label: column for label, column in benchmark_columns.items() if column in grouped.columns}
+                if len(available_benchmarks) > 1:
+                    st.subheader("Multi-benchmark execution scorecard")
+                    benchmark_long = grouped.melt(
+                        id_vars=["OrderID", "Side"],
+                        value_vars=list(available_benchmarks.values()),
+                        var_name="Benchmark Metric", value_name="Slippage (bps)",
+                    )
+                    benchmark_long["Benchmark"] = benchmark_long["Benchmark Metric"].map(
+                        {column: label for label, column in available_benchmarks.items()}
+                    )
+                    st.plotly_chart(
+                        px.bar(benchmark_long, x="OrderID", y="Slippage (bps)", color="Benchmark",
+                               barmode="group", facet_col="Side",
+                               title="Signed Slippage by Benchmark (bps)", template="plotly_dark"),
+                        use_container_width=True,
+                    )
+                    st.caption("Positive signed slippage is adverse; negative is price improvement. Benchmark columns are only shown when supplied in the source fills CSV.")
+                if "Venues" in grouped and grouped["Venues"].astype(str).str.len().gt(0).any():
+                    st.subheader("Venue and algorithm attribution")
+                    st.dataframe(grouped[["OrderID", "Symbol", "Side", "Venues", "Algorithms", "Fill Count",
+                                          "Slippage (bps)", "All-in Shortfall (bps)"]],
+                                 use_container_width=True, hide_index=True)
                 st.dataframe(grouped, use_container_width=True, hide_index=True)
                 st.download_button("EXPORT PARENT-ORDER TCA CSV", grouped.to_csv(index=False).encode(), "ulil_parent_order_tca.csv", "text/csv")
             except ValueError as exc:
