@@ -45,6 +45,7 @@ class PortfolioConcentrationTests(unittest.TestCase):
 
     def test_rejects_nonfinite_or_nonpositive_market_values(self):
         bad = self.holdings.copy()
+        bad["Market Value"] = bad["Market Value"].astype(object)
         bad.loc[0, "Market Value"] = np.inf
         with self.assertRaisesRegex(ValueError, "finite"):
             normalize_holdings(bad)
@@ -60,6 +61,7 @@ class PortfolioConcentrationTests(unittest.TestCase):
 
     def test_rejects_boolean_market_values_and_duplicate_columns(self):
         bad = self.holdings.copy()
+        bad["Market Value"] = bad["Market Value"].astype(object)
         bad.loc[0, "Market Value"] = True
         with self.assertRaisesRegex(ValueError, "boolean"):
             normalize_holdings(bad)
