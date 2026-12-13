@@ -384,9 +384,13 @@ def native_backtesting_page():
             "Optimize strategy parameters with native Fincept engine (DSR + PBO)",
             value=False, disabled=not numeric_param_specs, key="native_bt_optimize_enabled",
         )
+        run_native_walk_forward = st.checkbox(
+            "Run native Fincept walk-forward parameter re-optimization",
+            value=False, disabled=not numeric_param_specs, key="native_bt_native_wf_enabled",
+        )
         optimization_method, optimization_objective = "grid", "sharpe"
         optimization_iterations, optimization_seed, optimization_holdout = 100, 7, 0.20
-        if run_optimization:
+        if run_optimization or run_native_walk_forward:
             st.caption("The original Fincept optimizer evaluates the registered strategy for each parameter combination, then calculates Deflated Sharpe Ratio and CSCV Probability of Backtest Overfitting.")
             o1, o2, o3 = st.columns(3)
             with o1:
@@ -441,11 +445,43 @@ def native_backtesting_page():
                 if is_int:
                     low, high, step = int(round(low)), int(round(high)), int(round(step))
                 optimization_ranges[pid] = {"min": low, "max": high, "step": step}
+            if run_native_walk_forward:
+                st.markdown("**Native walk-forward fold design**")
+                wfa, wfb, wfc = st.columns(3)
+                with wfa:
+                    native_wf_splits = int(st.number_input(
+                        "Walk-forward folds", min_value=2, max_value=20, value=5,
+                        key="native_bt_native_wf_splits",
+                    ))
+                    native_wf_mode = st.selectbox(
+                        "Training window mode", ["rolling", "anchored"],
+                        key="native_bt_native_wf_mode",
+                    )
+                with wfb:
+                    native_wf_train_ratio = float(st.slider(
+                        "Training share per fold (%)", min_value=50, max_value=90, value=70, step=5,
+                        key="native_bt_native_wf_ratio",
+                    )) / 100.0
+                    native_wf_purge = int(st.number_input(
+                        "Purge bars", min_value=0, max_value=10000, value=0,
+                        key="native_bt_native_wf_purge",
+                    ))
+                with wfc:
+                    native_wf_embargo = int(st.number_input(
+                        "Embargo bars", min_value=0, max_value=10000, value=0,
+                        key="native_bt_native_wf_embargo",
+                    ))
+                    st.caption("Each fold selects parameters on its training slice, then evaluates the winner on the later test slice.")
+            else:
+                native_wf_splits, native_wf_mode = 5, "rolling"
+                native_wf_train_ratio, native_wf_purge, native_wf_embargo = 0.7, 0, 0
         else:
             optimization_ranges = {}
+            native_wf_splits, native_wf_mode = 5, "rolling"
+            native_wf_train_ratio, native_wf_purge, native_wf_embargo = 0.7, 0, 0
 
         st.subheader("Monte Carlo robustness")
-        run_monte_carlo = st.checkbox("Run Monte Carlo after the backtest", value=False, disabled=run_optimization, key="native_bt_mc_enabled")
+        run_monte_carlo = st.checkbox("Run Monte Carlo after the backtest", value=False, disabled=(run_optimization or run_native_walk_forward), key="native_bt_mc_enabled")
         mc_method = "block_bootstrap"
         mc_simulations, mc_seed, mc_block_size, mc_ruin_level = 2000, 42, 20.0, 0.5
         if run_monte_carlo:
@@ -546,14 +582,23 @@ def native_backtesting_page():
                 "params": params,
             },
         }
-        if run_optimization:
+        if run_optimization or run_native_walk_forward:
             payload.update({
                 "paramRanges": optimization_ranges,
                 "optimizeMethod": optimization_method,
                 "optimizeObjective": optimization_objective,
                 "maxIterations": optimization_iterations,
                 "seed": optimization_seed,
-                "holdoutFraction": optimization_holdout,
+                "holdoutFraction": optimization_holdout if run_optimization else 0.0,
+            })
+        if run_native_walk_forward:
+            payload.update({
+                "maxIterations": min(optimization_iterations, 2000),
+                "wfSplits": native_wf_splits,
+                "wfTrainRatio": native_wf_train_ratio,
+                "wfMode": native_wf_mode,
+                "purgeBars": native_wf_purge,
+                "embargoBars": native_wf_embargo,
             })
         if run_monte_carlo:
             payload.update({
@@ -563,8 +608,8 @@ def native_backtesting_page():
                 "mcBlockSize": mc_block_size,
                 "mcRuinLevel": mc_ruin_level,
             })
-        if run_optimization and (use_holdout or use_walk_forward):
-            st.error("Native parameter optimization uses its own optional untouched holdout. Turn off the frozen-parameter validation options.")
+        if (run_optimization or run_native_walk_forward) and (use_holdout or use_walk_forward):
+            st.error("Native parameter optimization/walk-forward has its own validation design. Turn off the frozen-parameter validation options.")
             return
         if use_holdout and use_walk_forward:
             st.error("Choose either a single holdout or rolling walk-forward validation, not both.")
@@ -576,6 +621,8 @@ def native_backtesting_page():
                 diagnostics = ""
                 if run_optimization:
                     result, diagnostics = _native_backtest_call("optimize", payload, timeout=2700)
+                elif run_native_walk_forward:
+                    result, diagnostics = _native_backtest_call("walk_forward", payload, timeout=2700)
                 elif use_walk_forward:
                     windows = build_walk_forward_windows(
                         start, end, wf_train_days, wf_test_days, wf_step_days
@@ -667,8 +714,59 @@ def native_backtesting_page():
                 monte_carlo_result = mc_response.get("data") or {}
             except Exception as exc:
                 st.warning(f"Backtest completed, but Monte Carlo did not: {exc}")
-        if run_optimization:
+        if run_optimization or run_native_walk_forward:
             st.session_state["native_bt_last_optimization"] = data
+            if run_native_walk_forward:
+                st.subheader("Native Fincept optimized walk-forward results")
+                wf_metrics = [
+                    ("Compounded OOS return", data.get("compoundedOosReturn"), "percent"),
+                    ("OOS Sharpe", data.get("oosSharpe"), "number"),
+                    ("Average OOS Sharpe", data.get("avgOosSharpe"), "number"),
+                    ("Average IS Sharpe", data.get("avgIsSharpe"), "number"),
+                    ("Degradation ratio", data.get("degradationRatio"), "number"),
+                    ("Walk-forward efficiency", data.get("walkForwardEfficiency"), "percent"),
+                    ("OOS coverage", data.get("oosCoverage"), "percent"),
+                    ("Robustness score", data.get("robustnessScore"), "percent"),
+                ]
+                wf_cols = st.columns(4)
+                for wf_col, (label, value, kind) in zip(wf_cols * 2, wf_metrics):
+                    shown = "—" if value is None else (
+                        f"{float(value) * 100:.2f}%" if kind == "percent" else f"{float(value):.3f}"
+                    )
+                    wf_col.metric(label, shown)
+                fold_rows = data.get("windows") or []
+                if fold_rows:
+                    st.subheader("Fold-by-fold parameter selection and OOS results")
+                    st.dataframe(pd.DataFrame(fold_rows), use_container_width=True, hide_index=True)
+                equity_rows = data.get("oosEquity") or []
+                if equity_rows:
+                    equity_frame = pd.DataFrame(equity_rows)
+                    equity_frame["date"] = pd.to_datetime(equity_frame["date"], errors="coerce")
+                    wf_fig = go.Figure(go.Scatter(
+                        x=equity_frame["date"], y=equity_frame["equity"],
+                        mode="lines", name="Stitched out-of-sample equity",
+                    ))
+                    wf_fig.update_layout(template="plotly_dark", height=420, title="Native optimized walk-forward equity")
+                    st.plotly_chart(wf_fig, use_container_width=True)
+                if data.get("paramStability"):
+                    st.subheader("Parameter stability across folds")
+                    st.json(data["paramStability"])
+                if data.get("warnings"):
+                    for warning in data["warnings"]:
+                        if isinstance(warning, dict):
+                            st.warning(str(warning.get("message") or warning))
+                st.download_button(
+                    "EXPORT NATIVE WALK-FORWARD REPORT JSON",
+                    json.dumps(data, indent=2, ensure_ascii=False, default=str).encode("utf-8"),
+                    "native_fincept_optimized_walk_forward.json",
+                    "application/json",
+                )
+                st.caption("Each fold independently optimizes on its training window and evaluates the selected parameter set on the subsequent test window. Purge and embargo reduce temporal leakage; no method removes market-regime or data bias.")
+                if diagnostics:
+                    with st.expander("Walk-forward engine diagnostics"):
+                        st.code(diagnostics[-8000:])
+                return
+
             st.subheader("Native Fincept parameter optimization")
             best_perf = data.get("bestPerformance") or {}
             best_params = data.get("bestParameters") or {}
