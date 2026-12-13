@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -7,14 +9,59 @@ import streamlit as st
 from intelligence import _gdelt_headlines, _google_news_rss, enrich_news_frame
 
 
+def normalize_watch_tickers(raw: str, max_items: int = 12) -> list[str]:
+    if isinstance(max_items, bool) or not isinstance(max_items, int) or not 1 <= max_items <= 50:
+        raise ValueError("Batas ticker harus integer antara 1 dan 50.")
+    seen: set[str] = set()
+    tickers: list[str] = []
+    for token in str(raw or "").split(","):
+        ticker = token.strip().upper()
+        if not ticker:
+            continue
+        if len(ticker) > 32 or not re.fullmatch(r"[A-Z0-9.^=_-]+", ticker):
+            continue
+        if ticker not in seen:
+            seen.add(ticker)
+            tickers.append(ticker)
+        if len(tickers) >= max_items:
+            break
+    return tickers
+
+
 def _collect(query: str, limit: int) -> pd.DataFrame:
-    frames = [_gdelt_headlines(query, limit), _google_news_rss(query, limit)]
-    valid = [frame for frame in frames if frame is not None and not frame.empty]
-    if not valid:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("Batas headline harus integer antara 1 dan 100.")
+    query = str(query or "").strip()
+    if not query:
         return pd.DataFrame()
-    return enrich_news_frame(pd.concat(valid, ignore_index=True)).sort_values(
-        "Published", ascending=False, na_position="last"
-    ).head(limit).reset_index(drop=True)
+    frames = []
+    # A failing provider must not suppress the other independent news source.
+    for provider in (_gdelt_headlines, _google_news_rss):
+        try:
+            frame = provider(query, limit)
+            if isinstance(frame, pd.DataFrame) and not frame.empty:
+                frames.append(frame.copy())
+        except Exception:
+            continue
+    if not frames:
+        return pd.DataFrame()
+    combined = enrich_news_frame(pd.concat(frames, ignore_index=True))
+    if combined.empty:
+        return combined
+    combined["_published_sort"] = pd.to_datetime(combined["Published"], errors="coerce", utc=True)
+    combined = combined.sort_values("_published_sort", ascending=False, na_position="last")
+    return combined.drop(columns=["_published_sort"]).head(limit).reset_index(drop=True)
+
+
+def _safe_return_pct(prices: pd.Series, periods: int) -> float | None:
+    values = pd.to_numeric(prices, errors="coerce").dropna()
+    if len(values) <= periods:
+        return None
+    start, end = float(values.iloc[-(periods + 1)]), float(values.iloc[-1])
+    if not (pd.notna(start) and pd.notna(end)) or start <= 0 or end <= 0:
+        return None
+    result = (end / start - 1.0) * 100.0
+    return float(result) if pd.notna(result) and abs(result) != float("inf") else None
 
 
 def news_workspace_page(history, close_series, fmt):
@@ -31,7 +78,7 @@ def news_workspace_page(history, close_series, fmt):
                      "United States": " United States OR Federal Reserve OR Wall Street",
                      "China": " China OR PBOC OR yuan", "Australia": " Australia OR RBA OR ASX"}[region]
     tickers_raw = st.text_input("Ticker watch (comma-separated)", "BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, AAPL, MSFT, NVDA", key="niw_tickers")
-    tickers = list(dict.fromkeys(x.strip().upper() for x in tickers_raw.split(",") if x.strip()))[:12]
+    tickers = normalize_watch_tickers(tickers_raw)
     col_a, col_b = st.columns([1, 4])
     with col_a:
         refresh = st.button("↻ REFRESH NEWS WIRE", type="primary", key="niw_refresh", use_container_width=True)
@@ -52,8 +99,9 @@ def news_workspace_page(history, close_series, fmt):
             result = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
             if not result.empty:
                 result = enrich_news_frame(result)
-                result = result.drop_duplicates(subset=["URL"] if result["URL"].fillna("").astype(str).str.strip().ne("").any() else ["Headline"])
-                result = result.sort_values("Published", ascending=False, na_position="last").head(limit * 2)
+                result["_published_sort"] = pd.to_datetime(result["Published"], errors="coerce", utc=True)
+                result = result.sort_values("_published_sort", ascending=False, na_position="last")
+                result = result.drop(columns=["_published_sort"]).head(limit * 2)
             st.session_state["niw_news"] = result.reset_index(drop=True)
             st.session_state["niw_refreshed"] = pd.Timestamp.utcnow().isoformat()
     frame = st.session_state.get("niw_news", pd.DataFrame())
@@ -97,8 +145,8 @@ def news_workspace_page(history, close_series, fmt):
         for ticker in tickers:
             matched = frame[frame.get("Matched ticker", pd.Series("", index=frame.index)).eq(ticker)]
             prices = close_series(history(ticker, "1mo"))
-            daily = float(prices.pct_change().iloc[-1] * 100) if len(prices) > 1 else None
-            week = float((prices.iloc[-1] / prices.iloc[-6] - 1) * 100) if len(prices) > 5 else None
+            daily = _safe_return_pct(prices, 1)
+            week = _safe_return_pct(prices, 5)
             rows.append({"Ticker": ticker, "Headlines": len(matched), "Positive": int(matched["Sentiment"].eq("Positive").sum()),
                          "Negative": int(matched["Sentiment"].eq("Negative").sum()), "Latest daily move %": daily,
                          "Approx. 5-session move %": week})
