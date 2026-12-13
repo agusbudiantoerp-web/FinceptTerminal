@@ -103,3 +103,61 @@ def test_alert_can_be_disabled_and_reenabled(tmp_path):
     evaluate_price_alerts({"BBCA.JK":90},db)
     assert len(evaluate_price_alerts({"BBCA.JK":110},db))==1
     assert not set_price_alert_enabled(99999,True,db)
+
+
+def test_bulk_import_is_atomic_when_later_row_is_invalid(tmp_path):
+    db = tmp_path / "watchlist.sqlite3"
+    frame = pd.DataFrame({"Symbol": ["AAPL", "BAD SYMBOL"], "Group": ["US", "IDX"]})
+    with pytest.raises(ValueError, match="Invalid ticker"):
+        import_watchlist_csv(frame, db)
+    assert get_watchlist(db).empty
+
+
+def test_bulk_import_rejects_ambiguous_columns_and_oversized_file(tmp_path):
+    db = tmp_path / "watchlist.sqlite3"
+    duplicate = pd.DataFrame([["AAPL", "MSFT"]], columns=["Symbol", " symbol "])
+    with pytest.raises(ValueError, match="ambiguous"):
+        import_watchlist_csv(duplicate, db)
+    with pytest.raises(ValueError, match="10,000"):
+        import_watchlist_csv(pd.DataFrame({"Symbol": ["AAPL"] * 10001}), db)
+
+
+@pytest.mark.parametrize("symbol", ["BAD SYMBOL", "AAPL;DROP", "../AAPL", "AAPL/US", ""])
+def test_add_symbol_rejects_unsafe_ticker_characters(tmp_path, symbol):
+    with pytest.raises(ValueError):
+        add_symbol(symbol, db_path=tmp_path / "watchlist.sqlite3")
+
+
+@pytest.mark.parametrize("threshold", [True, False, float("nan"), float("inf"), 0, -1, "not-a-number"])
+def test_alert_threshold_rejects_boolean_and_invalid_numbers(tmp_path, threshold):
+    db = tmp_path / "watchlist.sqlite3"
+    add_symbol("AAPL", db_path=db)
+    with pytest.raises(ValueError):
+        add_price_alert("AAPL", "ABOVE", threshold, db)
+
+
+def test_boolean_quote_is_ignored_and_does_not_set_alert_baseline(tmp_path):
+    db = tmp_path / "watchlist.sqlite3"
+    add_symbol("AAPL", db_path=db)
+    add_price_alert("AAPL", "ABOVE", 100, db)
+    assert evaluate_price_alerts({"AAPL": True}, db).empty
+    assert evaluate_price_alerts({"AAPL": 90}, db).empty
+    assert len(evaluate_price_alerts({"AAPL": 110}, db)) == 1
+
+
+def test_alert_history_limit_is_strictly_bounded(tmp_path):
+    db = tmp_path / "watchlist.sqlite3"
+    with pytest.raises(ValueError):
+        get_alert_history(limit=True, db_path=db)
+    with pytest.raises(ValueError):
+        get_alert_history(limit=1001, db_path=db)
+
+
+def test_alert_toggle_rejects_non_boolean_state(tmp_path):
+    db = tmp_path / "watchlist.sqlite3"
+    add_symbol("AAPL", db_path=db)
+    alert_id = add_price_alert("AAPL", "ABOVE", 100, db)
+    with pytest.raises(ValueError):
+        set_price_alert_enabled(alert_id, "false", db)
+    with pytest.raises(ValueError):
+        set_price_alert_enabled(True, True, db)
