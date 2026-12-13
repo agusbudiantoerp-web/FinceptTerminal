@@ -206,7 +206,8 @@ def reconcile_ems_fills(schedule: pd.DataFrame, fills: pd.DataFrame,
     grouped = f.groupby("Child Order ID", sort=False).agg(
         **{"Actual Filled Qty": ("Fill Qty", "sum"),
            "Actual Fill Notional": ("Fill Notional", "sum"),
-           "Execution Count": ("Fill Qty", "size")}
+           "Execution Count": ("Fill Qty", "size"),
+           "Execution IDs": ("Execution ID", lambda values: "|".join(sorted(values[values.ne("")].unique())))}
     )
     grouped["Actual Average Fill Price"] = grouped["Actual Fill Notional"] / grouped["Actual Filled Qty"]
     if not np.isfinite(grouped[["Actual Filled Qty", "Actual Fill Notional", "Actual Average Fill Price"]].to_numpy(dtype=float)).all():
@@ -239,6 +240,7 @@ def reconcile_ems_fills(schedule: pd.DataFrame, fills: pd.DataFrame,
             "Actual Average Fill Price": avg_price,
             "Price Difference (bps)": price_diff,
             "Execution Count": int(actual["Execution Count"]) if actual is not None else 0,
+            "Execution IDs": str(actual["Execution IDs"]) if actual is not None else "",
             "Status": status,
         })
     result = pd.DataFrame(rows)
@@ -251,7 +253,7 @@ def reconcile_ems_fills(schedule: pd.DataFrame, fills: pd.DataFrame,
             "Unfilled Qty": 0.0, "Planned Price": None,
             "Actual Average Fill Price": float(actual["Actual Average Fill Price"]),
             "Price Difference (bps)": None, "Execution Count": int(actual["Execution Count"]),
-            "Status": "UNKNOWN_CHILD",
+            "Execution IDs": str(actual["Execution IDs"]), "Status": "UNKNOWN_CHILD",
         }
     status_counts = result["Status"].value_counts()
     report = {
@@ -263,6 +265,8 @@ def reconcile_ems_fills(schedule: pd.DataFrame, fills: pd.DataFrame,
         "Price Variance": int(status_counts.get("PRICE_VARIANCE", 0)),
         "Overfilled": int(status_counts.get("OVERFILLED", 0)),
         "Unknown Child IDs": len(unknown),
+        "Execution IDs Present": bool(f["Execution ID"].ne("").all() and f["Execution ID"].nunique() == len(f)),
+        "Execution ID Count": int(f["Execution ID"].ne("").sum()),
         "Gate Status": ("MATCHED" if result["Status"].eq("FILLED").all() else ("EXCEPTION" if any(status_counts.get(k, 0) for k in ("OVERFILLED", "UNKNOWN_CHILD", "PRICE_VARIANCE")) else "INCOMPLETE")),
         "Broker Routed": False,
     }
@@ -322,9 +326,17 @@ def summarize_parent_fill(reconciliation: pd.DataFrame, parent_order: dict) -> d
     notional = float((actual_qty[valid] * prices[valid]).sum())
     if not math.isfinite(notional) or notional <= 0:
         raise ValueError("Aggregated execution notional must be finite and positive.")
+    if "Execution IDs" not in reconciliation.columns:
+        raise ValueError("Cannot post an aggregate EMS fill without unique Execution IDs; use an incremental execution report.")
+    execution_ids = reconciliation.loc[actual_qty.gt(0), "Execution IDs"].fillna("").astype(str)
+    if execution_ids.eq("").any():
+        raise ValueError("Every reported fill must carry Execution IDs before portfolio posting.")
+    flattened_ids = [item for group in execution_ids for item in group.split("|") if item]
+    if not flattened_ids or len(flattened_ids) != len(set(flattened_ids)):
+        raise ValueError("Execution IDs must be present and unique across the complete incremental report.")
     identity_rows = reconciliation[[
         "Parent Order ID", "Child Order ID", "Symbol", "Side", "Planned Qty",
-        "Planned Price", "Actual Filled Qty", "Actual Average Fill Price", "Status",
+        "Planned Price", "Actual Filled Qty", "Actual Average Fill Price", "Execution IDs", "Status",
     ]].copy()
     identity_rows = identity_rows.sort_values("Child Order ID", kind="stable")
     identity_payload = identity_rows.to_dict("records")
@@ -335,6 +347,8 @@ def summarize_parent_fill(reconciliation: pd.DataFrame, parent_order: dict) -> d
         "Order ID": order_id, "Symbol": symbol, "Side": side,
         "Fill Quantity": total_qty, "Fill Price": notional / total_qty,
         "Remaining After Fill": max(0.0, remaining - total_qty),
+        "Execution IDs": flattened_ids,
+        "Execution Count": len(flattened_ids),
         "Reconciliation Key": reconciliation_key,
         "Execution Mode": "PAPER LEDGER POST PREVIEW",
         "Broker Routed": False,
