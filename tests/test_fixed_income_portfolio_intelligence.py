@@ -18,7 +18,7 @@ def test_duration_convexity_and_dv01_positive():
     assert r["price"] > 0
     assert r["modified_duration"] > 0
     assert r["convexity"] > 0
-    assert r["dv01_per_face" > 0
+    assert r["dv01_per_face"] > 0
 
 
 def test_portfolio_aggregation_and_key_rate_dv01():
