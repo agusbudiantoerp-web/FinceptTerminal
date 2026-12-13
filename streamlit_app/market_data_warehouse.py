@@ -57,6 +57,8 @@ def normalize_ohlcv(frame: pd.DataFrame, symbol: str, interval: str, provider: s
         raise ValueError("Data provider is required.")
     source = frame.copy()
     source.columns = [str(c).strip().lower().replace(" ", "_") for c in source.columns]
+    if source.columns.has_duplicates or any(not str(c).strip() for c in source.columns):
+        raise ValueError("OHLCV columns must be unique and non-empty after normalization.")
     if "timestamp" not in source.columns:
         if "datetime" in source.columns:
             source = source.rename(columns={"datetime": "timestamp"})
@@ -70,6 +72,9 @@ def normalize_ohlcv(frame: pd.DataFrame, symbol: str, interval: str, provider: s
         raise ValueError("Missing OHLC columns: " + ", ".join(missing))
     if "volume" not in source.columns:
         source["volume"] = np.nan
+    if any(source[col].map(lambda value: isinstance(value, (bool, np.bool_))).any()
+           for col in required + (["volume"] if "volume" in source.columns else [])):
+        raise ValueError("OHLCV numeric fields cannot contain boolean values.")
     source["timestamp"] = pd.to_datetime(source["timestamp"], utc=True, errors="coerce")
     for col in required + ["volume"]:
         source[col] = pd.to_numeric(source[col], errors="coerce")
@@ -92,14 +97,24 @@ def normalize_ohlcv(frame: pd.DataFrame, symbol: str, interval: str, provider: s
 def ingest_bars(frame: pd.DataFrame, path: str | None = None) -> int:
     if frame is None or frame.empty:
         return 0
+    if frame.columns.has_duplicates:
+        raise ValueError("Warehouse ingestion columns must be unique.")
     missing = [column for column in BAR_COLUMNS if column not in frame.columns]
     if missing:
         raise ValueError("Normalized bars are missing columns: " + ", ".join(missing))
     clean = frame[BAR_COLUMNS].copy()
+    numeric_input = [column for column in ("open", "high", "low", "close", "volume") if column in clean]
+    if any(clean[column].map(lambda value: isinstance(value, (bool, np.bool_))).any()
+           for column in numeric_input):
+        raise ValueError("Warehouse numeric fields cannot contain boolean values.")
     for column in ("symbol", "interval", "provider", "timestamp"):
         clean[column] = clean[column].astype("string").str.strip()
         if clean[column].isna().any() or clean[column].eq("").any():
             raise ValueError(f"Warehouse {column} values cannot be blank.")
+    parsed_timestamps = pd.to_datetime(clean["timestamp"], utc=True, errors="coerce")
+    if parsed_timestamps.isna().any():
+        raise ValueError("Warehouse timestamps must be valid UTC-convertible datetimes.")
+    clean["timestamp"] = parsed_timestamps.dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     for column in ("open", "high", "low", "close"):
         clean[column] = pd.to_numeric(clean[column], errors="coerce")
     clean["volume"] = pd.to_numeric(clean["volume"], errors="coerce")
@@ -131,13 +146,16 @@ def ingest_quotes(frame: pd.DataFrame, path: str | None = None) -> int:
     required = {"Symbol", "Timestamp UTC", "Last", "Provider"}
     if frame is None or frame.empty or not required.issubset(frame.columns):
         raise ValueError("Quote frame must include Symbol, Timestamp UTC, Last and Provider.")
+    if frame.columns.has_duplicates:
+        raise ValueError("Quote archive columns must be unique.")
     rows = []
     for _, row in frame.iterrows():
         symbol = str(row["Symbol"]).strip().upper()
-        timestamp = str(row["Timestamp UTC"]).strip()
+        parsed_timestamp = pd.to_datetime(row["Timestamp UTC"], utc=True, errors="coerce")
+        timestamp = parsed_timestamp.strftime("%Y-%m-%dT%H:%M:%S.%fZ") if pd.notna(parsed_timestamp) else ""
         provider = str(row["Provider"]).strip()
         price = _num(row["Last"])
-        if not symbol or symbol.lower() in {"nan", "none"} or not timestamp or timestamp.lower() in {"nan", "none"}:
+        if not symbol or symbol.lower() in {"nan", "none"} or not timestamp:
             continue
         if not provider or provider.lower() in {"nan", "none"} or price is None or price <= 0:
             continue
@@ -158,6 +176,8 @@ def ingest_quotes(frame: pd.DataFrame, path: str | None = None) -> int:
 
 
 def _num(value):
+    if isinstance(value, (bool, np.bool_)):
+        return None
     try:
         number = float(value)
         return number if np.isfinite(number) else None
