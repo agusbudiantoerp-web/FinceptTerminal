@@ -11,6 +11,10 @@ def normalize_asset_returns(frame: pd.DataFrame, min_observations: int = 30) -> 
             or isinstance(min_observations, (bool, np.bool_)) or min_observations < 3):
         raise ValueError("Minimum observations harus berupa integer minimal 3.")
     data = frame.copy()
+    if data.columns.has_duplicates:
+        raise ValueError("Nama kolom return tidak boleh duplikat.")
+    if data.drop(columns=["Date"]).apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+        raise ValueError("Return aset tidak boleh berisi nilai boolean.")
     assets = [str(c).strip() for c in data.columns if c != "Date"]
     if not assets or len(set(assets)) != len(assets) or any(not x for x in assets):
         raise ValueError("Nama aset harus unik dan tidak boleh kosong.")
@@ -33,6 +37,8 @@ def normalize_asset_returns(frame: pd.DataFrame, min_observations: int = 30) -> 
 def _validated_weights(assets: list[str], weights: dict[str, float]) -> pd.Series:
     if not isinstance(weights, dict) or set(assets) != set(weights):
         raise ValueError("Bobot harus tersedia tepat untuk semua aset.")
+    if any(isinstance(value, (bool, np.bool_)) for value in weights.values()):
+        raise ValueError("Bobot tidak boleh berupa nilai boolean.")
     try:
         w = pd.Series({k: float(v) for k, v in weights.items()}, dtype=float).reindex(assets)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -98,6 +104,10 @@ def calculate_multi_asset_risk(returns_frame: pd.DataFrame, weights: dict[str, f
     if factor_frame is not None:
         if "Date" not in factor_frame.columns or len(factor_frame.columns) < 2: raise ValueError("Factor CSV harus berisi Date dan minimal satu faktor.")
         ff = factor_frame.copy()
+        if ff.columns.has_duplicates:
+            raise ValueError("Nama kolom faktor tidak boleh duplikat.")
+        if ff.drop(columns=["Date"]).apply(lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_))).any()).any():
+            raise ValueError("Return faktor tidak boleh berisi nilai boolean.")
         if ff["Date"].duplicated().any():
             raise ValueError("Tanggal faktor harus valid dan unik.")
         ff["Date"] = pd.to_datetime(ff["Date"], errors="coerce", utc=True)
