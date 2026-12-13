@@ -103,7 +103,8 @@ def create_account(account_id: str, account_name: str, initial_cash: float,
 
 
 def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
-              fees: float = 0.0, path: str | Path | None = None) -> dict[str, Any]:
+              fees: float = 0.0, path: str | Path | None = None,
+              idempotency_key: str | None = None) -> dict[str, Any]:
     account_id = str(account_id or "PAPER-DEFAULT").strip().upper()
     try:
         qty = float(event.get("Fill Quantity") or 0)
@@ -122,7 +123,9 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
     if not math.isfinite(gross) or not math.isfinite(gross + fees):
         raise ValueError("Fill notional harus finite; quantity × price overflow.");
     cumulative = float(order.get("Filled Quantity", 0))
-    fill_key = f"{order_id}:{cumulative:.10f}"
+    fill_key = str(idempotency_key or f"{order_id}:{cumulative:.10f}").strip()
+    if not fill_key or len(fill_key) > 240:
+        raise ValueError("Fill idempotency key must be non-empty and at most 240 characters.")
     initialize_ledger(path)
     with _db(path) as conn:
         if conn.execute("SELECT 1 FROM portfolio_transactions WHERE fill_key=?", (fill_key,)).fetchone():
