@@ -207,11 +207,44 @@ def validate_optimization_request(payload: dict) -> None:
         raise ValueError("Holdout fraction must be between 0 and 0.5.")
 
 
+
+def validate_native_walk_forward_request(payload: dict) -> None:
+    """Validate native optimizer walk-forward fold controls."""
+    validate_optimization_request(payload)
+    for field, default, low, high in (
+        ("wfSplits", 5, 2, 20), ("purgeBars", 0, 0, 10000), ("embargoBars", 0, 0, 10000)
+    ):
+        value = payload.get(field, default)
+        if isinstance(value, bool):
+            raise ValueError(f"{field} must be an integer.")
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{field} must be an integer.") from None
+        if not math.isfinite(number) or not number.is_integer() or not low <= number <= high:
+            raise ValueError(f"{field} must be an integer between {low} and {high}.")
+    ratio = payload.get("wfTrainRatio", 0.7)
+    if isinstance(ratio, bool):
+        raise ValueError("Walk-forward training ratio must be between 0.5 and 0.9.")
+    try:
+        ratio = float(ratio)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Walk-forward training ratio must be between 0.5 and 0.9.") from None
+    if not math.isfinite(ratio) or not 0.5 <= ratio <= 0.9:
+        raise ValueError("Walk-forward training ratio must be between 0.5 and 0.9.")
+    mode = payload.get("wfMode", "rolling")
+    if not isinstance(mode, str) or mode not in {"rolling", "anchored"}:
+        raise ValueError("Walk-forward mode must be rolling or anchored.")
+
+
 def _native_backtest_call(command: str, payload: dict, timeout: int = 600):
     if command in {"run_backtest", "monte_carlo", "optimize"}:
         validate_backtest_request(payload)
     if command == "optimize":
         validate_optimization_request(payload)
+    if command == "walk_forward":
+        validate_backtest_request(payload)
+        validate_native_walk_forward_request(payload)
     if command == "monte_carlo":
         validate_monte_carlo_request(payload)
     if not PROVIDER.is_file():
