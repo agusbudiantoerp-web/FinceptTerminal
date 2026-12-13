@@ -110,13 +110,16 @@ def normalize_event_register(frame: pd.DataFrame) -> pd.DataFrame:
 
 def estimate_event_impact(event: dict[str, Any], shares: float) -> dict[str, float | str]:
     shares = float(shares)
-    if not math.isfinite(shares) or shares < 0:
+    if isinstance(shares, bool) or not math.isfinite(shares) or shares < 0:
         raise ValueError("Jumlah saham harus finite dan tidak negatif.")
     kind = str(event.get("event_type", "")).upper()
     if kind not in EVENT_TYPES:
         raise ValueError("Event type tidak dikenal.")
     def number(key: str) -> float:
-        value = float(event.get(key, 0) or 0)
+        raw = event.get(key, 0)
+        if isinstance(raw, bool):
+            raise ValueError(f"{key} harus berupa angka finite dan tidak negatif.")
+        value = float(raw or 0)
         if not math.isfinite(value) or value < 0:
             raise ValueError(f"{key} harus finite dan tidak negatif.")
         return value
@@ -144,6 +147,10 @@ def estimate_event_impact(event: dict[str, Any], shares: float) -> dict[str, flo
     elif kind == "SPIN_OFF":
         result["estimated_shares_after"] = shares
         result["estimated_child_shares"] = shares * number("child_shares_per_parent")
+    # Guard every derived amount: finite inputs can still overflow when multiplied.
+    for key, value in result.items():
+        if key != "event_type" and (not isinstance(value, (int, float)) or not math.isfinite(float(value))):
+            raise ValueError(f"Hasil estimasi {key} melampaui rentang numerik yang aman.")
     return result
 
 def corporate_action_event_intelligence_page() -> None:
