@@ -408,9 +408,14 @@ def enrich_news_frame(frame: pd.DataFrame) -> pd.DataFrame:
     for column in ("Headline", "URL", "Publisher", "Source", "Published"):
         if column not in result:
             result[column] = ""
-    result["Headline"] = result["Headline"].fillna("").astype(str).str.strip()
+    result["Headline"] = result["Headline"].fillna("").astype(str).str.strip().str.slice(0, 1000)
     result = result[result["Headline"].ne("")]
-    result["URL"] = result["URL"].fillna("").astype(str).str.strip()
+    result["URL"] = result["URL"].fillna("").astype(str).str.strip().str.slice(0, 2048)
+    # Provider payloads are untrusted: only expose absolute HTTP(S) article links.
+    valid_url = result["URL"].str.match(r"^https?://[^\\s]+$", case=False, na=False)
+    result.loc[~valid_url, "URL"] = ""
+    for column, maximum in (("Publisher", 200), ("Source", 100), ("Published", 100)):
+        result[column] = result[column].fillna("").astype(str).str.strip().str.slice(0, maximum)
     result["_dedupe"] = result["URL"].where(result["URL"].ne(""), result["Headline"].str.casefold())
     result = result.drop_duplicates(subset=["_dedupe"], keep="first").drop(columns=["_dedupe"])
     tags = result["Headline"].map(classify_news_headline).apply(pd.Series)
