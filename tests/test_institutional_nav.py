@@ -63,3 +63,16 @@ def test_stale_marks_and_snapshot_history_are_persisted_idempotently(tmp_path):
     history = load_nav_history("A1", path)
     assert len(history) == 1
     assert float(history.iloc[0]["nav"]) == 255000
+
+
+def test_nav_rejects_boolean_numeric_inputs_duplicate_columns_and_overflow():
+    with pytest.raises(ValueError, match="boolean"):
+        build_nav_snapshot(account(), positions(), True, marks(), date(2026, 12, 12))
+    bad = marks(); bad.loc[0, "Price"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        build_nav_snapshot(account(), positions(), 100000, bad, date(2026, 12, 12))
+    duplicate = pd.DataFrame([[ "BBCA", 9500, "IDR", "2026-12-12", "extra" ]], columns=["Symbol", "Price", "Currency", "Valuation Date", "Symbol"])
+    with pytest.raises(ValueError, match="unique"):
+        build_nav_snapshot(account(), positions(), 100000, duplicate, date(2026, 12, 12))
+    with pytest.raises(ValueError, match="bilangan bulat"):
+        build_nav_snapshot(account(), positions(), 100000, marks(), date(2026, 12, 12), True)
