@@ -184,8 +184,11 @@ def reconcile_ems_fills(schedule: pd.DataFrame, fills: pd.DataFrame,
     if "Execution ID" in f.columns:
         if f["Execution ID"].isna().any() or f["Execution ID"].astype(str).str.strip().eq("").any():
             raise ValueError("Execution ID cannot be empty when supplied.")
-        if f["Execution ID"].astype(str).duplicated().any():
+        f["Execution ID"] = f["Execution ID"].astype(str).str.strip()
+        if f["Execution ID"].duplicated().any():
             raise ValueError("Duplicate Execution ID detected; remove duplicate reports before reconciliation.")
+    else:
+        f["Execution ID"] = ""
     f["Fill Notional"] = f["Fill Qty"] * f["Fill Price"]
     if not np.isfinite(f["Fill Notional"].to_numpy(dtype=float)).all():
         raise ValueError("Fill notional overflowed.")
