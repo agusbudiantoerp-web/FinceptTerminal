@@ -116,6 +116,15 @@ def normalize_performance(close_matrix: pd.DataFrame) -> pd.DataFrame:
     return normalized
 
 
+def annualization_for_interval(interval: str) -> int:
+    """Return the conventional annual observation count for the selected bar interval."""
+    mapping = {"1d": 252, "1wk": 52, "1mo": 12}
+    try:
+        return mapping[str(interval).strip().lower()]
+    except KeyError as exc:
+        raise ValueError("Interval must be one of: 1d, 1wk, 1mo.") from exc
+
+
 def calculate_cross_asset_risk(close_matrix: pd.DataFrame, annualization: int = 252) -> pd.DataFrame:
     """Calculate per-asset risk from observed close-to-close returns, without filling missing bars."""
     if (not isinstance(annualization, (int, np.integer))
@@ -298,7 +307,8 @@ def market_data_hub_page() -> None:
                                "ulil_market_correlation.csv", "text/csv")
         else:
             st.info(f"At least two instruments need {min_obs} overlapping daily returns for correlation analysis.")
-        risk_frame = calculate_cross_asset_risk(close_matrix)
+        risk_annualization = annualization_for_interval(interval) if source_mode == "Yahoo Finance" else 252
+        risk_frame = calculate_cross_asset_risk(close_matrix, annualization=risk_annualization)
         if not risk_frame.empty:
             risk_frame = risk_frame.sort_values("Annualized volatility %", ascending=False)
             st.dataframe(risk_frame, use_container_width=True, hide_index=True, column_config={
@@ -309,7 +319,7 @@ def market_data_hub_page() -> None:
             })
             st.download_button("EXPORT CROSS-ASSET RISK (CSV)", risk_frame.to_csv(index=False).encode("utf-8"),
                                "ulil_cross_asset_risk.csv", "text/csv")
-    st.caption("Risk statistics use available daily close-to-close returns, 252 trading-day annualization and observed sample drawdowns. Different exchange holidays, currencies and trading hours are not normalized.")
+    st.caption(f"Risk statistics use observed close-to-close returns, {risk_annualization} observations/year for the selected bar interval and observed sample drawdowns. Uploaded CSV is assumed daily (252 observations/year). Different exchange holidays, currencies and trading hours are not normalized.")
     st.subheader("Historical bars")
     selected = st.selectbox("Inspect instrument", sorted(bars["Symbol"].unique()), key="mdh_selected")
     selected_bars = bars[bars["Symbol"] == selected].sort_values("Date", ascending=False)
