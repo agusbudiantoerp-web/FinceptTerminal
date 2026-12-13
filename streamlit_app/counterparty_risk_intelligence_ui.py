@@ -7,6 +7,8 @@ from counterparty_risk_intelligence import (
     calculate_netting_exposure,
     calculate_xva,
     wrong_way_risk_stress,
+    summarize_counterparty_exposure,
+    build_xva_stress_scenarios,
 )
 
 
@@ -69,13 +71,18 @@ def counterparty_risk_intelligence_page():
             netting = calculate_netting_exposure(trades, pfe_multiplier)
             xva_profile, xva_summary = calculate_xva(profile)
             wrong_way = wrong_way_risk_stress(profile, ee_multiplier, pd_multiplier, lgd_uplift)
-            st.session_state["ulil_cpty_results"] = (netting, xva_profile, xva_summary, wrong_way)
+            counterparty_summary = summarize_counterparty_exposure(netting)
+            stress_scenarios = build_xva_stress_scenarios(profile)
+            st.session_state["ulil_cpty_results"] = (
+                netting, xva_profile, xva_summary, wrong_way,
+                counterparty_summary, stress_scenarios
+            )
             st.success("Counterparty and XVA analysis completed.")
         except Exception as exc:
             st.error(f"Analysis failed: {type(exc).__name__}: {exc}")
 
     if "ulil_cpty_results" in st.session_state:
-        netting, xva_profile, summary, wrong_way = st.session_state["ulil_cpty_results"]
+        netting, xva_profile, summary, wrong_way, counterparty_summary, stress_scenarios = st.session_state["ulil_cpty_results"]
         st.subheader("Counterparty exposure dashboard")
         cols = st.columns(4)
         cols[0].metric("Current exposure", f"{netting.current_exposure.sum():,.0f}")
@@ -83,6 +90,11 @@ def counterparty_risk_intelligence_page():
         cols[2].metric("Peak EE", f"{summary['Peak EE']:,.0f}")
         cols[3].metric("Peak ENE", f"{summary['Peak ENE']:,.0f}")
         st.dataframe(netting, use_container_width=True, hide_index=True)
+        st.subheader("Counterparty concentration")
+        st.dataframe(counterparty_summary, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT COUNTERPARTY CONCENTRATION CSV",
+                           counterparty_summary.to_csv(index=False).encode(),
+                           "ulil_counterparty_concentration.csv", "text/csv")
         st.subheader("XVA valuation summary")
         cols = st.columns(4)
         cols[0].metric("CVA", f"{summary['CVA']:,.2f}")
@@ -92,7 +104,12 @@ def counterparty_risk_intelligence_page():
         st.write(summary)
         st.subheader("Exposure and XVA contributions")
         st.dataframe(xva_profile, use_container_width=True, hide_index=True)
-        st.subheader("Wrong-way risk stress")
+        st.subheader("XVA wrong-way scenario ladder")
+        st.dataframe(stress_scenarios, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT XVA SCENARIO LADDER CSV",
+                           stress_scenarios.to_csv(index=False).encode(),
+                           "ulil_xva_stress_scenarios.csv", "text/csv")
+        st.subheader("Configured wrong-way risk stress")
         base_cva = float(wrong_way.base_cva.sum())
         stressed_cva = float(wrong_way.stressed_cva.sum())
         st.metric("Stressed CVA", f"{stressed_cva:,.2f}", f"{stressed_cva-base_cva:,.2f} vs base")
