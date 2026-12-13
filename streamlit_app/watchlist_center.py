@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from pathlib import Path
 from typing import Iterable
@@ -58,8 +59,8 @@ def add_symbol(symbol: str, group_name: str = "Default", notes: str = "",
                db_path: str | Path | None = None) -> bool:
     symbol = str(symbol).strip().upper()
     group_name = str(group_name).strip() or "Default"
-    if not symbol or len(symbol) > 40 or any(ch.isspace() for ch in symbol):
-        raise ValueError("Symbol must be non-empty, at most 40 characters, and contain no spaces.")
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9.^=_-]{0,39}", symbol):
+        raise ValueError("Symbol must use 1-40 ticker-safe characters (letters, digits, dot, dash, caret, underscore or equals).")
     if len(group_name) > 60 or len(str(notes)) > 500:
         raise ValueError("Group name or notes exceed the allowed length.")
     with _connect(db_path) as con:
@@ -84,7 +85,12 @@ def add_price_alert(symbol: str, direction: str, threshold: float,
                     db_path: str | Path | None = None) -> int:
     symbol = str(symbol).strip().upper()
     direction = str(direction).strip().upper()
-    threshold = float(threshold)
+    if isinstance(threshold, (bool, np.bool_)):
+        raise ValueError("Alert threshold must be a finite positive number.")
+    try:
+        threshold = float(threshold)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Alert threshold must be a finite positive number.") from exc
     if direction not in {"ABOVE", "BELOW"}:
         raise ValueError("Alert direction must be ABOVE or BELOW.")
     if not np.isfinite(threshold) or threshold <= 0:
@@ -121,9 +127,11 @@ def evaluate_price_alerts(prices: dict[str, float], db_path: str | Path | None =
         for alert in rows:
             symbol = alert["symbol"]
             raw = prices.get(symbol)
+            if isinstance(raw, (bool, np.bool_)):
+                continue
             try:
                 price = float(raw)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             if not np.isfinite(price) or price <= 0:
                 continue
@@ -145,7 +153,14 @@ def evaluate_price_alerts(prices: dict[str, float], db_path: str | Path | None =
 
 
 def get_alert_history(limit: int = 200, db_path: str | Path | None = None) -> pd.DataFrame:
-    limit = max(1, min(int(limit), 1000))
+    if isinstance(limit, (bool, np.bool_)):
+        raise ValueError("History limit must be an integer from 1 to 1000.")
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("History limit must be an integer from 1 to 1000.") from exc
+    if limit < 1 or limit > 1000:
+        raise ValueError("History limit must be an integer from 1 to 1000.")
     with _connect(db_path) as con:
         rows = con.execute("""SELECT event_id AS 'Event ID', symbol AS Symbol,
             direction AS Condition, threshold AS Threshold, observed_price AS 'Observed Price',
@@ -178,26 +193,56 @@ def _download_quote(symbol: str) -> dict:
 
 
 def import_watchlist_csv(frame: pd.DataFrame, db_path: str | Path | None = None) -> dict:
-    required={"symbol"}
-    columns={str(c).strip().lower():c for c in frame.columns}
-    if not required.issubset(columns):
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("Watchlist import must be a pandas DataFrame.")
+    if len(frame) > 10_000:
+        raise ValueError("Watchlist import is limited to 10,000 rows per file.")
+    columns = {}
+    for column in frame.columns:
+        key = str(column).strip().casefold()
+        if key in columns:
+            raise ValueError("CSV contains ambiguous duplicate column names.")
+        columns[key] = column
+    if "symbol" not in columns:
         raise ValueError("CSV must contain a Symbol column.")
-    added=0; skipped=0
-    for _,row in frame.iterrows():
-        symbol=str(row[columns["symbol"]]).strip()
-        group=str(row[columns["group"]]).strip() if "group" in columns and pd.notna(row[columns["group"]]) else "Default"
-        notes=str(row[columns["notes"]]).strip() if "notes" in columns and pd.notna(row[columns["notes"]]) else ""
-        if not symbol or symbol.lower()=="nan":
-            skipped+=1
+    records = []
+    skipped = 0
+    for _, row in frame.iterrows():
+        raw_symbol = row[columns["symbol"]]
+        if pd.isna(raw_symbol) or not str(raw_symbol).strip():
+            skipped += 1
             continue
-        if add_symbol(symbol,group,notes,db_path):
-            added+=1
-        else:
-            skipped+=1
-    return {"added":added,"skipped":skipped}
-
+        symbol = str(raw_symbol).strip().upper()
+        group_value = row[columns["group"]] if "group" in columns else "Default"
+        notes_value = row[columns["notes"]] if "notes" in columns else ""
+        group = "Default" if pd.isna(group_value) or not str(group_value).strip() else str(group_value).strip()
+        notes = "" if pd.isna(notes_value) else str(notes_value).strip()
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9.^=_-]{0,39}", symbol):
+            raise ValueError(f"Invalid ticker symbol in import: {symbol[:60]!r}")
+        if len(group) > 60 or len(notes) > 500:
+            raise ValueError(f"Group or notes exceed the allowed length for {symbol}.")
+        records.append((symbol, group, notes))
+    # Validate the entire file before writing; one bad row cannot leave a partial import.
+    added = 0
+    with _connect(db_path) as con:
+        con.execute("BEGIN IMMEDIATE")
+        for symbol, group, notes in records:
+            cur = con.execute(
+                "INSERT OR IGNORE INTO watchlist(symbol,group_name,notes) VALUES(?,?,?)",
+                (symbol, group, notes),
+            )
+            added += cur.rowcount
+            if cur.rowcount == 0:
+                skipped += 1
+    return {"added": added, "skipped": skipped}
 
 def set_price_alert_enabled(alert_id: int, enabled: bool, db_path: str | Path | None = None) -> bool:
+    if isinstance(alert_id, (bool, np.bool_)) or not isinstance(enabled, (bool, np.bool_)):
+        raise ValueError("Alert ID must be an integer and enabled must be boolean.")
+    try:
+        alert_id = int(alert_id)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Alert ID must be an integer.") from exc
     with _connect(db_path) as con:
         cur=con.execute("UPDATE price_alerts SET enabled=?,last_state=NULL WHERE alert_id=?",
                         (1 if enabled else 0,int(alert_id)))
