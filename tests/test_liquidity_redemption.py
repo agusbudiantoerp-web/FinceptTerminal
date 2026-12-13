@@ -38,3 +38,20 @@ def test_duplicate_symbol_rejected():
     bad = pd.concat([sample(), sample().iloc[[0]]], ignore_index=True)
     with pytest.raises(ValueError):
         analyze_liquidity(bad)
+
+
+def test_liquidity_rejects_boolean_inputs_and_duplicate_columns():
+    bad = sample(); bad.loc[0, "Market Value"] = True
+    with pytest.raises(ValueError, match="boolean"):
+        analyze_liquidity(bad)
+    with pytest.raises(ValueError, match="boolean"):
+        analyze_liquidity(sample(), participation_rate=True)
+    duplicate = pd.DataFrame([[1, 2, 3, 4, 5]], columns=["Symbol", "Symbol", "Average Daily Value", "Spread bps", "Asset Class"])
+    with pytest.raises(ValueError, match="unique"):
+        analyze_liquidity(duplicate)
+
+
+def test_liquidity_rejects_derived_overflow():
+    huge = sample(); huge.loc[0, "Market Value"] = 1e308; huge.loc[0, "Average Daily Value"] = 1e308
+    with pytest.raises(ValueError, match="overflowed"):
+        analyze_liquidity(huge)
