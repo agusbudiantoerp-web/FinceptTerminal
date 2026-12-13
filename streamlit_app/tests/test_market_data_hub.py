@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from market_data_hub import (normalize_history, normalize_uploaded_history, build_close_matrix, normalize_performance, calculate_cross_asset_risk)
+from market_data_hub import (normalize_history, normalize_uploaded_history, build_close_matrix, normalize_performance, calculate_cross_asset_risk, annualization_for_interval)
 
 
 class UploadedMarketHistoryTests(unittest.TestCase):
@@ -103,6 +103,14 @@ class ProviderMarketHistoryTests(unittest.TestCase):
 
 
 class CrossAssetRiskTests(unittest.TestCase):
+
+    def test_interval_annualization_matches_selected_bar_frequency(self):
+        self.assertEqual(annualization_for_interval("1d"), 252)
+        self.assertEqual(annualization_for_interval("1wk"), 52)
+        self.assertEqual(annualization_for_interval("1mo"), 12)
+        with self.assertRaisesRegex(ValueError, "Interval must be one of"):
+            annualization_for_interval("5m")
+
     def test_close_matrix_and_rebased_performance_do_not_backfill(self):
         bars = pd.DataFrame([
             {"Date": "2026-01-01", "Symbol": "AAA", "Close": 100},
