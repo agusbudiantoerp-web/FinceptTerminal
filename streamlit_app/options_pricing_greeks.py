@@ -14,6 +14,8 @@ def _pdf(x: float) -> float:
 
 
 def _validate(S, K, T, r, q, sigma):
+    if any(isinstance(value, (bool, np.bool_)) for value in (S, K, T, r, q, sigma)):
+        raise ValueError("Pricing inputs must be numeric scalars, not boolean.")
     try:
         vals = np.asarray([S, K, T, r, q, sigma], dtype=float)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -87,9 +89,20 @@ def black_scholes_greeks(S, K, T, r, q, sigma, option_type="CALL"):
 
 
 def implied_volatility(market_price, S, K, T, r, q, option_type="CALL", tolerance=1e-8, max_iter=200):
-    target = float(market_price)
+    if isinstance(market_price, (bool, np.bool_)):
+        raise ValueError("Market option price must be numeric, not boolean.")
+    try:
+        target = float(market_price)
+        tolerance = float(tolerance)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Market price and tolerance must be finite numeric values.") from exc
     if not np.isfinite(target) or target < 0:
         raise ValueError("Market option price must be finite and non-negative.")
+    if not np.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("Implied-volatility tolerance must be finite and positive.")
+    if (not isinstance(max_iter, (int, np.integer)) or isinstance(max_iter, (bool, np.bool_))
+            or not 1 <= max_iter <= 10000):
+        raise ValueError("Implied-volatility max_iter must be an integer between 1 and 10,000.")
     _validate(S, K, T, r, q, 0.2)
     kind = str(option_type).upper()
     if kind not in ("CALL", "PUT"):
@@ -123,7 +136,15 @@ def option_scenario_grid(S, K, T, r, q, sigma, option_type="CALL",
     for ds in spot_shocks:
         for dv in vol_shocks:
             for days in day_steps:
-                shocked_t = T-float(days)/365.0
+                if any(isinstance(value, (bool, np.bool_)) for value in (ds, dv, days)):
+                    raise ValueError("Scenario shocks and elapsed days must be numeric, not boolean.")
+                try:
+                    ds, dv, days = float(ds), float(dv), float(days)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("Scenario shocks and elapsed days must be numeric.") from exc
+                if not np.isfinite([ds, dv, days]).all() or days < 0 or not float(days).is_integer() or ds <= -1:
+                    raise ValueError("Scenario inputs must be finite, elapsed days whole and nonnegative, and spot shock above -100%.")
+                shocked_t = T-days/365.0
                 if shocked_t <= 0:
                     shocked_price = max((S*(1+ds)-K),0.0) if str(option_type).upper()=="CALL" else max(K-S*(1+ds),0.0)
                 else:
@@ -145,7 +166,12 @@ def aggregate_option_portfolio(positions):
         side = str(row["side"]).upper()
         if side not in ("LONG","SHORT"):
             raise ValueError("Position side must be LONG or SHORT.")
-        qty, mult = float(row["quantity"]), float(row["multiplier"])
+        if any(isinstance(row[field], (bool, np.bool_)) for field in ("quantity", "multiplier")):
+            raise ValueError("Quantity and multiplier must be numeric, not boolean.")
+        try:
+            qty, mult = float(row["quantity"]), float(row["multiplier"])
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Quantity and multiplier must be finite numeric values.") from exc
         if not np.isfinite([qty,mult]).all() or qty <= 0 or mult <= 0:
             raise ValueError("Quantity and multiplier must be finite and positive.")
         g = black_scholes_greeks(row["spot"],row["strike"],row["maturity_years"],
