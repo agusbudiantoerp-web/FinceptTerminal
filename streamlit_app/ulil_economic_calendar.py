@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import os
 from datetime import date, timedelta
 
@@ -9,6 +10,106 @@ import streamlit as st
 
 
 FRED_RELEASE_DATES_URL = "https://api.stlouisfed.org/fred/releases/dates"
+MAX_CALENDAR_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_CALENDAR_ROWS = 50_000
+CALENDAR_COLUMNS = [
+    "Date", "Event", "Country", "Currency", "Impact",
+    "Forecast", "Previous", "Actual", "Source",
+]
+_COLUMN_ALIASES = {
+    "date": "Date", "release_date": "Date", "event_date": "Date",
+    "event": "Event", "title": "Event", "release": "Event",
+    "release_name": "Event", "name": "Event",
+    "country": "Country", "region": "Country",
+    "currency": "Currency", "ccy": "Currency",
+    "impact": "Impact", "importance": "Impact",
+    "forecast": "Forecast", "consensus": "Forecast",
+    "previous": "Previous", "prior": "Previous",
+    "actual": "Actual", "result": "Actual",
+    "source": "Source", "provider": "Source",
+}
+_ALLOWED_IMPACT = {"HIGH", "MEDIUM", "LOW", "UNKNOWN"}
+
+
+def normalize_calendar_csv(content: bytes, max_rows: int = MAX_CALENDAR_ROWS) -> pd.DataFrame:
+    """Parse and validate an uploaded economic calendar CSV into a stable schema."""
+    if not isinstance(content, (bytes, bytearray)):
+        raise ValueError("Isi CSV harus berupa bytes.")
+    if not content:
+        raise ValueError("Berkas CSV kosong.")
+    if len(content) > MAX_CALENDAR_UPLOAD_BYTES:
+        raise ValueError("Ukuran CSV melebihi batas 5 MB.")
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or not 1 <= max_rows <= MAX_CALENDAR_ROWS:
+        raise ValueError("Batas baris harus integer antara 1 dan 50.000.")
+    try:
+        raw = pd.read_csv(io.BytesIO(content), dtype=str, keep_default_na=False)
+    except Exception as exc:
+        raise ValueError(f"CSV tidak dapat dibaca: {type(exc).__name__}.") from exc
+    if raw.empty:
+        raise ValueError("CSV tidak memiliki baris data.")
+    if len(raw) > max_rows:
+        raise ValueError(f"Jumlah baris melebihi batas {max_rows:,}.")
+    rename = {}
+    for column in raw.columns:
+        key = str(column).strip().casefold().replace(" ", "_").replace("-", "_")
+        canonical = _COLUMN_ALIASES.get(key)
+        if canonical:
+            if canonical in rename.values():
+                raise ValueError(f"Kolom duplikat untuk field {canonical}.")
+            rename[column] = canonical
+    raw = raw.rename(columns=rename)
+    if "Date" not in raw.columns or "Event" not in raw.columns:
+        raise ValueError("CSV wajib memiliki kolom Date dan Event.")
+    for column in raw.columns:
+        if column not in CALENDAR_COLUMNS:
+            raw = raw.drop(columns=[column])
+    for column in CALENDAR_COLUMNS:
+        if column not in raw.columns:
+            raw[column] = ""
+    raw = raw[CALENDAR_COLUMNS].copy()
+    for column in CALENDAR_COLUMNS:
+        raw[column] = raw[column].astype(str).str.strip()
+    parsed_dates = pd.to_datetime(raw["Date"], errors="coerce", utc=True)
+    invalid_dates = parsed_dates.isna()
+    if invalid_dates.any():
+        raise ValueError(f"{int(invalid_dates.sum())} baris memiliki tanggal yang tidak valid.")
+    if raw["Event"].eq("").any():
+        raise ValueError("Kolom Event tidak boleh kosong.")
+    for column in ("Event", "Country", "Currency", "Impact", "Forecast", "Previous", "Actual", "Source"):
+        if raw[column].str.len().gt(500 if column == "Event" else 100).any():
+            raise ValueError(f"Ada nilai terlalu panjang pada kolom {column}.")
+    raw["Date"] = parsed_dates.dt.tz_convert(None).dt.normalize()
+    raw["Impact"] = raw["Impact"].str.upper().replace("", "UNKNOWN")
+    invalid_impact = ~raw["Impact"].isin(_ALLOWED_IMPACT)
+    if invalid_impact.any():
+        raise ValueError("Impact hanya boleh HIGH, MEDIUM, LOW, atau UNKNOWN.")
+    raw["Source"] = raw["Source"].replace("", "User import")
+    return raw.drop_duplicates(subset=["Date", "Event", "Country", "Currency"]).sort_values(
+        ["Date", "Impact", "Event"], ascending=[True, True, True], kind="stable"
+    ).reset_index(drop=True)
+
+
+def filter_calendar(frame: pd.DataFrame, start: date, end: date, impacts=None, countries=None) -> pd.DataFrame:
+    """Return a date/impact/country-filtered copy without mutating the source frame."""
+    if start > end:
+        raise ValueError("Start date must be on or before end date.")
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("Calendar harus berupa DataFrame.")
+    required = {"Date", "Event", "Impact", "Country"}
+    if not required.issubset(frame.columns):
+        raise ValueError("Calendar tidak memiliki skema kolom yang diperlukan.")
+    result = frame.copy()
+    dates = pd.to_datetime(result["Date"], errors="coerce")
+    result = result.loc[dates.notna()].copy()
+    dates = pd.to_datetime(result["Date"], errors="coerce")
+    result = result.loc[dates.dt.date.between(start, end)].copy()
+    if impacts is not None:
+        selected = {str(value).strip().upper() for value in impacts}
+        result = result[result["Impact"].astype(str).str.upper().isin(selected)]
+    if countries is not None:
+        selected = {str(value).strip().casefold() for value in countries}
+        result = result[result["Country"].astype(str).str.casefold().isin(selected)]
+    return result.reset_index(drop=True)
 
 
 def normalize_release_dates(payload: dict) -> pd.DataFrame:
@@ -26,15 +127,21 @@ def normalize_release_dates(payload: dict) -> pd.DataFrame:
             continue
         rows.append({
             "Date": parsed.normalize(),
-            "Release": str(name).strip(),
-            "Release ID": str(release_id) if release_id is not None else "",
+            "Event": str(name).strip(),
+            "Country": "",
+            "Currency": "",
+            "Impact": "UNKNOWN",
+            "Forecast": "",
+            "Previous": "",
+            "Actual": "",
             "Source": "FRED",
+            "Release ID": str(release_id) if release_id is not None else "",
         })
-    frame = pd.DataFrame(rows, columns=["Date", "Release", "Release ID", "Source"])
+    frame = pd.DataFrame(rows)
     if frame.empty:
-        return frame
-    return frame.drop_duplicates(subset=["Date", "Release", "Release ID"]).sort_values(
-        ["Date", "Release"], kind="stable"
+        return pd.DataFrame(columns=CALENDAR_COLUMNS + ["Release ID"])
+    return frame.drop_duplicates(subset=["Date", "Event", "Release ID"]).sort_values(
+        ["Date", "Event"], kind="stable"
     ).reset_index(drop=True)
 
 
@@ -66,7 +173,7 @@ def fetch_fred_release_dates(api_key: str, realtime_start: str, realtime_end: st
 
 def economic_calendar_page() -> None:
     st.title("GLOBAL ECONOMIC RELEASE CALENDAR")
-    st.caption("Official FRED release-date feed plus user-imported calendar files. Dates are provider-supplied; this page does not forecast release times or market impact.")
+    st.caption("Official FRED release-date feed plus validated user-imported events. Dates are provider-supplied; this page does not forecast release times or market impact.")
     today = date.today()
     left, right = st.columns(2)
     with left:
@@ -100,33 +207,36 @@ def economic_calendar_page() -> None:
         except Exception as exc:
             st.error(f"FRED calendar unavailable: {type(exc).__name__}: {exc}")
 
-    frame = st.session_state.get("fred_release_calendar", pd.DataFrame())
-    if not frame.empty:
-        window = st.session_state.get("fred_release_calendar_window")
-        if window == (start.isoformat(), end.isoformat()):
-            st.metric("OFFICIAL RELEASE DATES", len(frame))
-            st.dataframe(frame, use_container_width=True, hide_index=True)
-            st.download_button(
-                "EXPORT FRED CALENDAR CSV",
-                frame.to_csv(index=False).encode("utf-8"),
-                "fred_economic_release_calendar.csv",
-                "text/csv",
-            )
+    fred_frame = st.session_state.get("fred_release_calendar", pd.DataFrame())
+    if not fred_frame.empty and st.session_state.get("fred_release_calendar_window") == (start.isoformat(), end.isoformat()):
+        st.metric("OFFICIAL RELEASE DATES", len(fred_frame))
+        st.dataframe(fred_frame, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT FRED CALENDAR CSV", fred_frame.to_csv(index=False).encode("utf-8"),
+                           "fred_economic_release_calendar.csv", "text/csv")
     elif not api_key:
         st.info("Masukkan FRED API key untuk mengambil jadwal resmi. Anda juga dapat mengimpor kalender CSV di bawah.")
 
     st.subheader("Import external economic calendar")
-    upload = st.file_uploader("Calendar CSV", type=["csv"], key="global_economic_calendar_csv")
+    upload = st.file_uploader("Calendar CSV (Date and Event required)", type=["csv"], key="global_economic_calendar_csv")
     if upload:
         try:
-            imported = pd.read_csv(upload)
-            st.dataframe(imported, use_container_width=True, hide_index=True)
-            st.download_button(
-                "EXPORT IMPORTED CALENDAR",
-                imported.to_csv(index=False).encode("utf-8"),
-                "imported_economic_calendar.csv",
-                "text/csv",
-            )
+            imported = normalize_calendar_csv(upload.getvalue())
+            st.session_state["imported_economic_calendar"] = imported
+            st.success(f"{len(imported):,} event valid berhasil dimuat.")
         except Exception as exc:
-            st.error(f"Calendar CSV could not be read: {type(exc).__name__}: {exc}")
+            st.error(f"Calendar CSV ditolak: {type(exc).__name__}: {exc}")
+    imported = st.session_state.get("imported_economic_calendar", pd.DataFrame())
+    if not imported.empty:
+        c1, c2 = st.columns(2)
+        with c1:
+            impact_options = sorted(imported["Impact"].unique().tolist())
+            selected_impacts = st.multiselect("Impact", impact_options, default=impact_options, key="calendar_impact_filter")
+        with c2:
+            country_options = sorted(value for value in imported["Country"].unique().tolist() if value)
+            selected_countries = st.multiselect("Country", country_options, default=country_options, key="calendar_country_filter")
+        filtered = filter_calendar(imported, start, end, selected_impacts, selected_countries if country_options else None)
+        st.metric("IMPORTED EVENTS IN SELECTED WINDOW", len(filtered))
+        st.dataframe(filtered, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT FILTERED CALENDAR CSV", filtered.to_csv(index=False).encode("utf-8"),
+                           "ulil_filtered_economic_calendar.csv", "text/csv")
     st.caption("FRED dates are release dates, not guaranteed publication times. Coverage, revisions, and release schedules are controlled by source agencies. No surprise-index, consensus, or actual-versus-forecast values are fabricated.")
