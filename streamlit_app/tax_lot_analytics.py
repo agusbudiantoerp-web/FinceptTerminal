@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -11,12 +12,18 @@ def calculate_tax_lots(transactions: pd.DataFrame, method: str = "FIFO") -> tupl
     method = str(method).upper()
     if method not in {"FIFO", "LIFO", "HIFO"}:
         raise ValueError("Metode harus FIFO, LIFO, atau HIFO.")
+    if not isinstance(transactions, pd.DataFrame) or transactions.empty:
+        raise ValueError("Transaksi harus berupa DataFrame yang tidak kosong.")
+    if transactions.columns.has_duplicates:
+        raise ValueError("Kolom transaksi tidak boleh duplikat.")
     missing = [c for c in REQUIRED if c not in transactions.columns]
     if missing:
         raise ValueError(f"Kolom transaksi tidak tersedia: {', '.join(missing)}")
     data = transactions.copy()
     data["timestamp_utc"] = pd.to_datetime(data["timestamp_utc"], utc=True, errors="coerce")
     for col in ["quantity", "price", "fees"]:
+        if data[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{col} tidak boleh berisi nilai boolean.")
         data[col] = pd.to_numeric(data[col], errors="coerce")
     data["symbol"] = data["symbol"].astype(str).str.strip().str.upper()
     data["side"] = data["side"].astype(str).str.strip().str.upper()
@@ -26,6 +33,9 @@ def calculate_tax_lots(transactions: pd.DataFrame, method: str = "FIFO") -> tupl
         raise ValueError("Side hanya boleh BUY atau SELL.")
     if (data[["quantity", "price"]] <= 0).any().any() or (data["fees"] < 0).any():
         raise ValueError("Quantity dan price harus positif; fees tidak boleh negatif.")
+    if "transaction_id" in data:
+        if data["transaction_id"].isna().any() or data["transaction_id"].duplicated().any():
+            raise ValueError("transaction_id harus terisi dan unik.")
     data = data.sort_values(["timestamp_utc"] + (["transaction_id"] if "transaction_id" in data else []), kind="stable")
     open_lots: dict[str, list[dict]] = {}
     realized_rows: list[dict] = []
@@ -34,11 +44,17 @@ def calculate_tax_lots(transactions: pd.DataFrame, method: str = "FIFO") -> tupl
         qty, price, fees = float(row["quantity"]), float(row["price"]), float(row["fees"])
         lots = open_lots.setdefault(symbol, [])
         if side == "BUY":
+            fee_per_unit = fees / qty
+            unit_basis = price + fee_per_unit
+            if not np.isfinite([fee_per_unit, unit_basis, qty * unit_basis]).all():
+                raise ValueError("Perhitungan cost basis BUY overflowed.")
             lots.append({"acquired": row["timestamp_utc"], "remaining": qty,
-                         "unit_basis": price + fees / qty, "buy_price": price,
-                         "buy_fee_per_unit": fees / qty})
+                         "unit_basis": unit_basis, "buy_price": price,
+                         "buy_fee_per_unit": fee_per_unit})
             continue
         available = sum(x["remaining"] for x in lots)
+        if not np.isfinite(available):
+            raise ValueError("Agregasi quantity lot overflowed.")
         if qty > available + 1e-9:
             raise ValueError(f"SELL {symbol} melebihi lot tersedia: {available:g} < {qty:g}.")
         # Stable tie-breaking: original acquisition order for equal HIFO basis.
@@ -58,13 +74,16 @@ def calculate_tax_lots(transactions: pd.DataFrame, method: str = "FIFO") -> tupl
             allocated_sell_fee = sell_fee_per_unit * matched
             basis = lot["unit_basis"] * matched
             proceeds = price * matched - allocated_sell_fee
+            gain_loss = proceeds - basis
+            if not np.isfinite([allocated_buy_fee, allocated_sell_fee, basis, proceeds, gain_loss]).all():
+                raise ValueError("Perhitungan disposal tax lot overflowed.")
             realized_rows.append({
                 "Symbol": symbol, "Method": method, "Acquired UTC": lot["acquired"],
                 "Disposed UTC": row["timestamp_utc"], "Quantity": matched,
                 "Buy Price": lot["buy_price"], "Sell Price": price,
                 "Allocated Buy Fees": allocated_buy_fee, "Allocated Sell Fees": allocated_sell_fee,
                 "Cost Basis": basis, "Net Proceeds": proceeds,
-                "Realized Gain/Loss": proceeds - basis,
+                "Realized Gain/Loss": gain_loss,
                 "Holding Days": (row["timestamp_utc"] - lot["acquired"]).total_seconds() / 86400,
             })
             lot["remaining"] -= matched
