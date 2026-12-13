@@ -12,7 +12,10 @@ def _finite_outputs(values, label):
 
 def fair_futures_price(spot, risk_free_rate, maturity_years, storage_cost=0.0,
                        convenience_yield=0.0, income_yield=0.0):
-    vals=np.asarray([spot,risk_free_rate,maturity_years,storage_cost,convenience_yield,income_yield],dtype=float)
+    raw=[spot,risk_free_rate,maturity_years,storage_cost,convenience_yield,income_yield]
+    if any(isinstance(value,(bool,np.bool_)) for value in raw):
+        raise ValueError("Futures pricing inputs must be numeric, not boolean.")
+    vals=np.asarray(raw,dtype=float)
     if not np.isfinite(vals).all():
         raise ValueError("All futures pricing inputs must be finite.")
     if spot<=0 or maturity_years<0 or storage_cost<0:
@@ -28,7 +31,10 @@ def fair_futures_price(spot, risk_free_rate, maturity_years, storage_cost=0.0,
 
 
 def futures_basis_metrics(spot, futures_price, fair_price):
-    vals=np.asarray([spot,futures_price,fair_price],dtype=float)
+    raw=[spot,futures_price,fair_price]
+    if any(isinstance(value,(bool,np.bool_)) for value in raw):
+        raise ValueError("Basis inputs must be numeric, not boolean.")
+    vals=np.asarray(raw,dtype=float)
     if not np.isfinite(vals).all() or spot<=0 or futures_price<=0 or fair_price<=0:
         raise ValueError("Spot and futures prices must be finite and positive.")
     return {
@@ -41,7 +47,10 @@ def futures_basis_metrics(spot, futures_price, fair_price):
 
 
 def futures_position_pnl(entry_price, mark_price, quantity, multiplier=1.0, side="LONG"):
-    vals=np.asarray([entry_price,mark_price,quantity,multiplier],dtype=float)
+    raw=[entry_price,mark_price,quantity,multiplier]
+    if any(isinstance(value,(bool,np.bool_)) for value in raw):
+        raise ValueError("Futures position inputs must be numeric, not boolean.")
+    vals=np.asarray(raw,dtype=float)
     if not np.isfinite(vals).all() or entry_price<=0 or mark_price<0 or quantity<=0 or multiplier<=0:
         raise ValueError("Prices must be valid and quantity/multiplier positive.")
     direction=str(side).upper()
@@ -62,7 +71,10 @@ def futures_position_pnl(entry_price, mark_price, quantity, multiplier=1.0, side
 def margin_status(entry_price, mark_price, quantity, multiplier, side,
                   initial_margin_per_contract, maintenance_margin_per_contract,
                   collateral_balance):
-    vals=np.asarray([initial_margin_per_contract,maintenance_margin_per_contract,collateral_balance],dtype=float)
+    raw=[initial_margin_per_contract,maintenance_margin_per_contract,collateral_balance]
+    if any(isinstance(value,(bool,np.bool_)) for value in raw):
+        raise ValueError("Margin and collateral inputs must be numeric, not boolean.")
+    vals=np.asarray(raw,dtype=float)
     if not np.isfinite(vals).all() or np.any(vals<0) or maintenance_margin_per_contract>initial_margin_per_contract:
         raise ValueError("Margins/collateral must be non-negative and maintenance <= initial margin.")
     pnl=futures_position_pnl(entry_price,mark_price,quantity,multiplier,side)["unrealized_pnl"]
@@ -78,7 +90,10 @@ def margin_status(entry_price, mark_price, quantity, multiplier, side,
 
 
 def calendar_spread_metrics(near_price, far_price, near_maturity, far_maturity):
-    vals=np.asarray([near_price,far_price,near_maturity,far_maturity],dtype=float)
+    raw=[near_price,far_price,near_maturity,far_maturity]
+    if any(isinstance(value,(bool,np.bool_)) for value in raw):
+        raise ValueError("Calendar spread inputs must be numeric, not boolean.")
+    vals=np.asarray(raw,dtype=float)
     if not np.isfinite(vals).all() or near_price<=0 or far_price<=0 or near_maturity<0 or far_maturity<=near_maturity:
         raise ValueError("Require positive prices and far maturity after near maturity.")
     spread=float(far_price-near_price)
@@ -91,10 +106,14 @@ def calendar_spread_metrics(near_price, far_price, near_maturity, far_maturity):
 def futures_portfolio_risk(positions):
     frame=pd.DataFrame(positions).copy()
     required={"contract","side","quantity","multiplier","entry_price","mark_price"}
+    if frame.columns.has_duplicates:
+        raise ValueError("Futures portfolio columns must be unique.")
     if not required.issubset(frame.columns):
         raise ValueError(f"Positions require columns: {', '.join(sorted(required))}.")
     if frame.empty:
         raise ValueError("Futures portfolio cannot be empty.")
+    if frame[["contract","side"]].isna().any().any() or frame["contract"].astype(str).str.strip().eq("").any():
+        raise ValueError("Futures contract and side identifiers must be populated.")
     rows=[]
     for row in frame.to_dict("records"):
         result=futures_position_pnl(row["entry_price"],row["mark_price"],row["quantity"],
@@ -115,11 +134,23 @@ def futures_portfolio_risk(positions):
 
 def futures_scenario_grid(spot, futures_price, quantity, multiplier=1.0, side="LONG",
                           price_shocks=(-0.1,-0.05,0,0.05,0.1)):
-    vals=np.asarray([spot,futures_price,quantity,multiplier],dtype=float)
+    raw=[spot,futures_price,quantity,multiplier]
+    if any(isinstance(value,(bool,np.bool_)) for value in raw):
+        raise ValueError("Futures scenario inputs must be numeric, not boolean.")
+    vals=np.asarray(raw,dtype=float)
     if not np.isfinite(vals).all() or spot<=0 or futures_price<=0 or quantity<=0 or multiplier<=0:
         raise ValueError("Scenario inputs must be finite and positive.")
+    if str(side).upper() not in ("LONG","SHORT"):
+        raise ValueError("side must be LONG or SHORT.")
+    shocks=tuple(price_shocks)
+    if not shocks:
+        raise ValueError("Futures scenario grid requires at least one price shock.")
+    if len(shocks)>5000:
+        raise ValueError("Futures scenario grid is limited to 5,000 price shocks.")
     rows=[]
-    for shock in price_shocks:
+    for shock in shocks:
+        if isinstance(shock,(bool,np.bool_)):
+            raise ValueError("Futures price shocks must be numeric, not boolean.")
         shock=float(shock)
         if not np.isfinite(shock) or shock <= -1:
             raise ValueError("Futures price shock must be finite and greater than -100%.")
