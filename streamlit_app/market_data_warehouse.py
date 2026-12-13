@@ -424,11 +424,11 @@ def warehouse_page() -> None:
         if mode == "OHLCV bars":
             intervals = sorted(bars[bars["symbol"].isin(chosen)]["interval"].unique().tolist()) if chosen and not bars.empty else []
             interval = st.selectbox("Bar interval filter", ["All"] + intervals)
-            start = st.date_input("Start date (UTC)", value=None)
-            end = st.date_input("End date (UTC)", value=None)
+            start = st.text_input("Start date (UTC, optional YYYY-MM-DD)", "")
+            end = st.text_input("End date (UTC, optional YYYY-MM-DD)", "")
             if st.button("RUN OHLCV QUERY", type="primary"):
                 try:
-                    frame = read_bars(chosen, None if interval == "All" else interval, start=start.isoformat() if start else None, end=end.isoformat() if end else None, limit=int(limit))
+                    frame = read_bars(chosen, None if interval == "All" else interval, start=start.strip() or None, end=end.strip() or None, limit=int(limit))
                     st.dataframe(frame, use_container_width=True, hide_index=True)
                     st.caption(str(len(frame)) + " rows returned. Query is parameterized and bounded.")
                     st.download_button("EXPORT QUERY RESULT CSV", frame.to_csv(index=False).encode("utf-8"), "ulil_warehouse_query.csv", "text/csv")
