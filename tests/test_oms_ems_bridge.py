@@ -176,5 +176,20 @@ class OMSEMSBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize_parent_fill(recon, excessive)
 
+
+    def test_parent_fill_idempotency_fingerprint_includes_planned_execution(self):
+        schedule, _ = build_ems_plan(parent(), bars(), "TWAP")
+        fills = schedule[["Child Order ID", "Filled Qty", "Simulated Fill Price"]].rename(
+            columns={"Filled Qty": "Fill Qty", "Simulated Fill Price": "Fill Price"}
+        )
+        recon, _ = reconcile_ems_fills(schedule, fills)
+        original = summarize_parent_fill(recon, parent())
+        repeated = summarize_parent_fill(recon.copy(), parent())
+        changed_plan = recon.copy()
+        changed_plan.loc[0, "Planned Price"] = float(changed_plan.loc[0, "Planned Price"]) + 1
+        changed = summarize_parent_fill(changed_plan, parent())
+        self.assertEqual(original["Reconciliation Key"], repeated["Reconciliation Key"])
+        self.assertNotEqual(original["Reconciliation Key"], changed["Reconciliation Key"])
+
 if __name__ == "__main__":
     unittest.main()
