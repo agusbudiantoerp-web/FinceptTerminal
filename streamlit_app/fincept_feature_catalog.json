@@ -35,13 +35,13 @@
     {
       "name": "Crypto Trading",
       "category": "Trading",
-      "scope": "Binance public spot market monitor, 20-level order book and simulated crypto order ticket; no wallet/API-key access or live order execution",
+      "scope": "Binance public spot market monitor, 20-level order book and simulated crypto order ticket; paper orders persist in a local SQLite ledger with export and clear controls; no wallet/API-key access or live order execution",
       "status": "partial"
     },
     {
       "name": "Equity Trading",
       "category": "Trading",
-      "scope": "IDX/US equity reference quotes and simulated market/limit order ticket with session paper blotter; no live broker order routing",
+      "scope": "IDX/US equity reference quotes and simulated market/limit order ticket; paper orders persist in a local SQLite ledger with export and clear controls; no live broker order routing",
       "status": "partial"
     },
     {
