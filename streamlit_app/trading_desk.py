@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import math
 import os
 import sqlite3
 import uuid
@@ -102,17 +103,24 @@ def _paper_submit(asset_class: str, symbol: str, side: str, order_type: str,
                   quantity: float, reference: float, limit_price: float | None,
                   slippage_bps: float, stop_loss: float | None = None,
                   take_profit: float | None = None) -> dict:
-    if quantity <= 0 or reference <= 0:
-        raise ValueError("Quantity and reference price must be positive.")
+    quantity = float(quantity)
+    reference = float(reference)
+    slippage_bps = float(slippage_bps)
+    if not math.isfinite(quantity) or not math.isfinite(reference) or quantity <= 0 or reference <= 0:
+        raise ValueError("Quantity and reference price must be finite positive numbers.")
+    if not str(symbol).strip():
+        raise ValueError("Instrument symbol is required.")
     if side not in {"BUY", "SELL"}:
         raise ValueError("Side must be BUY or SELL.")
     if order_type not in {"MARKET", "LIMIT"}:
         raise ValueError("Order type must be MARKET or LIMIT.")
-    if not 0 <= float(slippage_bps) <= 10000:
-        raise ValueError("Slippage must be between 0 and 10,000 bps.")
+    if not math.isfinite(slippage_bps) or not 0 <= slippage_bps <= 10000:
+        raise ValueError("Slippage must be a finite value between 0 and 10,000 bps.")
     for label, level in (("Stop-loss", stop_loss), ("Take-profit", take_profit)):
-        if level is not None and float(level) <= 0:
-            raise ValueError(f"{label} must be positive.")
+        if level is not None and (not math.isfinite(float(level)) or float(level) <= 0):
+            raise ValueError(f"{label} must be a finite positive number.")
+    stop_loss = float(stop_loss) if stop_loss is not None else None
+    take_profit = float(take_profit) if take_profit is not None else None
     if stop_loss is not None and take_profit is not None:
         if side == "BUY" and not (stop_loss < reference < take_profit):
             raise ValueError("For BUY, stop-loss must be below and take-profit above reference price.")
@@ -126,31 +134,37 @@ def _paper_submit(asset_class: str, symbol: str, side: str, order_type: str,
             raise ValueError("Take-profit is on the wrong side of the reference price.")
 
     market_fill = reference * (1 + slippage_bps / 10000 if side == "BUY" else 1 - slippage_bps / 10000)
+    if not math.isfinite(market_fill) or market_fill <= 0:
+        raise ValueError("Simulated fill price is not finite and positive.")
     if order_type == "LIMIT":
-        if limit_price is None or float(limit_price) <= 0:
-            raise ValueError("A positive limit price is required for LIMIT orders.")
+        if limit_price is None or not math.isfinite(float(limit_price)) or float(limit_price) <= 0:
+            raise ValueError("A finite positive limit price is required for LIMIT orders.")
+        limit_price = float(limit_price)
         crosses = ((side == "BUY" and limit_price >= reference) or
                    (side == "SELL" and limit_price <= reference))
         status = "PAPER FILLED" if crosses else "PAPER OPEN"
-        fill = market_fill if crosses else None
+        # A simulated limit fill must never violate the user's maximum buy
+        # price or minimum sell price, even when modeled slippage is larger.
+        fill = (min(market_fill, limit_price) if side == "BUY" else max(market_fill, limit_price)) if crosses else None
     else:
+        limit_price = None
         status, fill = "PAPER FILLED", market_fill
 
-    risk_per_unit = abs(reference - float(stop_loss)) if stop_loss is not None else None
-    reward_per_unit = abs(float(take_profit) - reference) if take_profit is not None else None
+    risk_per_unit = abs(reference - stop_loss) if stop_loss is not None else None
+    reward_per_unit = abs(take_profit - reference) if take_profit is not None else None
     risk_amount = quantity * risk_per_unit if risk_per_unit is not None else None
     reward_amount = quantity * reward_per_unit if reward_per_unit is not None else None
     risk_reward = (reward_per_unit / risk_per_unit
                    if risk_per_unit and reward_per_unit is not None else None)
     return {
         "Timestamp UTC": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-        "Asset class": asset_class, "Symbol": symbol, "Side": side,
+        "Asset class": asset_class, "Symbol": str(symbol).strip().upper(), "Side": side,
         "Order type": order_type, "Quantity": quantity,
         "Reference price": reference, "Limit price": limit_price,
         "Stop-loss": stop_loss, "Take-profit": take_profit,
         "Risk amount": risk_amount, "Potential reward": reward_amount,
         "Reward / Risk": risk_reward,
-        "Paper fill price": fill, "Notional": quantity * (fill or limit_price or reference),
+        "Paper fill price": fill, "Notional": quantity * (fill if fill is not None else (limit_price if limit_price is not None else reference)),
         "Status": status, "Execution": "SIMULATED ONLY",
     }
 
