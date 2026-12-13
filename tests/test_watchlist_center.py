@@ -35,20 +35,23 @@ def test_price_alert_only_records_threshold_crossing_once_per_transition(tmp_pat
     alert_id = add_price_alert("BBCA.JK", "ABOVE", 100, db)
     assert alert_id > 0
     first = evaluate_price_alerts({"BBCA.JK": 101}, db)
-    assert len(first) == 1
+    assert first.empty  # first quote establishes a baseline
     repeated = evaluate_price_alerts({"BBCA.JK": 105}, db)
     assert repeated.empty
     evaluate_price_alerts({"BBCA.JK": 98}, db)
     crossed_again = evaluate_price_alerts({"BBCA.JK": 102}, db)
     assert len(crossed_again) == 1
-    assert len(get_alert_history(db_path=db)) == 2
+    assert len(get_alert_history(db_path=db)) == 1
 
 
 def test_below_alert_and_invalid_price_inputs(tmp_path):
     db = tmp_path / "watchlist.sqlite3"
     add_symbol("SPY", db_path=db)
     add_price_alert("SPY", "BELOW", 500, db)
-    events = evaluate_price_alerts({"SPY": 499, "BAD": np.nan}, db)
+    first = evaluate_price_alerts({"SPY": 499, "BAD": np.nan}, db)
+    assert first.empty  # first quote establishes a baseline
+    evaluate_price_alerts({"SPY": 501}, db)
+    events = evaluate_price_alerts({"SPY": 499}, db)
     assert len(events) == 1
     with pytest.raises(ValueError):
         add_price_alert("MISSING", "ABOVE", 1, db)
