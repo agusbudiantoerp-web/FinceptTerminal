@@ -515,7 +515,7 @@
     {
       "name": "Portfolio Cash Flow & XIRR Analytics",
       "category": "Portfolio & Risk",
-      "scope": "Dated external contributions/withdrawals, annualized money-weighted XIRR with multiple-root diagnostics, Modified Dietz period return, cash-flow audit and CSV exports; no inferred flows, tax or FX",
+      "scope": "Dated external contributions/withdrawals, annualized money-weighted XIRR with multiple-root diagnostics, Modified Dietz period return, cash-flow audit and CSV exports; no inferred flows, tax or FX; automated regression coverage for same-day aggregation, invalid/non-finite flows, boolean rejection, XIRR NPV reconciliation, Modified Dietz weighted capital and invalid valuation/denominator cases",
       "status": "partial"
     },
     {
