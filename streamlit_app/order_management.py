@@ -7,10 +7,10 @@ import pandas as pd
 import streamlit as st
 
 try:
-    from .oms_persistence import append_event, database_path, load_state, save_order
+    from .oms_persistence import database_path, load_state, save_order_event
     from .portfolio_ledger import list_accounts, post_fill
 except ImportError:  # Streamlit adds streamlit_app/ directly to sys.path.
-    from oms_persistence import append_event, database_path, load_state, save_order
+    from oms_persistence import database_path, load_state, save_order_event
     from portfolio_ledger import list_accounts, post_fill
 
 
@@ -223,14 +223,13 @@ def order_management_page() -> None:
             order = create_order(symbol, side, order_type, float(qty), float(ref),
                                  float(limit_price) if limit_price > 0 else None,
                                  float(stop_price) if stop_price > 0 else None, tif, account_id)
-            save_order(order)
-            st.session_state.setdefault("ulil_oms_orders", []).insert(0, order)
             created_event = {
                 "Timestamp UTC": _now(), "Order ID": order["Order ID"], "Action": "CREATE",
                 "Previous Status": None, "New Status": order["Status"],
                 "Fill Quantity": 0.0, "Fill Price": None,
                 "Remaining Quantity": order["Remaining Quantity"]}
-            append_event(created_event)
+            save_order_event(order, created_event)
+            st.session_state.setdefault("ulil_oms_orders", []).insert(0, order)
             st.session_state.setdefault("ulil_oms_events", []).append(created_event)
             st.success(f"Created {order['Order ID']} · PAPER ONLY")
         except (ValueError, TypeError) as exc:
@@ -258,7 +257,7 @@ def order_management_page() -> None:
                     updated,event=amend_order(selected_order,float(new_qty),
                         float(new_limit) if new_limit>0 else None,
                         float(new_stop) if new_stop>0 else None)
-                    save_order(updated); append_event(event)
+                    save_order_event(updated, event)
                     current_orders[idx]=updated
                     st.session_state["ulil_oms_orders"]=current_orders
                     st.session_state.setdefault("ulil_oms_events",[]).append(event)
@@ -300,8 +299,7 @@ def order_management_page() -> None:
                 updated, event = transition_order(order, action, float(fill_qty), float(fill_price))
                 if event.get("Action") in {"FILL", "PARTIAL_FILL"}:
                     post_fill(order.get("Account ID", "PAPER-DEFAULT"), updated, event)
-                save_order(updated)
-                append_event(event)
+                save_order_event(updated, event)
                 existing[selected] = updated
                 st.session_state["ulil_oms_orders"] = existing
                 st.session_state.setdefault("ulil_oms_events", []).append(event)
