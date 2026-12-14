@@ -248,8 +248,8 @@ def evaluate_counterparty_concentration_limits(summary, limits):
         raise ValueError("Counterparty concentration shares must be between 0 and 100.")
     rows = []
     labels = {
-        "current_exposure_share_pct": ("Current exposure share", "Current Exposure Share %"),
-        "pfe_share_pct": ("PFE proxy share", "PFE Share %"),
+        "current_exposure_share_pct": ("Current exposure share", "current_exposure_share_pct"),
+        "pfe_share_pct": ("PFE proxy share", "pfe_share_pct"),
     }
     for key, raw_limit in limits.items():
         if isinstance(raw_limit, (bool, np.bool_)):
