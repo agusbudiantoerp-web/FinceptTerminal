@@ -122,6 +122,21 @@ class EconomicCalendarTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Minimum history"):
             calculate_surprise_history(pd.DataFrame(rows), lookback=5, min_history=6)
 
+
+    def test_historical_surprise_baseline_includes_observations_before_display_window(self):
+        from streamlit_app.ulil_economic_calendar import calculate_surprise_history
+        rows = [{
+            "Date": f"2026-01-{i + 1:02d}", "Event": "CPI",
+            "Country": "US", "Currency": "USD",
+            "Forecast": "0", "Actual": str(value),
+            "Impact": "HIGH",
+        } for i, value in enumerate([1, 2, 1, 2, 1, 2, 5])]
+        full_history = calculate_surprise_history(pd.DataFrame(rows), lookback=5, min_history=5)
+        visible = full_history[pd.to_datetime(full_history["Date"]).dt.date >= date(2026, 1, 7)]
+        self.assertEqual(len(visible), 1)
+        self.assertTrue(pd.notna(visible.iloc[0]["Historical surprise z-score"]))
+        self.assertGreater(visible.iloc[0]["Historical surprise z-score"], 1.0)
+
     def test_calendar_surprise_requires_expected_columns(self):
         from streamlit_app.ulil_economic_calendar import calculate_calendar_surprises
         with self.assertRaisesRegex(ValueError, "Forecast and Actual"):

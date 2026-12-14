@@ -329,7 +329,14 @@ def economic_calendar_page() -> None:
         if {"Forecast", "Actual"}.issubset(filtered.columns):
             st.subheader("Actual vs consensus surprise monitor")
             st.caption("Historical z-score compares each release only with prior observations for the same event, country and currency. Requires at least five prior observations; it is a statistical outlier flag, not a market-direction or trading signal.")
-            surprise_frame = calculate_surprise_history(filtered)
+            # Build the historical baseline from the full imported dataset first.
+            # Applying the visible date filter before this calculation would discard
+            # earlier releases and bias/disable the prior-observation z-score.
+            full_history = calculate_surprise_history(imported)
+            surprise_frame = filter_calendar(
+                full_history, start, end, selected_impacts,
+                selected_countries if country_options else None,
+            )
             completed_surprises = surprise_frame[surprise_frame["Surprise status"] != "PENDING / UNAVAILABLE"]
             s1, s2, s3 = st.columns(3)
             s1.metric("REPORTED EVENTS", f"{len(completed_surprises):,}")
