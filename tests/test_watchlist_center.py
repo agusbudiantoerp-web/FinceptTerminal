@@ -186,8 +186,8 @@ def test_watchlist_performance_detects_peak_to_trough_drawdown():
 
 
 def test_watchlist_performance_marks_insufficient_history_as_missing():
-    index = pd.bdate_range("2025-01-01", periods=100)
-    prices = pd.Series(np.linspace(100.0, 120.0, 100), index=index)
+    index = pd.bdate_range("2025-01-01", periods=20)
+    prices = pd.Series(np.linspace(100.0, 120.0, 20), index=index)
     result = build_watchlist_performance({"SHORT": prices})
     assert np.isnan(result.iloc[0]["Distance to 1Y High %"])
     assert result.iloc[0]["Above MA50"] is None
