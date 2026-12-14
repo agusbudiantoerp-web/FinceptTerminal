@@ -93,6 +93,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_geopolitics_analytics.py
+      - name: Test maritime public port catalogue
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_maritime_intelligence.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
