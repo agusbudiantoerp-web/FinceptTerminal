@@ -137,6 +137,7 @@ def run_walk_forward_factor_discovery(
     refit_every: int = 20,
     min_train_size: int = 252,
     random_seed: int = 42,
+    transaction_cost_bps: float = 10.0,
 ) -> dict:
     """Expanding-window, block-refit evaluation; each prediction uses only prior labels."""
     if not 0.5 <= train_fraction <= 0.9:
