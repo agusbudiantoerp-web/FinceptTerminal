@@ -5,6 +5,7 @@ on:
     branches: [streamlit-web-terminal]
     paths:
       - "streamlit_app/global_derivatives.py"
+      - "streamlit_app/tests/test_global_derivatives_validation.py"
       - ".github/workflows/ulil-derivatives-tests.yml"
   pull_request:
     branches: [streamlit-web-terminal]
@@ -21,6 +22,8 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip pandas numpy plotly streamlit
       - run: python -m compileall -q streamlit_app
+      - name: Run option quote-quality regression tests
+        run: PYTHONPATH=. python -m unittest streamlit_app.tests.test_global_derivatives_validation -v
       - name: Test option analytics
         run: |
           python - <<'PY'
