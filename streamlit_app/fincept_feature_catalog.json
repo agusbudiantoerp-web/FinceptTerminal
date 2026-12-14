@@ -299,7 +299,7 @@
     {
       "name": "Active Management",
       "category": "Research",
-      "scope": "Native active return, information ratio, tracking risk, value-added measurement and manager selection",
+      "scope": "Native active return, information ratio, tracking risk, value-added measurement and manager selection; aligned gross/net relative-return diagnostics including fee-adjusted active return, annualized tracking error, information ratio, active hit rate, worst active day and maximum relative drawdown, with input validation and automated tests",
       "status": "partial"
     },
     {
