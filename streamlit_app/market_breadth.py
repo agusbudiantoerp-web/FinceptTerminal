@@ -96,11 +96,13 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
     eligible200 = prices.rolling(200, min_periods=200).mean().notna().sum(axis=1)
     highs = pd.Series(0, index=prices.index, dtype=float)
     lows = pd.Series(0, index=prices.index, dtype=float)
-    high_eligible = prices.rolling(252, min_periods=252).count() >= 252
-    rolling_high = prices.rolling(252, min_periods=252).max()
-    rolling_low = prices.rolling(252, min_periods=252).min()
-    highs = ((prices >= rolling_high) & high_eligible).sum(axis=1).where(coverage >= min_coverage)
-    lows = ((prices <= rolling_low) & high_eligible).sum(axis=1).where(coverage >= min_coverage)
+    prior_prices = prices.shift(1)
+    rolling_high = prior_prices.rolling(252, min_periods=252).max()
+    rolling_low = prior_prices.rolling(252, min_periods=252).min()
+    high_eligible = rolling_high.notna()
+    lows_eligible = rolling_low.notna()
+    highs = (prices.gt(rolling_high) & high_eligible).sum(axis=1).where(coverage >= min_coverage)
+    lows = (prices.lt(rolling_low) & lows_eligible).sum(axis=1).where(coverage >= min_coverage)
     result = pd.DataFrame({
         "Coverage": coverage,
         "Advancers": advances,
