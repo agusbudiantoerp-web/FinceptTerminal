@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from market_breadth import trailing_period_return, calculate_breadth_row
+from market_breadth import trailing_period_return, calculate_breadth_row, calculate_breadth_timeseries
 
 
 class TrailingPeriodReturnTests(unittest.TestCase):
@@ -59,6 +59,44 @@ class BreadthRowTests(unittest.TestCase):
         row = calculate_breadth_row(prices, "FULL")
         self.assertAlmostEqual(row["Distance to 52W High %"], 0.0)
         self.assertGreater(row["Distance to 52W Low %"], 0.0)
+
+
+class BreadthTimeSeriesTests(unittest.TestCase):
+    def test_calculates_advances_declines_ad_line_and_mcclellan(self):
+        index = pd.date_range("2026-01-01", periods=5, freq="B")
+        histories = {
+            "UP": pd.Series([100, 101, 102, 103, 104], index=index, dtype=float),
+            "DOWN": pd.Series([100, 99, 98, 97, 96], index=index, dtype=float),
+            "FLAT": pd.Series([100, 100, 100, 100, 100], index=index, dtype=float),
+        }
+        result = calculate_breadth_timeseries(histories, min_coverage=2)
+        self.assertEqual(int(result.iloc[-1]["Advancers"]), 1)
+        self.assertEqual(int(result.iloc[-1]["Decliners"]), 1)
+        self.assertAlmostEqual(float(result.iloc[-1]["Net Advances"]), 0.0)
+        self.assertIn("Advance-Decline Line", result.columns)
+        self.assertIn("McClellan Oscillator", result.columns)
+        self.assertEqual(int(result.iloc[-1]["Coverage"]), 3)
+
+    def test_moving_average_participation_requires_full_window(self):
+        index = pd.date_range("2025-01-01", periods=60, freq="B")
+        prices = pd.Series(np.linspace(100, 120, 60), index=index)
+        result = calculate_breadth_timeseries({"A": prices, "B": prices * 1.1}, min_coverage=2)
+        self.assertTrue(np.isnan(result.iloc[0]["% Above MA50"]))
+        self.assertTrue(np.isfinite(result.iloc[-1]["% Above MA50"]))
+        self.assertTrue(np.isnan(result.iloc[-1]["% Above MA200"]))
+
+    def test_new_52_week_high_requires_252_prior_observations(self):
+        index = pd.date_range("2024-01-01", periods=253, freq="B")
+        prices = pd.Series(np.arange(100.0, 353.0), index=index)
+        result = calculate_breadth_timeseries({"A": prices, "B": prices * 2}, min_coverage=2)
+        self.assertEqual(int(result.iloc[-1]["New 52W Highs"]), 2)
+        self.assertEqual(int(result.iloc[-1]["New 52W Lows"]), 0)
+
+    def test_rejects_invalid_coverage_and_empty_histories(self):
+        with self.assertRaisesRegex(ValueError, "positive whole number"):
+            calculate_breadth_timeseries({"A": pd.Series([1, 2])}, min_coverage=True)
+        with self.assertRaisesRegex(ValueError, "No valid positive"):
+            calculate_breadth_timeseries({"A": pd.Series([0, np.nan])})
 
 
 if __name__ == "__main__":
