@@ -99,8 +99,8 @@ class GlobalDerivativesValidationTests(unittest.TestCase):
 
     def test_enriched_chain_includes_quote_quality_and_spread(self):
         csv = StringIO(
-            "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume\\n"
-            "2027-01-15,30,Call,100,25,4.9,5.1,100,20\\n"
+            "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume\n"
+            "2027-01-15,30,Call,100,25,4.9,5.1,100,20\n"
         )
         frame = parse_derivatives_chain(csv, 100, 0.04)
         enriched = enrich_chain(frame, 100, 0.04)
