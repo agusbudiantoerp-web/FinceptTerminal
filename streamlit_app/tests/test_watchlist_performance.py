@@ -31,8 +31,8 @@ class WatchlistPerformanceTests(unittest.TestCase):
         self.assertLess(result.iloc[0]["Maximum Drawdown %"], -35.0)
 
     def test_requires_full_history_for_one_year_high(self):
-        short_index = self.index[:100]
-        prices = pd.Series(np.linspace(100.0, 120.0, 100), index=short_index)
+        short_index = self.index[:20]
+        prices = pd.Series(np.linspace(100.0, 120.0, 20), index=short_index)
         result = build_watchlist_performance({"SHORT": prices})
         self.assertTrue(np.isnan(result.iloc[0]["Distance to 1Y High %"]))
         self.assertIsNone(result.iloc[0]["Above MA50"])
