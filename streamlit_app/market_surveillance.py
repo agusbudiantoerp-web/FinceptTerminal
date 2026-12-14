@@ -120,7 +120,7 @@ def detect_market_anomalies(
              g["Maximum Threshold Multiple"] >= 1.0],
             ["CRITICAL", "HIGH", "ELEVATED"], default="NORMAL"
         )
-        g["Dominant Anomaly"] = severity_components.idxmax(axis=1).where(
+        g["Dominant Anomaly"] = severity_components.fillna(-np.inf).idxmax(axis=1).where(
             g["Maximum Threshold Multiple"] > 0, "None"
         )
         output.append(g)
