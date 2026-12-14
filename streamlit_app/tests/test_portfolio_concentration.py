@@ -181,3 +181,52 @@ class PortfolioConcentrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConcentrationLimitMonitorTests(unittest.TestCase):
+    def setUp(self):
+        frame = pd.DataFrame({
+            "Date": ["2026-12-12"] * 4,
+            "Symbol": ["AAA", "BBB", "CCC", "DDD"],
+            "Market Value": [50, 25, 15, 10],
+            "Sector": ["Tech", "Tech", "Energy", "Finance"],
+            "Industry": ["Software", "Hardware", "Oil", "Bank"],
+            "Issuer": ["A", "B", "C", "D"],
+            "Account": ["Fund A", "Fund A", "Fund B", "Fund B"],
+        })
+        self.result = calculate_concentration(frame)
+
+    def test_limit_monitor_identifies_breaches_and_headroom(self):
+        from streamlit_app.portfolio_concentration import evaluate_concentration_limits
+        report = evaluate_concentration_limits(self.result, {
+            "top1_weight": 40, "top5_weight": 100, "top10_weight": 100,
+            "sector": 60, "industry": 30, "issuer": 30, "account": 60,
+        })
+        top1 = report.loc[report["Metric"].eq("Top 1 holding")].iloc[0]
+        sector = report.loc[report["Metric"].eq("Maximum Sector weight")].iloc[0]
+        self.assertEqual(top1["Status"], "BREACH")
+        self.assertAlmostEqual(top1["Headroom (pp)"], -10.0)
+        self.assertEqual(sector["Status"], "WITHIN LIMIT")
+        self.assertEqual(sector["Largest Group"], "Tech")
+
+    def test_limit_monitor_accepts_exact_boundary(self):
+        from streamlit_app.portfolio_concentration import evaluate_concentration_limits
+        report = evaluate_concentration_limits(self.result, {"top1_weight": 50})
+        self.assertEqual(report.iloc[0]["Status"], "WITHIN LIMIT")
+        self.assertAlmostEqual(report.iloc[0]["Headroom (pp)"], 0.0)
+
+    def test_limit_monitor_rejects_invalid_limits(self):
+        from streamlit_app.portfolio_concentration import evaluate_concentration_limits
+        for invalid in (True, float("nan"), float("inf"), -1, 101, "bad"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    evaluate_concentration_limits(self.result, {"top1_weight": invalid})
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            evaluate_concentration_limits(self.result, {"not_a_metric": 10})
+
+    def test_limit_monitor_requires_group_breakdown(self):
+        from streamlit_app.portfolio_concentration import evaluate_concentration_limits
+        broken = dict(self.result)
+        broken["sector"] = pd.DataFrame()
+        with self.assertRaisesRegex(ValueError, "Missing concentration group"):
+            evaluate_concentration_limits(broken, {"sector": 30})
