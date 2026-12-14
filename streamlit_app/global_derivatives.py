@@ -145,6 +145,48 @@ def parse_derivatives_chain(upload, spot: float, rate: float = 0.04) -> pd.DataF
     return frame.sort_values(["Expiry", "Strike", "OptionType"])
 
 
+def add_quote_quality_diagnostics(frame: pd.DataFrame, max_spread_pct: float = 20.0) -> pd.DataFrame:
+    """Classify option quotes using bid/ask integrity and relative spread.
+
+    This is a data-quality/liquidity proxy only; it is not an execution guarantee.
+    """
+    try:
+        threshold = float(max_spread_pct)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Maximum spread threshold must be finite and between 0 and 500 percent.") from None
+    if not math.isfinite(threshold) or not 0 < threshold <= 500:
+        raise ValueError("Maximum spread threshold must be finite and between 0 and 500 percent.")
+    result = frame.copy()
+    for column in ("Bid", "Ask"):
+        if column not in result:
+            result[column] = np.nan
+        result[column] = pd.to_numeric(result[column], errors="coerce")
+        finite = result[column].dropna().to_numpy(dtype=float)
+        if not np.isfinite(finite).all() or (finite < 0).any():
+            raise ValueError(f"{column} must contain only finite, non-negative quotes.")
+    bid, ask = result["Bid"], result["Ask"]
+    has_both = bid.notna() & ask.notna()
+    crossed = has_both & (ask < bid)
+    locked = has_both & (ask == bid)
+    positive_mid = has_both & (ask > bid) & (((bid + ask) / 2) > 0)
+    result["Quote Spread %"] = np.where(
+        positive_mid, (ask - bid) / ((ask + bid) / 2) * 100, np.nan
+    )
+    quality = pd.Series("MISSING", index=result.index, dtype="object")
+    quality.loc[crossed] = "CROSSED"
+    quality.loc[locked] = "LOCKED"
+    zero_bid = has_both & (bid == 0) & (ask > 0)
+    quality.loc[zero_bid & ~crossed] = "ZERO_BID"
+    wide = positive_mid & (result["Quote Spread %"] > threshold)
+    quality.loc[wide] = "WIDE"
+    tight = positive_mid & (result["Quote Spread %"] <= threshold) & (bid > 0)
+    quality.loc[tight] = "TIGHT"
+    result["Quote Quality"] = quality
+    result["Quote Usable for Mid Analysis"] = quality.isin(["TIGHT", "WIDE", "LOCKED"])
+    result["Quote Spread Threshold (%)"] = threshold
+    return result
+
+
 def enrich_chain(frame: pd.DataFrame, spot: float, rate: float) -> pd.DataFrame:
     rows = []
     for _, row in frame.iterrows():
@@ -153,7 +195,7 @@ def enrich_chain(frame: pd.DataFrame, spot: float, rate: float) -> pd.DataFrame:
         theoretical = bs_price(spot, float(row["Strike"]), float(row["DTE"]), rate, vol, row["OptionType"])
         rows.append({**row.to_dict(), "IV (%)": vol * 100, "Theoretical": theoretical,
                      "Model-Mid": theoretical - row["Mid"] if pd.notna(row["Mid"]) else np.nan, **greeks})
-    return pd.DataFrame(rows)
+    return add_quote_quality_diagnostics(pd.DataFrame(rows))
 
 
 def summarize_surface(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -193,7 +235,19 @@ def derivatives_intelligence_page():
         cols[2].metric("MEAN IV", f"{frame['IV (%)'].mean():.2f}%")
         cols[3].metric("TOTAL OPEN INTEREST", f"{frame['OpenInterest'].sum():,.0f}")
         cols[4].metric("TOTAL VOLUME", f"{frame['Volume'].sum():,.0f}")
-        st.dataframe(frame, use_container_width=True, hide_index=True)
+        quality_counts = frame["Quote Quality"].value_counts()
+        st.caption("Quote quality is a bid/ask data-integrity and spread proxy, not a promise of fillability or executable liquidity.")
+        qcols = st.columns(5)
+        for col, label in zip(qcols, ["TIGHT", "WIDE", "LOCKED", "CROSSED", "MISSING"]):
+            col.metric(f"{label} QUOTES", f"{int(quality_counts.get(label, 0)):,}")
+        quality_filter = st.multiselect(
+            "Quote-quality filter",
+            ["TIGHT", "WIDE", "LOCKED", "ZERO_BID", "CROSSED", "MISSING"],
+            default=["TIGHT", "WIDE", "LOCKED", "ZERO_BID", "CROSSED", "MISSING"],
+            key="derivatives_quote_quality_filter",
+        )
+        quote_view = frame[frame["Quote Quality"].isin(quality_filter)]
+        st.dataframe(quote_view, use_container_width=True, hide_index=True)
         st.download_button("EXPORT ENRICHED OPTION CHAIN", frame.to_csv(index=False).encode(), "ulil_derivatives_chain_greeks.csv", "text/csv")
     with tabs[1]:
         surface, _term = summarize_surface(frame)
