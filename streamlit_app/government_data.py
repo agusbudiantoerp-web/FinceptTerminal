@@ -11,6 +11,93 @@ DATA_GOV = "https://catalog.data.gov/api/3/action"
 TREASURY = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service"
 WORLD_BANK = "https://api.worldbank.org/v2"
 
+CKAN_PORTALS = {
+    "United States": "https://catalog.data.gov",
+    "United Kingdom": "https://data.gov.uk",
+    "Australia": "https://data.gov.au",
+    "Italy": "https://www.dati.gov.it",
+    "Brazil": "https://dados.gov.br",
+    "Latvia": "https://data.gov.lv",
+    "Slovenia": "https://podatki.gov.si",
+    "Uruguay": "https://catalogodatos.gub.uy",
+}
+
+
+def normalize_ckan_results(payload: dict) -> pd.DataFrame:
+    """Normalize a CKAN package_search response without assuming optional fields exist."""
+    if not isinstance(payload, dict) or not payload.get("success"):
+        raise ValueError("CKAN catalogue response did not report success.")
+    result = payload.get("result")
+    if not isinstance(result, dict) or not isinstance(result.get("results"), list):
+        raise ValueError("CKAN catalogue response has an invalid result schema.")
+    rows = []
+    for item in result["results"]:
+        if not isinstance(item, dict):
+            continue
+        organization = item.get("organization")
+        organization = organization if isinstance(organization, dict) else {}
+        resources = item.get("resources")
+        resources = resources if isinstance(resources, list) else []
+        tags = item.get("tags")
+        tags = tags if isinstance(tags, list) else []
+        rows.append({
+            "Title": str(item.get("title") or ""),
+            "Publisher": str(organization.get("title") or organization.get("name") or ""),
+            "Modified": str(item.get("metadata_modified") or item.get("metadata_created") or ""),
+            "Formats": ", ".join(sorted({
+                str(resource.get("format") or "").strip().upper()
+                for resource in resources if isinstance(resource, dict) and resource.get("format")
+            })),
+            "Resource Count": len(resources),
+            "Tags": ", ".join(str(tag.get("display_name") or tag.get("name") or "")
+                              for tag in tags if isinstance(tag, dict)),
+            "Dataset URL": str(item.get("url") or ""),
+            "Dataset ID": str(item.get("id") or ""),
+        })
+    return pd.DataFrame(rows, columns=[
+        "Title", "Publisher", "Modified", "Formats", "Resource Count",
+        "Tags", "Dataset URL", "Dataset ID",
+    ])
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def search_ckan_datasets(portal: str, query: str, rows: int = 20) -> pd.DataFrame:
+    """Search one of the explicitly allow-listed public CKAN catalogues."""
+    if portal not in CKAN_PORTALS:
+        raise ValueError("Unsupported CKAN portal.")
+    query = str(query or "").strip()
+    if not query:
+        raise ValueError("Enter a search term.")
+    if len(query) > 200:
+        raise ValueError("Search term must be 200 characters or fewer.")
+    if isinstance(rows, bool) or not isinstance(rows, int) or not 1 <= rows <= 100:
+        raise ValueError("rows must be an integer between 1 and 100.")
+    base = CKAN_PORTALS[portal].rstrip("/")
+    payload = _json(f"{base}/api/3/action/package_search", {"q": query, "rows": rows})
+    return normalize_ckan_results(payload)
+
+
+def government_dataset_quality(frame: pd.DataFrame) -> dict:
+    """Return transparent catalogue coverage diagnostics, not a quality certification."""
+    if not isinstance(frame, pd.DataFrame):
+        raise TypeError("frame must be a pandas DataFrame.")
+    count = len(frame)
+    def present(column: str) -> int:
+        if column not in frame:
+            return 0
+        values = frame[column]
+        return int(values.fillna("").astype(str).str.strip().ne("").sum())
+    return {
+        "datasets": count,
+        "publishers_present": present("Publisher"),
+        "modified_dates_present": present("Modified"),
+        "resource_links_present": present("Dataset URL"),
+        "resource_metadata_present": present("Resource Count"),
+        "publisher_coverage_pct": (present("Publisher") / count * 100) if count else 0.0,
+        "modified_coverage_pct": (present("Modified") / count * 100) if count else 0.0,
+        "resource_link_coverage_pct": (present("Dataset URL") / count * 100) if count else 0.0,
+    }
+
 
 def _json(url: str, params: dict | None = None) -> dict:
     response = requests.get(url, params=params, timeout=25, headers={"User-Agent": "UlilFinancialTerminal/1.0"})
@@ -50,7 +137,9 @@ def world_bank_series(country: str, indicator: str, per_page: int = 100) -> pd.D
 def government_data_page() -> None:
     st.title("GOVERNMENT OPEN DATA")
     st.caption("Official public-data catalogues and fiscal/statistical series. Coverage and update frequency depend on each government publisher.")
-    tab_catalog, tab_fiscal, tab_macro = st.tabs(["Data.gov Catalogue", "US Treasury Fiscal Data", "World Bank Indicators"])
+    tab_catalog, tab_ckan, tab_fiscal, tab_macro = st.tabs([
+        "Data.gov Catalogue", "Global CKAN Portals", "US Treasury Fiscal Data", "World Bank Indicators"
+    ])
     with tab_catalog:
         query = st.text_input("Search government datasets", "energy production", key="gov_catalog_query")
         rows = st.selectbox("Results", [10, 20, 50], index=1, key="gov_catalog_rows")
@@ -81,6 +170,38 @@ def government_data_page() -> None:
             else:
                 st.info("No datasets returned for this query.")
         st.caption("Catalogue source: U.S. Data.gov. Dataset files and APIs remain governed by their publishing agencies.")
+    with tab_ckan:
+        st.subheader("Global Government CKAN Catalogues")
+        st.caption("Searches official public catalogues. Dataset availability, licence and refresh cadence are controlled by each publisher.")
+        left, right = st.columns([2, 1])
+        with left:
+            portal = st.selectbox("Government portal", list(CKAN_PORTALS), key="gov_ckan_portal")
+            ckan_query = st.text_input("Dataset search", "energy production", key="gov_ckan_query")
+        with right:
+            ckan_rows = st.selectbox("Maximum results", [10, 20, 50, 100], index=1, key="gov_ckan_rows")
+        if st.button("SEARCH GOVERNMENT PORTAL", type="primary", key="gov_ckan_search_button"):
+            st.session_state["gov_ckan_request"] = [portal, ckan_query.strip(), int(ckan_rows)]
+        request = st.session_state.get("gov_ckan_request")
+        if request:
+            try:
+                frame = search_ckan_datasets(*request)
+            except Exception as exc:
+                st.error(f"{request[0]} catalogue unavailable: {type(exc).__name__}: {exc}")
+                frame = pd.DataFrame()
+            if not frame.empty:
+                quality = government_dataset_quality(frame)
+                m1, m2, m3 = st.columns(3)
+                m1.metric("DATASETS", quality["datasets"])
+                m2.metric("PUBLISHER COVERAGE", f"{quality['publisher_coverage_pct']:.0f}%")
+                m3.metric("RESOURCE LINK COVERAGE", f"{quality['resource_link_coverage_pct']:.0f}%")
+                st.dataframe(frame, use_container_width=True, hide_index=True, column_config={
+                    "Dataset URL": st.column_config.LinkColumn("Catalogue record")
+                })
+                st.download_button("EXPORT CKAN CATALOGUE CSV", frame.to_csv(index=False).encode("utf-8"),
+                                   "government_ckan_catalogue.csv", "text/csv", key="gov_ckan_export")
+                st.caption("Coverage metrics describe metadata fields returned by the catalogue; they do not certify dataset accuracy or licensing.")
+            else:
+                st.info("No dataset records returned. Check the query or try another public portal.")
     with tab_fiscal:
         st.subheader("US Treasury · Debt to the Penny")
         limit = st.selectbox("Observations", [30, 60, 100, 250], index=2)
