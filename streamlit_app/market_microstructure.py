@@ -421,7 +421,8 @@ def market_microstructure_page():
     else:
         bars_upload = st.file_uploader("Upload OHLCV bars CSV", type=["csv"], key="micro_ohlcv")
     book_upload = st.file_uploader("Upload optional top-of-book snapshots CSV", type=["csv"], key="micro_book")
-    st.caption("CSV OHLCV: Date, Symbol, Open, High, Low, Close, Volume. Snapshot order book: Timestamp, Symbol, BidPrice, BidSize, AskPrice, AskSize.")
+    trades_upload = st.file_uploader("Upload optional executed trade prints CSV", type=["csv"], key="micro_trades")
+    st.caption("CSV OHLCV: Date, Symbol, Open, High, Low, Close, Volume. Snapshot order book: Timestamp, Symbol, BidPrice, BidSize, AskPrice, AskSize. Trade prints: Timestamp, Symbol, Price, Size, Side (BUY/SELL).")
     if data_mode == "Upload CSV" and bars_upload is None:
         st.info("Unggah OHLCV CSV atau pilih Yahoo Finance untuk memulai. Tanpa snapshot bid/ask, depth dan spread aktual tidak tersedia.")
         return
@@ -441,6 +442,13 @@ def market_microstructure_page():
                 book = all_book[all_book["Symbol"] == selected].copy()
             else:
                 st.warning("Snapshot order book tidak memuat simbol terpilih; panel order book dinonaktifkan.")
+        trades = None
+        if trades_upload is not None:
+            all_trades = parse_trade_prints(trades_upload)
+            if selected in set(all_trades["Symbol"]):
+                trades = all_trades[all_trades["Symbol"] == selected].copy()
+            else:
+                st.warning("Trade prints tidak memuat simbol terpilih; panel trade flow dinonaktifkan.")
         data, profile, m = microstructure_metrics(bars, bins=st.slider("Volume profile price bins", 10, 100, 40, 5))
         st.markdown("### MICROSTRUCTURE SNAPSHOT")
         cols = st.columns(5)
@@ -449,7 +457,7 @@ def market_microstructure_page():
         cols[2].metric("AMIHUD (×1e6)", f"{m['Amihud (1e6)']:.4f}" if np.isfinite(m["Amihud (1e6)"]) else "—")
         cols[3].metric("AVG DAILY $ VALUE", f"{m['Average Daily Dollar Volume']:,.0f}")
         cols[4].metric("LATEST RANGE", f"{m['Latest Intraday Range (%)']:.2f}%")
-        tabs = st.tabs(["Order Book & Flow", "Volume Profile", "Liquidity & Volatility", "Stress & Impact", "Data Export"])
+        tabs = st.tabs(["Order Book", "Trade Flow", "Volume Profile", "Liquidity & Volatility", "Stress & Impact", "Data Export"])
         with tabs[0]:
             if book is None or book.empty:
                 st.warning("Order book tidak tersedia. Unggah snapshot bid/ask untuk spread, top depth, microprice dan imbalance aktual.")
@@ -472,13 +480,41 @@ def market_microstructure_page():
                 st.dataframe(book.tail(100), use_container_width=True, hide_index=True)
                 st.caption("Top-of-book imbalance is a snapshot depth imbalance proxy, not signed trade flow. Multi-level depth requires level-by-level book data.")
         with tabs[1]:
+            if trades is None or trades.empty:
+                st.warning("Trade prints tidak tersedia. Unggah data eksekusi dengan label aggressor BUY/SELL untuk Cumulative Volume Delta dan signed flow.")
+            else:
+                window = st.slider("Rolling trade-flow window (prints)", 5, 500, 50, 5,
+                                   key="micro_trade_flow_window")
+                flow, flow_metrics = trade_flow_metrics(trades, window=window)
+                kpis = st.columns(5)
+                kpis[0].metric("TRADE COUNT", f"{flow_metrics['Trade Count']:,}")
+                kpis[1].metric("BUY VOLUME", f"{flow_metrics['Buy Volume']:,.2f}")
+                kpis[2].metric("SELL VOLUME", f"{flow_metrics['Sell Volume']:,.2f}")
+                kpis[3].metric("NET AGGRESSIVE VOLUME", f"{flow_metrics['Net Aggressive Volume']:,.2f}")
+                kpis[4].metric("VOLUME IMBALANCE", f"{flow_metrics['Volume Imbalance (%)']:.2f}%")
+                st.metric("TRADE VWAP", f"{flow_metrics['Trade VWAP']:,.5f}",
+                          f"Notional imbalance {flow_metrics['Notional Imbalance (%)']:.2f}%")
+                flow_fig = go.Figure()
+                flow_fig.add_trace(go.Scatter(x=flow["Timestamp"], y=flow["Cumulative Volume Delta"],
+                                              name="Cumulative Volume Delta", mode="lines"))
+                flow_fig.add_trace(go.Scatter(x=flow["Timestamp"], y=flow["Signed Volume Imbalance"],
+                                              name="Rolling signed volume imbalance", yaxis="y2", mode="lines"))
+                flow_fig.update_layout(template="plotly_dark", title="Aggressor-Side Flow & Cumulative Volume Delta",
+                                       yaxis=dict(title="Cumulative signed volume"),
+                                       yaxis2=dict(title="Rolling imbalance", overlaying="y", side="right"))
+                st.plotly_chart(flow_fig, use_container_width=True)
+                st.dataframe(flow.tail(250), use_container_width=True, hide_index=True)
+                st.download_button("EXPORT SIGNED TRADE FLOW CSV", flow.to_csv(index=False).encode("utf-8"),
+                                   "ulil_signed_trade_flow.csv", "text/csv")
+                st.caption("BUY/SELL aggressor labels are taken from the supplied trade data. No tick-rule inference or fabricated trade direction is applied.")
+        with tabs[2]:
             fig = px.bar(profile, x="Price Mid", y="Volume", orientation="v", title="Volume Profile — Volume by Typical-Price Bucket", template="plotly_dark")
             fig.add_vline(x=m["Volume POC"], line_dash="dash", annotation_text="POC")
             st.plotly_chart(fig, use_container_width=True)
             st.dataframe(profile.sort_values("Volume", ascending=False), use_container_width=True, hide_index=True)
             st.metric("VOLUME POINT OF CONTROL", f"{m['Volume POC']:,.4f}")
             st.caption("OHLCV volume is assigned to each bar's typical price (H+L+C)/3; this is an approximation, not trade-by-trade volume-at-price.")
-        with tabs[2]:
+        with tabs[3]:
             fig = go.Figure()
             fig.add_trace(go.Scatter(x=data["Date"], y=data["Realized Vol (%)"], name="20-bar realized vol (ann.)"))
             fig.add_trace(go.Scatter(x=data["Date"], y=data["Range (%)"], name="Intraday high-low range (%)", yaxis="y2"))
@@ -490,7 +526,7 @@ def market_microstructure_page():
                                "Volume Spike", "VWAP Proxy", "VWAP Deviation (%)"]].tail(250),
                          use_container_width=True, hide_index=True)
             st.caption("Amihud is mean absolute return divided by dollar volume. Realized volatility is close-to-close rolling standard deviation annualized with 252 periods; use intraday bars to obtain intraday realized volatility.")
-        with tabs[3]:
+        with tabs[4]:
             x, y, z = st.columns(3)
             with x:
                 order_notional = st.number_input("Hypothetical parent order notional", min_value=0.0, value=10000000.0, step=1000000.0)
@@ -502,7 +538,7 @@ def market_microstructure_page():
             st.dataframe(stress, use_container_width=True, hide_index=True)
             st.plotly_chart(px.bar(stress, x="Scenario", y="Total Cost Estimate (bps)", title="Illustrative Liquidity Stress Cost", template="plotly_dark"), use_container_width=True)
             st.caption("Scenario impact is a transparent square-root participation sensitivity against average observed daily dollar volume, not calibrated market impact or executable cost.")
-        with tabs[4]:
+        with tabs[5]:
             st.download_button("EXPORT MICROSTRUCTURE METRICS", data.to_csv(index=False).encode("utf-8"), "ulil_microstructure_metrics.csv", "text/csv")
             st.download_button("EXPORT VOLUME PROFILE", profile.to_csv(index=False).encode("utf-8"), "ulil_volume_profile.csv", "text/csv")
             if book is not None:
