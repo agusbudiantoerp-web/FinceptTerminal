@@ -919,6 +919,12 @@
       "category": "Counterparty Credit Risk & Valuation Adjustments",
       "scope": "Trade-level mark-to-market aggregation by counterparty and netting set; collateral received/posted, threshold, independent amount and minimum transfer amount applied once per netting set; current exposure and transparent add-on PFE proxy; supplied expected positive/negative exposure term profiles; simplified CVA, DVA and funding valuation adjustment (FVA) contributions; deterministic wrong-way risk stress jointly increasing EE, marginal PD and LGD; CSV templates and exports. User-supplied netting enforceability and exposure profiles; PFE is not Monte Carlo; CVA uses supplied counterparty marginal PD/LGD and DVA uses separately supplied own marginal PD/LGD; FVA is simplified EE × funding spread proxy; no CSA legal validation, collateral haircuts, MPOR, SIMM, stochastic wrong-way dependence, regulatory capital or live trades.; counterparty-level aggregation across netting sets with exposure/PFE concentration shares and ranked exposure dashboard; base/moderate/severe deterministic wrong-way CVA scenario ladder with absolute and percentage changes versus base, tests and CSV exports; configurable counterparty concentration limits for current exposure and PFE proxy shares, largest-counterparty identification, percentage-point headroom, breach status, numeric validation and downloadable limit audit; monitoring only, no trade blocking or execution",
       "status": "partial"
+    },
+    {
+      "name": "Agent Tool Orchestration",
+      "category": "AI",
+      "scope": "Allow-listed read-only tools for supplied market, risk, news and optional portfolio context; strict empty-argument schemas; output bounds; no arbitrary code execution or network calls; explicit tool selection in Agent Workbench; SHA-256 linked invocation audit with export and tamper verification; session-scoped audit history; no remote MCP transport, credential vault, broker writes or live order execution.",
+      "status": "implemented"
     }
   ]
 }
