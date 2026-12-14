@@ -56,10 +56,16 @@ def detect_market_anomalies(
     min_history: int = 8,
 ) -> pd.DataFrame:
     """Historical OHLCV surveillance; baselines use prior observations only."""
+    integer_settings = (lookback, min_history)
+    if any(isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer))
+           for value in integer_settings):
+        raise ValueError("Lookback and minimum history must be whole integers.")
     if lookback < 2 or min_history < 2 or min_history > lookback:
         raise ValueError("Require lookback >= min_history >= 2.")
-    if min(price_z_threshold, volume_z_threshold, range_z_threshold, gap_threshold_pct) < 0:
-        raise ValueError("Thresholds must be non-negative.")
+    thresholds = (price_z_threshold, volume_z_threshold, range_z_threshold, gap_threshold_pct)
+    if any(isinstance(value, (bool, np.bool_)) or not np.isfinite(value) or value <= 0
+           for value in thresholds):
+        raise ValueError("Thresholds must be finite positive numbers.")
     data = normalize_ohlcv(frame)
     output = []
     for symbol, group in data.groupby("Symbol", sort=True):
@@ -98,6 +104,25 @@ def detect_market_anomalies(
             flags_list.append("|".join(flags) if flags else "NORMAL")
         g["Alert"] = flags_list
         g["Alert Count"] = g["Alert"].ne("NORMAL").astype(int)
+        # Strongest signal-to-threshold multiple is a prioritization heuristic,
+        # not a calibrated probability or a finding of market manipulation.
+        severity_components = pd.DataFrame({
+            "Price": g["Return (%) Robust Z"].abs() / price_z_threshold,
+            "Volume": g["Volume Robust Z"] / volume_z_threshold,
+            "Range": g["Range (%) Robust Z"] / range_z_threshold,
+            "Gap": g["Gap (%)"].abs() / gap_threshold_pct,
+        }, index=g.index).replace([np.inf, -np.inf], np.nan)
+        g["Maximum Threshold Multiple"] = severity_components.max(axis=1).fillna(0).clip(lower=0)
+        g["Anomaly Severity Score"] = (g["Maximum Threshold Multiple"] * 40).clip(upper=100)
+        g["Severity Tier"] = np.select(
+            [g["Maximum Threshold Multiple"] >= 2.5,
+             g["Maximum Threshold Multiple"] >= 1.5,
+             g["Maximum Threshold Multiple"] >= 1.0],
+            ["CRITICAL", "HIGH", "ELEVATED"], default="NORMAL"
+        )
+        g["Dominant Anomaly"] = severity_components.idxmax(axis=1).where(
+            g["Maximum Threshold Multiple"] > 0, "None"
+        )
         output.append(g)
     return pd.concat(output, ignore_index=True).sort_values(["Symbol", "Date"]).reset_index(drop=True)
 
