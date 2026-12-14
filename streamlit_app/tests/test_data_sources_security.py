@@ -4,7 +4,7 @@ import unittest
 
 import requests
 
-from data_sources import safe_connector_error
+from data_sources import safe_connector_error, summarize_connector_health
 
 
 class ConnectorDiagnosticSecurityTests(unittest.TestCase):
@@ -25,6 +25,36 @@ class ConnectorDiagnosticSecurityTests(unittest.TestCase):
         message = safe_connector_error(exc)
         self.assertIn("HTTP 429", message)
         self.assertNotIn("rate limit", message)
+
+
+class ConnectorHealthSummaryTests(unittest.TestCase):
+    def test_health_summary_uses_latest_result_and_observed_history(self):
+        history = [
+            {"Provider": "Yahoo Finance", "Result": "PASSED", "Latency (s)": 0.2},
+            {"Provider": "GDELT", "Result": "FAILED", "Latency (s)": 1.0},
+            {"Provider": "Yahoo Finance", "Result": "FAILED", "Latency (s)": 0.4},
+            {"Provider": "Yahoo Finance", "Result": "PASSED", "Latency (s)": 0.3},
+        ]
+        result = summarize_connector_health(history)
+        yahoo = next(row for row in result if row["Provider"] == "Yahoo Finance")
+        gdelt = next(row for row in result if row["Provider"] == "GDELT")
+        self.assertEqual(yahoo["Latest result"], "PASSED")
+        self.assertEqual(yahoo["Checks"], 3)
+        self.assertEqual(yahoo["Passed"], 2)
+        self.assertEqual(yahoo["Health"], "DEGRADED")
+        self.assertEqual(yahoo["Median latency (s)"], 0.3)
+        self.assertEqual(gdelt["Health"], "UNAVAILABLE")
+
+    def test_empty_health_history_is_empty_and_invalid_rows_rejected(self):
+        self.assertEqual(summarize_connector_health([]), [])
+        for history in [
+            [{"Provider": "", "Result": "PASSED", "Latency (s)": 0.1}],
+            [{"Provider": "X", "Result": "UNKNOWN", "Latency (s)": 0.1}],
+            [{"Provider": "X", "Result": "PASSED", "Latency (s)": float("inf")}],
+            [{"Provider": "X", "Result": "PASSED", "Latency (s)": -0.1}],
+        ]:
+            with self.subTest(history=history), self.assertRaises(ValueError):
+                summarize_connector_health(history)
 
 
 if __name__ == "__main__":
