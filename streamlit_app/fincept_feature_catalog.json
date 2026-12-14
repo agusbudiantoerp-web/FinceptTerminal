@@ -89,19 +89,19 @@
     {
       "name": "Derivatives",
       "category": "Research",
-      "scope": "Bonds, options, swaps and CDS pricing",
+      "scope": "Bonds, options, swaps and CDS pricing; Black-Scholes European pricing and Greeks; uploaded option-chain IV solve, volatility surface/term structure/skew, open-interest and put-call parity diagnostics; bid/ask quote-quality classification with midpoint-relative spread, configurable quality threshold and export; editable multi-leg long/short call/put expiry payoff, contract multiplier, breakeven interpolation and range-bounded P&L curve/export; no live exchange feed or execution",
       "status": "partial"
     },
     {
       "name": "F&O",
       "category": "Trading",
-      "scope": "Option chains, strategy builder and open-interest analytics",
+      "scope": "Option chains, strategy builder and open-interest analytics; uploaded option-chain analytics and editable multi-leg call/put strategy payoff builder with long/short legs, quantities, premiums, breakevens and bounded expiry P&L",
       "status": "partial"
     },
     {
       "name": "Surface Analytics",
       "category": "Research",
-      "scope": "Volatility surfaces, Greeks, yield curves and correlation",
+      "scope": "Volatility surfaces, Greeks, yield curves and correlation; uploaded option-chain volatility surface and term structure/skew, Black-Scholes Greeks and multi-leg option strategy expiry payoff analysis",
       "status": "partial"
     },
     {
