@@ -153,21 +153,53 @@ def apply_mapping(
     if decimal not in {"auto", "dot", "comma"}:
         raise ValueError("decimal mode must be auto, dot, or comma")
 
-    field_types, defaults = field_types or {}, defaults or {}
-    date_formats, transforms, scales = date_formats or {}, transforms or {}, scales or {}
-    required = set(required_fields)
-    keys = list(dict.fromkeys(key_fields))
+    if any(not isinstance(target, str) or not target.strip() for target in mapping):
+        raise ValueError("Target field names must be non-empty strings.")
+    if any(not isinstance(source_col, str) for source_col in mapping.values()):
+        raise ValueError("Source column references must be strings.")
+    if not isinstance(decimal, str) or decimal not in {"auto", "dot", "comma"}:
+        raise ValueError("decimal mode must be auto, dot, or comma")
+    if not isinstance(duplicate_policy, str) or duplicate_policy not in {"keep", "flag", "drop"}:
+        raise ValueError("duplicate_policy must be keep, flag, or drop.")
+    field_types = {} if field_types is None else field_types
+    defaults = {} if defaults is None else defaults
+    date_formats = {} if date_formats is None else date_formats
+    transforms = {} if transforms is None else transforms
+    scales = {} if scales is None else scales
+    for label, options in (("field_types", field_types), ("defaults", defaults),
+                           ("date_formats", date_formats), ("transforms", transforms),
+                           ("scales", scales)):
+        if not isinstance(options, dict):
+            raise ValueError(f"{label} must be a target-to-value dictionary.")
+        if not set(options).issubset(mapping):
+            raise ValueError(f"{label} contains targets that are not mapped.")
+    if isinstance(required_fields, (str, bytes)) or isinstance(key_fields, (str, bytes)):
+        raise ValueError("Required and duplicate key fields must be collections of target names.")
+    try:
+        required = set(required_fields)
+        keys = list(dict.fromkeys(key_fields))
+    except TypeError as exc:
+        raise ValueError("Required and duplicate key fields must be valid target names.") from exc
     if not required.issubset(mapping):
         raise ValueError("Required fields must be present in the target mapping.")
+    if not set(keys).issubset(mapping):
+        raise ValueError("Duplicate key fields must be mapped target fields.")
+    allowed_transforms = {None, "none", "upper", "lower", "trim", "abs", "abs_value"}
+    for target, transform in transforms.items():
+        if not isinstance(transform, str) or transform.casefold() not in allowed_transforms:
+            raise ValueError(f"Unsupported transform for {target}.")
+    normalized_scales = {}
     for target, scale in scales.items():
+        if isinstance(scale, bool):
+            raise ValueError(f"Scale for {target} must be a finite number.")
         try:
             numeric_scale = float(scale)
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"Scale for {target} must be a finite number.") from exc
         if not math.isfinite(numeric_scale):
             raise ValueError(f"Scale for {target} must be a finite number.")
-    if not set(keys).issubset(mapping):
-        raise ValueError("Duplicate key fields must be mapped target fields.")
+        normalized_scales[target] = numeric_scale
+    scales = normalized_scales
 
     output = pd.DataFrame(index=source.index)
     diagnostics: list[dict[str, Any]] = []

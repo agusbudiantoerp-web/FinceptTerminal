@@ -99,6 +99,32 @@ class DataMappingEngineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "decimal mode"):
             apply_mapping(source, {"Value": "value"}, decimal="locale")
 
+    def test_rejects_boolean_or_unknown_scale_configuration(self):
+        source = pd.DataFrame({"value": ["10"]})
+        for scale in (True, False):
+            with self.subTest(scale=scale), self.assertRaisesRegex(ValueError, "finite"):
+                apply_mapping(source, {"Value": "value"}, scales={"Value": scale})
+        with self.assertRaisesRegex(ValueError, "not mapped"):
+            apply_mapping(source, {"Value": "value"}, scales={"Missing": 2})
+        with self.assertRaisesRegex(ValueError, "not mapped"):
+            apply_mapping(source, {"Value": "value"}, transforms={"Missing": "upper"})
+
+    def test_rejects_string_field_collections_and_invalid_transform_names(self):
+        source = pd.DataFrame({"value": ["10"]})
+        with self.assertRaisesRegex(ValueError, "collections"):
+            apply_mapping(source, {"Value": "value"}, required_fields="Value")
+        with self.assertRaisesRegex(ValueError, "collections"):
+            apply_mapping(source, {"Value": "value"}, key_fields="Value")
+        with self.assertRaisesRegex(ValueError, "Unsupported transform"):
+            apply_mapping(source, {"Value": "value"}, transforms={"Value": "eval"})
+
+    def test_rejects_non_string_source_references_and_invalid_decimal_types(self):
+        source = pd.DataFrame({"value": ["10"]})
+        with self.assertRaisesRegex(ValueError, "strings"):
+            apply_mapping(source, {"Value": 1})
+        with self.assertRaisesRegex(ValueError, "decimal mode"):
+            apply_mapping(source, {"Value": "value"}, decimal=True)
+
     def test_required_fields_must_be_mapped(self):
         with self.assertRaisesRegex(ValueError, "Required fields"):
             apply_mapping(pd.DataFrame({"x": [1]}), {"X": "x"}, required_fields={"Missing"})
