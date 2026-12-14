@@ -9,6 +9,7 @@ from streamlit_app.counterparty_risk_intelligence import (
     summarize_counterparty_exposure,
     build_xva_stress_scenarios,
     evaluate_counterparty_concentration_limits,
+    xva_sensitivity_analysis,
 )
 
 
@@ -203,6 +204,31 @@ class CounterpartyRiskTests(unittest.TestCase):
                     )
         with self.assertRaisesRegex(ValueError, "Unknown"):
             evaluate_counterparty_concentration_limits(summary, {"other": 50})
+
+
+    def test_xva_sensitivity_grid_reconciles_base_and_monotonic_one_factor_shocks(self):
+        original = self.profile.copy(deep=True)
+        result = xva_sensitivity_analysis(self.profile, multipliers=(0.5, 1.0, 1.5))
+        _, base = calculate_xva(self.profile)
+        base_rows = result[result["Multiplier"].eq(1.0)]
+        self.assertEqual(len(base_rows), 7)
+        for _, row in base_rows.iterrows():
+            self.assertAlmostEqual(row["CVA"], base["CVA"])
+            self.assertAlmostEqual(row["DVA"], base["DVA"])
+            self.assertAlmostEqual(row["FVA"], base["FVA"])
+        ee = result[result["Factor"].eq("EE")].sort_values("Multiplier")
+        self.assertTrue(ee["CVA"].is_monotonic_increasing)
+        self.assertTrue(ee["FVA"].is_monotonic_increasing)
+        own_pd = result[result["Factor"].eq("Own PD")].sort_values("Multiplier")
+        self.assertTrue(own_pd["DVA"].is_monotonic_increasing)
+        pd.testing.assert_frame_equal(self.profile, original)
+
+    def test_xva_sensitivity_rejects_invalid_shock_grids(self):
+        for multipliers in ((), (1.0, 1.0), (0.0, 1.0), (True, 1.0), (float("inf"),), (11.0,)):
+            with self.subTest(multipliers=multipliers):
+                with self.assertRaises(ValueError):
+                    xva_sensitivity_analysis(self.profile, multipliers=multipliers)
+
 
 
 if __name__ == "__main__":
