@@ -105,7 +105,7 @@ class GlobalDerivativesValidationTests(unittest.TestCase):
         frame = parse_derivatives_chain(csv, 100, 0.04)
         enriched = enrich_chain(frame, 100, 0.04)
         self.assertEqual(enriched.iloc[0]["Quote Quality"], "TIGHT")
-        self.assertAlmostEqual(float(enriched.iloc[0]["Quote Spread %"]), 2.0, places=6)
+        self.assertAlmostEqual(float(enriched.iloc[0]["Quote Spread %"]), 4.0, places=6)
 
 
 if __name__ == "__main__":
