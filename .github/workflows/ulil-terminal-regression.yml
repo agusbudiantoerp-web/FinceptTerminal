@@ -51,6 +51,8 @@ jobs:
           PYTHONPATH: streamlit_app
         run: python -m unittest discover -s streamlit_app/tests -p "test_*.py" -v
 
+      - name: Test native real-estate underwriting and REIT engine
+        run: python -m pytest -q fincept-qt/scripts/Analytics/alternateInvestment/tests/test_real_estate_proforma.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
