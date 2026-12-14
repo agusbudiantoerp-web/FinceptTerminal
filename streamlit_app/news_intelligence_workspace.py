@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import math
 
 import pandas as pd
 import plotly.express as px
@@ -67,6 +68,64 @@ def _safe_return_pct(prices: pd.Series, periods: int) -> float | None:
     return float(result) if pd.notna(result) and abs(result) != float("inf") else None
 
 
+def build_news_event_impact(
+    news: pd.DataFrame,
+    price_histories: dict[str, pd.Series],
+    benchmark_prices: pd.Series,
+    event_window_sessions: int = 5,
+) -> pd.DataFrame:
+    """Measure descriptive ticker and benchmark returns around matched news dates.
+
+    The event date is mapped to the first available trading session on/after
+    the publication date. Returns run from the prior close through the event
+    window end; active return is the difference of compounded simple returns.
+    Overlapping events are retained and are not independent observations.
+    """
+    if isinstance(event_window_sessions, bool) or not isinstance(event_window_sessions, int) or not 1 <= event_window_sessions <= 20:
+        raise ValueError("event_window_sessions must be an integer from 1 to 20")
+    required = {"Headline", "Published", "Matched ticker"}
+    if not isinstance(news, pd.DataFrame) or not required.issubset(news.columns):
+        raise ValueError("news requires Headline, Published and Matched ticker columns")
+    def clean_prices(series: pd.Series) -> pd.Series:
+        if not isinstance(series, pd.Series):
+            raise ValueError("Price histories must be pandas Series")
+        values = pd.to_numeric(series, errors="coerce")
+        index = pd.to_datetime(values.index, errors="coerce", utc=True)
+        clean = pd.Series(values.to_numpy(dtype=float), index=index).dropna()
+        clean = clean[clean.index.notna() & clean.gt(0)]
+        return clean[~clean.index.duplicated(keep="last")].sort_index()
+    benchmark = clean_prices(benchmark_prices)
+    if benchmark.empty:
+        return pd.DataFrame(columns=["Ticker", "Headline", "Published", "Event session", "Ticker return %", "Benchmark return %", "Active return (pp)", "Observations"])
+    rows = []
+    for _, event in news.iterrows():
+        ticker = str(event.get("Matched ticker", "") or "").strip().upper()
+        headline = str(event.get("Headline", "") or "").strip()
+        published = pd.to_datetime(event.get("Published"), errors="coerce", utc=True)
+        if not ticker or not headline or pd.isna(published) or ticker not in price_histories:
+            continue
+        prices = clean_prices(price_histories[ticker])
+        common = prices.index.intersection(benchmark.index)
+        if len(common) < event_window_sessions + 2:
+            continue
+        prices, bench = prices.loc[common], benchmark.loc[common]
+        event_pos = int(common.searchsorted(published, side="left"))
+        end_pos = event_pos + event_window_sessions
+        if event_pos < 1 or end_pos >= len(common):
+            continue
+        start_ticker, end_ticker = float(prices.iloc[event_pos - 1]), float(prices.iloc[end_pos])
+        start_bench, end_bench = float(bench.iloc[event_pos - 1]), float(bench.iloc[end_pos])
+        ticker_return = (end_ticker / start_ticker - 1.0) * 100.0
+        benchmark_return = (end_bench / start_bench - 1.0) * 100.0
+        if not all(math.isfinite(x) for x in (ticker_return, benchmark_return)):
+            continue
+        rows.append({
+            "Ticker": ticker, "Headline": headline, "Published": published.isoformat(),
+            "Event session": common[event_pos].isoformat(), "Ticker return %": ticker_return,
+            "Benchmark return %": benchmark_return, "Active return (pp)": ticker_return - benchmark_return,
+            "Observations": event_window_sessions + 1,
+        })
+    return pd.DataFrame(rows)
 def news_workspace_page(history, close_series, fmt):
     st.title("NEWS & INTELLIGENCE WORKSPACE")
     st.caption("Unified headline wire · ticker watch · sentiment and event clustering · refresh-based alerts")
