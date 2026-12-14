@@ -325,8 +325,10 @@ def backtest_risk_budget_strategy(
     max_weight: float = 1.0,
     covariance_method: str = "Sample",
     half_life: float = 20.0,
+    risk_measure: str = "Volatility (Euler)",
+    confidence: float = 0.95,
 ) -> dict:
-    """Walk-forward volatility risk-budget backtest with turnover costs.
+    """Walk-forward volatility or historical-CVaR risk-budget backtest with turnover costs.
 
     At each rebalance date, estimates weights using only the preceding lookback
     observations. New weights are applied to that date's return; one-way
@@ -343,6 +345,10 @@ def backtest_risk_budget_strategy(
     budget = _numeric_vector(target_budgets, "Target risk budgets")
     if budget.shape != (frame.shape[1],) or (budget <= 0).any():
         raise ValueError("Each asset needs a finite, positive target risk budget.")
+    if risk_measure not in {"Volatility (Euler)", "Historical CVaR"}:
+        raise ValueError("Risk measure must be Volatility (Euler) or Historical CVaR.")
+    if isinstance(confidence, (bool, np.bool_)) or not np.isfinite(float(confidence)) or not 0.50 < float(confidence) < 1.0:
+        raise ValueError("Backtest confidence must be greater than 50% and less than 100%.")
     if len(frame) <= int(lookback):
         raise ValueError("Backtest requires more observations than the lookback window.")
     previous = np.zeros(frame.shape[1], dtype=float)
@@ -351,11 +357,20 @@ def backtest_risk_budget_strategy(
     for i in range(int(lookback), len(frame)):
         rebalanced = (i - int(lookback)) % int(rebalance_every) == 0
         if rebalanced:
-            fit = optimize_risk_budget(
-                frame.iloc[i-int(lookback):i], budget,
-                min_weight=min_weight, max_weight=max_weight,
-                covariance_method=covariance_method, half_life=half_life,
-            )
+            estimation_window = frame.iloc[i-int(lookback):i]
+            if risk_measure == "Volatility (Euler)":
+                fit = optimize_risk_budget(
+                    estimation_window, budget,
+                    min_weight=min_weight, max_weight=max_weight,
+                    covariance_method=covariance_method, half_life=half_life,
+                )
+            elif risk_measure == "Historical CVaR":
+                fit = optimize_cvar_risk_budget(
+                    estimation_window, budget, confidence=confidence,
+                    min_weight=min_weight, max_weight=max_weight,
+                )
+            else:
+                raise ValueError("Risk measure must be Volatility (Euler) or Historical CVaR.")
             current = np.asarray(fit["weights"], dtype=float)
             turnover = float(current.sum()) if previous.sum() == 0 else float(0.5 * np.abs(current - previous).sum())
             previous = current
@@ -383,7 +398,16 @@ def backtest_risk_budget_strategy(
     gross = path["Gross Return"].to_numpy(dtype=float)
     periods = 252.0
     net_vol = float(np.std(net, ddof=1) * np.sqrt(periods)) if len(net) > 1 else 0.0
+    losses = -net
+    oos_var = float(np.quantile(losses, float(confidence), method="linear"))
+    oos_tail = losses[losses >= oos_var]
+    oos_cvar = float(oos_tail.mean()) if len(oos_tail) else oos_var
     summary = {
+        "risk_measure": risk_measure,
+        "confidence": float(confidence),
+        "out_of_sample_var": oos_var,
+        "out_of_sample_cvar": oos_cvar,
+        "out_of_sample_tail_observations": int(len(oos_tail)),
         "observations": int(len(path)),
         "rebalances": int(path["Rebalanced"].sum()),
         "cumulative_net_return": float(path["Net Growth"].iloc[-1] - 1.0),
@@ -399,7 +423,8 @@ def backtest_risk_budget_strategy(
     return {"path": path, "weights": pd.DataFrame(weight_records), "summary": summary,
             "assumptions": {"lookback": int(lookback), "rebalance_every": int(rebalance_every),
                             "transaction_cost_bps": float(costs), "covariance_method": covariance_method,
-                            "half_life": float(half_life), "annualization_periods": 252}}
+                            "half_life": float(half_life), "annualization_periods": 252,
+                            "risk_measure": risk_measure, "confidence": float(confidence)}}
 
 
 def risk_budgeting_page():
@@ -551,20 +576,21 @@ def risk_budgeting_page():
                 backtest_lookback = st.number_input("Backtest estimation lookback", min_value=30, max_value=max(30, len(data)-1), value=min(60, max(30, len(data)-1)), step=5, key="ulil_rb_bt_lookback")
                 backtest_frequency = st.number_input("Rebalance every N observations", min_value=1, max_value=252, value=21, step=1, key="ulil_rb_bt_frequency")
                 backtest_cost = st.number_input("One-way transaction cost (bps)", min_value=0.0, max_value=500.0, value=10.0, step=1.0, key="ulil_rb_bt_cost")
+                backtest_confidence = st.selectbox("Backtest VaR / CVaR confidence", [0.90, 0.95, 0.975, 0.99], index=1, format_func=lambda value: f"{value:.1%}", key="ulil_rb_bt_confidence")
                 if st.button("RUN WALK-FORWARD BACKTEST", key="ulil_rb_bt_run", type="primary"):
                     try:
-                        if budget_method != "Volatility (Euler)":
-                            raise ValueError("Walk-forward backtest currently supports volatility (Euler) risk budgets only.")
                         st.session_state["ulil_rb_backtest"] = backtest_risk_budget_strategy(
                             data, result["target_budgets"], lookback=int(backtest_lookback),
                             rebalance_every=int(backtest_frequency), transaction_cost_bps=float(backtest_cost),
                             min_weight=min_weight, max_weight=max_weight,
                             covariance_method=covariance_method, half_life=float(half_life),
+                            risk_measure=budget_method, confidence=float(backtest_confidence),
                         )
                         st.session_state["ulil_rb_backtest_key"] = (
                             tuple(data.columns), len(data), int(backtest_lookback), int(backtest_frequency),
                             float(backtest_cost), tuple(np.round(result["target_budgets"], 10)),
                             min_weight, max_weight, covariance_method, float(half_life),
+                            budget_method, float(backtest_confidence),
                         )
                     except (ValueError, TypeError, RuntimeError) as exc:
                         st.error(str(exc))
@@ -572,6 +598,7 @@ def risk_budgeting_page():
                     tuple(data.columns), len(data), int(backtest_lookback), int(backtest_frequency),
                     float(backtest_cost), tuple(np.round(result["target_budgets"], 10)),
                     min_weight, max_weight, covariance_method, float(half_life),
+                    budget_method, float(backtest_confidence),
                 )
                 backtest = st.session_state.get("ulil_rb_backtest")
                 if isinstance(backtest, dict) and st.session_state.get("ulil_rb_backtest_key") == backtest_key:
@@ -582,6 +609,7 @@ def risk_budgeting_page():
                     m3.metric("MAXIMUM DRAWDOWN", f'{summary["maximum_net_drawdown"]*100:.2f}%')
                     m4.metric("TOTAL TURNOVER", f'{summary["total_one_way_turnover"]*100:.1f}%')
                     st.caption(f'{summary["observations"]} out-of-sample observations · {summary["rebalances"]} rebalances · cumulative transaction cost {summary["total_transaction_cost"]*100:.3f}% · zero-risk-free Sharpe {summary["net_sharpe_zero_rf"]:.3f}')
+                    st.caption(f'{summary["risk_measure"]} · OOS VaR {summary["confidence"]:.1%}: {summary["out_of_sample_var"]*100:.3f}% · OOS CVaR: {summary["out_of_sample_cvar"]*100:.3f}% · tail observations: {summary["out_of_sample_tail_observations"]}')
                     st.line_chart(backtest["path"].set_index("Date")[["Gross Growth", "Net Growth"]])
                     st.dataframe(backtest["path"], use_container_width=True, hide_index=True)
                     st.download_button("EXPORT WALK-FORWARD BACKTEST CSV", backtest["path"].to_csv(index=False).encode(), "ulil_risk_budget_walk_forward_backtest.csv", "text/csv")
