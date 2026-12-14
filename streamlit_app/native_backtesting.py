@@ -1067,7 +1067,20 @@ def native_backtesting_page():
             wc3.metric("MEDIAN TEST RETURN", f"{consistency['median_test_return']:.2%}" if consistency["median_test_return"] is not None else "N/A")
             wc4.metric("WORST TEST RETURN", f"{consistency['worst_test_return']:.2%}" if consistency["worst_test_return"] is not None else "N/A")
             st.dataframe(consistency_frame, use_container_width=True, hide_index=True)
-            st.caption("Consistency statistics summarize realized test windows only. They are not independent observations when test windows overlap and do not imply a probability forecast.")
+            st.subheader("Downside and dispersion diagnostics")
+            dc1, dc2, dc3, dc4 = st.columns(4)
+            dc1.metric("WORST-QUARTILE MEAN", f"{consistency['worst_quartile_mean_return']:.2%}" if consistency["worst_quartile_mean_return"] is not None else "N/A")
+            dc2.metric("RETURN IQR", f"{consistency['test_return_iqr']:.2%}" if consistency["test_return_iqr"] is not None else "N/A")
+            dc3.metric("MEDIAN ABS. DEVIATION", f"{consistency['test_return_median_abs_deviation']:.2%}" if consistency["test_return_median_abs_deviation"] is not None else "N/A")
+            dc4.metric("POSITIVE SHARPE WINDOWS", f"{consistency['positive_sharpe_windows']}/{len(walk_frame)}")
+            downside_frame = pd.DataFrame([{"Diagnostic": key, "Value": value} for key, value in consistency.items()])
+            st.download_button(
+                "EXPORT WALK-FORWARD RISK DIAGNOSTICS CSV",
+                downside_frame.to_csv(index=False).encode(),
+                "native_fincept_walk_forward_risk_diagnostics.csv",
+                "text/csv",
+            )
+            st.caption("Consistency statistics summarize realized test windows only. Worst-quartile mean, interquartile range and median absolute deviation describe observed downside/dispersion; overlapping windows are not independent and these statistics are not probability forecasts.")
             st.download_button(
                 "EXPORT WALK-FORWARD CONSISTENCY CSV",
                 consistency_frame.to_csv(index=False).encode(),
