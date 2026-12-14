@@ -119,7 +119,7 @@ def build_institutional_nav_bridge(
     if not math.isfinite(nav):
         raise ValueError("NAV aggregation overflowed.")
     reconciliation = str(cash_reconciliation or "NOT_CHECKED").strip().upper()
-    control_status = "CONTROLLED" if reconciliation == "MATCHED" else "REVIEW_REQUIRED"
+    control_status = "CONTROLLED" if reconciliation == "MATCHED" and cash_difference is not None else "REVIEW_REQUIRED"
     components = pd.DataFrame([
         {"Component": "Cash", "Source": source, "Value": selected_cash, "Currency": currency,
          "NAV Weight (%)": selected_cash / nav * 100.0 if nav else None},
