@@ -437,7 +437,7 @@ def performance_attribution_page() -> None:
                 "Rolling Annualized Volatility", "Rolling Annualized Downside Deviation",
                 "Rolling Sharpe", "Rolling Sortino", "Rolling Calmar", "Rolling Beta",
                 "Rolling Tracking Error", "Rolling Information Ratio", "Rolling Active Return",
-                "Rolling Jensen Alpha", "Rolling Appraisal Ratio",
+                "Rolling Jensen Alpha", "Rolling Appraisal Ratio", "Rolling Treynor Ratio", "Rolling Modigliani M2",
                 "Rolling Upside Capture", "Rolling Downside Capture",
             ] if c in rolling_metrics.columns]
             st.subheader("Rolling institutional risk, efficiency & benchmark capture")
