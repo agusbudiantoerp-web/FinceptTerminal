@@ -131,3 +131,35 @@ class SectorRelativeFactorTests(unittest.TestCase):
         self.assertTrue(np.isnan(result.loc["B", "Sector Relative Composite Score"]))
         self.assertTrue(np.isfinite(result.loc["A", "Sector Relative Composite Score"]))
         self.assertTrue(np.isfinite(result.loc["C", "Sector Relative Composite Score"]))
+
+
+    def test_weighted_factor_contributions_reconcile_to_composite_scores(self):
+        frame = pd.DataFrame({
+            "Ticker": ["A", "B", "C", "D"],
+            "Sector": ["Banks", "Banks", "Energy", "Energy"],
+            "12M Momentum %": [20, 10, 5, 15],
+            "Earnings Yield %": [8, 4, 3, 6],
+            "ROE %": [18, 9, 7, 12],
+            "Annualized Volatility %": [15, 25, 30, 20],
+        })
+        frame.loc[1, "ROE %"] = np.nan
+        weights = {"Momentum": 40, "Value": 30, "Quality": 20, "Low Volatility": 10}
+        result = calculate_factor_scores(frame, weights=weights, min_factors=2)
+        global_contributions = [
+            "Momentum Weighted Contribution", "Value Weighted Contribution",
+            "Quality Weighted Contribution", "Low Volatility Weighted Contribution",
+        ]
+        sector_contributions = [
+            "Sector Relative Momentum Weighted Contribution",
+            "Sector Relative Value Weighted Contribution",
+            "Sector Relative Quality Weighted Contribution",
+            "Sector Relative Low Volatility Weighted Contribution",
+        ]
+        np.testing.assert_allclose(
+            result[global_contributions].sum(axis=1, min_count=1),
+            result["Composite Factor Score"], rtol=1e-10, atol=1e-10,
+        )
+        np.testing.assert_allclose(
+            result[sector_contributions].sum(axis=1, min_count=1),
+            result["Sector Relative Composite Score"], rtol=1e-10, atol=1e-10,
+        )
