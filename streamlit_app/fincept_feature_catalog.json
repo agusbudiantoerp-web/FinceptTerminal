@@ -305,7 +305,7 @@
     {
       "name": "Portfolio Policy & Retirement",
       "category": "Portfolio Management",
-      "scope": "Native investor profile, strategic allocation framework, pension analysis and retirement projection",
+      "scope": "Native investor profile, strategic allocation framework, pension analysis and retirement projection; reproducible Monte Carlo retirement accumulation with lognormal return paths calibrated to arithmetic mean/volatility, annual fee drag, inflation-adjusted P5–P95 outcomes, contribution escalation, target-attainment probability, seed control, yearly percentile fan chart and JSON export; analytical scenarios, not forecasts",
       "status": "partial"
     },
     {
