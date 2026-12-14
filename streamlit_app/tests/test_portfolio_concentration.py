@@ -98,6 +98,16 @@ class PortfolioConcentrationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tidak boleh kosong"):
             normalize_holdings(bad)
 
+    def test_position_hhi_contributions_reconcile_and_rank_largest_positions(self):
+        result = calculate_concentration(self.holdings)
+        holdings = result["holdings"]
+        self.assertIn("HHI Contribution", holdings.columns)
+        self.assertAlmostEqual(float(holdings["HHI Contribution"].sum()), result["hhi"])
+        self.assertAlmostEqual(float(holdings["HHI Contribution %"].sum()), 100.0)
+        self.assertTrue(holdings["HHI Contribution"].is_monotonic_decreasing)
+        self.assertAlmostEqual(float(holdings.iloc[0]["HHI Contribution"]), 2500.0)
+        self.assertAlmostEqual(float(holdings.iloc[-1]["Cumulative HHI Contribution"]), result["hhi"])
+
     def test_position_and_classification_weights_reconcile(self):
         result = calculate_concentration(self.holdings)
         self.assertAlmostEqual(float(result["holdings"]["Weight"].sum()), 1.0)
