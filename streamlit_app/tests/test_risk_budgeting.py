@@ -23,6 +23,13 @@ class RiskBudgetingTests(unittest.TestCase):
         table = result["contributions"]
         self.assertAlmostEqual(float(table["Component Risk Contribution %"].sum()), 100.0, places=6)
         self.assertGreater(result["portfolio_volatility"], 0)
+        self.assertGreaterEqual(result["diversification_ratio"], 1.0 - 1e-10)
+        self.assertGreaterEqual(result["diversification_benefit"], -1e-10)
+        self.assertAlmostEqual(
+            result["diversification_ratio"],
+            result["weighted_standalone_volatility"] / result["portfolio_volatility"],
+            places=12,
+        )
 
     def test_risk_contribution_rejects_invalid_ridge(self):
         with self.assertRaisesRegex(ValueError, "ridge"):
