@@ -192,6 +192,7 @@ def options_strategy_builder_page():
         cols=st.columns(4)
         for i,(label,value) in enumerate(metrics): cols[i].metric(label,f"{value:,.2f}")
         st.write("Break-even underlying prices:",", ".join(f"{x:,.4f}" for x in result["break_evens"]) or "None detected in scan range")
+        st.caption("Break-even roots are solved analytically across piecewise-linear strike intervals (including strike kinks), then filtered to the displayed scan range; results do not depend on chart grid resolution.")
         st.plotly_chart(go.Figure(go.Scatter(x=result["payoff"]["Underlying at Expiry"],y=result["payoff"]["Profit / Loss"],fill="tozeroy",name="Expiry P/L")).update_layout(template="plotly_dark",title="Strategy payoff at common expiry",xaxis_title="Underlying price at expiry",yaxis_title="Profit / loss",height=460),use_container_width=True)
         st.subheader("Net position Greeks")
         greek_labels=[("Delta","delta"),("Gamma","gamma"),("Vega / 1 vol point","vega"),("Theta / day","theta_daily"),("Rho / 1%","rho_1pct")]
