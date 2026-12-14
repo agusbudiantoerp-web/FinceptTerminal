@@ -64,6 +64,17 @@ def build_fundamental_panel(income: pd.DataFrame | None, balance: pd.DataFrame |
             "ROE (%)": ratio(raw["Net Income"], raw["Equity"], 100),
             "Debt / Equity (x)": ratio(raw["Total Debt"], raw["Equity"]),
             "Liabilities / Assets (%)": ratio(raw["Total Liabilities"], raw["Total Assets"], 100),
+            "Balance Sheet Check Difference": (raw["Total Assets"] - raw["Total Liabilities"] - raw["Equity"])
+                if np.isfinite(raw["Total Assets"]) and np.isfinite(raw["Total Liabilities"]) and np.isfinite(raw["Equity"]) else np.nan,
+            "Balance Sheet Check (% Assets)": ratio(
+                raw["Total Assets"] - raw["Total Liabilities"] - raw["Equity"],
+                raw["Total Assets"], 100
+            ) if np.isfinite(raw["Total Liabilities"]) and np.isfinite(raw["Equity"]) else np.nan,
+            "Revenue Common Size Gross Profit (%)": ratio(raw["Gross Profit"], raw["Revenue"], 100),
+            "Revenue Common Size Operating Income (%)": ratio(raw["Operating Income"], raw["Revenue"], 100),
+            "Revenue Common Size Net Income (%)": ratio(raw["Net Income"], raw["Revenue"], 100),
+            "Assets Common Size Cash (%)": ratio(raw["Cash"], raw["Total Assets"], 100),
+            "Assets Common Size Debt (%)": ratio(raw["Total Debt"], raw["Total Assets"], 100),
             "Current Ratio (x)": ratio(raw["Current Assets"], raw["Current Liabilities"]),
             "Cash Ratio (x)": ratio(raw["Cash"], raw["Current Liabilities"]),
             "Working Capital": (raw["Current Assets"] - raw["Current Liabilities"])
@@ -138,6 +149,14 @@ def fundamental_research_page():
                   "Operating Margin Change (pp)", "Net Margin Change (pp)", "FCF Margin Change (pp)"]
     st.subheader("Growth & margin trend")
     st.dataframe(panel[["Period"] + [x for x in trend_cols if x in panel]], use_container_width=True, hide_index=True)
+    st.subheader("Common-size & accounting consistency")
+    control_cols = ["Period", "Balance Sheet Check Difference", "Balance Sheet Check (% Assets)",
+                    "Revenue Common Size Gross Profit (%)", "Revenue Common Size Operating Income (%)",
+                    "Revenue Common Size Net Income (%)", "Assets Common Size Cash (%)",
+                    "Assets Common Size Debt (%)"]
+    controls = panel[[x for x in control_cols if x in panel]].copy()
+    st.dataframe(controls, use_container_width=True, hide_index=True)
+    st.caption("Balance-sheet check = total assets − total liabilities − reported equity. Selisih tidak otomatis berarti salah saji: definisi equity, non-controlling interests, dan klasifikasi provider dapat berbeda. Tinjau laporan asli sebelum menyimpulkan.")
     st.subheader("Statement line items")
     line_cols = [x for x in ALIASES if x in panel.columns]
     st.dataframe(panel[["Period"] + line_cols], use_container_width=True, hide_index=True)
