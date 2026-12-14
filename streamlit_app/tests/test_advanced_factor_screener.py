@@ -65,6 +65,32 @@ class FactorContributionReconciliationTests(unittest.TestCase):
             result["Composite Factor Score"].dropna(),
         ))
 
+
+    def test_factor_dispersion_and_balance_score_are_transparent(self):
+        result = calculate_factor_scores(self.frame, {
+            "Momentum": 25, "Value": 25, "Quality": 25, "Low Volatility": 25,
+        }, min_factors=2)
+        row = result.loc[result["Ticker"].eq("AAA")].iloc[0]
+        scores = row[["Momentum Score", "Value Score", "Quality Score", "Low Volatility Score"]].astype(float)
+        self.assertAlmostEqual(row["Factor Score Dispersion"], scores.std(ddof=0))
+        self.assertAlmostEqual(row["Factor Score Range"], scores.max() - scores.min())
+        self.assertAlmostEqual(
+            row["Factor Balance Score"],
+            max(0.0, min(100.0, row["Composite Factor Score"] - 0.5 * row["Factor Score Dispersion"])),
+        )
+        self.assertEqual(row["Strongest Factor"], scores.idxmax().replace(" Score", ""))
+        self.assertEqual(row["Weakest Factor"], scores.idxmin().replace(" Score", ""))
+
+    def test_factor_disagreement_does_not_impute_missing_factor_scores(self):
+        frame = self.frame.copy()
+        frame.loc[frame["Ticker"].eq("DDD"), ["12M Momentum %", "Earnings Yield %", "ROE %"]] = np.nan
+        result = calculate_factor_scores(frame, min_factors=2)
+        row = result.loc[result["Ticker"].eq("DDD")].iloc[0]
+        self.assertTrue(pd.isna(row["Factor Score Dispersion"]))
+        self.assertTrue(pd.isna(row["Factor Balance Score"]))
+        self.assertTrue(pd.isna(row["Strongest Factor"]))
+        self.assertTrue(pd.isna(row["Weakest Factor"]))
+
     def test_duplicate_tickers_and_invalid_weights_are_rejected(self):
         duplicate = pd.concat([self.frame, self.frame.iloc[[0]]], ignore_index=True)
         with self.assertRaisesRegex(ValueError, "unique"):
