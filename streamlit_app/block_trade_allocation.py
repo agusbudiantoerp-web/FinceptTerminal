@@ -168,6 +168,38 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
     account_summary["weighted_average_price"] = (
         account_summary["allocated_notional"] / account_summary["allocated_quantity"]
     )
+    # Compare each account's realized allocation price with the VWAP of the
+    # complete executed block population for the same instrument/side/currency.
+    # The benchmark is built from broker fills, never from account allocations.
+    instrument_benchmark = (
+        summary.groupby(["Symbol", "Side", "Currency"], as_index=False, sort=True)
+        .agg(benchmark_filled_quantity=("Filled Quantity", "sum"),
+             benchmark_gross_notional=("Gross Notional", "sum"))
+    )
+    instrument_benchmark["instrument_vwap"] = (
+        instrument_benchmark["benchmark_gross_notional"]
+        / instrument_benchmark["benchmark_filled_quantity"]
+    )
+    account_summary = account_summary.merge(
+        instrument_benchmark[["Symbol", "Side", "Currency", "instrument_vwap",
+                              "benchmark_gross_notional"]],
+        on=["Symbol", "Side", "Currency"], how="left", validate="many_to_one"
+    )
+    account_summary["execution_price_deviation_bps"] = (
+        account_summary["weighted_average_price"] / account_summary["instrument_vwap"] - 1
+    ) * 10000
+    account_summary["commission_bps"] = (
+        account_summary["allocated_commission"] / account_summary["allocated_notional"] * 10000
+    )
+    account_summary["allocated_notional_share_pct"] = (
+        account_summary["allocated_notional"]
+        / account_summary["benchmark_gross_notional"] * 100
+    )
+    if not np.isfinite(account_summary[[
+        "weighted_average_price", "instrument_vwap", "execution_price_deviation_bps",
+        "commission_bps", "allocated_notional_share_pct"
+    ]].to_numpy(dtype=float)).all():
+        raise ValueError("Account execution-quality attribution contains non-finite values.")
     for table, label in ((currency_summary, "Currency"), (instrument_summary, "Instrument"), (account_summary, "Account")):
         numeric = table.select_dtypes(include=[np.number]).to_numpy(dtype=float)
         if not np.isfinite(numeric).all():
