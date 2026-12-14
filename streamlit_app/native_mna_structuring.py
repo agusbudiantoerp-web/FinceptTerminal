@@ -169,6 +169,14 @@ def native_mna_structuring_page():
                     d.metric("MAXIMUM CONTINGENT PAYMENT", f"{max_payment:,.2f}")
                     st.dataframe(pd.DataFrame(discounted), use_container_width=True, hide_index=True)
                     st.download_button("DOWNLOAD TIERED EARNOUT CSV", pd.DataFrame(discounted).to_csv(index=False).encode("utf-8"), file_name="mna_tiered_earnout.csv", mime="text/csv", use_container_width=True)
+                    from mna_earnout_analytics import build_tiered_earnout_sensitivity
+                    sensitivity_rates = [max(0.0, tier_discount / 100.0 - 0.02), tier_discount / 100.0, min(1.0, tier_discount / 100.0 + 0.02)]
+                    sensitivity = build_tiered_earnout_sensitivity(
+                        tier_base_price, tiers, [p / 100.0 for p in probabilities], sensitivity_rates, int(tier_years)
+                    )
+                    st.subheader("Discount-rate sensitivity")
+                    st.dataframe(sensitivity, use_container_width=True, hide_index=True)
+                    st.download_button("DOWNLOAD EARNOUT SENSITIVITY CSV", sensitivity.to_csv(index=False).encode("utf-8"), file_name="mna_tiered_earnout_sensitivity.csv", mime="text/csv", use_container_width=True)
                     st.caption("Tier probabilities are mutually exclusive outcomes. Validate contractual definitions and correlation before transaction use.")
                 except Exception as exc:
                     st.error(f"Tiered earnout engine: {type(exc).__name__}: {exc}")
