@@ -11,6 +11,67 @@ def _money(value: float, currency: str = "USD") -> str:
     return f"{currency} {value:,.2f}"
 
 
+
+def build_lbo_sensitivity(
+    entry_ebitda: float,
+    entry_multiple: float,
+    entry_debt_pct: float,
+    ebitda_growth_rates: list[float],
+    exit_multiples: list[float],
+    holding_years: int,
+    cumulative_debt_paydown: float,
+    exit_cash: float,
+    entry_fees_pct: float = 0.02,
+) -> pd.DataFrame:
+    """Return gross sponsor MOIC and IRR for each EBITDA-growth / exit-multiple scenario."""
+    numeric = {
+        "entry_ebitda": entry_ebitda, "entry_multiple": entry_multiple,
+        "entry_debt_pct": entry_debt_pct, "cumulative_debt_paydown": cumulative_debt_paydown,
+        "exit_cash": exit_cash, "entry_fees_pct": entry_fees_pct,
+    }
+    for name, value in numeric.items():
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be numeric.") from None
+        if not np.isfinite(number):
+            raise ValueError(f"{name} must be finite.")
+    if entry_ebitda <= 0 or entry_multiple <= 0:
+        raise ValueError("Entry EBITDA and entry multiple must be positive.")
+    if not 0 <= entry_debt_pct <= 0.9:
+        raise ValueError("Entry debt percentage must be between 0% and 90%.")
+    if cumulative_debt_paydown < 0 or exit_cash < 0 or entry_fees_pct < 0:
+        raise ValueError("Debt paydown, exit cash and entry fees cannot be negative.")
+    if isinstance(holding_years, bool) or not isinstance(holding_years, (int, np.integer)) or not 1 <= holding_years <= 10:
+        raise ValueError("Holding period must be an integer from 1 to 10 years.")
+    growths = np.asarray(ebitda_growth_rates, dtype=float)
+    multiples = np.asarray(exit_multiples, dtype=float)
+    if growths.ndim != 1 or multiples.ndim != 1 or not len(growths) or not len(multiples):
+        raise ValueError("Growth and exit-multiple scenarios must be non-empty one-dimensional lists.")
+    if not np.isfinite(growths).all() or np.any(growths <= -1):
+        raise ValueError("EBITDA growth scenarios must be finite and greater than -100%.")
+    if not np.isfinite(multiples).all() or np.any(multiples <= 0):
+        raise ValueError("Exit multiples must be finite and positive.")
+    entry_ev = entry_ebitda * entry_multiple
+    sponsor_equity = entry_ev * (1 - entry_debt_pct + entry_fees_pct)
+    entry_debt = entry_ev * entry_debt_pct
+    exit_debt = max(0.0, entry_debt - cumulative_debt_paydown)
+    rows = []
+    for growth in growths:
+        exit_ebitda = entry_ebitda * (1 + float(growth)) ** holding_years
+        for multiple in multiples:
+            exit_ev = exit_ebitda * float(multiple)
+            exit_equity = exit_ev + exit_cash - exit_debt
+            moic = exit_equity / sponsor_equity
+            irr = moic ** (1 / holding_years) - 1 if moic > 0 else np.nan
+            rows.append({
+                "EBITDA Growth": float(growth), "Exit Multiple": float(multiple),
+                "Exit EBITDA": exit_ebitda, "Exit EV": exit_ev, "Exit Debt": exit_debt,
+                "Exit Equity": exit_equity, "Sponsor Equity": sponsor_equity,
+                "Gross MOIC": moic, "Gross IRR": irr,
+            })
+    return pd.DataFrame(rows)
+
 def corporate_finance_page() -> None:
     """Transparent DCF, trading-comps, merger and LBO workbench."""
     st.title("CORPORATE FINANCE & M&A ANALYTICS")
@@ -171,6 +232,16 @@ def corporate_finance_page() -> None:
                 y.metric("MOIC", f"{moic:.2f}x" if np.isfinite(moic) else "—")
                 z.metric("GROSS IRR", f"{irr:.2%}" if np.isfinite(irr) else "—")
                 st.write(f"Entry EV: {_money(entry_ev)} · Exit EBITDA: {_money(exit_ebitda)} · Exit EV: {_money(exit_ev)} · Exit debt: {_money(exit_debt)} · Exit equity: {_money(exit_equity)}")
+                growth_scenarios = [ebitda_growth - .05, ebitda_growth, ebitda_growth + .05]
+                exit_scenarios = [max(.1, exit_multiple - 1), exit_multiple, exit_multiple + 1]
+                sensitivity = build_lbo_sensitivity(
+                    entry_ebitda, entry_multiple, debt_pct, growth_scenarios,
+                    exit_scenarios, holding_years, debt_paydown, exit_cash, fees_pct,
+                )
+                st.subheader("LBO sensitivity · gross sponsor returns")
+                st.caption("Scenario grid varies annual EBITDA growth by ±5 percentage points and exit EV / EBITDA by ±1. Gross returns exclude interim distributions and detailed debt-interest/cash-sweep schedules.")
+                st.dataframe(sensitivity, hide_index=True, use_container_width=True)
+                st.download_button("EXPORT LBO SENSITIVITY CSV", sensitivity.to_csv(index=False).encode(), "ulil_lbo_sensitivity.csv", "text/csv")
                 st.caption("Simplified single-entry/single-exit LBO. Debt paydown is user-entered cumulative paydown; interest, cash sweeps, interim distributions, fees at exit and tax leakage are not modeled.")
 
 
