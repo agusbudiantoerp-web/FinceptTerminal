@@ -119,6 +119,81 @@ def parse_orderbook(upload) -> pd.DataFrame:
 TRADE_REQUIRED = {"Timestamp", "Symbol", "Price", "Size", "Side"}
 
 
+
+DEPTH_LEVEL_REQUIRED = {"Timestamp", "Symbol", "Side", "Level", "Price", "Size"}
+
+
+def parse_orderbook_ladder(upload) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Parse explicit level-by-level snapshots; never synthesize missing depth."""
+    try:
+        frame = pd.read_csv(upload)
+    except Exception as exc:
+        raise ValueError(f"Cannot read depth-ladder CSV: {exc}") from exc
+    missing = DEPTH_LEVEL_REQUIRED.difference(frame.columns)
+    if missing:
+        raise ValueError("Missing depth-ladder columns: " + ", ".join(sorted(missing)))
+    if frame.empty or frame[["Symbol", "Side"]].isna().any().any():
+        raise ValueError("Depth-ladder CSV requires rows with populated Symbol and Side.")
+    frame["Timestamp"] = pd.to_datetime(frame["Timestamp"], errors="coerce", utc=True)
+    frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
+    frame["Side"] = frame["Side"].astype(str).str.strip().str.upper()
+    for column in ("Level", "Price", "Size"):
+        if pd.api.types.is_bool_dtype(frame[column]):
+            raise ValueError("Depth-ladder numeric fields cannot be boolean.")
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    numeric = frame[["Level", "Price", "Size"]].to_numpy(dtype=float)
+    if frame["Timestamp"].isna().any() or frame["Symbol"].eq("").any() or not np.isfinite(numeric).all():
+        raise ValueError("Depth-ladder timestamps and fields must be finite and valid.")
+    if not frame["Side"].isin(["BID", "ASK"]).all():
+        raise ValueError("Depth-ladder Side must contain only BID or ASK.")
+    if ((frame["Level"] < 1).any() or (frame["Level"] % 1 != 0).any()
+            or (frame["Price"] <= 0).any() or (frame["Size"] < 0).any()):
+        raise ValueError("Depth-ladder levels must be positive integers, prices positive and sizes non-negative.")
+    frame["Level"] = frame["Level"].astype(int)
+    key = ["Symbol", "Timestamp", "Side", "Level"]
+    if frame.duplicated(key).any():
+        raise ValueError("Duplicate depth-ladder side/level within a snapshot is not allowed.")
+    frame["Notional"] = frame["Price"] * frame["Size"]
+    if not np.isfinite(frame["Notional"].to_numpy(dtype=float)).all():
+        raise ValueError("Depth-ladder notional overflowed.")
+    frame = frame.sort_values(["Symbol", "Timestamp", "Side", "Level"]).reset_index(drop=True)
+    summaries = []
+    for (symbol, timestamp), snapshot in frame.groupby(["Symbol", "Timestamp"], sort=True):
+        bid = snapshot[snapshot["Side"].eq("BID")].sort_values("Level")
+        ask = snapshot[snapshot["Side"].eq("ASK")].sort_values("Level")
+        if bid.empty or ask.empty:
+            raise ValueError("Each depth-ladder snapshot must include both BID and ASK levels.")
+        if bid["Level"].tolist() != list(range(1, len(bid) + 1)) or ask["Level"].tolist() != list(range(1, len(ask) + 1)):
+            raise ValueError("Depth-ladder levels must be contiguous from level 1 on each side.")
+        if (bid["Price"].diff().dropna() > 0).any() or (ask["Price"].diff().dropna() < 0).any():
+            raise ValueError("Depth-ladder prices must descend on BID and ascend on ASK.")
+        best_bid, best_ask = float(bid.iloc[0]["Price"]), float(ask.iloc[0]["Price"])
+        if best_ask < best_bid:
+            raise ValueError("Crossed depth-ladder snapshots are not allowed.")
+        bid_size, ask_size = float(bid["Size"].sum()), float(ask["Size"].sum())
+        bid_notional, ask_notional = float(bid["Notional"].sum()), float(ask["Notional"].sum())
+        mid = best_bid / 2 + best_ask / 2
+        total_notional = bid_notional + ask_notional
+        summaries.append({
+            "Symbol": symbol, "Timestamp": timestamp, "Best Bid": best_bid, "Best Ask": best_ask,
+            "MidPrice": mid, "Spread": best_ask - best_bid,
+            "Spread (bps)": (best_ask - best_bid) / mid * 10000,
+            "Bid Depth": bid_size, "Ask Depth": ask_size,
+            "Total Depth": bid_size + ask_size,
+            "Bid Notional": bid_notional, "Ask Notional": ask_notional,
+            "Total Depth Notional": bid_notional + ask_notional,
+            "Depth Imbalance": (bid_notional - ask_notional) / total_notional if total_notional else np.nan,
+            "Microprice": (best_ask * bid_size + best_bid * ask_size) / (bid_size + ask_size)
+                          if bid_size + ask_size else mid,
+            "Bid Levels": len(bid), "Ask Levels": len(ask),
+        })
+    summary = pd.DataFrame(summaries)
+    enriched = frame.merge(summary, on=["Symbol", "Timestamp"], how="left", validate="many_to_one")
+    enriched["Cumulative Depth"] = enriched.groupby(["Symbol", "Timestamp", "Side"], sort=False)["Size"].cumsum()
+    enriched["Cumulative Notional"] = enriched.groupby(["Symbol", "Timestamp", "Side"], sort=False)["Notional"].cumsum()
+    return enriched, summary
+
+
 def parse_trade_prints(upload) -> pd.DataFrame:
     """Validate user-supplied executed trade prints and derive signed flow diagnostics."""
     try:
