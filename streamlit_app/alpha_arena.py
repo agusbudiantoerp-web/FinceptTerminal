@@ -131,6 +131,16 @@ def alpha_arena_page() -> None:
     st.dataframe(board, use_container_width=True, hide_index=True,
                  column_config={c: st.column_config.NumberColumn(format="%.2f") for c in
                                  ["Total Return %", "CAGR %", "Volatility %", "Sharpe", "Max Drawdown %", "Win Rate %", "Turnover"]})
+    st.subheader("Cross-symbol consistency")
+    st.caption("Aggregates held-out results across symbols. Each symbol is one observation; medians and positive-return coverage reduce dependence on a single standout instrument. This is descriptive, not a statistical significance test.")
+    try:
+        consistency = summarize_arena_consistency(board)
+        st.dataframe(consistency, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT CROSS-SYMBOL CONSISTENCY CSV",
+                           consistency.to_csv(index=False).encode("utf-8"),
+                           "ulil_alpha_arena_consistency.csv", "text/csv")
+    except ValueError as exc:
+        st.warning(f"Consistency summary unavailable: {exc}")
     st.subheader("Equity curves")
     selected = st.multiselect("Strategies to compare", list(curves.columns),
                               default=list(curves.columns[:min(8, len(curves.columns))]))
@@ -144,3 +154,59 @@ def alpha_arena_page() -> None:
     st.download_button("EXPORT EQUITY CURVES CSV", curves.to_csv(index=True).encode("utf-8"),
                        "ulil_alpha_arena_curves.csv", "text/csv")
     st.caption("OOS Active Return compares each contestant with same-symbol Buy & Hold over the held-out period; OOS information ratio uses daily active returns. Yahoo Finance historical prices may be delayed, incomplete or adjusted. No order routing, wallet connection, or live competition is enabled.")
+
+
+
+def summarize_arena_consistency(leaderboard: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate OOS strategy results across symbols without inventing missing observations."""
+    required = {"Symbol", "Strategy", "OOS Return %", "OOS CAGR %",
+                "OOS Sharpe", "OOS Max Drawdown %"}
+    if not isinstance(leaderboard, pd.DataFrame):
+        raise ValueError("Leaderboard must be a pandas DataFrame.")
+    if leaderboard.columns.has_duplicates:
+        raise ValueError("Leaderboard columns must be unique.")
+    missing = required - set(leaderboard.columns)
+    if missing:
+        raise ValueError(f"Leaderboard is missing columns: {', '.join(sorted(missing))}.")
+    if leaderboard.empty:
+        raise ValueError("Leaderboard is empty.")
+    frame = leaderboard[list(required)].copy()
+    for column in ("Symbol", "Strategy"):
+        frame[column] = frame[column].astype("string").str.strip()
+        if frame[column].isna().any() or frame[column].eq("").any():
+            raise ValueError(f"{column} values must be populated.")
+    if frame.duplicated(["Symbol", "Strategy"]).any():
+        raise ValueError("Each symbol/strategy pair must be unique.")
+    metrics = ["OOS Return %", "OOS CAGR %", "OOS Sharpe", "OOS Max Drawdown %"]
+    for column in metrics:
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        observed = frame[column].dropna().to_numpy(dtype=float)
+        if not np.isfinite(observed).all():
+            raise ValueError(f"{column} must contain only finite values or missing values.")
+    rows = []
+    for strategy, group in frame.groupby("Strategy", sort=True):
+        returns = group["OOS Return %"].dropna()
+        cagrs = group["OOS CAGR %"].dropna()
+        sharpes = group["OOS Sharpe"].dropna()
+        drawdowns = group["OOS Max Drawdown %"].dropna()
+        rows.append({
+            "Strategy": str(strategy),
+            "Symbol Coverage": int(group["Symbol"].nunique()),
+            "Return Coverage": int(len(returns)),
+            "Positive OOS Symbols": int((returns > 0).sum()),
+            "Negative OOS Symbols": int((returns < 0).sum()),
+            "Flat OOS Symbols": int((returns == 0).sum()),
+            "Positive OOS Rate %": float((returns > 0).mean() * 100) if len(returns) else np.nan,
+            "Median OOS Return %": float(returns.median()) if len(returns) else np.nan,
+            "Worst OOS Return %": float(returns.min()) if len(returns) else np.nan,
+            "Median OOS CAGR %": float(cagrs.median()) if len(cagrs) else np.nan,
+            "Median OOS Sharpe": float(sharpes.median()) if len(sharpes) else np.nan,
+            "Median OOS Max Drawdown %": float(drawdowns.median()) if len(drawdowns) else np.nan,
+        })
+    result = pd.DataFrame(rows)
+    result = result.sort_values(
+        ["Positive OOS Rate %", "Median OOS Return %", "Median OOS Sharpe"],
+        ascending=False, na_position="last"
+    ).reset_index(drop=True)
+    result.insert(0, "Consistency Rank", np.arange(1, len(result) + 1))
+    return result
