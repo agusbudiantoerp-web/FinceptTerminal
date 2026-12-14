@@ -105,6 +105,11 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
     low_count = lows_eligible.sum(axis=1)
     highs = (prices.gt(rolling_high) & high_eligible).sum(axis=1).where((coverage >= min_coverage) & (high_count > 0))
     lows = (prices.lt(rolling_low) & lows_eligible).sum(axis=1).where((coverage >= min_coverage) & (low_count > 0))
+    high_low_differential = highs - lows
+    high_low_index = (highs / (highs + lows).replace(0, np.nan)) * 100
+    # A 10-session average smooths daily high/low noise; min_periods keeps
+    # the early part of the series explicitly unavailable.
+    high_low_differential_10d = high_low_differential.rolling(10, min_periods=10).mean()
     result = pd.DataFrame({
         "Coverage": coverage,
         "Advancers": advances,
@@ -117,6 +122,9 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
         "% Above MA200": (above200 / eligible200.replace(0, np.nan) * 100),
         "New 52W Highs": highs,
         "New 52W Lows": lows,
+        "New High-Low Differential": high_low_differential,
+        "10D Avg High-Low Differential": high_low_differential_10d,
+        "New High-Low Index %": high_low_index,
     })
     return result.loc[coverage >= min_coverage].copy()
 
@@ -224,6 +232,8 @@ def market_breadth_page(history_fn):
         st.line_chart(breadth_history[["McClellan Oscillator"]], use_container_width=True)
         st.line_chart(breadth_history[["% Above MA50", "% Above MA200"]], use_container_width=True)
         st.line_chart(breadth_history[["New 52W Highs", "New 52W Lows"]], use_container_width=True)
+        st.line_chart(breadth_history[["New High-Low Differential", "10D Avg High-Low Differential"]], use_container_width=True)
+        st.line_chart(breadth_history[["New High-Low Index %"]], use_container_width=True)
         st.dataframe(breadth_history.tail(30), use_container_width=True)
         st.download_button(
             "EXPORT HISTORICAL MARKET INTERNALS CSV",
