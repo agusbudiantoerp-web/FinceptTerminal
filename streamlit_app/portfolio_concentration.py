@@ -4,7 +4,10 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from concentration_hhi_limits import evaluate_hhi_limits
+try:
+    from .concentration_hhi_limits import evaluate_hhi_limits
+except ImportError:  # Streamlit direct-script execution
+    from concentration_hhi_limits import evaluate_hhi_limits
 
 
 def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
