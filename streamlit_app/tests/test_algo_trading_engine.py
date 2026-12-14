@@ -91,6 +91,36 @@ class AlgoTradingEngineTests(unittest.TestCase):
         self.assertEqual(liquidation.iloc[0]["Side"], "SELL")
         self.assertTrue(metrics["Circuit Breaker"])
 
+    def test_square_root_market_impact_increases_with_lower_volume(self):
+        frame = self._frame().iloc[:35].copy()
+        frame.loc[:, ["Open", "High", "Low", "Close"]] = [100.0, 101.0, 99.0, 100.0]
+        signals = pd.Series(np.ones(len(frame)), index=frame.index)
+        with patch("algo_trading_engine.strategy_signal", return_value=signals):
+            liquid, _, liquid_metrics = run_paper_backtest(
+                frame.assign(Volume=10_000_000.0), initial_capital=1_000_000,
+                fee_bps=0, slippage_bps=0, market_impact_bps=100,
+                max_daily_loss_pct=20,
+            )
+            illiquid, _, illiquid_metrics = run_paper_backtest(
+                frame.assign(Volume=10_000.0), initial_capital=1_000_000,
+                fee_bps=0, slippage_bps=0, market_impact_bps=100,
+                max_daily_loss_pct=20,
+            )
+        self.assertGreater(illiquid_metrics["Estimated Market Impact Cost"],
+                           liquid_metrics["Estimated Market Impact Cost"])
+        self.assertLess(illiquid_metrics["Ending Equity"], liquid_metrics["Ending Equity"])
+        self.assertGreater(illiquid["Volume Participation"].max(),
+                           liquid["Volume Participation"].max())
+        self.assertIn("Market Impact (bps)", illiquid.columns)
+        self.assertIn("Estimated Impact Cost", illiquid.columns)
+
+    def test_market_impact_coefficient_must_be_nonnegative_and_finite(self):
+        frame = self._frame()
+        with self.assertRaisesRegex(ValueError, "finite"):
+            run_paper_backtest(frame, market_impact_bps=float("inf"))
+        with self.assertRaisesRegex(ValueError, "0–5,000"):
+            run_paper_backtest(frame, market_impact_bps=-1)
+
     def test_backtest_rejects_nonfinite_ohlcv(self):
         frame = self._frame()
         frame.loc[10, "Close"] = np.inf
