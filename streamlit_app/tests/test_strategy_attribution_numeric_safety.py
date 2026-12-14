@@ -25,6 +25,11 @@ class StrategyAttributionNumericSafetyTests(unittest.TestCase):
             1e-9,
         )
         self.assertTrue(np.isfinite(result["daily"]["Portfolio Equity"].to_numpy()).all())
+        for metric in ("Downside Deviation %", "Sortino Ratio", "Historical VaR 95% Loss %", "Historical ES 95% Loss %", "Ulcer Index %", "Calmar Ratio"):
+            self.assertIn(metric, result["portfolio_metrics"])
+            self.assertIn(metric, result["strategy_metrics"].columns)
+        self.assertGreaterEqual(result["portfolio_metrics"]["Historical ES 95% Loss %"],
+                                result["portfolio_metrics"]["Historical VaR 95% Loss %"])
 
     def test_rejects_weight_sum_overflow(self):
         frame = pd.DataFrame({
