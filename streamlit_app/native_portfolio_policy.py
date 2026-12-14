@@ -7,6 +7,8 @@ from pathlib import Path
 
 import streamlit as st
 
+from retirement_risk import simulate_retirement_outcomes
+
 ROOT = Path(__file__).resolve().parents[1]
 PORTFOLIO = ROOT / "fincept-qt" / "scripts" / "Analytics" / "portfolioManagement" / "portfolio_management.py"
 PLANNING = ROOT / "fincept-qt" / "scripts" / "Analytics" / "portfolioManagement" / "portfolio_planning.py"
@@ -34,7 +36,7 @@ def _run(script: Path, command: str, payload: dict) -> dict:
 def native_portfolio_policy_page():
     st.title("NATIVE FINCEPT PORTFOLIO POLICY & RETIREMENT")
     st.caption("Original Fincept portfolio-management framework and retirement projection engine. Strategic weights are rule-of-thumb guidance, not a market-optimized allocation.")
-    tab1, tab2, tab3 = st.tabs(["Investor Policy & Allocation", "Pension Plan Analysis", "Retirement Projection"])
+    tab1, tab2, tab3, tab4 = st.tabs(["Investor Policy & Allocation", "Pension Plan Analysis", "Retirement Projection", "Monte Carlo Retirement Risk"])
     with tab1:
         with st.form("native_investor_policy_form"):
             c1, c2 = st.columns(2)
@@ -109,3 +111,52 @@ def native_portfolio_policy_page():
                 st.json(result, expanded=True)
                 st.download_button("EXPORT RETIREMENT PROJECTION", json.dumps(result, indent=2, ensure_ascii=False).encode(), "ulil_fincept_retirement_projection.json", "application/json")
                 st.caption("Projection is deterministic, assumes constant nominal annual contributions at year-end, and is not a forecast or guaranteed outcome.")
+    with tab4:
+        st.markdown("Model the range of retirement outcomes under return volatility, annual fees, inflation and contribution growth. This is a scenario analysis, not a forecast.")
+        with st.form("monte_carlo_retirement_form"):
+            a, b, c = st.columns(3)
+            with a:
+                mc_age = float(st.number_input("Current age", min_value=0.0, max_value=119.0, value=35.0, key="mc_age"))
+                mc_retire = float(st.number_input("Retirement age", min_value=1.0, max_value=120.0, value=60.0, key="mc_retire"))
+                mc_savings = float(st.number_input("Current savings", min_value=0.0, value=500_000_000.0, step=10_000_000.0, key="mc_savings"))
+            with b:
+                mc_contribution = float(st.number_input("Annual contribution", min_value=0.0, value=60_000_000.0, step=5_000_000.0, key="mc_contribution"))
+                mc_return = float(st.number_input("Expected annual return (%)", min_value=-99.0, max_value=299.0, value=7.0, key="mc_return")) / 100
+                mc_vol = float(st.number_input("Annual volatility (%)", min_value=0.0, max_value=300.0, value=12.0, key="mc_vol")) / 100
+            with c:
+                mc_inflation = float(st.number_input("Annual inflation (%)", min_value=-50.0, max_value=99.0, value=3.0, key="mc_inflation")) / 100
+                mc_fee = float(st.number_input("Annual investment fee (%)", min_value=0.0, max_value=99.0, value=0.5, key="mc_fee")) / 100
+                mc_growth = float(st.number_input("Contribution growth (%)", min_value=-50.0, max_value=99.0, value=3.0, key="mc_growth")) / 100
+            mc_target = float(st.number_input("Target retirement value (today's money; 0 = no target)", min_value=0.0, value=2_000_000_000.0, step=100_000_000.0, key="mc_target"))
+            d, e = st.columns(2)
+            with d:
+                mc_runs = int(st.select_slider("Simulation paths", options=[1000, 2500, 5000, 10000, 25000, 50000], value=10000))
+            with e:
+                mc_seed = int(st.number_input("Reproducible random seed", min_value=0, max_value=2_147_483_647, value=42, key="mc_seed"))
+            run_mc = st.form_submit_button("RUN MONTE CARLO RETIREMENT ANALYSIS", type="primary", use_container_width=True)
+        if run_mc:
+            try:
+                mc = simulate_retirement_outcomes(mc_age, mc_retire, mc_savings, mc_contribution,
+                    mc_return, mc_vol, mc_inflation, mc_fee, mc_growth, mc_target, mc_runs, mc_seed)
+                p = mc["real_percentiles_today_currency"]
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Median retirement value (today's money)", f"{p['p50']:,.0f}")
+                m2.metric("Downside P10 (today's money)", f"{p['p10']:,.0f}")
+                m3.metric("Upside P90 (today's money)", f"{p['p90']:,.0f}")
+                st.metric("Illustrative monthly income · 4% rule on median real value",
+                          f"{mc['monthly_income_p50_today_currency_4pct_rule']:,.0f}")
+                if mc["probability_meeting_real_target"] is not None:
+                    st.metric("Probability of reaching real-value target",
+                              f"{mc['probability_meeting_real_target']:.1%}")
+                import pandas as pd
+                percentile_rows = [{"Percentile": k.upper(), "Nominal at retirement": v,
+                                     "Today's money": p[k]} for k, v in mc["nominal_percentiles"].items()]
+                st.dataframe(pd.DataFrame(percentile_rows), use_container_width=True, hide_index=True)
+                yearly = pd.DataFrame(mc["yearly_percentiles"]).set_index("year")
+                st.line_chart(yearly[["real_p10", "real_p50", "real_p90"]], use_container_width=True)
+                payload = json.dumps(mc, indent=2, ensure_ascii=False).encode()
+                st.download_button("EXPORT MONTE CARLO RESULTS (JSON)", payload,
+                                   "ulil_retirement_monte_carlo.json", "application/json")
+                st.caption("Annual returns are lognormal scenarios calibrated to the selected arithmetic mean and volatility. Fees reduce expected return; contributions are deposited at year-end. Percentiles are not confidence guarantees, and the 4% withdrawal rule is illustrative.")
+            except (ValueError, OverflowError) as exc:
+                st.error(f"Retirement simulation could not run: {exc}")
