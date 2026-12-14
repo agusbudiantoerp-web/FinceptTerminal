@@ -47,6 +47,7 @@ class MultiPeriodBrinsonTests(unittest.TestCase):
 
     def test_rejects_boolean_numeric_inputs(self):
         broken = self.frame.copy()
+        broken["Portfolio Return"] = broken["Portfolio Return"].astype(object)
         broken.loc[0, "Portfolio Return"] = True
         with self.assertRaisesRegex(ValueError, "booleans"):
             multi_period_brinson_fachler(broken)
