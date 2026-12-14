@@ -192,6 +192,98 @@ def _download_quote(symbol: str) -> dict:
 
 
 
+def build_watchlist_performance(
+    price_histories: dict[str, pd.Series],
+    benchmark_prices: pd.Series | None = None,
+) -> pd.DataFrame:
+    """Build comparable trailing performance and risk diagnostics from close-price histories."""
+    if not isinstance(price_histories, dict) or not price_histories:
+        raise ValueError("Provide at least one symbol price history.")
+    benchmark = None
+    if benchmark_prices is not None:
+        benchmark = pd.to_numeric(benchmark_prices, errors="coerce")
+        benchmark = benchmark.replace([np.inf, -np.inf], np.nan).dropna()
+        benchmark = benchmark[benchmark > 0].sort_index()
+        benchmark = benchmark[~benchmark.index.duplicated(keep="last")]
+        if len(benchmark) < 2:
+            benchmark = None
+
+    rows = []
+    for raw_symbol, raw_prices in price_histories.items():
+        symbol = str(raw_symbol).strip().upper()
+        if not symbol or not isinstance(raw_prices, pd.Series):
+            continue
+        close = pd.to_numeric(raw_prices, errors="coerce")
+        close = close.replace([np.inf, -np.inf], np.nan).dropna()
+        close = close[close > 0].sort_index()
+        close = close[~close.index.duplicated(keep="last")]
+        if len(close) < 2:
+            continue
+        returns = close.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+        if returns.empty:
+            continue
+        last = float(close.iloc[-1])
+        first = float(close.iloc[0])
+        drawdown = close / close.cummax() - 1.0
+        delta = close.diff()
+        gains = delta.clip(lower=0).rolling(14, min_periods=14).mean()
+        losses = -delta.clip(upper=0).rolling(14, min_periods=14).mean()
+        rs = gains / losses.replace(0, np.nan)
+        rsi = 100.0 - (100.0 / (1.0 + rs))
+        if len(close) >= 15 and float(losses.iloc[-1]) == 0:
+            rsi_value = 100.0 if float(gains.iloc[-1]) > 0 else 50.0
+        else:
+            rsi_value = float(rsi.iloc[-1]) if pd.notna(rsi.iloc[-1]) else np.nan
+
+        def trailing_return(observations: int) -> float:
+            base = float(close.iloc[-min(observations, len(close))])
+            return (last / base - 1.0) * 100.0 if base > 0 else np.nan
+
+        relative_1m = np.nan
+        if benchmark is not None:
+            aligned = pd.concat([close.rename("asset"), benchmark.rename("benchmark")], axis=1).dropna()
+            if len(aligned) >= 2:
+                relative_1m = ((aligned["asset"].iloc[-1] / aligned["asset"].iloc[max(0, len(aligned)-22)] - 1)
+                               - (aligned["benchmark"].iloc[-1] / aligned["benchmark"].iloc[max(0, len(aligned)-22)] - 1)) * 100
+        rows.append({
+            "Symbol": symbol,
+            "Last Close": last,
+            "1M Return %": trailing_return(22),
+            "3M Return %": trailing_return(66),
+            "6M Return %": trailing_return(132),
+            "1Y Return %": trailing_return(252),
+            "Annualized Volatility %": float(returns.std(ddof=1) * np.sqrt(252) * 100) if len(returns) > 1 else np.nan,
+            "Maximum Drawdown %": float(drawdown.min() * 100),
+            "RSI 14": rsi_value,
+            "Above MA20": bool(last > close.tail(20).mean()) if len(close) >= 20 else None,
+            "Above MA50": bool(last > close.tail(50).mean()) if len(close) >= 50 else None,
+            "Distance to 1Y High %": float((last / close.tail(252).max() - 1) * 100) if len(close) >= 252 else np.nan,
+            "Relative Return vs Benchmark %": float(relative_1m) if pd.notna(relative_1m) else np.nan,
+            "Observations": int(len(close)),
+        })
+    result = pd.DataFrame(rows)
+    if result.empty:
+        raise ValueError("No symbols contain at least two valid positive closing prices.")
+    return result.sort_values(["1M Return %", "Symbol"], ascending=[False, True], na_position="last").reset_index(drop=True)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _download_watchlist_history(symbol: str) -> pd.Series:
+    try:
+        frame = yf.download(symbol, period="2y", interval="1d", auto_adjust=True,
+                            progress=False, threads=False)
+        if frame is None or frame.empty or "Close" not in frame:
+            return pd.Series(dtype=float, name=symbol)
+        close = frame["Close"]
+        if isinstance(close, pd.DataFrame):
+            close = close.iloc[:, 0]
+        close = pd.to_numeric(close, errors="coerce").dropna()
+        close.name = symbol
+        return close
+    except Exception:
+        return pd.Series(dtype=float, name=symbol)
+
+
 def import_watchlist_csv(frame: pd.DataFrame, db_path: str | Path | None = None) -> dict:
     if not isinstance(frame, pd.DataFrame):
         raise ValueError("Watchlist import must be a pandas DataFrame.")
@@ -332,6 +424,26 @@ def watchlist_page() -> None:
             st.dataframe(events,use_container_width=True,hide_index=True)
         else:
             st.caption("No new threshold crossings on this refresh.")
+    st.subheader("Watchlist performance & technical diagnostics")
+    if st.button("ANALYZE 2Y PERFORMANCE", key="ulil_watchlist_performance", use_container_width=True):
+        performance_symbols = items["Symbol"].tolist()[:40]
+        if len(items) > 40:
+            st.warning("Performance analysis is limited to the first 40 symbols to control provider requests.")
+        with st.spinner("Downloading up to two years of daily reference prices..."):
+            histories = {symbol: _download_watchlist_history(symbol) for symbol in performance_symbols}
+        benchmark_symbol = st.text_input("Relative-strength benchmark (optional)", value="^JKSE", key="ulil_watchlist_benchmark")
+        benchmark_history = _download_watchlist_history(benchmark_symbol.strip()) if benchmark_symbol.strip() else None
+        try:
+            performance = build_watchlist_performance(histories, benchmark_history)
+            st.session_state["ulil_watchlist_performance_result"] = performance
+        except ValueError as exc:
+            st.warning(str(exc))
+    performance = st.session_state.get("ulil_watchlist_performance_result")
+    if isinstance(performance, pd.DataFrame) and not performance.empty:
+        st.dataframe(performance, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT PERFORMANCE CSV", performance.to_csv(index=False).encode(),
+                           "ulil_watchlist_performance.csv", "text/csv", key="ulil_watchlist_performance_export")
+
     alerts=get_price_alerts()
     st.subheader("Price alert management")
     if alerts.empty:
