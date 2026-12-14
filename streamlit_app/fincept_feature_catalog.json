@@ -377,7 +377,7 @@
     {
       "name": "Options Strategy Builder",
       "category": "Derivatives & Risk",
-      "scope": "Multi-leg European call/put payoff, common-expiry break-even analysis, Black–Scholes theoretical values and net/leg Greeks using user-supplied assumptions; no live option chain or broker routing",
+      "scope": "Multi-leg European call/put payoff, exact piecewise-linear common-expiry break-even roots independent of chart grid resolution (including strike kinks), Black–Scholes theoretical values and net/leg Greeks using user-supplied assumptions; scan-range P&L extrema clearly labeled; no live option chain or broker routing",
       "status": "partial"
     },
     {
