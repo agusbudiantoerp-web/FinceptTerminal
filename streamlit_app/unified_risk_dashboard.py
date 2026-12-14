@@ -94,6 +94,65 @@ def stress_test(positions: pd.DataFrame, shocks: dict[str, float]) -> pd.DataFra
     return pd.DataFrame(rows)
 
 
+
+def stress_test_by_position(
+    positions: pd.DataFrame,
+    scenario_shocks: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Revalue long cash-equity positions under symbol-specific scenario shocks."""
+    required_positions = {"Currency", "Symbol", "Market Value"}
+    required_shocks = {"Scenario", "Symbol", "Shock %"}
+    if not required_positions.issubset(positions.columns):
+        raise ValueError(f"Positions require columns: {sorted(required_positions)}.")
+    if not required_shocks.issubset(scenario_shocks.columns):
+        raise ValueError(f"Scenario shocks require columns: {sorted(required_shocks)}.")
+    if positions.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    shocks = scenario_shocks.loc[:, ["Scenario", "Symbol", "Shock %"]].copy()
+    shocks["Scenario"] = shocks["Scenario"].astype(str).str.strip()
+    shocks["Symbol"] = shocks["Symbol"].astype(str).str.strip().str.upper()
+    shocks["Shock %"] = pd.to_numeric(shocks["Shock %"], errors="coerce")
+    if shocks[["Scenario", "Symbol", "Shock %"]].isna().any().any():
+        raise ValueError("Scenario, Symbol and Shock % must be populated with numeric shocks.")
+    if (shocks["Scenario"] == "").any() or (shocks["Symbol"] == "").any():
+        raise ValueError("Scenario and Symbol cannot be blank.")
+    if shocks.duplicated(["Scenario", "Symbol"]).any():
+        raise ValueError("Each scenario can contain only one shock per symbol.")
+    if not np.isfinite(shocks["Shock %"].to_numpy(dtype=float)).all():
+        raise ValueError("Shock percentages must be finite.")
+    if (shocks["Shock %"] < -100.0).any():
+        raise ValueError("Long-only position shocks cannot be below -100%.")
+    symbols = set(positions["Symbol"].astype(str).str.upper())
+    unknown = sorted(set(shocks["Symbol"]) - symbols)
+    if unknown:
+        raise ValueError(f"Shock matrix contains symbols absent from valued positions: {', '.join(unknown)}.")
+    base = positions.copy()
+    base["Symbol"] = base["Symbol"].astype(str).str.upper()
+    base["Market Value"] = pd.to_numeric(base["Market Value"], errors="coerce")
+    if base["Market Value"].isna().any() or not np.isfinite(base["Market Value"]).all():
+        raise ValueError("Position market values must be finite numbers.")
+    if (base["Market Value"] < 0).any():
+        raise ValueError("This stress engine currently supports long-only positions.")
+    scenarios = sorted(shocks["Scenario"].unique())
+    grid = pd.MultiIndex.from_product([scenarios, base.index], names=["Scenario", "_row"]).to_frame(index=False)
+    grid = grid.merge(base.reset_index(names="_row"), on="_row", how="left")
+    grid = grid.merge(shocks, on=["Scenario", "Symbol"], how="left")
+    grid["Shock %"] = grid["Shock %"].fillna(0.0)
+    grid["P&L Impact"] = grid["Market Value"] * grid["Shock %"] / 100.0
+    grid["Stressed Market Value"] = grid["Market Value"] + grid["P&L Impact"]
+    detail = grid[["Scenario", "Currency", "Symbol", "Market Value", "Shock %", "P&L Impact", "Stressed Market Value"]]
+    summary = detail.groupby(["Scenario", "Currency"], as_index=False).agg(
+        Base Market Value=("Market Value", "sum"),
+        P&L Impact=("P&L Impact", "sum"),
+        Stressed Market Value=("Stressed Market Value", "sum"),
+    )
+    summary["Return %"] = np.where(
+        summary["Base Market Value"] > 0,
+        summary["P&L Impact"] / summary["Base Market Value"] * 100.0,
+        0.0,
+    )
+    return detail, summary
+
 def calculate_var_cvar(returns: pd.Series, confidence: float = 0.95) -> dict[str, float | int]:
     values = pd.to_numeric(returns, errors="coerce").dropna().to_numpy(dtype=float)
     values = values[np.isfinite(values)]
@@ -277,16 +336,37 @@ def unified_risk_dashboard_page() -> None:
         st.download_button("EXPORT CONCENTRATION CSV", concentration.to_csv(index=False).encode(),
                            "ulil_portfolio_concentration.csv", "text/csv")
     st.subheader("Portfolio stress scenarios")
-    shocks = {
-        "Broad market -5%": -0.05, "Broad market -10%": -0.10,
-        "Broad market -20%": -0.20, "Broad market +10%": 0.10,
-    }
-    stress = stress_test(positions, shocks)
-    if not stress.empty:
-        st.dataframe(stress, use_container_width=True, hide_index=True)
-        st.download_button("EXPORT STRESS TEST CSV", stress.to_csv(index=False).encode(),
-                           "ulil_portfolio_stress.csv", "text/csv")
-    st.caption("Stress scenarios are deterministic parallel shocks, not forecasts. Short positions and derivatives are not represented in the current long-only ledger.")
+    if not positions.empty:
+        scenario_names = ["Broad sell-off", "Technology shock", "Defensive rotation", "Bull market"]
+        default_shocks = {"Broad sell-off": -15.0, "Technology shock": -25.0,
+                          "Defensive rotation": 5.0, "Bull market": 10.0}
+        default_rows = [
+            {"Scenario": scenario, "Symbol": symbol, "Shock %": default_shocks[scenario]}
+            for scenario in scenario_names for symbol in sorted(positions["Symbol"].unique())
+        ]
+        default_matrix = pd.DataFrame(default_rows)
+        uploaded_shocks = st.file_uploader("Optional custom scenario matrix CSV (Scenario, Symbol, Shock %)", type=["csv"], key="unified_risk_scenario_upload")
+        try:
+            scenario_matrix = pd.read_csv(uploaded_shocks) if uploaded_shocks is not None else default_matrix
+            if uploaded_shocks is None:
+                scenario_matrix = st.data_editor(scenario_matrix, use_container_width=True, hide_index=True,
+                                                  num_rows="dynamic", key="unified_risk_scenario_editor")
+            stress_detail, stress_summary = stress_test_by_position(positions, scenario_matrix)
+            st.dataframe(stress_summary, use_container_width=True, hide_index=True)
+            st.dataframe(stress_detail, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT STRESS SUMMARY CSV", stress_summary.to_csv(index=False).encode(),
+                               "ulil_portfolio_stress_summary.csv", "text/csv")
+            st.download_button("EXPORT STRESS POSITION DETAIL CSV", stress_detail.to_csv(index=False).encode(),
+                               "ulil_portfolio_stress_positions.csv", "text/csv")
+            template_shocks = pd.DataFrame([
+                {"Scenario": "Market shock", "Symbol": symbol, "Shock %": -10.0}
+                for symbol in sorted(positions["Symbol"].unique())
+            ])
+            st.download_button("DOWNLOAD SCENARIO CSV TEMPLATE", template_shocks.to_csv(index=False).encode(),
+                               "ulil_stress_scenario_template.csv", "text/csv")
+        except Exception as exc:
+            st.error(f"Stress scenario matrix tidak dapat dihitung: {exc}")
+    st.caption("Per-symbol deterministic shocks are user-defined scenarios, not forecasts. Currency totals remain separate. Missing symbol shocks are treated as 0%; short positions, derivatives and FX translation are outside this long-only ledger model.")
     st.subheader("Historical & parametric VaR / CVaR")
     st.caption("Upload a daily portfolio return series (decimal returns, e.g. 0.01 = +1%). Do not upload individual asset returns as if they were portfolio returns.")
     template = pd.DataFrame({"Date": pd.date_range(end=pd.Timestamp.today().normalize(), periods=35),
