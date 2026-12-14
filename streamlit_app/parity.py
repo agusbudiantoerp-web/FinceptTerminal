@@ -148,7 +148,11 @@ def load_feature_catalog() -> pd.DataFrame:
         registered = local_item is not None
         # A catalogue entry alone is not an implementation: both a local
         # implementation record and a reachable web route are required.
-        status = str(local_item.get("status", "partial")) if registered and has_route else "missing"
+        local_status = str(local_item.get("status", "partial")) if registered else "missing"
+        # The local feature register uses "implemented" for scoped ULIL work;
+        # the upstream parity audit only accepts complete/partial/missing.
+        # Do not equate a scoped implementation with full desktop parity.
+        status = ("complete" if local_status == "complete" else "partial") if registered and has_route else "missing"
         if registered and has_route:
             mapping_note = "Ulil implementation registered and routed; verify workflow-level parity"
         elif registered:
