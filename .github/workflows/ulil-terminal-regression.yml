@@ -105,6 +105,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_mapping_spec_io.py
+      - name: Test persistent SQLite news alert rules and event history
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_news_alert_store.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'

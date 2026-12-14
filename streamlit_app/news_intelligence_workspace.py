@@ -8,6 +8,11 @@ import plotly.express as px
 import streamlit as st
 
 try:
+    from .news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled
+except ImportError:
+    from news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled
+
+try:
     from .intelligence import _gdelt_headlines, _google_news_rss, enrich_news_frame
 except ImportError:
     from intelligence import _gdelt_headlines, _google_news_rss, enrich_news_frame
@@ -239,15 +244,45 @@ def news_workspace_page(history, close_series, fmt):
                 st.download_button("EXPORT NEWS EVENT IMPACT CSV", event_impact.to_csv(index=False).encode("utf-8"), "ulil_news_event_impact.csv", "text/csv")
         st.caption("Descriptive event-window price context only: first trading session on/after publication date, prior-close baseline, and benchmark-relative compounded return difference. Overlapping headlines are not independent; this is not causal attribution.")
     with tab_alerts:
-        st.caption("Rules are evaluated against the currently loaded headlines when the page is rerun. They are not background monitoring.")
-        keywords = st.text_input("Alert keywords (comma-separated)", "default, downgrade, investigation, sanctions, rate hike, earnings miss", key="niw_alert_terms")
-        terms = [x.strip().casefold() for x in keywords.split(",") if x.strip()]
-        if terms:
-            hits = frame[frame["Headline"].str.casefold().apply(lambda headline: any(term in headline for term in terms))]
-            if hits.empty:
-                st.success("No matching headline in the current loaded set.")
-            else:
-                st.warning(f"{len(hits)} matching headlines in current loaded set.")
-                st.dataframe(hits, use_container_width=True, hide_index=True,
-                             column_config={"URL": st.column_config.LinkColumn("Article", display_text="Open")})
+        st.caption("Persistent SQLite keyword rules. Rules are evaluated only when you explicitly request it; no background polling or push delivery.")
+        import os
+        alert_db = os.environ.get("ULIL_NEWS_ALERT_DB", ".ulil_news/news_alerts.sqlite3")
+        with st.form("niw_add_persistent_alert_form"):
+            new_keyword = st.text_input("New keyword / phrase", placeholder="central bank, downgrade, sanctions", max_chars=100)
+            add_rule = st.form_submit_button("SAVE ALERT RULE", type="primary")
+        if add_rule:
+            try:
+                add_news_alert_rule(new_keyword, alert_db)
+                st.success("Alert rule saved.")
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+        if st.button("EVALUATE RULES AGAINST LOADED HEADLINES", key="niw_eval_persistent_alerts", use_container_width=True):
+            try:
+                matches = evaluate_news_alert_rules(frame, alert_db)
+                st.success(f"{len(matches)} new matching alert event(s) recorded.")
+            except ValueError as exc:
+                st.error(str(exc))
+        rules = list_news_alert_rules(alert_db)
+        if not rules.empty:
+            st.dataframe(rules, use_container_width=True, hide_index=True)
+            with st.form("niw_manage_alert_rule_form"):
+                selected_rule = st.selectbox("Rule ID", rules["Rule ID"].tolist())
+                selected_row = rules.loc[rules["Rule ID"] == selected_rule].iloc[0]
+                enabled = st.checkbox("Rule enabled", value=bool(selected_row["Enabled"]))
+                col1, col2 = st.columns(2)
+                save_rule = col1.form_submit_button("SAVE RULE STATE")
+                delete_rule = col2.form_submit_button("DELETE RULE")
+            if save_rule:
+                set_news_alert_enabled(int(selected_rule), bool(enabled), alert_db)
+                st.rerun()
+            if delete_rule:
+                remove_news_alert_rule(int(selected_rule), alert_db)
+                st.rerun()
+        events = list_news_alert_events(db_path=alert_db)
+        if not events.empty:
+            st.subheader("Persistent matched headline history")
+            st.dataframe(events, use_container_width=True, hide_index=True, column_config={"URL": st.column_config.LinkColumn("Article", display_text="Open")})
+            st.download_button("EXPORT NEWS ALERT HISTORY CSV", events.to_csv(index=False).encode("utf-8"), "ulil_news_alert_history.csv", "text/csv")
+        st.caption("SQLite uses ULIL_NEWS_ALERT_DB or .ulil_news. Cloud filesystems may be ephemeral without persistent storage.")
     st.caption("News content remains with its publisher. Headlines may be syndicated, stale or incomplete. Sentiment tags are lexical heuristics; ticker matching is query-based, and market returns are not causal attribution.")
