@@ -647,7 +647,7 @@
     {
       "name": "Institutional Portfolio NAV Consolidation",
       "category": "Portfolio & Accounting",
-      "scope": "Consolidated security and cash NAV with explicit mutually exclusive OMS-cash or FX-ledger-cash source election; requires FX ledger integrity PASS, converts security and cash positions using dated user-supplied marks, reports cash mismatch without adding sources, stale input controls and CSV audit exports; no automatic posting or duplicate cash aggregation",
+      "scope": "Consolidated security and cash NAV with explicit mutually exclusive OMS-cash or FX-ledger-cash source election; requires FX ledger integrity PASS, converts security and cash positions using dated user-supplied marks, reports cash mismatch without adding sources, stale input controls and CSV audit exports; no automatic posting or duplicate cash aggregation; Displays explicit cash reconciliation difference and NAV control state: CONTROLLED only for MATCHED cash ledgers, otherwise REVIEW_REQUIRED; NAV is a mark-based control estimate, not custodian/audited NAV.",
       "status": "implemented"
     },
     {
