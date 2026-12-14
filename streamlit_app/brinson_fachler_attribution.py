@@ -4,6 +4,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from multi_period_brinson import multi_period_brinson_fachler
+
 REQUIRED=["Date","Sector","Portfolio Weight","Portfolio Return","Benchmark Weight","Benchmark Return"]
 
 def validate_brinson_input(frame: pd.DataFrame, weight_tolerance: float=0.005) -> pd.DataFrame:
@@ -95,9 +97,64 @@ def brinson_fachler_attribution(frame: pd.DataFrame, weight_tolerance: float=0.0
     }
     return {"detail":detail,"period":period,"sector":sector,"summary":summary}
 
+def _multi_period_brinson_panel():
+    with st.expander("MULTI-PERIOD CARINO-LINKED ATTRIBUTION", expanded=True):
+        st.caption("Geometrically link allocation, selection and interaction effects across periods. Required columns: Period, Sector, Portfolio Weight, Portfolio Return, Benchmark Weight, Benchmark Return. Weights and returns are decimals.")
+        template = pd.DataFrame(columns=[
+            "Period", "Sector", "Portfolio Weight", "Portfolio Return",
+            "Benchmark Weight", "Benchmark Return",
+        ])
+        st.download_button(
+            "DOWNLOAD MULTI-PERIOD TEMPLATE",
+            template.to_csv(index=False).encode(),
+            "ulil_multi_period_brinson_template.csv",
+            "text/csv",
+            key="ulil_multi_period_brinson_template",
+        )
+        upload = st.file_uploader(
+            "Upload multi-period sector attribution CSV",
+            type=["csv"],
+            key="ulil_multi_period_brinson_upload",
+        )
+        if upload is None:
+            return
+        try:
+            result = multi_period_brinson_fachler(pd.read_csv(upload))
+        except (ValueError, KeyError, pd.errors.ParserError, RuntimeError) as exc:
+            st.error(f"Multi-period attribution validation failed: {exc}")
+            return
+        summary = result["summary"]
+        cols = st.columns(4)
+        cols[0].metric("PORTFOLIO CUMULATIVE", f'{summary["Portfolio Cumulative Return"]:.2%}')
+        cols[1].metric("BENCHMARK CUMULATIVE", f'{summary["Benchmark Cumulative Return"]:.2%}')
+        cols[2].metric("GEOMETRIC ACTIVE", f'{summary["Cumulative Active Return"]:.2%}')
+        cols[3].metric("LINKED ATTRIBUTION", f'{summary["Linked Total Attribution"]:.2%}')
+        st.dataframe(pd.DataFrame([summary]), use_container_width=True, hide_index=True)
+        st.subheader("Carino-linked attribution by period")
+        st.dataframe(result["periods"], use_container_width=True, hide_index=True)
+        st.subheader("Carino-linked attribution by sector and period")
+        st.dataframe(result["sector_effects"], use_container_width=True, hide_index=True)
+        st.download_button(
+            "EXPORT LINKED PERIOD ATTRIBUTION",
+            result["periods"].to_csv(index=False).encode(),
+            "ulil_multi_period_brinson_periods.csv",
+            "text/csv",
+            key="ulil_multi_period_brinson_period_export",
+        )
+        st.download_button(
+            "EXPORT LINKED SECTOR AUDIT",
+            result["sector_effects"].to_csv(index=False).encode(),
+            "ulil_multi_period_brinson_sector_audit.csv",
+            "text/csv",
+            key="ulil_multi_period_brinson_sector_export",
+        )
+        st.caption("Carino linking reconciles linked allocation, selection and interaction effects to compounded geometric active return. It does not infer sector classifications or missing portfolio/benchmark inputs.")
+
+
 def brinson_attribution_page():
     st.title("INSTITUTIONAL BRINSON-FACHLER BENCHMARK ATTRIBUTION")
     st.caption("Sector allocation · security/sector selection · interaction · period reconciliation · portfolio/benchmark wealth and drawdown.")
+    _multi_period_brinson_panel()
     st.info("Upload period-level portfolio and benchmark sector weights and returns. Returns must be decimals (0.02 = 2%). This engine does not infer benchmark constituents or sector classifications.")
     template=pd.DataFrame(columns=REQUIRED)
     st.download_button("DOWNLOAD BRINSON CSV TEMPLATE",template.to_csv(index=False).encode(),"ulil_brinson_fachler_template.csv","text/csv")
