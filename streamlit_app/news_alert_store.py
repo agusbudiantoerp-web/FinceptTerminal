@@ -144,9 +144,21 @@ def evaluate_news_alert_rules(news, db_path):
                 continue
             url = _text(article.get("URL", ""), 2000)
             published = _text(article.get("Published", ""), 100)
+            # Match rules against the complete available article context, not
+            # only the headline. Keep the persisted headline as the event label.
+            searchable_fields = (
+                "Headline", "Summary", "Description", "Publisher", "Source",
+                "Matched ticker", "Event themes",
+            )
+            search_text = " ".join(
+                _text(article.get(field, ""), 4000)
+                for field in searchable_fields
+            ).casefold()
+            search_text = " ".join(search_text.split())
             digest = _article_identity(url, headline, published)
             for rule in rules:
-                if rule["keyword"].casefold() not in headline.casefold():
+                keyword = " ".join(str(rule["keyword"]).casefold().split())
+                if keyword not in search_text:
                     continue
                 cur = con.execute(
                     "INSERT OR IGNORE INTO news_alert_events"

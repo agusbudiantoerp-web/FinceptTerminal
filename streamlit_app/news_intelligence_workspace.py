@@ -244,7 +244,7 @@ def news_workspace_page(history, close_series, fmt):
                 st.download_button("EXPORT NEWS EVENT IMPACT CSV", event_impact.to_csv(index=False).encode("utf-8"), "ulil_news_event_impact.csv", "text/csv")
         st.caption("Descriptive event-window price context only: first trading session on/after publication date, prior-close baseline, and benchmark-relative compounded return difference. Overlapping headlines are not independent; this is not causal attribution.")
     with tab_alerts:
-        st.caption("Persistent SQLite keyword rules. Rules are evaluated only when you explicitly request it; no background polling or push delivery.")
+        st.caption("Persistent SQLite keyword rules scan headline, summary, description, publisher/source, matched ticker and event themes. Evaluation is user-triggered; no background polling or push delivery.")
         import os
         alert_db = os.environ.get("ULIL_NEWS_ALERT_DB", ".ulil_news/news_alerts.sqlite3")
         with st.form("niw_add_persistent_alert_form"):

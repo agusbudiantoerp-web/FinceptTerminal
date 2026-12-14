@@ -49,6 +49,28 @@ class NewsAlertStoreTests(unittest.TestCase):
         self.assertTrue(evaluate_news_alert_rules(refreshed, self.db).empty)
         self.assertEqual(len(list_news_alert_events(db_path=self.db)), 1)
 
+    def test_matches_summary_and_ticker_context_not_only_headline(self):
+        add_news_alert_rule("nickel export ban", self.db)
+        frame = pd.DataFrame([{
+            "Headline": "Mining shares edge higher",
+            "Summary": "Indonesia discusses a nickel export ban with industry groups.",
+            "Matched ticker": "ANTM.JK",
+            "URL": "https://example.com/mining",
+        }])
+        result = evaluate_news_alert_rules(frame, self.db)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]["Headline"], "Mining shares edge higher")
+
+    def test_context_matching_normalizes_whitespace_and_missing_fields(self):
+        add_news_alert_rule("central bank", self.db)
+        frame = pd.DataFrame([{
+            "Headline": "Policy outlook",
+            "Summary": pd.NA,
+            "Description": "Central   bank signals a pause",
+            "Publisher": None,
+        }])
+        self.assertEqual(len(evaluate_news_alert_rules(frame, self.db)), 1)
+
     def test_missing_values_do_not_crash_or_create_empty_events(self):
         add_news_alert_rule("markets", self.db)
         frame = pd.DataFrame([
