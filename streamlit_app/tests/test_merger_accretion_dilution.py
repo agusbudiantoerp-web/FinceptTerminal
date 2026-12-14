@@ -26,7 +26,7 @@ class MergerAccretionDilutionTests(unittest.TestCase):
         )
         self.assertEqual(result["debt_funding"], 0)
         self.assertEqual(result["cash_funding"], 0)
-        self.assertAlmostEqual(result["run_rate_accretion_pct"], 20.0)
+        self.assertAlmostEqual(result["run_rate_accretion_pct"], (615 / 110 / 5 - 1) * 100)
 
     def test_rejects_funding_above_purchase_price(self):
         with self.assertRaisesRegex(ValueError, "cannot exceed 100%"):
