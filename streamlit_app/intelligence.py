@@ -713,3 +713,74 @@ def advanced_quant_page():
                 st.caption("Signal shifted by one session to reduce look-ahead bias. This is a single in-sample moving-average test, not a validated trading system.")
             else:
                 st.warning("Insufficient price history for selected windows.")
+
+
+def ai_chat_page():
+    from ai_chat_engine import build_chat_prompt, normalize_history
+
+    st.title("ULIL AI CHAT")
+    st.caption("Market-aware research conversation · Groq-compatible provider · Session-only history · No trade execution")
+    api_key, model, endpoint = _ai_connection_panel("ai_chat_api_key")
+    use_market = st.checkbox("Attach current ticker context from Yahoo Finance", value=True, key="ai_chat_use_market")
+    ticker = st.text_input("Context ticker (optional)", "BBCA.JK", key="ai_chat_ticker").strip().upper() if use_market else ""
+    context = {}
+    if ticker:
+        info = _intel_info(ticker)
+        prices = _intel_close(_intel_prices(ticker, "2y"))
+        returns = prices.pct_change().dropna()
+        context = {
+            "ticker": ticker,
+            "company": info.get("longName"),
+            "sector": info.get("sector"),
+            "currency": info.get("currency"),
+            "last_available_close": float(prices.iloc[-1]) if len(prices) else None,
+            "last_observation_date": str(prices.index[-1]) if len(prices) else None,
+            "trailing_pe": info.get("trailingPE"),
+            "forward_pe": info.get("forwardPE"),
+            "market_cap": info.get("marketCap"),
+            "annualized_historical_volatility_pct": float(returns.std() * np.sqrt(252) * 100) if len(returns) > 1 else None,
+            "period_return_pct": float((prices.iloc[-1] / prices.iloc[0] - 1) * 100) if len(prices) > 1 else None,
+            "data_source": "Yahoo Finance; provider-reported and may be delayed or incomplete",
+        }
+        with st.expander("Market context attached to this chat"):
+            st.json(context)
+    if "ulil_ai_chat_history" not in st.session_state:
+        st.session_state["ulil_ai_chat_history"] = []
+    history = st.session_state["ulil_ai_chat_history"]
+    for item in history:
+        with st.chat_message(item["role"]):
+            st.markdown(item["content"])
+    prompt = st.chat_input("Tanyakan analisis pasar, risiko, valuasi, atau konsep keuangan…")
+    if prompt:
+        try:
+            from ai_chat_engine import validate_message
+            user_item = validate_message("user", prompt)
+            history = normalize_history(history + [user_item])
+            st.session_state["ulil_ai_chat_history"] = history
+            with st.chat_message("user"):
+                st.markdown(user_item["content"])
+            if not api_key:
+                raise ValueError("Masukkan Groq API key atau konfigurasi GROQ_API_KEY di Streamlit Secrets.")
+            chat_prompt = build_chat_prompt(history, context)
+            system = ("You are a careful financial research assistant for Ulil Terminal. "
+                      "Answer in the user's language, separate fact from inference, disclose data limitations, "
+                      "and never claim to execute transactions.")
+            with st.chat_message("assistant"):
+                with st.spinner("Ulil AI sedang menyusun jawaban…"):
+                    answer = _call_research_ai(chat_prompt, system, api_key, model, endpoint)
+                st.markdown(answer)
+            history = normalize_history(history + [{"role": "assistant", "content": answer}])
+            st.session_state["ulil_ai_chat_history"] = history
+        except Exception as exc:
+            st.error(f"AI Chat tidak dapat menyelesaikan pesan: {type(exc).__name__}: {exc}")
+    if history:
+        c1, c2 = st.columns(2)
+        with c1:
+            transcript = "\n\n".join(f"## {x['role'].title()}\n\n{x['content']}" for x in history)
+            st.download_button("EXPORT CHAT (MARKDOWN)", transcript.encode("utf-8"),
+                               "ulil_ai_chat.md", "text/markdown", use_container_width=True)
+        with c2:
+            if st.button("CLEAR SESSION CHAT", use_container_width=True):
+                st.session_state["ulil_ai_chat_history"] = []
+                st.rerun()
+    st.caption("Conversation memory is limited to this Streamlit session and the most recent 40 messages. No persistent user database, autonomous web browsing, external MCP tool invocation or order execution is implied.")
