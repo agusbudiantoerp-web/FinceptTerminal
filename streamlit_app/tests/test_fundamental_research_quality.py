@@ -56,6 +56,23 @@ class FundamentalQualityAnalyticsTests(unittest.TestCase):
         self.assertAlmostEqual(latest["Gross Margin Change (pp)"], 5.0)
         self.assertAlmostEqual(latest["Operating Margin Change (pp)"], 5.0)
 
+    def test_balance_sheet_integrity_and_common_size_metrics(self):
+        panel = build_fundamental_panel(self.income, self.balance, self.cashflow)
+        latest = panel.iloc[0]
+        self.assertAlmostEqual(latest["Balance Sheet Check Difference"], 0.0)
+        self.assertAlmostEqual(latest["Balance Sheet Check (% Assets)"], 0.0)
+        self.assertAlmostEqual(latest["Revenue Common Size Gross Profit (%)"], 50.0)
+        self.assertAlmostEqual(latest["Revenue Common Size Operating Income (%)"], 20.0)
+        self.assertAlmostEqual(latest["Revenue Common Size Net Income (%)"], 10.0)
+        self.assertAlmostEqual(latest["Assets Common Size Cash (%)"], 8.0)
+        self.assertAlmostEqual(latest["Assets Common Size Debt (%)"], 20.0)
+
+    def test_balance_sheet_check_is_missing_when_required_statement_line_is_missing(self):
+        balance = self.balance.drop(index=["Total Liabilities"])
+        panel = build_fundamental_panel(self.income, balance, self.cashflow)
+        self.assertTrue(panel["Balance Sheet Check Difference"].isna().all())
+        self.assertTrue(panel["Balance Sheet Check (% Assets)"].isna().all())
+
     def test_missing_provider_values_remain_missing(self):
         income = self.income.drop(index=["Total Revenue"])
         balance = self.balance.drop(index=["Total Debt"])
