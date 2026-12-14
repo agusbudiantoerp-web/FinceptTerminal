@@ -280,6 +280,11 @@ def rolling_performance_analytics(nav: pd.DataFrame, window: int = 63,
     out["Rolling Sharpe"] = (mean - rf) / std.replace(0, np.nan) * np.sqrt(periods_per_year)
     out["Rolling Maximum Drawdown"] = roll.apply(
         lambda x: float((np.cumprod(1 + x) / np.maximum.accumulate(np.cumprod(1 + x)) - 1).min()), raw=True)
+    def ulcer_index(window_returns: np.ndarray) -> float:
+        wealth_path = np.cumprod(1.0 + window_returns)
+        drawdowns = wealth_path / np.maximum.accumulate(wealth_path) - 1.0
+        return float(np.sqrt(np.mean(np.square(drawdowns))))
+    out["Rolling Ulcer Index"] = roll.apply(ulcer_index, raw=True)
     downside = np.minimum((p - rf).to_numpy(dtype=float), 0.0)
     downside_series = pd.Series(downside, index=p.index)
     downside_deviation = downside_series.pow(2).rolling(window, min_periods=window).mean().pow(0.5) * np.sqrt(periods_per_year)
@@ -435,6 +440,7 @@ def performance_attribution_page() -> None:
             st.line_chart(rolling_metrics[["Rolling Cumulative Return", "Rolling Maximum Drawdown"]].dropna())
             risk_columns = [c for c in [
                 "Rolling Annualized Volatility", "Rolling Annualized Downside Deviation",
+                "Rolling Ulcer Index",
                 "Rolling Sharpe", "Rolling Sortino", "Rolling Calmar", "Rolling Beta",
                 "Rolling Tracking Error", "Rolling Information Ratio", "Rolling Active Return",
                 "Rolling Jensen Alpha", "Rolling Appraisal Ratio", "Rolling Treynor Ratio", "Rolling Modigliani M2",
