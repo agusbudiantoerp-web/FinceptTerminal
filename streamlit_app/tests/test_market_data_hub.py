@@ -262,6 +262,16 @@ class MarketDataHealthSummaryTests(unittest.TestCase):
         self.assertEqual(result["validated_bars"], 3)
         self.assertEqual(result["date_range"], "2026-01-01 → 2026-01-02")
 
+    def test_uploaded_aggregate_diagnostics_use_loaded_symbol_count(self):
+        bars = pd.DataFrame([
+            {"Date": "2026-01-01", "Symbol": "AAA"},
+            {"Date": "2026-01-01", "Symbol": "BBB"},
+        ])
+        diagnostics = pd.DataFrame([{"Symbol": "ALL UPLOADED", "Status": "OK"}])
+        result = summarize_market_data_health(bars, diagnostics)
+        self.assertEqual(result["requested_instruments"], 2)
+        self.assertEqual(result["coverage_percent"], 100.0)
+
     def test_handles_empty_inputs_without_division_errors(self):
         result = summarize_market_data_health(pd.DataFrame(), pd.DataFrame())
         self.assertEqual(result["coverage_percent"], 0.0)
