@@ -81,6 +81,43 @@ def calculate_factor_scores(
                  data["Composite Factor Score"].rank(method="min", ascending=False), np.nan),
         index=data.index
     )
+
+    # Sector-relative ranks compare each company with peers in the same sector.
+    # A sector with fewer than two valid observations has no comparable rank.
+    if "Sector" in data.columns:
+        sector_score_cols = []
+        for label, (column, higher_is_better) in specifications.items():
+            score_column = f"Sector Relative {label} Score"
+            values = pd.to_numeric(data[column], errors="coerce").replace([np.inf, -np.inf], np.nan)
+            data[score_column] = values.groupby(data["Sector"], dropna=True).transform(
+                lambda group: group.rank(pct=True, ascending=higher_is_better) * 100
+                if group.notna().sum() >= 2 else pd.Series(np.nan, index=group.index)
+            )
+            sector_score_cols.append(score_column)
+        active_sector_cols = [f"Sector Relative {name} Score"
+                              for name in factor_names if normalized_weights[name] > 0]
+        sector_weights = pd.Series(
+            {f"Sector Relative {name} Score": normalized_weights[name]
+             for name in factor_names if normalized_weights[name] > 0}
+        )
+        sector_weighted = data[active_sector_cols].mul(sector_weights, axis="columns")
+        sector_available_weight = (
+            data[active_sector_cols].notna().mul(sector_weights, axis="columns").sum(axis=1)
+        )
+        data["Sector Relative Composite Score"] = (
+            sector_weighted.sum(axis=1, min_count=1)
+            .div(sector_available_weight.where(sector_available_weight > 0))
+        )
+        data["Sector Relative Available Factors"] = data[sector_score_cols].notna().sum(axis=1)
+        data.loc[data["Sector Relative Available Factors"] < min_factors,
+                 "Sector Relative Composite Score"] = np.nan
+        data["Sector Relative Rank"] = data.groupby("Sector", dropna=True)[
+            "Sector Relative Composite Score"
+        ].rank(method="min", ascending=False)
+    else:
+        data["Sector Relative Composite Score"] = np.nan
+        data["Sector Relative Available Factors"] = 0
+        data["Sector Relative Rank"] = np.nan
     return data.reset_index(drop=True)
 
 
@@ -195,9 +232,28 @@ def advanced_factor_screener_page() -> None:
     c.metric("QUALIFIED", len(view))
     d.metric("TOP FACTOR SCORE", f"{view['Composite Factor Score'].max():.1f}" if not view.empty else "—")
     st.subheader("Composite factor ranking")
-    display_cols = ["Factor Rank", "Ticker", "Company", "Sector", "Last", "Composite Factor Score",
-                    "Available Factors", "Momentum Score", "Value Score", "Quality Score", "Low Volatility Score"]
+    st.caption("Global ranks compare the full scanned universe; sector-relative ranks compare only instruments with the same provider-reported sector.")
+    display_cols = ["Factor Rank", "Sector Relative Rank", "Ticker", "Company", "Sector", "Last",
+                    "Composite Factor Score", "Sector Relative Composite Score",
+                    "Available Factors", "Sector Relative Available Factors",
+                    "Momentum Score", "Value Score", "Quality Score", "Low Volatility Score"]
     st.dataframe(view[[c for c in display_cols if c in view.columns]], use_container_width=True, hide_index=True)
+    st.subheader("Sector-relative factor ranking")
+    sector_view = view.dropna(subset=["Sector Relative Composite Score"]).sort_values(
+        ["Sector", "Sector Relative Composite Score"], ascending=[True, False]
+    )
+    if not sector_view.empty:
+        st.dataframe(sector_view[["Sector", "Sector Relative Rank", "Ticker", "Company",
+                                  "Sector Relative Composite Score", "Sector Relative Available Factors"]],
+                     use_container_width=True, hide_index=True)
+        sector_top = (sector_view.sort_values("Sector Relative Composite Score", ascending=False)
+                      .groupby("Sector", dropna=True).head(3))
+        st.plotly_chart(px.bar(sector_top.sort_values("Sector Relative Composite Score"),
+                               x="Sector Relative Composite Score", y="Ticker", color="Sector",
+                               orientation="h", title="Top three factor-ranked instruments per sector",
+                               template="plotly_dark"), use_container_width=True)
+    else:
+        st.info("Sector-relative ranks require at least two valid observations per sector and the selected minimum factor coverage.")
     st.subheader("Fundamental and risk diagnostics")
     detail_cols = ["Ticker", "1M Momentum %", "3M Momentum %", "6M Momentum %", "12M Momentum %",
                    "Annualized Volatility %", "Maximum Drawdown %", "RSI 14", "P/E", "P/B",
@@ -214,4 +270,4 @@ def advanced_factor_screener_page() -> None:
     if not failures.empty:
         with st.expander(f"Unavailable instruments ({len(failures)})"):
             st.dataframe(failures, use_container_width=True, hide_index=True)
-    st.warning("Composite score is an equal-weight average of available cross-sectional percentile ranks, with at least two factors. It is not a forecast, alpha model or investment recommendation. P/E is inverted through earnings yield; negative or missing P/E is excluded. Provider financials can be stale, missing or inconsistent across markets. The 12M factor requires sufficient history.")
+    st.warning("Composite scores are weighted averages of available cross-sectional percentile ranks, with the selected minimum factor coverage. Sector-relative scores compare only within provider-reported sectors and are unavailable when a sector has fewer than two valid observations. Scores are not forecasts, alpha models or investment recommendations. P/E is inverted through earnings yield; negative or missing P/E is excluded. Provider financials can be stale, missing or inconsistent across markets. The 12M factor requires sufficient history.")
