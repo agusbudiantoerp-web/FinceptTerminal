@@ -61,6 +61,20 @@ class NewsAlertStoreTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result.iloc[0]["Headline"], "Mining shares edge higher")
 
+    def test_whole_word_mode_avoids_partial_word_matches(self):
+        add_news_alert_rule("bank", self.db, match_mode="whole_word")
+        frame = pd.DataFrame([
+            {"Headline": "Bank shares advance", "URL": "https://example.com/1"},
+            {"Headline": "Banking shares advance", "URL": "https://example.com/2"},
+        ])
+        result = evaluate_news_alert_rules(frame, self.db)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]["URL"], "https://example.com/1")
+
+    def test_match_mode_validation(self):
+        with self.assertRaises(ValueError):
+            add_news_alert_rule("central bank", self.db, match_mode="regex")
+
     def test_context_matching_normalizes_whitespace_and_missing_fields(self):
         add_news_alert_rule("central bank", self.db)
         frame = pd.DataFrame([{

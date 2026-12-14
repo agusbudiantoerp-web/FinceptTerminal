@@ -249,10 +249,15 @@ def news_workspace_page(history, close_series, fmt):
         alert_db = os.environ.get("ULIL_NEWS_ALERT_DB", ".ulil_news/news_alerts.sqlite3")
         with st.form("niw_add_persistent_alert_form"):
             new_keyword = st.text_input("New keyword / phrase", placeholder="central bank, downgrade, sanctions", max_chars=100)
+            match_mode_label = st.selectbox(
+                "Matching mode", ["Phrase contains", "Whole word / phrase"],
+                help="Phrase contains finds the text anywhere. Whole word / phrase avoids partial-word matches.",
+            )
+            match_mode = "phrase" if match_mode_label == "Phrase contains" else "whole_word"
             add_rule = st.form_submit_button("SAVE ALERT RULE", type="primary")
         if add_rule:
             try:
-                add_news_alert_rule(new_keyword, alert_db)
+                add_news_alert_rule(new_keyword, alert_db, match_mode=match_mode)
                 st.success("Alert rule saved.")
                 st.rerun()
             except ValueError as exc:

@@ -34,6 +34,9 @@ def _connect(db_path):
         FOREIGN KEY(rule_id) REFERENCES news_alert_rules(rule_id) ON DELETE CASCADE
     );
     """)
+    columns = {row[1] for row in con.execute("PRAGMA table_info(news_alert_rules)")}
+    if "match_mode" not in columns:
+        con.execute("ALTER TABLE news_alert_rules ADD COLUMN match_mode TEXT NOT NULL DEFAULT 'phrase'")
     return con
 
 
@@ -88,12 +91,17 @@ def _article_identity(url: str, headline: str, published: str) -> str:
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
-def add_news_alert_rule(keyword, db_path):
+def add_news_alert_rule(keyword, db_path, match_mode="phrase"):
     keyword = re.sub(r"\s+", " ", _text(keyword, 1000))
     if not 2 <= len(keyword) <= 100 or any(ord(c) < 32 for c in keyword):
         raise ValueError("Keyword must contain 2-100 printable characters.")
+    if match_mode not in {"phrase", "whole_word"}:
+        raise ValueError("Match mode must be 'phrase' or 'whole_word'.")
     with _connect(db_path) as con:
-        cur = con.execute("INSERT OR IGNORE INTO news_alert_rules(keyword) VALUES(?)", (keyword,))
+        cur = con.execute(
+            "INSERT OR IGNORE INTO news_alert_rules(keyword,match_mode) VALUES(?,?)",
+            (keyword, match_mode),
+        )
         if cur.rowcount:
             return int(cur.lastrowid)
         return int(con.execute(
@@ -104,8 +112,9 @@ def add_news_alert_rule(keyword, db_path):
 def list_news_alert_rules(db_path):
     with _connect(db_path) as con:
         rows = con.execute(
-            "SELECT rule_id AS 'Rule ID',keyword AS Keyword,enabled AS Enabled,"
-            "created_at AS 'Created At' FROM news_alert_rules ORDER BY rule_id DESC"
+            "SELECT rule_id AS 'Rule ID',keyword AS Keyword,match_mode AS 'Match Mode',"
+            "enabled AS Enabled,created_at AS 'Created At' "
+            "FROM news_alert_rules ORDER BY rule_id DESC"
         ).fetchall()
     return pd.DataFrame(
         [dict(row) for row in rows],
@@ -135,7 +144,7 @@ def evaluate_news_alert_rules(news, db_path):
     events = []
     with _connect(db_path) as con:
         rules = con.execute(
-            "SELECT rule_id,keyword FROM news_alert_rules WHERE enabled=1 ORDER BY rule_id"
+            "SELECT rule_id,keyword,match_mode FROM news_alert_rules WHERE enabled=1 ORDER BY rule_id"
         ).fetchall()
         con.execute("BEGIN IMMEDIATE")
         for _, article in news.iterrows():
@@ -158,7 +167,11 @@ def evaluate_news_alert_rules(news, db_path):
             digest = _article_identity(url, headline, published)
             for rule in rules:
                 keyword = " ".join(str(rule["keyword"]).casefold().split())
-                if keyword not in search_text:
+                if rule["match_mode"] == "whole_word":
+                    matched = re.search(r"(?<!\w)" + re.escape(keyword) + r"(?!\w)", search_text) is not None
+                else:
+                    matched = keyword in search_text
+                if not matched:
                     continue
                 cur = con.execute(
                     "INSERT OR IGNORE INTO news_alert_events"
