@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "streamlit_app"))
 from watchlist_center import (
     add_symbol, remove_symbol, get_watchlist, add_price_alert,
     remove_price_alert, get_price_alerts, evaluate_price_alerts, get_alert_history,
-    import_watchlist_csv, set_price_alert_enabled,
+    import_watchlist_csv, set_price_alert_enabled, build_watchlist_performance,
 )
 
 
@@ -161,3 +161,57 @@ def test_alert_toggle_rejects_non_boolean_state(tmp_path):
         set_price_alert_enabled(alert_id, "false", db)
     with pytest.raises(ValueError):
         set_price_alert_enabled(True, True, db)
+
+
+def test_watchlist_performance_calculates_returns_volatility_drawdown_and_trend():
+    index = pd.bdate_range("2025-01-01", periods=280)
+    prices = pd.Series(np.linspace(100.0, 200.0, 280), index=index)
+    result = build_watchlist_performance({"bbca.jk": prices})
+    row = result.iloc[0]
+    assert row["Symbol"] == "BBCA.JK"
+    assert row["1M Return %"] > 0
+    assert row["3M Return %"] > 0
+    assert row["Annualized Volatility %"] > 0
+    assert row["Maximum Drawdown %"] == pytest.approx(0.0)
+    assert bool(row["Above MA20"])
+    assert bool(row["Above MA50"])
+    assert int(row["Observations"]) == 280
+
+
+def test_watchlist_performance_detects_peak_to_trough_drawdown():
+    index = pd.bdate_range("2025-01-01", periods=280)
+    values = np.concatenate([np.linspace(100.0, 200.0, 140), np.linspace(200.0, 120.0, 140)])
+    result = build_watchlist_performance({"TEST": pd.Series(values, index=index)})
+    assert result.iloc[0]["Maximum Drawdown %"] < -35.0
+
+
+def test_watchlist_performance_marks_insufficient_history_as_missing():
+    index = pd.bdate_range("2025-01-01", periods=100)
+    prices = pd.Series(np.linspace(100.0, 120.0, 100), index=index)
+    result = build_watchlist_performance({"SHORT": prices})
+    assert np.isnan(result.iloc[0]["Distance to 1Y High %"])
+    assert result.iloc[0]["Above MA50"] is None
+
+
+def test_watchlist_performance_relative_return_uses_aligned_benchmark():
+    index = pd.bdate_range("2025-01-01", periods=80)
+    asset = pd.Series(np.linspace(100.0, 130.0, 80), index=index)
+    benchmark = pd.Series(np.linspace(100.0, 110.0, 80), index=index)
+    result = build_watchlist_performance({"ASSET": asset}, benchmark)
+    assert result.iloc[0]["Relative Return vs Benchmark %"] > 0
+
+
+def test_watchlist_performance_rejects_empty_or_invalid_histories():
+    with pytest.raises(ValueError, match="at least one"):
+        build_watchlist_performance({})
+    with pytest.raises(ValueError, match="No symbols"):
+        build_watchlist_performance({"BAD": pd.Series([0.0, np.nan])})
+
+
+def test_watchlist_performance_filters_invalid_prices_and_ranks_symbols():
+    index = pd.date_range("2026-01-01", periods=4)
+    rising = pd.Series([100.0, np.inf, 110.0, 120.0], index=index)
+    falling = pd.Series([120.0, 110.0, 100.0, 90.0], index=index)
+    result = build_watchlist_performance({"DOWN": falling, "UP": rising})
+    assert result.iloc[0]["Symbol"] == "UP"
+    assert int(result.loc[result["Symbol"] == "UP", "Observations"].iloc[0]) == 3
