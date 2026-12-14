@@ -314,6 +314,94 @@ def build_optimizer_risk_attribution(optimizer_returns: pd.DataFrame, target_wei
     return {"returns": frame, "weights": ordered_weights, "volatility": volatility,
             "cvar": tail, "strategy": "Optimizer selected allocation"}
 
+
+def backtest_risk_budget_strategy(
+    returns: pd.DataFrame,
+    target_budgets,
+    lookback: int = 60,
+    rebalance_every: int = 21,
+    transaction_cost_bps: float = 10.0,
+    min_weight: float = 0.0,
+    max_weight: float = 1.0,
+    covariance_method: str = "Sample",
+    half_life: float = 20.0,
+) -> dict:
+    """Walk-forward volatility risk-budget backtest with turnover costs.
+
+    At each rebalance date, estimates weights using only the preceding lookback
+    observations. New weights are applied to that date's return; one-way
+    turnover is charged as a fraction of beginning portfolio value.
+    """
+    frame = _validated_returns(returns)
+    if isinstance(lookback, (bool, np.bool_)) or int(lookback) != lookback or lookback < 30:
+        raise ValueError("Backtest lookback must be an integer of at least 30 observations.")
+    if isinstance(rebalance_every, (bool, np.bool_)) or int(rebalance_every) != rebalance_every or rebalance_every < 1:
+        raise ValueError("Rebalance frequency must be a positive integer.")
+    costs = _numeric_vector([transaction_cost_bps], "Transaction costs")[0]
+    if costs < 0 or costs > 10000:
+        raise ValueError("Transaction costs must be between 0 and 10,000 bps.")
+    budget = _numeric_vector(target_budgets, "Target risk budgets")
+    if budget.shape != (frame.shape[1],) or (budget <= 0).any():
+        raise ValueError("Each asset needs a finite, positive target risk budget.")
+    if len(frame) <= int(lookback):
+        raise ValueError("Backtest requires more observations than the lookback window.")
+    previous = np.zeros(frame.shape[1], dtype=float)
+    records = []
+    weight_records = []
+    for i in range(int(lookback), len(frame)):
+        rebalanced = (i - int(lookback)) % int(rebalance_every) == 0
+        if rebalanced:
+            fit = optimize_risk_budget(
+                frame.iloc[i-int(lookback):i], budget,
+                min_weight=min_weight, max_weight=max_weight,
+                covariance_method=covariance_method, half_life=half_life,
+            )
+            current = np.asarray(fit["weights"], dtype=float)
+            turnover = float(np.abs(current - previous).sum())
+            previous = current
+        else:
+            current = previous
+            turnover = 0.0
+        gross_return = float(frame.iloc[i].to_numpy(dtype=float) @ current)
+        cost_fraction = turnover * costs / 10000.0
+        net_return = (1.0 + gross_return) * (1.0 - cost_fraction) - 1.0
+        if not np.isfinite([gross_return, turnover, cost_fraction, net_return]).all():
+            raise ValueError("Backtest generated non-finite portfolio results.")
+        records.append({
+            "Date": frame.index[i], "Gross Return": gross_return,
+            "Turnover": turnover, "Transaction Cost": cost_fraction,
+            "Net Return": net_return, "Rebalanced": bool(rebalanced),
+        })
+        weight_records.append({"Date": frame.index[i], **{
+            str(symbol): float(weight) for symbol, weight in zip(frame.columns, current)
+        }})
+    path = pd.DataFrame(records)
+    path["Gross Growth"] = (1.0 + path["Gross Return"]).cumprod()
+    path["Net Growth"] = (1.0 + path["Net Return"]).cumprod()
+    path["Net Drawdown"] = path["Net Growth"] / path["Net Growth"].cummax() - 1.0
+    net = path["Net Return"].to_numpy(dtype=float)
+    gross = path["Gross Return"].to_numpy(dtype=float)
+    periods = 252.0
+    net_vol = float(np.std(net, ddof=1) * np.sqrt(periods)) if len(net) > 1 else 0.0
+    summary = {
+        "observations": int(len(path)),
+        "rebalances": int(path["Rebalanced"].sum()),
+        "cumulative_net_return": float(path["Net Growth"].iloc[-1] - 1.0),
+        "cumulative_gross_return": float(path["Gross Growth"].iloc[-1] - 1.0),
+        "annualized_net_return": float(path["Net Growth"].iloc[-1] ** (periods / len(path)) - 1.0),
+        "annualized_net_volatility": net_vol,
+        "net_sharpe_zero_rf": float(np.mean(net) / np.std(net, ddof=1) * np.sqrt(periods)) if len(net) > 1 and np.std(net, ddof=1) > 0 else np.nan,
+        "maximum_net_drawdown": float(path["Net Drawdown"].min()),
+        "total_one_way_turnover": float(path["Turnover"].sum()),
+        "total_transaction_cost": float(path["Transaction Cost"].sum()),
+        "average_gross_return": float(np.mean(gross)),
+    }
+    return {"path": path, "weights": pd.DataFrame(weight_records), "summary": summary,
+            "assumptions": {"lookback": int(lookback), "rebalance_every": int(rebalance_every),
+                            "transaction_cost_bps": float(costs), "covariance_method": covariance_method,
+                            "half_life": float(half_life), "annualization_periods": 252}}
+
+
 def risk_budgeting_page():
     st.title("PORTFOLIO RISK BUDGETING")
     st.caption("Covariance-based Euler risk decomposition and long-only risk-budget optimization. Upload aligned daily asset returns; estimates are historical, not forecasts.")
