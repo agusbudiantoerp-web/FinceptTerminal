@@ -143,6 +143,67 @@ def calculate_asset_contributions(returns: pd.DataFrame, weights: dict[str, floa
     return result
 
 
+
+def calculate_component_risk_contributions(returns: pd.DataFrame, weights: dict[str, float],
+                                           confidence: float = 0.95, annualization: int = 252) -> dict:
+    """Euler volatility and historical expected-shortfall contributions."""
+    if not isinstance(returns, pd.DataFrame) or returns.empty or returns.columns.has_duplicates:
+        raise ValueError("Provide a non-empty return DataFrame with unique asset columns.")
+    if returns.index.has_duplicates or returns.index.hasnans or len(returns) < 2:
+        raise ValueError("At least two observations with unique, non-missing dates are required.")
+    if not isinstance(weights, dict) or set(returns.columns) - set(weights):
+        raise ValueError("A target weight is required for every return column.")
+    if returns.apply(lambda col: col.map(lambda v: isinstance(v, (bool, np.bool_))).any()).any():
+        raise ValueError("Returns cannot contain boolean values.")
+    frame = returns.apply(pd.to_numeric, errors="coerce")
+    values = frame.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= -1).any():
+        raise ValueError("Returns must be complete, finite simple returns greater than -100%.")
+    if isinstance(confidence, (bool, np.bool_)) or confidence not in (0.90, 0.95, 0.99):
+        raise ValueError("Confidence must be 0.90, 0.95 or 0.99.")
+    if isinstance(annualization, (bool, np.bool_)) or annualization not in (250, 252, 365):
+        raise ValueError("Annualization must be 250, 252 or 365.")
+    raw = [weights[column] for column in frame.columns]
+    if any(isinstance(value, (bool, np.bool_)) for value in raw):
+        raise ValueError("Weights must be numeric, not boolean.")
+    try:
+        w = np.asarray(raw, dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Weights must be finite non-negative numbers.") from exc
+    total = float(w.sum()) if np.isfinite(w).all() else np.nan
+    if not np.isfinite(total) or (w < 0).any() or total <= 0:
+        raise ValueError("Weights must be finite, non-negative and have a positive total.")
+    w = w / total
+    covariance = frame.cov().to_numpy(dtype=float)
+    variance = float(w @ covariance @ w)
+    if not np.isfinite(covariance).all() or not np.isfinite(variance) or variance < -1e-12:
+        raise ValueError("Covariance calculation produced invalid portfolio risk.")
+    portfolio_vol = float(np.sqrt(max(variance, 0.0)) * np.sqrt(annualization))
+    component_vol = (w * (covariance @ w) / np.sqrt(variance) * np.sqrt(annualization)
+                     if variance > 1e-18 else np.zeros_like(w))
+    portfolio_returns = values @ w
+    cutoff = float(np.quantile(portfolio_returns, 1.0 - confidence))
+    tail_mask = portfolio_returns <= cutoff
+    tail = frame.loc[tail_mask]
+    portfolio_es = float(-np.mean(portfolio_returns[tail_mask]))
+    component_es = -tail.mean(axis=0).to_numpy(dtype=float) * w
+    if not np.isfinite(np.concatenate([component_vol, component_es, [portfolio_vol, portfolio_es]])).all():
+        raise ValueError("Risk contribution outputs are non-finite.")
+    table = pd.DataFrame({
+        "Symbol": frame.columns, "Weight %": w * 100,
+        "Volatility Contribution %": component_vol * 100,
+        "Volatility Risk Share %": component_vol / portfolio_vol * 100 if portfolio_vol > 1e-12 else np.nan,
+        "Historical ES Contribution %": component_es * 100,
+        "Historical ES Risk Share %": component_es / portfolio_es * 100 if abs(portfolio_es) > 1e-12 else np.nan,
+        "Tail Observations": int(tail_mask.sum()),
+    }).sort_values("Historical ES Contribution %", ascending=False).reset_index(drop=True)
+    return {"attribution": table, "portfolio_annualized_volatility": portfolio_vol,
+            "historical_expected_shortfall": portfolio_es, "historical_var_return_cutoff": cutoff,
+            "confidence": confidence, "observations": len(frame), "tail_observations": int(tail_mask.sum()),
+            "volatility_reconciliation_difference": float(component_vol.sum() - portfolio_vol),
+            "expected_shortfall_reconciliation_difference": float(component_es.sum() - portfolio_es)}
+
+
 def native_portfolio_risk_page(history_fn):
     st.title("NATIVE FINCEPT PORTFOLIO & RISK WORKBENCH")
     st.caption("Runs Fincept's original portfolio_analytics.py and risk_management.py engines. Historical performance assumes daily rebalancing to target weights; benchmark comparison is shown when aligned benchmark returns are available. Market prices use Yahoo Finance and depend on provider coverage and timestamps.")
@@ -256,6 +317,24 @@ def native_portfolio_risk_page(history_fn):
         st.download_button("EXPORT ASSET CONTRIBUTION ATTRIBUTION CSV",
             attribution.to_csv(index=False).encode("utf-8"),
             "ulil_asset_performance_attribution.csv", "text/csv")
+        st.subheader("Component risk attribution · Euler volatility & historical ES")
+        risk_confidence = st.selectbox("Historical ES confidence", [0.90, 0.95, 0.99], index=1, key="ulil_component_es_confidence")
+        try:
+            component_risk = calculate_component_risk_contributions(
+                returns[aligned_weights.index], attribution_weights,
+                confidence=risk_confidence, annualization=252,
+            )
+            risk_metrics = st.columns(3)
+            risk_metrics[0].metric("ANNUALIZED PORTFOLIO VOLATILITY", f"{component_risk['portfolio_annualized_volatility'] * 100:.2f}%")
+            risk_metrics[1].metric(f"HISTORICAL ES {risk_confidence:.0%}", f"{component_risk['historical_expected_shortfall'] * 100:.2f}%")
+            risk_metrics[2].metric("TAIL OBSERVATIONS", str(component_risk["tail_observations"]))
+            st.dataframe(component_risk["attribution"], use_container_width=True, hide_index=True)
+            st.caption("Euler volatility contributions reconcile to annualized portfolio volatility. Historical ES contributions are weighted average asset losses in the portfolio's worst-return tail; they reconcile to portfolio ES. Negative component values can offset portfolio risk.")
+            st.download_button("EXPORT COMPONENT RISK ATTRIBUTION CSV",
+                component_risk["attribution"].to_csv(index=False).encode("utf-8"),
+                "ulil_component_risk_attribution.csv", "text/csv")
+        except ValueError as exc:
+            st.warning(f"Component risk attribution unavailable: {exc}")
         st.subheader("Historical portfolio performance")
         p1, p2, p3 = st.columns(3)
         p1.metric("PERIOD RETURN", f"{(portfolio_equity.iloc[-1] / portfolio_value - 1) * 100:.2f}%")
