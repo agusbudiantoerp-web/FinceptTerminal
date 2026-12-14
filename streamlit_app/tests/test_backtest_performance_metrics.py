@@ -59,8 +59,9 @@ class BacktestPerformanceMetricTests(unittest.TestCase):
             "Portfolio Return": returns, "NAV": nav,
         })
         metrics = calculate_backtest_performance_metrics(frame, 100000)
-        self.assertAlmostEqual(metrics["historical_var_95"], -0.05)
+        self.assertAlmostEqual(metrics["historical_var_95"], float(np.quantile(returns, 0.05)))
         self.assertAlmostEqual(metrics["historical_expected_shortfall_95"], -0.05)
+        self.assertAlmostEqual(metrics["historical_var_99"], float(np.quantile(returns, 0.01)))
         self.assertLessEqual(metrics["historical_expected_shortfall_99"], metrics["historical_var_99"])
         self.assertGreater(metrics["gain_to_pain"], 0)
         self.assertEqual(metrics["max_consecutive_wins"], 2)

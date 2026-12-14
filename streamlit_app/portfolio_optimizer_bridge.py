@@ -225,7 +225,7 @@ def calculate_backtest_performance_metrics(
         "historical_var_99": loss_quantile_99,
         "historical_expected_shortfall_99": float(tail_99.mean()),
         "gain_to_pain": gain_to_pain,
-        "recovery_factor": float(metrics_total := (nav.iloc[-1] / capital - 1.0) / abs(max_drawdown)) if max_drawdown < 0 else np.nan,
+        "recovery_factor": float((nav.iloc[-1] / capital - 1.0) / abs(max_drawdown)) if max_drawdown < 0 else np.nan,
         "max_consecutive_wins": int(max_positive_streak),
         "max_consecutive_losses": int(max_negative_streak),
         "max_underwater_periods": int(max(episode_lengths, default=0)),
