@@ -353,19 +353,21 @@ def native_backtesting_page():
                     result = st.session_state.get("native_bt_wh_result")
                     expected = (wh_config, wh_rebalance, wh_cost, wh_capital)
                     if result is not None and st.session_state.get("native_bt_wh_run_config") == expected:
-                        nav = result["NAV"].astype(float)
-                        daily = result["Portfolio Return"].astype(float)
-                        drawdown = nav / nav.cummax() - 1.0
+                        from portfolio_optimizer_bridge import calculate_backtest_performance_metrics
                         periods = {"1d": 252, "1wk": 52, "1mo": 12}[wh_interval]
-                        years = max(len(result) / periods, 1.0 / periods)
-                        cagr = float((nav.iloc[-1] / wh_capital) ** (1.0 / years) - 1.0)
-                        vol = float(daily.std(ddof=1) * math.sqrt(periods)) if len(daily) > 1 else 0.0
-                        sharpe = (float(daily.mean()) * periods / vol) if vol > 0 else float("nan")
+                        wh_rf = float(st.number_input("Annual risk-free rate (%)", value=0.0, step=0.25, key="native_bt_wh_rf")) / 100.0
+                        metrics = calculate_backtest_performance_metrics(result, wh_capital, periods, wh_rf)
                         k1, k2, k3, k4 = st.columns(4)
-                        k1.metric("TOTAL RETURN", f"{nav.iloc[-1] / wh_capital - 1:.2%}")
-                        k2.metric("CAGR (approx.)", f"{cagr:.2%}")
-                        k3.metric("ANNUALIZED VOLATILITY", f"{vol:.2%}")
-                        k4.metric("MAX DRAWDOWN", f"{float(drawdown.min()):.2%}")
+                        k1.metric("TOTAL RETURN", f'{metrics["total_return"]:.2%}')
+                        k2.metric("CAGR", f'{metrics["cagr"]:.2%}')
+                        k3.metric("ANNUALIZED VOLATILITY", f'{metrics["annualized_volatility"]:.2%}')
+                        k4.metric("MAX DRAWDOWN", f'{metrics["max_drawdown"]:.2%}')
+                        k5, k6, k7, k8 = st.columns(4)
+                        k5.metric("SHARPE", f'{metrics["sharpe"]:.2f}' if math.isfinite(metrics["sharpe"]) else "N/A")
+                        k6.metric("SORTINO", f'{metrics["sortino"]:.2f}' if math.isfinite(metrics["sortino"]) else "N/A")
+                        k7.metric("CALMAR", f'{metrics["calmar"]:.2f}' if math.isfinite(metrics["calmar"]) else "N/A")
+                        k8.metric("OMEGA", f'{metrics["omega"]:.2f}' if math.isfinite(metrics["omega"]) else "N/A")
+                        st.dataframe(pd.DataFrame([metrics]).T.rename(columns={0: "Value"}), use_container_width=True)
                         st.line_chart(result.set_index("Date")["NAV"])
                         st.dataframe(result, use_container_width=True, hide_index=True)
                         st.download_button("EXPORT WAREHOUSE BACKTEST CSV", result.to_csv(index=False).encode(), "ulil_warehouse_portfolio_backtest.csv", "text/csv")
@@ -403,18 +405,21 @@ def native_backtesting_page():
                 st.info("Konfigurasi optimizer atau biaya berubah sejak simulasi terakhir. Jalankan ulang backtest agar hasil sesuai input terkini.")
                 bt_result = None
             if bt_result is not None:
-                series = bt_result["Portfolio Return"].astype(float)
+                from portfolio_optimizer_bridge import calculate_backtest_performance_metrics
                 periods = st.selectbox("Annualization periods", [252, 52, 12, 365], index=0, key="ulil_optimizer_bt_periods")
-                volatility = float(series.std(ddof=1) * math.sqrt(periods)) if len(series) > 1 else 0.0
-                risk_free = float(st.number_input("Annual risk-free rate (%)", value=0.0, step=0.25, key="ulil_optimizer_bt_rf")) / 100
-                sharpe = ((float(series.mean()) * periods - risk_free) / volatility) if volatility > 0 else float("nan")
-                drawdown = bt_result["NAV"] / bt_result["NAV"].cummax() - 1.0
-                total_return = float(bt_result["NAV"].iloc[-1] / config.get("capital", portfolio_capital) - 1.0)
+                risk_free = float(st.number_input("Annual risk-free rate (%)", value=0.0, step=0.25, key="ulil_optimizer_bt_rf")) / 100.0
+                metrics = calculate_backtest_performance_metrics(bt_result, float(config.get("capital", portfolio_capital)), int(periods), risk_free)
                 m1, m2, m3, m4 = st.columns(4)
-                m1.metric("TOTAL RETURN", f"{total_return:.2%}")
-                m2.metric("ANNUALIZED VOLATILITY", f"{volatility:.2%}")
-                m3.metric("MAX DRAWDOWN", f"{float(drawdown.min()):.2%}")
-                m4.metric("SHARPE RATIO", f"{sharpe:.2f}" if math.isfinite(sharpe) else "N/A")
+                m1.metric("TOTAL RETURN", f'{metrics["total_return"]:.2%}')
+                m2.metric("ANNUALIZED VOLATILITY", f'{metrics["annualized_volatility"]:.2%}')
+                m3.metric("MAX DRAWDOWN", f'{metrics["max_drawdown"]:.2%}')
+                m4.metric("SHARPE RATIO", f'{metrics["sharpe"]:.2f}' if math.isfinite(metrics["sharpe"]) else "N/A")
+                n1, n2, n3, n4 = st.columns(4)
+                n1.metric("SORTINO", f'{metrics["sortino"]:.2f}' if math.isfinite(metrics["sortino"]) else "N/A")
+                n2.metric("CALMAR", f'{metrics["calmar"]:.2f}' if math.isfinite(metrics["calmar"]) else "N/A")
+                n3.metric("OMEGA", f'{metrics["omega"]:.2f}' if math.isfinite(metrics["omega"]) else "N/A")
+                n4.metric("ULCER INDEX", f'{metrics["ulcer_index_pct"]:.2f}%')
+                st.dataframe(pd.DataFrame([metrics]).T.rename(columns={0: "Value"}), use_container_width=True)
                 st.line_chart(bt_result.set_index("Date")["NAV"])
                 st.dataframe(bt_result, use_container_width=True, hide_index=True)
                 st.download_button("EXPORT OPTIMIZER PORTFOLIO BACKTEST CSV", bt_result.to_csv(index=False).encode(), "ulil_optimizer_portfolio_backtest.csv", "text/csv")
