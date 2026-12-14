@@ -47,14 +47,15 @@ class OptionStrategyPayoffTests(unittest.TestCase):
 
     def test_rejects_invalid_range_multiplier_and_resolution(self):
         legs = pd.DataFrame([{"OptionType": "Call", "Side": "Long", "Strike": 100, "Quantity": 1, "Premium": 5}])
-        for kwargs in (
-            {"price_range_pct": 0},
-            {"contract_multiplier": float("inf")},
-            {"points": 10},
-            {"spot": float("nan")},
-        ):
-            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                build_option_strategy_payoff(legs, 100, **{k: v for k, v in kwargs.items() if k != "spot"} | ({"spot": kwargs["spot"]} if "spot" in kwargs else {}))
+        invalid_calls = [
+            lambda: build_option_strategy_payoff(legs, 100, price_range_pct=0),
+            lambda: build_option_strategy_payoff(legs, 100, contract_multiplier=float("inf")),
+            lambda: build_option_strategy_payoff(legs, 100, points=10),
+            lambda: build_option_strategy_payoff(legs, float("nan")),
+        ]
+        for call in invalid_calls:
+            with self.assertRaises(ValueError):
+                call()
 
 
 if __name__ == "__main__":
