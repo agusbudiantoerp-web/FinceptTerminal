@@ -1,0 +1,50 @@
+from __future__ import annotations
+import unittest
+import numpy as np
+import pandas as pd
+from streamlit_app.portfolio_optimizer_bridge import calculate_backtest_performance_metrics
+
+class BacktestPerformanceMetricTests(unittest.TestCase):
+    def make_result(self):
+        returns = np.array([0.02, -0.01, 0.015, -0.025, 0.03, 0.01])
+        nav = 100000 * np.cumprod(1 + returns)
+        return pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=len(returns), freq="B"),
+            "Portfolio Return": returns, "NAV": nav,
+            "Turnover": [0, .1, .2, .15, .1, .05],
+            "Transaction Cost": [0, .001, .002, .0015, .001, .0005],
+            "Benchmark Return": [0.01, -0.005, 0.01, -0.01, 0.02, 0.005],
+        })
+    def test_returns_institutional_risk_and_benchmark_metrics(self):
+        result = self.make_result()
+        metrics = calculate_backtest_performance_metrics(result, 100000, 252, 0.02)
+        for key in ("total_return", "annualized_return", "cagr", "annualized_volatility",
+                    "sharpe", "sortino", "max_drawdown", "calmar", "ulcer_index_pct",
+                    "omega", "win_rate", "average_turnover", "total_transaction_cost",
+                    "beta", "tracking_error", "information_ratio", "active_total_return"):
+            self.assertIn(key, metrics)
+        self.assertAlmostEqual(metrics["total_return"], result["NAV"].iloc[-1] / 100000 - 1)
+        self.assertLess(metrics["max_drawdown"], 0)
+        self.assertGreaterEqual(metrics["ulcer_index_pct"], 0)
+    def test_initial_capital_is_included_in_drawdown(self):
+        result = self.make_result()
+        result.loc[0, "Portfolio Return"] = -0.10
+        result.loc[0, "NAV"] = 90000
+        result.loc[1:, "NAV"] = 90000 * np.cumprod(1 + result.loc[1:, "Portfolio Return"].to_numpy())
+        metrics = calculate_backtest_performance_metrics(result, 100000)
+        self.assertLessEqual(metrics["max_drawdown"], -0.10)
+    def test_rejects_inconsistent_nav(self):
+        result = self.make_result()
+        result.loc[len(result)-1, "NAV"] *= 1.1
+        with self.assertRaisesRegex(ValueError, "reconcile"):
+            calculate_backtest_performance_metrics(result, 100000)
+    def test_rejects_invalid_periods_and_missing_observations(self):
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            calculate_backtest_performance_metrics(self.make_result(), 100000, True)
+        result = self.make_result()
+        result.loc[0, "Portfolio Return"] = np.nan
+        with self.assertRaisesRegex(ValueError, "complete"):
+            calculate_backtest_performance_metrics(result, 100000)
+
+if __name__ == "__main__":
+    unittest.main()

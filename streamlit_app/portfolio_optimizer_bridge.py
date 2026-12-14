@@ -132,3 +132,79 @@ def simulate_optimizer_allocation(
         weights = ending_values / total
         previous_period = period
     return pd.DataFrame(rows)
+
+
+def calculate_backtest_performance_metrics(
+    result: pd.DataFrame,
+    initial_capital: float,
+    periods_per_year: int = 252,
+    annual_risk_free_rate: float = 0.0,
+) -> dict:
+    """Return a consistent, auditable institutional performance metric set."""
+    required = {"Date", "Portfolio Return", "NAV"}
+    if not isinstance(result, pd.DataFrame) or not required.issubset(result.columns):
+        raise ValueError("Backtest result must contain Date, Portfolio Return and NAV.")
+    if isinstance(periods_per_year, bool) or not isinstance(periods_per_year, int) or periods_per_year <= 0:
+        raise ValueError("Periods per year must be a positive integer.")
+    if isinstance(initial_capital, (bool, np.bool_)) or isinstance(annual_risk_free_rate, (bool, np.bool_)):
+        raise ValueError("Capital and risk-free rate must be numeric.")
+    try:
+        capital, rf = float(initial_capital), float(annual_risk_free_rate)
+        dates = pd.to_datetime(result["Date"], errors="coerce", utc=True)
+        returns = pd.to_numeric(result["Portfolio Return"], errors="coerce")
+        nav = pd.to_numeric(result["NAV"], errors="coerce")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Backtest metric inputs must be numeric and dates valid.") from exc
+    if not np.isfinite([capital, rf]).all() or capital <= 0 or not -1 < rf < 1:
+        raise ValueError("Initial capital must be positive and risk-free rate between -100% and 100%.")
+    if dates.isna().any() or dates.duplicated().any() or returns.isna().any() or nav.isna().any():
+        raise ValueError("Backtest dates, returns and NAV must be complete and valid.")
+    order = np.argsort(dates.astype("int64").to_numpy())
+    dates = dates.iloc[order].reset_index(drop=True)
+    returns = returns.iloc[order].astype(float).reset_index(drop=True)
+    nav = nav.iloc[order].astype(float).reset_index(drop=True)
+    if len(returns) < 2 or not np.isfinite(returns.to_numpy()).all() or (returns <= -1).any():
+        raise ValueError("At least two finite returns greater than -100% are required.")
+    if not np.isfinite(nav.to_numpy()).all() or (nav <= 0).any() or not np.isclose(nav.iloc[-1], capital * np.prod(1 + returns), rtol=1e-6, atol=1e-8):
+        raise ValueError("NAV must be positive and reconcile to initial capital compounded by returns.")
+    rf_period = (1.0 + rf) ** (1.0 / periods_per_year) - 1.0
+    excess = returns - rf_period
+    volatility = float(returns.std(ddof=1) * np.sqrt(periods_per_year))
+    downside = np.minimum(excess.to_numpy(), 0.0)
+    downside_deviation = float(np.sqrt(np.mean(np.square(downside))) * np.sqrt(periods_per_year))
+    annualized_return = float(np.prod(1.0 + returns) ** (periods_per_year / len(returns)) - 1.0)
+    wealth = np.concatenate(([capital], nav.to_numpy(dtype=float)))
+    drawdown = wealth / np.maximum.accumulate(wealth) - 1.0
+    max_drawdown = float(drawdown.min())
+    ulcer_index = float(np.sqrt(np.mean(np.square(drawdown[1:] * 100.0))))
+    years = len(returns) / periods_per_year
+    cagr = float((nav.iloc[-1] / capital) ** (1.0 / years) - 1.0) if years > 0 else np.nan
+    positive = excess.to_numpy()[excess.to_numpy() > 0]
+    negative = excess.to_numpy()[excess.to_numpy() < 0]
+    omega = float(positive.sum() / abs(negative.sum())) if len(negative) else (float("inf") if len(positive) else np.nan)
+    metrics = {
+        "observations": int(len(returns)), "total_return": float(nav.iloc[-1] / capital - 1.0),
+        "annualized_return": annualized_return, "cagr": cagr, "annualized_volatility": volatility,
+        "sharpe": float(excess.mean() * periods_per_year / volatility) if volatility > 0 else np.nan,
+        "sortino": float(excess.mean() * periods_per_year / downside_deviation) if downside_deviation > 0 else np.nan,
+        "max_drawdown": max_drawdown, "calmar": float(cagr / abs(max_drawdown)) if max_drawdown < 0 else np.nan,
+        "ulcer_index_pct": ulcer_index, "omega": omega,
+        "win_rate": float((returns > 0).mean()), "best_period": float(returns.max()),
+        "worst_period": float(returns.min()), "skewness": float(returns.skew()),
+        "excess_kurtosis": float(returns.kurt()),
+        "average_turnover": float(pd.to_numeric(result["Turnover"], errors="coerce").mean()) if "Turnover" in result else np.nan,
+        "total_transaction_cost": float(pd.to_numeric(result["Transaction Cost"], errors="coerce").fillna(0).sum()) if "Transaction Cost" in result else 0.0,
+        "start_date": dates.iloc[0].date().isoformat(), "end_date": dates.iloc[-1].date().isoformat(),
+    }
+    if "Benchmark Return" in result:
+        benchmark = pd.to_numeric(result.iloc[order]["Benchmark Return"], errors="coerce").reset_index(drop=True)
+        if benchmark.notna().all() and np.isfinite(benchmark.to_numpy()).all() and (benchmark > -1).all():
+            active = returns - benchmark
+            variance = float(benchmark.var(ddof=1))
+            metrics["beta"] = float(returns.cov(benchmark) / variance) if variance > 0 else np.nan
+            metrics["tracking_error"] = float(active.std(ddof=1) * np.sqrt(periods_per_year))
+            metrics["information_ratio"] = float(active.mean() * periods_per_year / metrics["tracking_error"]) if metrics["tracking_error"] > 0 else np.nan
+            metrics["benchmark_total_return"] = float(np.prod(1.0 + benchmark) - 1.0)
+            metrics["active_total_return"] = float((1.0 + metrics["total_return"]) / (1.0 + metrics["benchmark_total_return"]) - 1.0)
+    return metrics
+
