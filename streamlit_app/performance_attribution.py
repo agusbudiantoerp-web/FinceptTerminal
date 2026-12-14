@@ -250,6 +250,50 @@ def build_warehouse_performance_attribution(
     detail, summary = prepare_holdings_attribution(attribution[["Date", "Symbol", "Weight", "Return"]])
     return nav, detail, summary
 
+
+def rolling_performance_analytics(nav: pd.DataFrame, window: int = 63,
+                                  periods_per_year: int = 252,
+                                  risk_free_rate: float = 0.0) -> pd.DataFrame:
+    """Strict trailing-window portfolio and benchmark risk/return diagnostics."""
+    if isinstance(window, bool) or not isinstance(window, int) or window < 2:
+        raise ValueError("Rolling window must be an integer of at least 2.")
+    if isinstance(periods_per_year, bool) or not isinstance(periods_per_year, int) or periods_per_year <= 0:
+        raise ValueError("Periods per year must be a positive integer.")
+    if not np.isfinite(risk_free_rate) or not -1 < risk_free_rate < 1:
+        raise ValueError("Risk-free rate must be finite and between -100% and 100%.")
+    if nav is None or "Portfolio Return" not in nav:
+        raise ValueError("NAV data must contain Portfolio Return.")
+    cols = ["Portfolio Return"] + (["Benchmark Return"] if "Benchmark Return" in nav else [])
+    data = nav[cols].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    data = data.dropna(subset=["Portfolio Return"])
+    if len(data) < window:
+        raise ValueError(f"At least {window} portfolio return observations are required.")
+    p = data["Portfolio Return"].astype(float)
+    if (p <= -1).any():
+        raise ValueError("Portfolio returns must be greater than -100%.")
+    rf = (1 + risk_free_rate) ** (1 / periods_per_year) - 1
+    roll = p.rolling(window, min_periods=window)
+    mean, std = roll.mean(), roll.std(ddof=1)
+    out = pd.DataFrame(index=data.index)
+    out["Rolling Cumulative Return"] = roll.apply(lambda x: float(np.prod(1 + x) - 1), raw=True)
+    out["Rolling Annualized Volatility"] = std * np.sqrt(periods_per_year)
+    out["Rolling Sharpe"] = (mean - rf) / std.replace(0, np.nan) * np.sqrt(periods_per_year)
+    out["Rolling Maximum Drawdown"] = roll.apply(
+        lambda x: float((np.cumprod(1 + x) / np.maximum.accumulate(np.cumprod(1 + x)) - 1).min()), raw=True)
+    if "Benchmark Return" in data:
+        paired = data[["Portfolio Return", "Benchmark Return"]].dropna()
+        p, b = paired["Portfolio Return"].astype(float), paired["Benchmark Return"].astype(float)
+        active = p - b
+        te = active.rolling(window, min_periods=window).std(ddof=1) * np.sqrt(periods_per_year)
+        out["Rolling Beta"] = p.rolling(window, min_periods=window).cov(b) / b.rolling(window, min_periods=window).var(ddof=1).replace(0, np.nan)
+        out["Rolling Tracking Error"] = te
+        out["Rolling Information Ratio"] = active.rolling(window, min_periods=window).mean() * periods_per_year / te.replace(0, np.nan)
+        pg = (1 + p).rolling(window, min_periods=window).apply(lambda x: float(np.prod(x)), raw=True)
+        bg = (1 + b).rolling(window, min_periods=window).apply(lambda x: float(np.prod(x)), raw=True)
+        out["Rolling Active Return"] = pg / bg - 1
+    return out.replace([np.inf, -np.inf], np.nan)
+
+
 def performance_attribution_page() -> None:
     st.title("PORTFOLIO PERFORMANCE ATTRIBUTION")
     st.caption("NAV performance · benchmark-relative analytics · drawdown · rolling risk · holdings contribution.")
@@ -340,6 +384,16 @@ def performance_attribution_page() -> None:
             rolling = returns.rolling(21).std() * np.sqrt(int(periods))
             st.subheader("Rolling 21-observation annualized volatility")
             st.line_chart(rolling.rename("Rolling Volatility"))
+            st.subheader("Institutional rolling risk & return monitor")
+            rolling_window = st.selectbox("Rolling window (observations)", [21, 63, 126, 252], index=1, key="perf_rolling_window")
+            rolling_metrics = rolling_performance_analytics(nav, int(rolling_window), int(periods), risk_free)
+            st.line_chart(rolling_metrics[["Rolling Cumulative Return", "Rolling Maximum Drawdown"]].dropna())
+            risk_columns = [c for c in ["Rolling Annualized Volatility", "Rolling Sharpe", "Rolling Beta",
+                                         "Rolling Tracking Error", "Rolling Information Ratio", "Rolling Active Return"]
+                            if c in rolling_metrics.columns]
+            st.line_chart(rolling_metrics[risk_columns].dropna(how="all"))
+            st.download_button("EXPORT ROLLING RISK & RETURN CSV", rolling_metrics.to_csv().encode(),
+                               "ulil_rolling_risk_return_analytics.csv", "text/csv")
             st.download_button("EXPORT PERFORMANCE SERIES CSV",
                                nav.join(drawdown).to_csv().encode(),
                                "ulil_portfolio_performance_series.csv", "text/csv")
