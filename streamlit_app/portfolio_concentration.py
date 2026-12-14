@@ -252,6 +252,15 @@ def portfolio_concentration_page() -> None:
     st.subheader("Historical concentration trend")
     st.caption("Each date is calculated independently. Market values are not compared across currencies.")
     st.line_chart(history.set_index("Snapshot Date")[["HHI", "Sector HHI", "Industry HHI", "Issuer HHI", "Account HHI"]])
+    if len(history) > 1:
+        latest = history.iloc[-1]
+        trend_cols = st.columns(3)
+        trend_cols[0].metric("LATEST HHI CHANGE", f'{latest["HHI Change"]:+.2f}', latest["Concentration Trend"])
+        trend_cols[1].metric("TOP 5 CHANGE", f'{latest["Top 5 Change (pp)"]:+.2f} pp')
+        trend_cols[2].metric("EFFECTIVE HOLDINGS CHANGE", f'{latest["Effective Holdings Change"]:+.2f}')
+        st.line_chart(history.set_index("Snapshot Date")[["Top 1 %", "Top 5 %", "Top 10 %"]])
+    else:
+        st.info("Tambahkan snapshot bertanggal lain untuk mengaktifkan analisis perubahan antarperiode.")
     st.dataframe(history, use_container_width=True, hide_index=True)
     st.download_button(
         "EXPORT FULL CONCENTRATION HISTORY CSV",
@@ -372,6 +381,27 @@ def calculate_concentration_history(frame: pd.DataFrame) -> pd.DataFrame:
             "Account Normalized Entropy": metrics["account_normalized_entropy"],
         })
     history = pd.DataFrame(rows).sort_values("Snapshot Date").reset_index(drop=True)
+    # Compare observed snapshots only; do not interpolate missing reporting dates.
+    change_sources = {
+        "HHI": "HHI Change",
+        "Top 1 %": "Top 1 Change (pp)",
+        "Top 3 %": "Top 3 Change (pp)",
+        "Top 5 %": "Top 5 Change (pp)",
+        "Top 10 %": "Top 10 Change (pp)",
+        "Effective Holdings": "Effective Holdings Change",
+        "Sector HHI": "Sector HHI Change",
+        "Industry HHI": "Industry HHI Change",
+        "Issuer HHI": "Issuer HHI Change",
+        "Account HHI": "Account HHI Change",
+    }
+    for source_column, change_column in change_sources.items():
+        history[change_column] = history[source_column].diff()
+    history["Concentration Trend"] = np.select(
+        [history["HHI Change"] > 1e-9, history["HHI Change"] < -1e-9],
+        ["INCREASING", "DECREASING"],
+        default="UNCHANGED",
+    )
+    history.loc[history.index[0], "Concentration Trend"] = "BASELINE"
     numeric = history.select_dtypes(include=[np.number]).to_numpy(dtype=float)
     if not np.isfinite(numeric).all():
         raise ValueError("Concentration history contains non-finite metrics.")
