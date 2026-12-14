@@ -49,6 +49,14 @@ class BreadthRowTests(unittest.TestCase):
         self.assertEqual(row["Observations"], 2)
         self.assertIsNone(calculate_breadth_row(pd.Series([np.nan, 0.0]), "EMPTY"))
 
+    def test_unsorted_dates_and_duplicate_timestamps_are_normalized(self):
+        index = pd.to_datetime(["2026-01-03", "2026-01-01", "2026-01-02", "2026-01-02"])
+        close = pd.Series([130.0, 100.0, 105.0, 110.0], index=index)
+        row = calculate_breadth_row(close, "ORDERED")
+        # Duplicate 2026-01-02 keeps its last supplied value (110), then dates sort.
+        self.assertEqual(row["Observations"], 3)
+        self.assertAlmostEqual(row["Daily Return %"], (130.0 / 110.0 - 1) * 100)
+
     def test_short_history_does_not_claim_52_week_high_or_low(self):
         row = calculate_breadth_row(pd.Series(np.linspace(100.0, 150.0, 120)), "SHORT")
         self.assertTrue(np.isnan(row["Distance to 52W High %"]))
@@ -126,6 +134,13 @@ class BreadthTimeSeriesTests(unittest.TestCase):
         self.assertTrue(result["New 52W Highs"].isna().all())
         self.assertTrue(result["New 52W Lows"].isna().all())
         self.assertTrue(result["New High-Low Index %"].isna().all())
+
+    def test_rejects_tickers_that_collide_after_normalization(self):
+        with self.assertRaisesRegex(ValueError, "Duplicate ticker after normalization: ABC"):
+            calculate_breadth_timeseries({
+                "abc": pd.Series([100.0, 101.0]),
+                " ABC ": pd.Series([200.0, 201.0]),
+            })
 
     def test_rejects_invalid_coverage_and_empty_histories(self):
         with self.assertRaisesRegex(ValueError, "positive whole number"):

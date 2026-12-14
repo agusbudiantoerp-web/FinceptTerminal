@@ -21,6 +21,9 @@ def trailing_period_return(close: pd.Series, observations: int = 64) -> float:
 def calculate_breadth_row(close: pd.Series, symbol: str) -> dict | None:
     """Build one cross-sectional breadth row without treating unavailable history as bearish."""
     values = pd.to_numeric(close, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    # Normalize the time axis before returns and rolling indicators are calculated.
+    # For duplicate timestamps, the last supplied observation is authoritative.
+    values = values[~values.index.duplicated(keep="last")].sort_index()
     values = values[values > 0]
     if len(values) < 2:
         return None
@@ -68,7 +71,14 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
     if isinstance(min_coverage, bool) or not isinstance(min_coverage, (int, np.integer)) or min_coverage < 1:
         raise ValueError("min_coverage must be a positive whole number.")
     normalized = {}
+    seen_symbols = set()
     for symbol, series in price_histories.items():
+        ticker = str(symbol).strip().upper()
+        if not ticker:
+            raise ValueError("Ticker symbols must not be blank.")
+        if ticker in seen_symbols:
+            raise ValueError(f"Duplicate ticker after normalization: {ticker}")
+        seen_symbols.add(ticker)
         if not isinstance(series, pd.Series):
             continue
         values = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan)
@@ -76,7 +86,7 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
         if values.empty:
             continue
         values = values[~values.index.duplicated(keep="last")].sort_index()
-        normalized[str(symbol).strip().upper()] = values
+        normalized[ticker] = values
     if not normalized:
         raise ValueError("No valid positive price histories were supplied.")
     prices = pd.concat(normalized, axis=1).sort_index()
