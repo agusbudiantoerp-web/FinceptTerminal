@@ -48,6 +48,18 @@ class MappingSpecStoreTests(unittest.TestCase):
             self.assertEqual(old["spec"]["options"]["decimal"], "auto")
             self.assertEqual(current["spec"]["options"]["decimal"], "comma")
 
+    def test_accepts_explicit_constant_mapping_and_rejects_whitespace_source(self):
+        spec = sample_spec()
+        spec["mapping"]["Asset Class"] = ""
+        spec["field_types"]["Asset Class"] = "string"
+        spec["defaults"] = {"Asset Class": "Equity"}
+        clean = validate_spec(spec)
+        self.assertEqual(clean["mapping"]["Asset Class"], "")
+        bad = sample_spec()
+        bad["mapping"]["Close"] = "   "
+        with self.assertRaisesRegex(ValueError, "Each mapping"):
+            validate_spec(bad)
+
     def test_rejects_credentials_nonfinite_and_invalid_references(self):
         bad = sample_spec()
         bad["source"] = {"api_key": "should-never-be-stored"}

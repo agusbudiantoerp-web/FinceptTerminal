@@ -43,7 +43,7 @@ def validate_spec(spec: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Mapping spec requires at least one target-to-source field.")
     if len({str(k).casefold() for k in mapping}) != len(mapping):
         raise ValueError("Target fields must be unique.")
-    if any(not str(k).strip() or not isinstance(v, str) or not v.strip() for k, v in mapping.items()):
+    if any(not str(k).strip() or not isinstance(v, str) or (v != "" and not v.strip()) for k, v in mapping.items()):
         raise ValueError("Each mapping must have a target and source column.")
     if not isinstance(types, dict) or set(types) - set(mapping):
         raise ValueError("Field types must only reference mapped target fields.")
