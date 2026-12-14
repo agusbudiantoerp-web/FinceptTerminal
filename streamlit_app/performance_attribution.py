@@ -299,18 +299,27 @@ def rolling_performance_analytics(nav: pd.DataFrame, window: int = 63,
         pg = (1 + p).rolling(window, min_periods=window).apply(lambda x: float(np.prod(x)), raw=True)
         bg = (1 + b).rolling(window, min_periods=window).apply(lambda x: float(np.prod(x)), raw=True)
         out["Rolling Active Return"] = pg / bg - 1
-        def capture_ratio(mask: pd.Series) -> pd.Series:
-            selected_portfolio = p.where(mask)
-            selected_benchmark = b.where(mask)
-            portfolio_growth = (1 + selected_portfolio).rolling(window, min_periods=window).apply(
-                lambda x: float(np.prod(x)), raw=True
-            )
-            benchmark_growth = (1 + selected_benchmark).rolling(window, min_periods=window).apply(
-                lambda x: float(np.prod(x)), raw=True
-            )
-            return (portfolio_growth - 1) / (benchmark_growth - 1).replace(0, np.nan)
-        out["Rolling Upside Capture"] = capture_ratio(b > 0)
-        out["Rolling Downside Capture"] = capture_ratio(b < 0)
+        if (b <= -1).any():
+            raise ValueError("Benchmark returns must be greater than -100%.")
+        def capture_ratio(upside: bool) -> pd.Series:
+            portfolio_values = p.to_numpy(dtype=float)
+            benchmark_values = b.to_numpy(dtype=float)
+            ratios = np.full(len(p), np.nan, dtype=float)
+            for end in range(window - 1, len(p)):
+                start = end - window + 1
+                p_window = portfolio_values[start:end + 1]
+                b_window = benchmark_values[start:end + 1]
+                mask = b_window > 0 if upside else b_window < 0
+                if not mask.any():
+                    continue
+                benchmark_growth = float(np.prod(1 + b_window[mask]) - 1)
+                if np.isclose(benchmark_growth, 0.0):
+                    continue
+                portfolio_growth = float(np.prod(1 + p_window[mask]) - 1)
+                ratios[end] = portfolio_growth / benchmark_growth
+            return pd.Series(ratios, index=p.index)
+        out["Rolling Upside Capture"] = capture_ratio(True)
+        out["Rolling Downside Capture"] = capture_ratio(False)
     return out.replace([np.inf, -np.inf], np.nan)
 
 
