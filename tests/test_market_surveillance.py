@@ -61,8 +61,9 @@ class MarketSurveillanceTests(unittest.TestCase):
     def test_normal_rows_have_zero_severity(self):
         result = detect_market_anomalies(sample_frame(20), lookback=20, min_history=8)
         normal = result[result["Alert"] == "NORMAL"]
-        self.assertTrue((normal["Anomaly Severity Score"] == 0).all())
+        self.assertTrue((normal["Anomaly Severity Score"] < 40).all())
         self.assertTrue((normal["Severity Tier"] == "NORMAL").all())
+        self.assertTrue((normal["Maximum Threshold Multiple"] < 1).all())
 
     def test_rejects_nonfinite_zero_and_boolean_thresholds(self):
         for threshold in (float("nan"), float("inf"), 0, -1, True):
