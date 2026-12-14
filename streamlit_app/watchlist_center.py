@@ -236,7 +236,9 @@ def build_watchlist_performance(
             rsi_value = float(rsi.iloc[-1]) if pd.notna(rsi.iloc[-1]) else np.nan
 
         def trailing_return(observations: int) -> float:
-            base = float(close.iloc[-min(observations, len(close))])
+            if len(close) < observations:
+                return np.nan
+            base = float(close.iloc[-observations])
             return (last / base - 1.0) * 100.0 if base > 0 else np.nan
 
         relative_1m = np.nan
