@@ -84,6 +84,7 @@ class GlobalDerivativesValidationTests(unittest.TestCase):
             ["TIGHT", "WIDE", "LOCKED", "CROSSED", "MISSING", "ZERO_BID"],
         )
         self.assertTrue(result.loc[0, "Quote Usable for Mid Analysis"])
+        self.assertFalse(result.loc[1, "Quote Usable for Mid Analysis"])
         self.assertFalse(result.loc[3, "Quote Usable for Mid Analysis"])
         self.assertTrue(np.isnan(result.loc[3, "Quote Spread %"]))
 
@@ -104,7 +105,7 @@ class GlobalDerivativesValidationTests(unittest.TestCase):
         frame = parse_derivatives_chain(csv, 100, 0.04)
         enriched = enrich_chain(frame, 100, 0.04)
         self.assertEqual(enriched.iloc[0]["Quote Quality"], "TIGHT")
-        self.assertAlmostEqual(float(enriched.iloc[0]["Quote Spread %"]), 4.0, places=6)
+        self.assertAlmostEqual(float(enriched.iloc[0]["Quote Spread %"]), 2.0, places=6)
 
 
 if __name__ == "__main__":
