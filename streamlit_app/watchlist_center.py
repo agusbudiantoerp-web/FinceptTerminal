@@ -425,13 +425,13 @@ def watchlist_page() -> None:
         else:
             st.caption("No new threshold crossings on this refresh.")
     st.subheader("Watchlist performance & technical diagnostics")
+    benchmark_symbol = st.text_input("Relative-strength benchmark (optional)", value="^JKSE", key="ulil_watchlist_benchmark")
     if st.button("ANALYZE 2Y PERFORMANCE", key="ulil_watchlist_performance", use_container_width=True):
         performance_symbols = items["Symbol"].tolist()[:40]
         if len(items) > 40:
             st.warning("Performance analysis is limited to the first 40 symbols to control provider requests.")
         with st.spinner("Downloading up to two years of daily reference prices..."):
             histories = {symbol: _download_watchlist_history(symbol) for symbol in performance_symbols}
-        benchmark_symbol = st.text_input("Relative-strength benchmark (optional)", value="^JKSE", key="ulil_watchlist_benchmark")
         benchmark_history = _download_watchlist_history(benchmark_symbol.strip()) if benchmark_symbol.strip() else None
         try:
             performance = build_watchlist_performance(histories, benchmark_history)
