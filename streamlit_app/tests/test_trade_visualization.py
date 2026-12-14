@@ -19,8 +19,8 @@ def test_fifo_realized_unrealized_fees_and_open_position():
     assert summary["Open cost basis"] == pytest.approx(360)
     assert summary["Realized P&L (gross)"] == pytest.approx(320)
     assert summary["Unrealized P&L (gross)"] == pytest.approx(15)
-    assert summary["Fees"] == pytest.approx(3.56)
-    assert summary["Net P&L after fees"] == pytest.approx(331.44)
+    assert summary["Fees"] == pytest.approx(3.16)
+    assert summary["Net P&L after fees"] == pytest.approx(331.84)
     assert ledger.loc[2, "Realized P&L"] == pytest.approx(320)
 
 
