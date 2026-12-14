@@ -14,6 +14,8 @@ on:
   pull_request:
     paths:
       - "streamlit_app/agent_workflow.py"
+      - "streamlit_app/agent_config.py"
+      - "streamlit_app/tests/test_agent_config.py"
       - "streamlit_app/intelligence.py"
       - "streamlit_app/tests/test_agent_workflow.py"
       - ".github/workflows/ulil-agent-workflow-tests.yml"
