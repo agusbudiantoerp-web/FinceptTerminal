@@ -21,13 +21,13 @@ class OptionsStrategyBuilderTests(unittest.TestCase):
         self.assertAlmostEqual(result["break_evens"][0], 105.0, places=9)
 
     def test_exact_strike_kink_break_even_is_detected(self):
-        # A 100/110 call debit spread with a 5-point net debit reaches zero
+        # A 100/110 call debit spread with a 10-point net debit reaches zero
         # exactly at the short strike; the root is a payoff kink.
         legs = pd.DataFrame([
-            {"Type": "Call", "Side": "Long", "Quantity": 1, "Strike": 100, "Premium": 7, "IV %": 20, "Expiry Days": 30},
+            {"Type": "Call", "Side": "Long", "Quantity": 1, "Strike": 100, "Premium": 12, "IV %": 20, "Expiry Days": 30},
             {"Type": "Call", "Side": "Short", "Quantity": 1, "Strike": 110, "Premium": 2, "IV %": 20, "Expiry Days": 30},
         ])
-        self.assertEqual(exact_option_strategy_breakevens(legs, 100), [105.0])
+        self.assertEqual(exact_option_strategy_breakevens(legs, 100), [110.0])
 
     def test_exact_two_roots_for_long_straddle(self):
         legs = pd.DataFrame([
