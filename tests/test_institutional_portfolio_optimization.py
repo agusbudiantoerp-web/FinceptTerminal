@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from institutional_portfolio_optimization import clean_returns,optimize_institutional_portfolio
+from institutional_portfolio_optimization import clean_returns,optimize_institutional_portfolio,portfolio_historical_cvar_attribution
 
 def sample():
     rng=np.random.default_rng(8); n=100; dates=pd.date_range("2025-01-01",periods=n,freq="B")
@@ -96,3 +96,32 @@ def test_optimizer_rejects_unknown_and_boolean_current_weights():
         optimize_institutional_portfolio(
             sample(), current_weights={"A": True, "B": 0.3, "C": 0.2}
         )
+
+
+def test_historical_cvar_attribution_reconciles_and_identifies_tail_hedge():
+    returns = np.array([
+        [-0.10, 0.08],
+        [-0.08, 0.05],
+        [-0.06, 0.02],
+        [0.01, -0.01],
+        [0.02, -0.02],
+        [0.03, -0.03],
+    ])
+    weights = np.array([0.6, 0.4])
+    result = portfolio_historical_cvar_attribution(weights, returns, 0.75, ["RISK", "HEDGE"])
+    portfolio_losses = -(returns @ weights)
+    threshold = np.quantile(portfolio_losses, 0.75, method="linear")
+    expected = portfolio_losses[portfolio_losses >= threshold].mean()
+    assert result["Component CVaR"].sum() == pytest.approx(expected)
+    assert result.loc[result["Asset"] == "HEDGE", "Component CVaR"].iloc[0] < 0
+    assert result["Tail Observations"].nunique() == 1
+
+
+@pytest.mark.parametrize("weights, confidence", [
+    ([0.4, 0.4], 0.95),
+    ([0.5, 0.5], 1.0),
+    ([0.5, np.nan], 0.95),
+])
+def test_historical_cvar_attribution_rejects_invalid_inputs(weights, confidence):
+    with pytest.raises(ValueError):
+        portfolio_historical_cvar_attribution(weights, np.zeros((5, 2)), confidence)
