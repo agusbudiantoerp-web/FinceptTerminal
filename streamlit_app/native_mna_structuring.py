@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -286,6 +287,18 @@ def native_mna_structuring_page():
                 st.json({"deal_overview": result["deal_overview"], "breakeven_synergies": result["breakeven_synergies"], "max_premium_eps_neutral_pct": result["max_premium_eps_neutral_pct"], "assumptions": result["assumptions"]}, expanded=True)
                 st.subheader("Accretion sensitivity matrix")
                 st.dataframe(result["sensitivity"]["accretion_premium_synergies"], use_container_width=True)
+                st.subheader("Financing cost sensitivity — Year 1")
+                financing = result.get("financing_sensitivity", [])
+                st.dataframe(financing, use_container_width=True, hide_index=True)
+                if financing:
+                    st.download_button(
+                        "DOWNLOAD FINANCING SENSITIVITY CSV",
+                        pd.DataFrame(financing).to_csv(index=False).encode("utf-8"),
+                        file_name="mna_financing_sensitivity.csv",
+                        mime="text/csv",
+                        use_container_width=True,
+                    )
+                st.caption("Scenario grid varies debt interest cost and foregone cash yield independently. It is a sensitivity analysis, not a financing quote or commitment.")
             except Exception as exc:
                 st.error(f"Native merger engine: {type(exc).__name__}: {exc}")
 
