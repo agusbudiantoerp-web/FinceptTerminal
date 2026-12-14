@@ -104,6 +104,25 @@ def build_fundamental_panel(income: pd.DataFrame | None, balance: pd.DataFrame |
         values = pd.Series(np.nan, index=ascending.index, dtype=float)
         values.loc[valid] = (ascending.loc[valid, field] / prior.loc[valid] - 1.0) * 100.0
         ascending[output] = values
+    # Three-factor DuPont decomposition uses average opening/closing balance-sheet balances.
+    # The oldest period has no observed opening balance and is intentionally left missing.
+    ascending["Average Total Assets"] = (ascending["Total Assets"] + ascending["Total Assets"].shift(1)) / 2.0
+    ascending["Average Equity"] = (ascending["Equity"] + ascending["Equity"].shift(1)) / 2.0
+    def safe_ratio(numerator: pd.Series, denominator: pd.Series) -> pd.Series:
+        valid = numerator.notna() & denominator.notna() & denominator.ne(0)
+        output = pd.Series(np.nan, index=ascending.index, dtype=float)
+        output.loc[valid] = numerator.loc[valid] / denominator.loc[valid]
+        output = output.where(np.isfinite(output), np.nan)
+        return output
+    ascending["DuPont Net Profit Margin (%)"] = safe_ratio(ascending["Net Income"], ascending["Revenue"]) * 100.0
+    ascending["DuPont Asset Turnover (x)"] = safe_ratio(ascending["Revenue"], ascending["Average Total Assets"])
+    ascending["DuPont Equity Multiplier (x)"] = safe_ratio(ascending["Average Total Assets"], ascending["Average Equity"])
+    ascending["DuPont ROE (%)"] = (ascending["DuPont Net Profit Margin (%)"] / 100.0 *
+        ascending["DuPont Asset Turnover (x)"] * ascending["DuPont Equity Multiplier (x)"] * 100.0)
+    ascending["Average Equity ROE (%)"] = safe_ratio(ascending["Net Income"], ascending["Average Equity"]) * 100.0
+    ascending["DuPont Reconciliation Difference (pp)"] = ascending["DuPont ROE (%)"] - ascending["Average Equity ROE (%)"]
+    for column in ["DuPont Net Profit Margin (%)", "DuPont Asset Turnover (x)", "DuPont Equity Multiplier (x)", "DuPont ROE (%)", "Average Equity ROE (%)", "DuPont Reconciliation Difference (pp)"]:
+        ascending[column] = ascending[column].where(np.isfinite(ascending[column]), np.nan)
     for field, output in [
         ("Gross Margin (%)", "Gross Margin Change (pp)"),
         ("Operating Margin (%)", "Operating Margin Change (pp)"),
@@ -149,6 +168,10 @@ def fundamental_research_page():
                   "Operating Margin Change (pp)", "Net Margin Change (pp)", "FCF Margin Change (pp)"]
     st.subheader("Growth & margin trend")
     st.dataframe(panel[["Period"] + [x for x in trend_cols if x in panel]], use_container_width=True, hide_index=True)
+    st.subheader("Three-factor DuPont ROE decomposition")
+    dupont_cols = ["Period", "DuPont Net Profit Margin (%)", "DuPont Asset Turnover (x)", "DuPont Equity Multiplier (x)", "DuPont ROE (%)", "Average Equity ROE (%)", "DuPont Reconciliation Difference (pp)"]
+    st.dataframe(panel[[x for x in dupont_cols if x in panel]], use_container_width=True, hide_index=True)
+    st.caption("DuPont ROE = net profit margin × revenue / average assets × average assets / average equity. Average balances use the immediately prior available statement period; the oldest period and unavailable/zero denominators remain blank. This is a decomposition, not a forecast.")
     st.subheader("Common-size & accounting consistency")
     control_cols = ["Period", "Balance Sheet Check Difference", "Balance Sheet Check (% Assets)",
                     "Revenue Common Size Gross Profit (%)", "Revenue Common Size Operating Income (%)",
