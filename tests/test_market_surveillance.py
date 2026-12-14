@@ -49,6 +49,34 @@ class MarketSurveillanceTests(unittest.TestCase):
         normalized = normalize_ohlcv(frame)
         self.assertEqual(len(normalized), 9)
 
+    def test_calculates_transparent_severity_and_dominant_signal(self):
+        result = detect_market_anomalies(sample_frame(), lookback=20, min_history=8)
+        last = result.iloc[-1]
+        self.assertGreaterEqual(last["Maximum Threshold Multiple"], 1.0)
+        self.assertEqual(last["Anomaly Severity Score"],
+                         min(100.0, last["Maximum Threshold Multiple"] * 40))
+        self.assertIn(last["Severity Tier"], ("ELEVATED", "HIGH", "CRITICAL"))
+        self.assertIn(last["Dominant Anomaly"], ("Price", "Volume", "Range", "Gap"))
+
+    def test_normal_rows_have_zero_severity(self):
+        result = detect_market_anomalies(sample_frame(20), lookback=20, min_history=8)
+        normal = result[result["Alert"] == "NORMAL"]
+        self.assertTrue((normal["Anomaly Severity Score"] == 0).all())
+        self.assertTrue((normal["Severity Tier"] == "NORMAL").all())
+
+    def test_rejects_nonfinite_zero_and_boolean_thresholds(self):
+        for threshold in (float("nan"), float("inf"), 0, -1, True):
+            with self.subTest(threshold=threshold):
+                with self.assertRaises(ValueError):
+                    detect_market_anomalies(
+                        sample_frame(), lookback=20, min_history=8,
+                        price_z_threshold=threshold,
+                    )
+
+    def test_rejects_non_integer_lookback_settings(self):
+        with self.assertRaises(ValueError):
+            detect_market_anomalies(sample_frame(), lookback=20.5, min_history=8)
+
     def test_rejects_invalid_settings(self):
         with self.assertRaises(ValueError):
             detect_market_anomalies(sample_frame(), lookback=5, min_history=8)
