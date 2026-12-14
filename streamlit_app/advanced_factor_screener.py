@@ -81,6 +81,16 @@ def calculate_factor_scores(
             / available_weight.where(available_weight > 0)
         )
     data["Available Factors"] = data[score_cols].notna().sum(axis=1)
+    # Dispersion is a transparent measure of factor disagreement, not a forecast.
+    factor_matrix = data[score_cols]
+    data["Factor Score Dispersion"] = factor_matrix.std(axis=1, ddof=0)
+    data["Factor Score Range"] = factor_matrix.max(axis=1) - factor_matrix.min(axis=1)
+    data["Strongest Factor"] = factor_matrix.idxmax(axis=1).str.replace(" Score", "", regex=False)
+    data["Weakest Factor"] = factor_matrix.idxmin(axis=1).str.replace(" Score", "", regex=False)
+    data.loc[data["Available Factors"] == 0, ["Strongest Factor", "Weakest Factor"]] = None
+    data["Factor Balance Score"] = (
+        data["Composite Factor Score"] - 0.5 * data["Factor Score Dispersion"]
+    ).clip(lower=0, upper=100)
     contribution_cols = [f"{name} Weighted Contribution" for name in factor_names]
     data["Weighted Contribution Total"] = data[contribution_cols].sum(axis=1, min_count=1)
     data["Contribution Reconciliation Difference"] = (
