@@ -189,11 +189,35 @@ def execution_summary(schedule: pd.DataFrame) -> dict:
     signed_slippage = (avg / arrival - 1.0) * (1 if side == "BUY" else -1) * 10000
     requested = float(schedule.attrs.get("requested_qty", filled))
     unfilled = float(schedule.attrs.get("unfilled_qty", max(requested - filled, 0)))
+    required = {"Market Close", "Bar Volume", "Filled Qty", "Spread Cost (bps)", "Impact Estimate (bps)"}
+    missing = required.difference(schedule.columns)
+    if missing:
+        raise ValueError("Execution schedule missing diagnostics: " + ", ".join(sorted(missing)))
+    market_close = pd.to_numeric(schedule["Market Close"], errors="coerce").to_numpy(dtype=float)
+    bar_volume = pd.to_numeric(schedule["Bar Volume"], errors="coerce").to_numpy(dtype=float)
+    fill_qty = pd.to_numeric(schedule["Filled Qty"], errors="coerce").to_numpy(dtype=float)
+    spread_bps = pd.to_numeric(schedule["Spread Cost (bps)"], errors="coerce").to_numpy(dtype=float)
+    impact_bps = pd.to_numeric(schedule["Impact Estimate (bps)"], errors="coerce").to_numpy(dtype=float)
+    diagnostics = np.column_stack([market_close, bar_volume, fill_qty, spread_bps, impact_bps])
+    if not np.isfinite(diagnostics).all() or (market_close <= 0).any() or (bar_volume <= 0).any() or (fill_qty < 0).any():
+        raise ValueError("Execution schedule diagnostics must be finite with positive market prices/volume and non-negative fills.")
+    window_volume = float(bar_volume.sum())
+    market_close_vwap = float(np.average(market_close, weights=bar_volume)) if window_volume > 0 else np.nan
+    signed_vwap_slippage = (avg / market_close_vwap - 1.0) * (1 if side == "BUY" else -1) * 10000
+    with np.errstate(over="ignore", invalid="ignore"):
+        spread_cost = float(np.sum(market_close * fill_qty * spread_bps / 10000))
+        impact_cost = float(np.sum(market_close * fill_qty * impact_bps / 10000))
+    if not np.isfinite([market_close_vwap, signed_vwap_slippage, spread_cost, impact_cost]).all():
+        raise ValueError("Execution schedule cost diagnostics overflowed or are non-finite.")
     return {
         "Requested Qty": requested, "Filled Qty": filled, "Unfilled Qty": unfilled,
         "Fill Rate (%)": filled / requested * 100 if requested else 0.0,
         "Arrival Price": arrival, "Average Fill Price": avg,
         "Implementation Shortfall (bps)": signed_slippage,
+        "Execution-Window Close-Volume VWAP Proxy": market_close_vwap,
+        "Slippage vs Close-Volume VWAP Proxy (bps)": signed_vwap_slippage,
+        "Estimated Spread Cost": spread_cost,
+        "Estimated Market Impact Cost": impact_cost,
         "Estimated Execution Cost": abs(avg - arrival) * filled,
         "Average Participation (%)": float(np.average(schedule["Participation (%)"], weights=schedule["Filled Qty"])),
         "Executed Notional": notional,
