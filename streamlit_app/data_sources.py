@@ -102,6 +102,45 @@ def profile_market_data(frame):
     return metrics, data
 
 
+
+def summarize_connector_health(history) -> list[dict]:
+    """Summarize session connector checks using the latest result and observed history."""
+    import pandas as pd
+
+    if history is None:
+        return []
+    frame = pd.DataFrame(history)
+    required = {"Provider", "Result", "Latency (s)"}
+    if frame.empty:
+        return []
+    if not required.issubset(frame.columns):
+        raise ValueError("Connector history requires Provider, Result and Latency (s).")
+    frame = frame.copy()
+    frame["Provider"] = frame["Provider"].fillna("").astype(str).str.strip()
+    frame["Result"] = frame["Result"].fillna("").astype(str).str.strip().str.upper()
+    frame["Latency (s)"] = pd.to_numeric(frame["Latency (s)"], errors="coerce")
+    if (frame["Provider"] == "").any():
+        raise ValueError("Connector provider names cannot be empty.")
+    if not frame["Result"].isin(["PASSED", "FAILED"]).all():
+        raise ValueError("Connector result must be PASSED or FAILED.")
+    if frame["Latency (s)"].isna().any() or (~frame["Latency (s)"].map(lambda value: __import__("math").isfinite(value))).any() or (frame["Latency (s)"] < 0).any():
+        raise ValueError("Connector latency must be finite and non-negative.")
+    rows = []
+    for provider, group in frame.groupby("Provider", sort=True):
+        latest = group.iloc[0]
+        checks = len(group)
+        passed = int(group["Result"].eq("PASSED").sum())
+        rows.append({
+            "Provider": provider,
+            "Latest result": latest["Result"],
+            "Checks": checks,
+            "Passed": passed,
+            "Pass rate (%)": round(passed / checks * 100, 1),
+            "Median latency (s)": round(float(group["Latency (s)"].median()), 3),
+            "Health": connector_health_grade({"checks": checks, "passed": passed}),
+        })
+    return rows
+
 def safe_connector_error(exc: Exception) -> str:
     """Build a diagnostic message without exposing request URLs or credentials."""
     response = getattr(exc, "response", None)
@@ -174,6 +213,9 @@ def data_sources_page() -> None:
             history.insert(0,record); st.session_state.connector_test_history=history[:100]
         history=st.session_state.get("connector_test_history",[])
         if history:
+            st.subheader("Session connector health")
+            health_rows=summarize_connector_health(history)
+            st.dataframe(pd.DataFrame(health_rows),use_container_width=True,hide_index=True)
             hdf=pd.DataFrame(history)
             st.dataframe(hdf,use_container_width=True,hide_index=True)
             st.download_button("EXPORT DIAGNOSTIC LOG",hdf.to_csv(index=False).encode(),file_name="ulil_connector_diagnostics.csv",mime="text/csv")
