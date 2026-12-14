@@ -11,7 +11,7 @@ class InstitutionalPortfolioRiskAttributionTests(unittest.TestCase):
         self.assertAlmostEqual(float(result["Component Volatility"].sum()),vol,places=12)
         self.assertAlmostEqual(float(result["Risk Contribution (%)"].sum()),100.0,places=10)
     def test_hedging_asset_can_have_negative_euler_contribution(self):
-        result=portfolio_volatility_attribution([0.5,0.5],[[0.04,-0.015],[-0.015,0.0225]],["RISK","HEDGE"])
+        result=portfolio_volatility_attribution([0.5,0.5],[[0.04,-0.025],[-0.025,0.0225]],["RISK","HEDGE"])
         self.assertLess(float(result.loc[result.Asset=="HEDGE","Component Volatility"].iloc[0]),0.0)
         self.assertAlmostEqual(float(result["Risk Contribution (%)"].sum()),100.0,places=10)
     def test_invalid_inputs_are_rejected(self):
