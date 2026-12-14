@@ -75,6 +75,34 @@ class DataMappingEngineTests(unittest.TestCase):
                                 key_fields={"Symbol"}, duplicate_policy="drop")
         self.assertEqual(dropped["rows_out"], 2)
 
+    def test_duplicate_keep_does_not_create_quality_issue(self):
+        source = pd.DataFrame({"symbol": ["AAA", "AAA"], "value": [1, 2]})
+        result = apply_mapping(source, {"Symbol": "symbol", "Value": "value"},
+                               key_fields={"Symbol"}, duplicate_policy="keep")
+        self.assertEqual(result["rows_out"], 2)
+        self.assertEqual(result["duplicate_rows"], 1)
+        self.assertTrue(result["issues"].empty)
+
+    def test_duplicate_flag_reports_but_retains_duplicate(self):
+        source = pd.DataFrame({"symbol": ["AAA", "AAA"], "value": [1, 2]})
+        result = apply_mapping(source, {"Symbol": "symbol", "Value": "value"},
+                               key_fields={"Symbol"}, duplicate_policy="flag")
+        self.assertEqual(result["rows_out"], 2)
+        self.assertEqual(result["duplicate_rows"], 1)
+        self.assertEqual(result["issues"]["issue"].tolist(), ["duplicate key"])
+
+    def test_rejects_non_finite_or_invalid_scales_and_decimal_mode(self):
+        source = pd.DataFrame({"value": ["10"]})
+        for scale in (float("inf"), float("nan"), "not-a-number"):
+            with self.subTest(scale=scale), self.assertRaisesRegex(ValueError, "finite"):
+                apply_mapping(source, {"Value": "value"}, scales={"Value": scale})
+        with self.assertRaisesRegex(ValueError, "decimal mode"):
+            apply_mapping(source, {"Value": "value"}, decimal="locale")
+
+    def test_required_fields_must_be_mapped(self):
+        with self.assertRaisesRegex(ValueError, "Required fields"):
+            apply_mapping(pd.DataFrame({"x": [1]}), {"X": "x"}, required_fields={"Missing"})
+
     def test_drop_invalid_rows_is_explicit(self):
         source = pd.DataFrame({"value": ["1", "invalid"]})
         result = apply_mapping(source, {"Value": "value"}, field_types={"Value": "number"},
