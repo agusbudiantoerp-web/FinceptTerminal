@@ -133,3 +133,38 @@ def test_sqlite_registry_rejects_invalid_run_and_limit(tmp_path):
         save_agent_run({"fingerprint": "bad"}, tmp_path / "bad.sqlite3")
     with pytest.raises(ValueError):
         list_agent_runs(limit=101, db_path=tmp_path / "bad.sqlite3")
+
+
+def test_history_read_and_delete_close_database_connections(monkeypatch, tmp_path):
+    import agent_workflow
+
+    real_connect = agent_workflow._connect_agent_db
+    opened = []
+
+    class TrackedConnection:
+        def __init__(self, connection):
+            self.connection = connection
+            self.closed = False
+            opened.append(self)
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def close(self):
+            self.closed = True
+            self.connection.close()
+
+    def tracked_connect(db_path=None):
+        return TrackedConnection(real_connect(db_path))
+
+    monkeypatch.setattr(agent_workflow, "_connect_agent_db", tracked_connect)
+    db = tmp_path / "connection_lifecycle.sqlite3"
+    run = create_agent_run("connection-fingerprint", ["Equity Analyst"])
+    agent_workflow.save_agent_run(run, db)
+
+    assert agent_workflow.list_agent_runs(db_path=db)
+    assert opened[-1].closed is True
+    assert agent_workflow.load_agent_run(run["run_id"], db)["run_id"] == run["run_id"]
+    assert opened[-1].closed is True
+    assert agent_workflow.delete_agent_run(run["run_id"], db) is True
+    assert opened[-1].closed is True
