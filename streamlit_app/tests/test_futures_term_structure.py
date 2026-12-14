@@ -1,5 +1,6 @@
 import unittest
 
+import numpy as np
 import pandas as pd
 
 from streamlit_app.futures_forwards_analytics import (
@@ -96,7 +97,7 @@ class FuturesTermStructureTests(unittest.TestCase):
         self.assertEqual(curve["contract"].tolist(), ["NEAR", "MID", "FAR"])
         self.assertAlmostEqual(curve.iloc[1]["tenor_gap_years"], 0.25)
         self.assertAlmostEqual(curve.iloc[1]["implied_annualized_carry_pct"],
-                               (pd.np.log(105.0 / 102.0) / 0.25) * 100, places=8)
+                               (np.log(105.0 / 102.0) / 0.25) * 100, places=8)
         self.assertEqual(summary["curve_state"], "CONTANGO")
         self.assertEqual(summary["contract_count"], 3)
 
