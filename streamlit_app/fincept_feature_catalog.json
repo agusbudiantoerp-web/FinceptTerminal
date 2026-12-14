@@ -185,7 +185,7 @@
     {
       "name": "Geopolitics",
       "category": "Geopolitics",
-      "scope": "Conflict monitoring, sanctions, trade restrictions and maps",
+      "scope": "GDELT public-media discovery with saved search results; normalized headline evidence with HTTP(S)-only source links, UTC publication dates, duplicate-URL removal and source/country metadata; deterministic keyword topic classification; descriptive daily headline-volume, topic distribution, source-country and media-source tables; source concentration HHI and metadata coverage diagnostics; CSV evidence export. Metrics measure retrieved media attention only and are not verified incidents, event severity, threat scores, conflict forecasts, live AIS vessel tracking or operational intelligence.",
       "status": "partial"
     },
     {
