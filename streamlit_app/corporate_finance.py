@@ -186,7 +186,7 @@ def calculate_merger_accretion_dilution(
     cash_yield: float,
     tax_rate: float,
     pretax_synergies: float = 0.0,
-    synergy_realization_pct: float = 100.0,
+    synergy_realization_pct: float = 1.0,
     incremental_d_and_a: float = 0.0,
     integration_costs: float = 0.0,
 ) -> dict:
