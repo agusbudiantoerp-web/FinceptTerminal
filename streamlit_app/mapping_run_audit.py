@@ -123,6 +123,12 @@ class MappingRunAuditStore:
                 "schema_issues": schema_issues, "mapping_issues": mapping_issues,
             }.items()
         }
+        if counts["rows_out"] > counts["rows_in"]:
+            raise ValueError("rows_out cannot exceed rows_in for a field-mapping run.")
+        if counts["invalid_rows"] > counts["rows_in"]:
+            raise ValueError("invalid_rows cannot exceed rows_in.")
+        if counts["duplicate_rows"] > counts["rows_in"]:
+            raise ValueError("duplicate_rows cannot exceed rows_in.")
         spec_sha256 = hashlib.sha256(_canonical_json(spec).encode("utf-8")).hexdigest()
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         run_id = str(uuid.uuid4())
