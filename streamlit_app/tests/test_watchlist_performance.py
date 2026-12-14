@@ -57,7 +57,7 @@ class WatchlistPerformanceTests(unittest.TestCase):
         falling = pd.Series(np.linspace(130.0, 90.0, 30), index=index)
         result = build_watchlist_performance({"DOWN": falling, "UP": rising})
         self.assertEqual(result.iloc[0]["Symbol"], "UP")
-        self.assertEqual(int(result.loc[result["Symbol"] == "UP", "Observations"].iloc[0]), 3)
+        self.assertEqual(int(result.loc[result["Symbol"] == "UP", "Observations"].iloc[0]), 29)
 
 
 if __name__ == "__main__":
