@@ -81,6 +81,8 @@ def evaluate_long_flat_signal(
     Position at row t is based only on the forecast made before the corresponding
     next-session return. Turnover is charged on entry, exit and reversals.
     """
+    if isinstance(cost_bps, (bool, np.bool_)):
+        raise ValueError("Transaction cost must be a finite number, not a boolean.")
     try:
         actual = np.asarray(actual_returns, dtype=float).reshape(-1)
         predicted = np.asarray(predicted_returns, dtype=float).reshape(-1)
@@ -148,7 +150,13 @@ def run_walk_forward_factor_discovery(
         raise ValueError("Minimum training size must be from 100 to 2,000.")
     if not isinstance(random_seed, int) or random_seed < 0:
         raise ValueError("Random seed must be a non-negative integer.")
-    if isinstance(transaction_cost_bps, bool) or not np.isfinite(transaction_cost_bps) or not 0 <= transaction_cost_bps <= 500:
+    if isinstance(transaction_cost_bps, (bool, np.bool_)):
+        raise ValueError("Transaction cost must be a finite number, not a boolean.")
+    try:
+        transaction_cost_bps = float(transaction_cost_bps)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Transaction cost must be a finite numeric value.") from None
+    if not np.isfinite(transaction_cost_bps) or not 0 <= transaction_cost_bps <= 500:
         raise ValueError("Transaction cost must be between 0 and 500 basis points.")
     dataset = build_factor_dataset(data)
     split = max(min_train_size, int(len(dataset) * train_fraction))
