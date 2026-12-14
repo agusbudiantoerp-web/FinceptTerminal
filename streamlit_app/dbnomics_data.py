@@ -45,6 +45,38 @@ def normalize_dbnomics_series(periods, values) -> pd.DataFrame:
     return frame.sort_values("Period", kind="stable").reset_index(drop=True)
 
 
+def enrich_dbnomics_series(frame: pd.DataFrame, frequency: str = "Unknown", rolling_window: int = 3) -> pd.DataFrame:
+    """Add frequency-aware changes and rolling context without imputing observations."""
+    required = {"Period", "Value"}
+    if not isinstance(frame, pd.DataFrame) or not required.issubset(frame.columns):
+        raise ValueError("Series frame must contain Period and Value columns.")
+    if isinstance(rolling_window, bool) or not isinstance(rolling_window, int) or not 2 <= rolling_window <= 24:
+        raise ValueError("Rolling window must be an integer between 2 and 24.")
+    result = frame[["Period", "Value"]].copy().reset_index(drop=True)
+    result["Value"] = pd.to_numeric(result["Value"], errors="coerce")
+    if not result["Value"].map(lambda value: pd.notna(value) and math.isfinite(float(value))).all():
+        raise ValueError("Series values must be finite numeric observations.")
+    if result["Period"].isna().any() or result["Period"].astype(str).str.strip().eq("").any():
+        raise ValueError("Series periods must be present.")
+    if result["Period"].astype(str).duplicated().any():
+        raise ValueError("Series periods must be unique before enrichment.")
+    frequency_key = str(frequency).strip().lower()
+    seasonal_lag = {"monthly": 12, "month": 12, "quarterly": 4, "quarter": 4, "annual": 1, "yearly": 1}.get(frequency_key)
+    previous = result["Value"].shift(1)
+    result["Change"] = result["Value"] - previous
+    result["Change %"] = result["Value"].div(previous.where(previous.ne(0))).sub(1.0) * 100.0
+    if seasonal_lag is not None:
+        seasonal = result["Value"].shift(seasonal_lag)
+        result["YoY / Seasonal Change"] = result["Value"] - seasonal
+        result["YoY / Seasonal Change %"] = result["Value"].div(seasonal.where(seasonal.ne(0))).sub(1.0) * 100.0
+    else:
+        result["YoY / Seasonal Change"] = float("nan")
+        result["YoY / Seasonal Change %"] = float("nan")
+    result["Rolling Mean"] = result["Value"].rolling(rolling_window, min_periods=rolling_window).mean()
+    result["Rolling Std"] = result["Value"].rolling(rolling_window, min_periods=rolling_window).std(ddof=1)
+    return result
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def search_dbnomics(query: str, limit: int = 30) -> list[dict]:
     if not isinstance(query, str) or not query.strip():
@@ -115,7 +147,7 @@ def dbnomics_page() -> None:
     selected = st.selectbox("Load a series", choices)
     row = valid.iloc[choices.index(selected)]
     if st.button("LOAD SELECTED SERIES", key="dbnomics_load"):
-        st.session_state["dbnomics_selected"] = [str(row["Provider"]), str(row["Dataset"]), str(row["Series"]), str(row["Name"])]
+        st.session_state["dbnomics_selected"] = [str(row["Provider"]), str(row["Dataset"]), str(row["Series"]), str(row["Name"]), str(row["Frequency"])]
     selected_series = st.session_state.get("dbnomics_selected")
     if selected_series:
         try:
@@ -126,11 +158,22 @@ def dbnomics_page() -> None:
         if frame.empty:
             st.warning("The provider returned no numeric observations for this series.")
             return
+        frequency = selected_series[4] if len(selected_series) > 4 else "Unknown"
+        try:
+            enriched = enrich_dbnomics_series(frame, frequency=frequency)
+        except ValueError as exc:
+            st.error(f"Series diagnostics unavailable: {exc}")
+            return
         st.subheader(selected_series[3] or selected_series[2])
-        st.caption(f"Series ID: {' / '.join(selected_series[:3])} · Retrieved {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
-        fig = px.line(frame, x="Period", y="Value", markers=True, title=selected_series[3] or selected_series[2])
+        st.caption(f"Series ID: {' / '.join(selected_series[:3])} · Frequency: {frequency or 'Not supplied'} · Retrieved {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
+        latest = enriched.iloc[-1]
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Latest provider value", f"{latest['Value']:,.4g}")
+        c2.metric("Latest period change", f"{latest['Change %']:.2f}%" if pd.notna(latest["Change %"]) else "N/A")
+        c3.metric("Seasonal change", f"{latest['YoY / Seasonal Change %']:.2f}%" if pd.notna(latest["YoY / Seasonal Change %"]) else "N/A")
+        fig = px.line(enriched, x="Period", y=["Value", "Rolling Mean"], markers=True, title=selected_series[3] or selected_series[2])
         fig.update_layout(template="plotly_dark", height=430, xaxis_title="Period", yaxis_title="Provider value")
         st.plotly_chart(fig, use_container_width=True)
-        st.dataframe(frame.sort_values("Period", ascending=False), use_container_width=True, hide_index=True)
-        st.download_button("EXPORT SERIES CSV", frame.to_csv(index=False).encode("utf-8"), "dbnomics_series.csv", "text/csv")
+        st.dataframe(enriched.sort_values("Period", ascending=False), use_container_width=True, hide_index=True)
+        st.download_button("EXPORT SERIES CSV", enriched.to_csv(index=False).encode("utf-8"), "dbnomics_series_analytics.csv", "text/csv")
         st.caption("Source: DBnomics API and the selected original statistical provider. Check source metadata for methodology, units, seasonal adjustment, and revision policy.")
