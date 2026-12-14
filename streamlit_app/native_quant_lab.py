@@ -132,13 +132,15 @@ def native_quant_lab_page(history_fn):
     with st.expander("AI FACTOR DISCOVERY · LEAKAGE-AWARE WALK-FORWARD ML", expanded=False):
         st.caption("Train Ridge and Random Forest models on trailing price/volume factors, then evaluate only on a chronological out-of-sample window. This is a research diagnostic, not an execution strategy.")
         with st.form("ai_factor_discovery_form"):
-            f1, f2, f3 = st.columns(3)
+            f1, f2, f3, f4 = st.columns(4)
             with f1:
                 factor_train = float(st.slider("Training share", 0.50, 0.90, 0.70, 0.05, key="factor_train_share"))
             with f2:
                 factor_refit = int(st.select_slider("Refit interval (sessions)", options=[1, 5, 10, 20, 30, 60], value=20, key="factor_refit"))
             with f3:
                 factor_seed = int(st.number_input("Factor model seed", min_value=0, max_value=2_147_483_647, value=42, key="factor_seed"))
+            with f4:
+                factor_cost = float(st.number_input("One-way cost (bps)", min_value=0.0, max_value=500.0, value=10.0, step=1.0, key="factor_cost_bps"))
             factor_run = st.form_submit_button("RUN WALK-FORWARD FACTOR DISCOVERY", type="primary", use_container_width=True)
         if factor_run:
             if not symbol:
@@ -152,12 +154,22 @@ def native_quant_lab_page(history_fn):
                             raise ValueError("No historical data returned for the selected ticker.")
                         factor_result = run_walk_forward_factor_discovery(
                             factor_data, train_fraction=factor_train,
-                            refit_every=factor_refit, random_seed=factor_seed
+                            refit_every=factor_refit, random_seed=factor_seed,
+                            transaction_cost_bps=factor_cost
                         )
                     st.success(f"Walk-forward evaluation complete · {symbol} · {factor_result['test_observations']} untouched OOS observations")
                     import pandas as pd
                     metrics_df = pd.DataFrame(factor_result["metrics"])
                     st.dataframe(metrics_df, use_container_width=True, hide_index=True)
+                    st.subheader("Out-of-sample long/flat signal diagnostics")
+                    signal_rows = [{"model": name, **metrics} for name, metrics in factor_result["signal_metrics"].items()]
+                    st.dataframe(pd.DataFrame(signal_rows), use_container_width=True, hide_index=True)
+                    st.caption(f"Paper-signal assumptions: long when predicted next-session return is positive, otherwise cash; one-way turnover cost {factor_result['transaction_cost_bps']:.1f} bps. No leverage, shorting, borrow, taxes, market impact or capacity model.")
+                    signal_tabs = st.tabs(list(factor_result["signal_curves"]))
+                    for signal_tab, (model_name, curve) in zip(signal_tabs, factor_result["signal_curves"].items()):
+                        with signal_tab:
+                            st.line_chart(curve[["equity"]], use_container_width=True)
+                            st.download_button(f"EXPORT {model_name.upper()} NET SIGNAL CURVE", curve.to_csv(index=False).encode(), f"ulil_{model_name.lower().replace(' ', '_')}_signal_curve.csv", "text/csv", key=f"factor_signal_export_{model_name.lower().replace(' ', '_')}")
                     st.subheader("Out-of-sample predicted vs realized next-session returns")
                     pred_df = factor_result["predictions"].copy()
                     pred_df.index = pd.to_datetime(pred_df.index)
