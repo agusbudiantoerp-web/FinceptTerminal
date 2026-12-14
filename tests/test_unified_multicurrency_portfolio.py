@@ -153,3 +153,9 @@ def test_nav_cash_difference_uses_only_base_currency_cash_not_total_fx_cash():
 def test_nav_cash_difference_is_none_when_fx_base_cash_not_supplied():
     nav = build_institutional_nav_bridge("OMS_LEDGER", 1000.0, 151000.0, 250000.0, "IDR")
     assert nav["cash_reconciliation_difference"] is None
+
+
+def test_nav_cannot_be_controlled_without_explicit_base_cash_reconciliation_value():
+    nav = build_institutional_nav_bridge("OMS_LEDGER", 1000.0, 151000.0, 250000.0, "IDR", "MATCHED")
+    assert nav["nav_control_status"] == "REVIEW_REQUIRED"
+    assert nav["cash_reconciliation_difference"] is None
