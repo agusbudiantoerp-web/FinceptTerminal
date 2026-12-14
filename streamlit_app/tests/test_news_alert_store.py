@@ -7,7 +7,7 @@ import pandas as pd
 from streamlit_app.news_alert_store import (
     add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events,
     list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled,
-    set_news_alert_match_mode,
+    set_news_alert_match_mode, set_news_alert_events_acknowledged,
 )
 
 
@@ -153,6 +153,40 @@ class NewsAlertStoreTests(unittest.TestCase):
         )
         self.assertTrue(remove_news_alert_rule(rule_id, self.db))
         self.assertTrue(list_news_alert_events(db_path=self.db).empty)
+
+    def test_alert_events_can_be_acknowledged_and_reopened(self):
+        add_news_alert_rule("central bank", self.db)
+        evaluate_news_alert_rules(pd.DataFrame([{"Headline": "Central bank holds rates", "URL": "https://example.com/rates"}]), self.db)
+        events = list_news_alert_events(db_path=self.db)
+        event_id = int(events.iloc[0]["Event ID"])
+        self.assertEqual(int(events.iloc[0]["Acknowledged"]), 0)
+        self.assertEqual(set_news_alert_events_acknowledged([event_id], True, self.db), 1)
+        acknowledged = list_news_alert_events(db_path=self.db)
+        self.assertEqual(int(acknowledged.iloc[0]["Acknowledged"]), 1)
+        self.assertTrue(pd.notna(acknowledged.iloc[0]["Acknowledged At UTC"]))
+        self.assertEqual(set_news_alert_events_acknowledged([event_id], False, self.db), 1)
+        reopened = list_news_alert_events(db_path=self.db)
+        self.assertEqual(int(reopened.iloc[0]["Acknowledged"]), 0)
+        self.assertTrue(pd.isna(reopened.iloc[0]["Acknowledged At UTC"]))
+
+    def test_alert_event_acknowledgement_validates_ids_and_state(self):
+        add_news_alert_rule("central bank", self.db)
+        evaluate_news_alert_rules(pd.DataFrame([{"Headline": "Central bank holds rates"}]), self.db)
+        for ids in (None, [], "", [True], [0], [1.5], [None]):
+            with self.subTest(ids=ids):
+                with self.assertRaises(ValueError):
+                    set_news_alert_events_acknowledged(ids, True, self.db)
+        with self.assertRaises(ValueError):
+            set_news_alert_events_acknowledged([1], 1, self.db)
+        self.assertEqual(set_news_alert_events_acknowledged([999], True, self.db), 0)
+
+    def test_alert_acknowledgement_migration_is_idempotent(self):
+        add_news_alert_rule("central bank", self.db)
+        evaluate_news_alert_rules(pd.DataFrame([{"Headline": "Central bank holds rates"}]), self.db)
+        first = list_news_alert_events(db_path=self.db)
+        second = list_news_alert_events(db_path=self.db)
+        self.assertEqual(first.columns.tolist(), second.columns.tolist())
+        self.assertEqual(len(second), 1)
 
     def test_validation(self):
         with self.assertRaises(ValueError):

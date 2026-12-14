@@ -37,6 +37,9 @@ def _connect(db_path):
     columns = {row[1] for row in con.execute("PRAGMA table_info(news_alert_rules)")}
     if "match_mode" not in columns:
         con.execute("ALTER TABLE news_alert_rules ADD COLUMN match_mode TEXT NOT NULL DEFAULT 'phrase'")
+    event_columns = {row[1] for row in con.execute("PRAGMA table_info(news_alert_events)")}
+    if "acknowledged_at" not in event_columns:
+        con.execute("ALTER TABLE news_alert_events ADD COLUMN acknowledged_at TEXT")
     return con
 
 
@@ -200,6 +203,33 @@ def evaluate_news_alert_rules(news, db_path):
     )
 
 
+def set_news_alert_events_acknowledged(event_ids, acknowledged, db_path):
+    if not isinstance(acknowledged, bool):
+        raise ValueError("Acknowledged state must be boolean.")
+    if isinstance(event_ids, (str, bytes)) or not isinstance(event_ids, (list, tuple, set)) or not event_ids:
+        raise ValueError("Event IDs must be a non-empty list, tuple or set of positive integers.")
+    normalized = []
+    for value in event_ids:
+        if isinstance(value, bool):
+            raise ValueError("Event IDs must be positive integers.")
+        try:
+            number = int(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Event IDs must be positive integers.") from exc
+        if str(value).strip() not in {str(number), f"+{number}"} or number < 1:
+            raise ValueError("Event IDs must be positive integers.")
+        if number not in normalized:
+            normalized.append(number)
+    placeholders = ",".join("?" for _ in normalized)
+    timestamp = "CURRENT_TIMESTAMP" if acknowledged else "NULL"
+    with _connect(db_path) as con:
+        cur = con.execute(
+            f"UPDATE news_alert_events SET acknowledged_at={timestamp} WHERE event_id IN ({placeholders})",
+            tuple(normalized),
+        )
+        return cur.rowcount
+
+
 def list_news_alert_events(limit=200, db_path=".ulil_news/news_alerts.sqlite3"):
     if isinstance(limit, bool):
         raise ValueError("Limit must be an integer from 1 to 1000.")
@@ -212,11 +242,13 @@ def list_news_alert_events(limit=200, db_path=".ulil_news/news_alerts.sqlite3"):
     with _connect(db_path) as con:
         rows = con.execute(
             "SELECT e.event_id AS 'Event ID',r.keyword AS Keyword,e.headline AS Headline,"
-            "e.url AS URL,e.published AS Published,e.matched_at AS 'Matched At UTC' "
+            "e.url AS URL,e.published AS Published,e.matched_at AS 'Matched At UTC',"
+            "CASE WHEN e.acknowledged_at IS NULL THEN 0 ELSE 1 END AS Acknowledged,"
+            "e.acknowledged_at AS 'Acknowledged At UTC' "
             "FROM news_alert_events e JOIN news_alert_rules r ON r.rule_id=e.rule_id "
             "ORDER BY e.event_id DESC LIMIT ?", (parsed_limit,)
         ).fetchall()
     return pd.DataFrame(
         [dict(row) for row in rows],
-        columns=["Event ID", "Keyword", "Headline", "URL", "Published", "Matched At UTC"],
+        columns=["Event ID", "Keyword", "Headline", "URL", "Published", "Matched At UTC", "Acknowledged", "Acknowledged At UTC"],
     )

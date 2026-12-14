@@ -8,9 +8,9 @@ import plotly.express as px
 import streamlit as st
 
 try:
-    from .news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled, set_news_alert_match_mode
+    from .news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled, set_news_alert_match_mode, set_news_alert_events_acknowledged
 except ImportError:
-    from news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled, set_news_alert_match_mode
+    from news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled, set_news_alert_match_mode, set_news_alert_events_acknowledged
 
 try:
     from .intelligence import _gdelt_headlines, _google_news_rss, enrich_news_frame
@@ -297,7 +297,24 @@ def news_workspace_page(history, close_series, fmt):
         events = list_news_alert_events(db_path=alert_db)
         if not events.empty:
             st.subheader("Persistent matched headline history")
-            st.dataframe(events, use_container_width=True, hide_index=True, column_config={"URL": st.column_config.LinkColumn("Article", display_text="Open")})
+            pending_count = int(events["Acknowledged"].eq(0).sum())
+            acknowledged_count = int(events["Acknowledged"].eq(1).sum())
+            m1, m2 = st.columns(2)
+            m1.metric("NEEDS FOLLOW-UP", f"{pending_count:,}")
+            m2.metric("ACKNOWLEDGED", f"{acknowledged_count:,}")
+            st.dataframe(events, use_container_width=True, hide_index=True, column_config={"URL": st.column_config.LinkColumn("Article", display_text="Open"), "Acknowledged": st.column_config.CheckboxColumn("Acknowledged")})
+            with st.form("niw_alert_event_ack_form"):
+                event_ids = st.multiselect("Alert event IDs", events["Event ID"].astype(int).tolist(), key="niw_ack_event_ids")
+                ack_col, reopen_col = st.columns(2)
+                acknowledge = ack_col.form_submit_button("ACKNOWLEDGE SELECTED")
+                reopen = reopen_col.form_submit_button("REOPEN SELECTED")
+            if acknowledge or reopen:
+                try:
+                    changed = set_news_alert_events_acknowledged(event_ids, bool(acknowledge), alert_db)
+                    st.success(f"{changed} alert event(s) updated.")
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
             st.download_button("EXPORT NEWS ALERT HISTORY CSV", events.to_csv(index=False).encode("utf-8"), "ulil_news_alert_history.csv", "text/csv")
         st.caption("SQLite uses ULIL_NEWS_ALERT_DB or .ulil_news. Cloud filesystems may be ephemeral without persistent storage.")
     st.caption("News content remains with its publisher. Headlines may be syndicated, stale or incomplete. Sentiment tags are lexical heuristics; ticker matching is query-based, and market returns are not causal attribution.")
