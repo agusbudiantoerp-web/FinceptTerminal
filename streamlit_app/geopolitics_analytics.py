@@ -94,6 +94,46 @@ def build_geopolitical_attention(frame: pd.DataFrame) -> dict:
     }
 
 
+
+def summarize_media_attention_trends(frame: pd.DataFrame, window_days: int = 7) -> dict:
+    """Compare recent headline volume with the preceding equal-length period."""
+    if isinstance(window_days, bool) or not isinstance(window_days, int) or not 2 <= window_days <= 30:
+        raise ValueError("Attention window must be an integer from 2 to 30 days.")
+    articles = normalize_gdelt_articles(frame)
+    dated = articles.dropna(subset=["Published"]).copy()
+    if dated.empty:
+        return {
+            "daily": pd.DataFrame(columns=["Date", "Articles", "Rolling Average"]),
+            "topic_trend": pd.DataFrame(columns=["Topic", "Recent Articles", "Prior Articles", "Change"]),
+            "recent_articles": 0, "prior_articles": 0, "change_pct": None,
+            "recent_sources": 0, "prior_sources": 0, "dated_articles": 0,
+        }
+    dated["Date"] = dated["Published"].dt.floor("D")
+    daily = dated.groupby("Date").size().rename("Articles").asfreq("D", fill_value=0).reset_index()
+    daily["Rolling Average"] = daily["Articles"].rolling(window_days, min_periods=1).mean()
+    last_day = daily["Date"].max()
+    recent_start = last_day - pd.Timedelta(days=window_days - 1)
+    prior_start = recent_start - pd.Timedelta(days=window_days)
+    recent = dated[dated["Date"].between(recent_start, last_day)]
+    prior = dated[dated["Date"].between(prior_start, recent_start - pd.Timedelta(days=1))]
+    recent_count, prior_count = len(recent), len(prior)
+    change = ((recent_count / prior_count) - 1) * 100 if prior_count else None
+    topic_recent = recent.groupby("Topic").size().rename("Recent Articles")
+    topic_prior = prior.groupby("Topic").size().rename("Prior Articles")
+    topic = pd.concat([topic_recent, topic_prior], axis=1).fillna(0).astype(int).reset_index()
+    topic["Change"] = topic["Recent Articles"] - topic["Prior Articles"]
+    topic = topic.sort_values(["Recent Articles", "Topic"], ascending=[False, True]).reset_index(drop=True)
+    return {
+        "daily": daily, "topic_trend": topic,
+        "recent_articles": int(recent_count), "prior_articles": int(prior_count),
+        "change_pct": float(change) if change is not None else None,
+        "recent_sources": int(recent.loc[recent["Source"] != "", "Source"].nunique()),
+        "prior_sources": int(prior.loc[prior["Source"] != "", "Source"].nunique()),
+        "dated_articles": int(len(dated)), "window_days": window_days,
+        "recent_period": f"{recent_start.date()} to {last_day.date()}",
+        "prior_period": f"{prior_start.date()} to {(recent_start - pd.Timedelta(days=1)).date()}",
+    }
+
 def geopolitics_analytics_page(search_fn) -> None:
     st.title("GEOPOLITICS & MARITIME INTELLIGENCE")
     st.caption("GDELT open-source media discovery with transparent topic, country, source-diversity and publication-time diagnostics.")
@@ -143,7 +183,7 @@ def geopolitics_analytics_page(search_fn) -> None:
     d.metric("DATED HEADLINES", f"{result['dated_share_pct']:.1f}%")
     st.caption(f"Source concentration HHI: {result['source_hhi']:.0f} (descriptive media-source concentration, not market concentration or event severity).")
 
-    overview, themes, geography, evidence = st.tabs(["Attention Overview", "Topic Classification", "Countries & Sources", "Evidence Register"])
+    overview, trends, themes, geography, evidence = st.tabs(["Attention Overview", "Attention Shifts", "Topic Classification", "Countries & Sources", "Evidence Register"])
     with overview:
         if not result["daily_counts"].empty:
             fig = px.line(result["daily_counts"], x="Date", y="Articles", markers=True, title="Headline publication volume by UTC date")
@@ -153,6 +193,23 @@ def geopolitics_analytics_page(search_fn) -> None:
             fig = px.bar(result["topic_counts"], x="Topic", y="Articles", title="Classified headline volume")
             fig.update_layout(template="plotly_dark", height=340, xaxis_tickangle=-25)
             st.plotly_chart(fig, use_container_width=True)
+    with trends:
+        window_days = st.slider("Comparison window (calendar days)", 2, 30, 7, key="geo_attention_window")
+        trend = summarize_media_attention_trends(raw, int(window_days))
+        x1, x2, x3, x4 = st.columns(4)
+        x1.metric("RECENT HEADLINES", f"{trend['recent_articles']:,}", help=trend.get("recent_period", ""))
+        x2.metric("PRIOR HEADLINES", f"{trend['prior_articles']:,}", help=trend.get("prior_period", ""))
+        x3.metric("HEADLINE VOLUME CHANGE", f"{trend['change_pct']:+.1f}%" if trend["change_pct"] is not None else "N/A", help="Unavailable when the prior comparison window contains no dated headlines.")
+        x4.metric("UNIQUE RECENT SOURCES", f"{trend['recent_sources']:,}", help=f"Prior window: {trend['prior_sources']:,} unique sources.")
+        if not trend["daily"].empty:
+            fig = px.bar(trend["daily"], x="Date", y="Articles", title="Daily headline volume with rolling average")
+            fig.add_scatter(x=trend["daily"]["Date"], y=trend["daily"]["Rolling Average"], mode="lines", name=f"{window_days}-day average")
+            fig.update_layout(template="plotly_dark", height=360)
+            st.plotly_chart(fig, use_container_width=True)
+        st.subheader("Topic attention: recent vs prior window")
+        st.dataframe(trend["topic_trend"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT ATTENTION TREND CSV", trend["daily"].to_csv(index=False).encode("utf-8"), "ulil_geopolitical_attention_trend.csv", "text/csv")
+        st.caption("Windows use calendar days and publication timestamps. A missing prior-period baseline is reported as N/A, not zero growth. Changes reflect media coverage only, not incident frequency, severity, probability or causal impact.")
     with themes:
         st.dataframe(result["topic_counts"], use_container_width=True, hide_index=True)
         st.caption("Classification is deterministic keyword tagging of headline text. Categories can overlap conceptually; the first matching category is assigned.")
