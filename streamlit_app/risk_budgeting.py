@@ -101,15 +101,22 @@ def risk_contribution(returns: pd.DataFrame, weights, ridge: float = 1e-8,
     component = w * (cov @ w) / sigma
     marginal = (cov @ w) / sigma
     annual = np.sqrt(float(annualization_periods))
+    standalone_volatility = np.sqrt(np.maximum(np.diag(cov), 0.0)) * annual
+    weighted_standalone_volatility = float(w @ standalone_volatility)
+    diversification_ratio = weighted_standalone_volatility / (sigma * annual)
+    diversification_benefit = weighted_standalone_volatility - sigma * annual
     table = pd.DataFrame({
         "Ticker": frame.columns,
         "Weight %": w * 100,
-        "Standalone Volatility %": frame.std(ddof=1).to_numpy() * annual * 100,
+        "Standalone Volatility %": standalone_volatility * 100,
         "Marginal Risk Contribution": marginal * annual,
         "Component Risk Contribution %": component / sigma * 100,
         "Component Volatility Contribution %": component * annual * 100,
     })
     return {"weights": w, "covariance": cov, "portfolio_volatility": sigma * annual,
+            "weighted_standalone_volatility": weighted_standalone_volatility,
+            "diversification_ratio": diversification_ratio,
+            "diversification_benefit": diversification_benefit,
             "contributions": table, "observations": len(frame), "returns": frame,
             "covariance_method": covariance_method, "half_life": float(half_life),
             "annualization_periods": int(annualization_periods)}
