@@ -11,7 +11,7 @@
     {
       "name": "Markets",
       "category": "Core",
-      "scope": "Cross-asset market overview, movers, market depth and heatmaps; historical cross-sectional breadth time series from selected ticker universes with daily advances/declines/unchanged, net advances, cumulative Advance-Decline Line, 19/39 EMA McClellan Oscillator, percentage above MA50/MA200, 52-week new highs/lows requiring a full prior 252-session window, minimum coverage controls, diagnostics and CSV export; new-high/low differential, 10-session smoothed differential and new high-low index with explicit missing values when a full 252-session comparison window is unavailable",
+      "scope": "Cross-asset market overview, movers, market depth and heatmaps; historical cross-sectional breadth time series from selected ticker universes with daily advances/declines/unchanged, net advances, cumulative Advance-Decline Line, 19/39 EMA McClellan Oscillator, percentage above MA50/MA200, 52-week new highs/lows requiring a full prior 252-session window, minimum coverage controls, diagnostics and CSV export; new-high/low differential, 10-session smoothed differential and new high-low index with explicit missing values when a full 252-session comparison window is unavailable; configurable minimum daily return coverage with explicit return-coverage counts, advancer/decliner/unchanged participation percentages and advance-decline ratio time series with missing-value handling when no declines are observed",
       "status": "partial"
     },
     {

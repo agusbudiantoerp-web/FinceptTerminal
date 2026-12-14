@@ -82,11 +82,16 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
     prices = pd.concat(normalized, axis=1).sort_index()
     returns = prices.pct_change(fill_method=None)
     coverage = prices.notna().sum(axis=1)
-    advances = (returns > 0).sum(axis=1).where(coverage >= min_coverage)
-    declines = (returns < 0).sum(axis=1).where(coverage >= min_coverage)
-    unchanged = (returns == 0).sum(axis=1).where(coverage >= min_coverage)
+    return_coverage = returns.notna().sum(axis=1)
+    advances = (returns > 0).sum(axis=1).where(return_coverage >= min_coverage)
+    declines = (returns < 0).sum(axis=1).where(return_coverage >= min_coverage)
+    unchanged = (returns == 0).sum(axis=1).where(return_coverage >= min_coverage)
     net_advances = (advances - declines).astype(float)
-    net_advances = net_advances.where(coverage >= min_coverage)
+    net_advances = net_advances.where(return_coverage >= min_coverage)
+    advance_decline_ratio = (advances / declines.replace(0, np.nan)).where(return_coverage >= min_coverage)
+    pct_advancers = (advances / return_coverage.replace(0, np.nan) * 100).where(return_coverage >= min_coverage)
+    pct_decliners = (declines / return_coverage.replace(0, np.nan) * 100).where(return_coverage >= min_coverage)
+    pct_unchanged = (unchanged / return_coverage.replace(0, np.nan) * 100).where(return_coverage >= min_coverage)
     ad_line = net_advances.fillna(0).cumsum()
     ema19 = net_advances.ewm(span=19, adjust=False, min_periods=1).mean()
     ema39 = net_advances.ewm(span=39, adjust=False, min_periods=1).mean()
@@ -112,9 +117,14 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
     high_low_differential_10d = high_low_differential.rolling(10, min_periods=10).mean()
     result = pd.DataFrame({
         "Coverage": coverage,
+        "Return Coverage": return_coverage,
         "Advancers": advances,
         "Decliners": declines,
         "Unchanged": unchanged,
+        "Advance-Decline Ratio": advance_decline_ratio,
+        "% Advancers": pct_advancers,
+        "% Decliners": pct_decliners,
+        "% Unchanged": pct_unchanged,
         "Net Advances": net_advances,
         "Advance-Decline Line": ad_line,
         "McClellan Oscillator": ema19 - ema39,
@@ -150,6 +160,10 @@ def market_breadth_page(history_fn):
         st.info("Masukkan ticker untuk menghitung breadth.")
         return
 
+    coverage_percent = st.slider(
+        "Minimum daily return coverage (%)", min_value=25, max_value=100, value=25, step=5,
+        help="Minimum share of successfully loaded tickers that must have a valid daily return before a breadth observation is published.",
+    )
     if st.button("CALCULATE MARKET BREADTH", type="primary", key="run_market_breadth"):
         rows = []
         diagnostics = []
@@ -177,7 +191,7 @@ def market_breadth_page(history_fn):
         st.session_state["market_breadth_diagnostics"] = pd.DataFrame(diagnostics)
         try:
             st.session_state["market_breadth_timeseries"] = calculate_breadth_timeseries(
-                price_histories, min_coverage=max(2, int(np.ceil(len(price_histories) * 0.25)))
+                price_histories, min_coverage=max(2, int(np.ceil(len(price_histories) * coverage_percent / 100)))
             )
         except ValueError:
             st.session_state["market_breadth_timeseries"] = pd.DataFrame()
@@ -227,7 +241,9 @@ def market_breadth_page(history_fn):
     breadth_history = st.session_state.get("market_breadth_timeseries", pd.DataFrame())
     if not breadth_history.empty:
         st.subheader("Historical market internals")
-        st.caption("Daily cross-sectional indicators from the requested ticker universe. Minimum daily coverage is 25% of successfully loaded tickers (at least two).")
+        st.caption(f"Daily cross-sectional indicators from the requested ticker universe. Minimum daily return coverage is {coverage_percent}% of successfully loaded tickers (at least two).")
+        st.line_chart(breadth_history[["% Advancers", "% Decliners", "% Unchanged"]], use_container_width=True)
+        st.line_chart(breadth_history[["Advance-Decline Ratio"]], use_container_width=True)
         st.line_chart(breadth_history[["Advance-Decline Line"]], use_container_width=True)
         st.line_chart(breadth_history[["McClellan Oscillator"]], use_container_width=True)
         st.line_chart(breadth_history[["% Above MA50", "% Above MA200"]], use_container_width=True)
