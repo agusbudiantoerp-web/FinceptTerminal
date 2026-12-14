@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import sqlite3
 import pandas as pd
 import streamlit as st
 
@@ -91,6 +97,110 @@ def build_consolidated_nav(oms: dict, fx: dict, price_marks: pd.DataFrame,
     }
 
 
+
+def nav_snapshot_db_path() -> Path:
+    configured = os.environ.get("ULIL_NAV_SNAPSHOT_DB", "").strip()
+    return Path(configured).expanduser() if configured else Path(".ulil_nav") / "nav_snapshots.sqlite3"
+
+
+def initialize_nav_snapshot_store(path: str | Path | None = None) -> None:
+    target = Path(path) if path is not None else nav_snapshot_db_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(str(target), timeout=20) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("""CREATE TABLE IF NOT EXISTS nav_snapshots (
+            snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            snapshot_key TEXT NOT NULL UNIQUE, oms_account_id TEXT NOT NULL,
+            fx_account_id TEXT NOT NULL, as_of TEXT NOT NULL, payload_json TEXT NOT NULL,
+            previous_hash TEXT NOT NULL, record_hash TEXT NOT NULL, created_utc TEXT NOT NULL)""")
+        conn.execute("""CREATE INDEX IF NOT EXISTS idx_nav_snapshot_scope
+            ON nav_snapshots(oms_account_id, fx_account_id, snapshot_id)""")
+
+
+def _nav_snapshot_payload(oms_account_id: str, fx_account_id: str, as_of: date, result: dict) -> dict:
+    if not isinstance(as_of, date):
+        raise ValueError("NAV snapshot date must be a date.")
+    payload = {
+        "oms_account_id": str(oms_account_id or "").strip().upper(),
+        "fx_account_id": str(fx_account_id or "").strip().upper(),
+        "as_of": as_of.isoformat(),
+        "base_currency": str(result.get("base_currency", "")).strip().upper(),
+        "cash_source": str(result.get("cash_source", "")).strip().upper(),
+        "cash_value": float(result["cash_value"]), "security_value": float(result["security_value"]),
+        "nav": float(result["nav"]), "total_cost": float(result["total_cost"]),
+        "total_unrealized": float(result["total_unrealized"]),
+        "cash_reconciliation": str(result["cash_reconciliation"]).strip().upper(),
+        "cash_difference": float(result["cash_difference"]), "stale_count": int(result["stale_count"]),
+    }
+    if not payload["oms_account_id"] or not payload["fx_account_id"] or not payload["base_currency"]:
+        raise ValueError("Account IDs and base currency are required for a NAV snapshot.")
+    if payload["cash_source"] not in {"OMS", "FX_LEDGER"}:
+        raise ValueError("Invalid NAV cash source.")
+    numeric = ("cash_value", "security_value", "nav", "total_cost", "total_unrealized", "cash_difference")
+    if not all(math.isfinite(payload[key]) for key in numeric):
+        raise ValueError("NAV snapshot values must be finite.")
+    if payload["stale_count"] < 0 or payload["nav"] <= 0:
+        raise ValueError("NAV must be positive and stale count cannot be negative.")
+    return payload
+
+
+def save_nav_snapshot(oms_account_id: str, fx_account_id: str, as_of: date,
+                      result: dict, path: str | Path | None = None) -> dict:
+    payload = _nav_snapshot_payload(oms_account_id, fx_account_id, as_of, result)
+    payload_json = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    snapshot_key = "|".join((payload["oms_account_id"], payload["fx_account_id"],
+                             payload["as_of"], payload["cash_source"]))
+    initialize_nav_snapshot_store(path)
+    target = Path(path) if path is not None else nav_snapshot_db_path()
+    with sqlite3.connect(str(target), timeout=20) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT payload_json, record_hash FROM nav_snapshots WHERE snapshot_key=?",
+                                (snapshot_key,)).fetchone()
+        if existing:
+            if existing[0] != payload_json:
+                raise ValueError("Snapshot key already exists with different NAV values; use a new valuation date.")
+            return {"status": "EXISTS", "snapshot_key": snapshot_key, "record_hash": existing[1]}
+        previous = conn.execute("""SELECT record_hash FROM nav_snapshots
+            WHERE oms_account_id=? AND fx_account_id=? ORDER BY snapshot_id DESC LIMIT 1""",
+            (payload["oms_account_id"], payload["fx_account_id"])).fetchone()
+        previous_hash = previous[0] if previous else "GENESIS"
+        created_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        record_hash = hashlib.sha256("|".join((previous_hash, payload_json, created_utc)).encode("utf-8")).hexdigest()
+        conn.execute("""INSERT INTO nav_snapshots
+            (snapshot_key, oms_account_id, fx_account_id, as_of, payload_json, previous_hash, record_hash, created_utc)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (snapshot_key, payload["oms_account_id"], payload["fx_account_id"], payload["as_of"],
+             payload_json, previous_hash, record_hash, created_utc))
+    return {"status": "SAVED", "snapshot_key": snapshot_key, "record_hash": record_hash}
+
+
+def list_nav_snapshots(oms_account_id: str, fx_account_id: str, path: str | Path | None = None) -> pd.DataFrame:
+    initialize_nav_snapshot_store(path)
+    target = Path(path) if path is not None else nav_snapshot_db_path()
+    with sqlite3.connect(str(target), timeout=20) as conn:
+        rows = conn.execute("""SELECT snapshot_id, as_of, payload_json, previous_hash, record_hash, created_utc
+            FROM nav_snapshots WHERE oms_account_id=? AND fx_account_id=? ORDER BY snapshot_id DESC""",
+            (str(oms_account_id).strip().upper(), str(fx_account_id).strip().upper())).fetchall()
+    return pd.DataFrame([{"Snapshot ID": r[0], **json.loads(r[2]), "Previous Hash": r[3],
+                          "Record Hash": r[4], "Created UTC": r[5]} for r in rows])
+
+
+def verify_nav_snapshot_chain(oms_account_id: str, fx_account_id: str, path: str | Path | None = None) -> dict:
+    initialize_nav_snapshot_store(path)
+    target = Path(path) if path is not None else nav_snapshot_db_path()
+    with sqlite3.connect(str(target), timeout=20) as conn:
+        rows = conn.execute("""SELECT payload_json, previous_hash, record_hash, created_utc
+            FROM nav_snapshots WHERE oms_account_id=? AND fx_account_id=? ORDER BY snapshot_id""",
+            (str(oms_account_id).strip().upper(), str(fx_account_id).strip().upper())).fetchall()
+    previous = "GENESIS"
+    for index, (payload_json, previous_hash, record_hash, created_utc) in enumerate(rows, start=1):
+        expected = hashlib.sha256("|".join((previous, payload_json, created_utc)).encode("utf-8")).hexdigest()
+        if previous_hash != previous or record_hash != expected:
+            return {"status": "FAIL", "verified_records": index - 1, "total_records": len(rows), "failed_record": index}
+        previous = record_hash
+    return {"status": "PASS", "verified_records": len(rows), "total_records": len(rows), "failed_record": None}
+
+
 def institutional_nav_consolidation_page() -> None:
     from portfolio_ledger import list_accounts as list_oms_accounts, account_snapshot as oms_snapshot
     from fx_cash_ledger import list_accounts as list_fx_accounts, account_snapshot as fx_snapshot
@@ -153,3 +263,30 @@ def institutional_nav_consolidation_page() -> None:
         "Stale Inputs":result["stale_count"]}])
     st.download_button("EXPORT NAV CONTROL SUMMARY", summary.to_csv(index=False).encode(),
                        "ulil_consolidated_nav_summary.csv", "text/csv")
+
+    st.subheader("NAV snapshot history & integrity audit")
+    st.caption("Snapshot tersimpan di SQLite lokal. Hash berantai mendeteksi perubahan record; bukan tanda tangan digital atau pengganti backup eksternal.")
+    if st.button("SAVE NAV SNAPSHOT", key="ulil_save_nav_snapshot"):
+        try:
+            saved = save_nav_snapshot(oid, fid, as_of, result)
+            if saved["status"] == "SAVED":
+                st.success(f'Snapshot tersimpan · SHA-256 {saved["record_hash"][:16]}…')
+            else:
+                st.info("Snapshot identik sudah ada; tidak dibuat duplikat.")
+        except (ValueError, sqlite3.Error, OSError) as exc:
+            st.error(f"Gagal menyimpan snapshot: {exc}")
+    history = list_nav_snapshots(oid, fid)
+    integrity = verify_nav_snapshot_chain(oid, fid)
+    audit_col, count_col = st.columns(2)
+    audit_col.metric("SNAPSHOT CHAIN", integrity["status"])
+    count_col.metric("SAVED SNAPSHOTS", integrity["total_records"])
+    if integrity["status"] != "PASS":
+        st.error(f'Integritas riwayat gagal pada record {integrity["failed_record"]}.')
+    elif integrity["total_records"]:
+        st.success(f'{integrity["verified_records"]} snapshot terverifikasi.')
+    if not history.empty:
+        st.dataframe(history.drop(columns=["Previous Hash", "Record Hash"]),
+                     use_container_width=True, hide_index=True)
+        st.download_button("EXPORT NAV SNAPSHOT HISTORY", history.to_csv(index=False).encode("utf-8"),
+                           "ulil_nav_snapshot_history.csv", "text/csv")
+
