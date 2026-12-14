@@ -81,6 +81,11 @@ def calculate_factor_scores(
             / available_weight.where(available_weight > 0)
         )
     data["Available Factors"] = data[score_cols].notna().sum(axis=1)
+    contribution_cols = [f"{name} Weighted Contribution" for name in factor_names]
+    data["Weighted Contribution Total"] = data[contribution_cols].sum(axis=1, min_count=1)
+    data["Contribution Reconciliation Difference"] = (
+        data["Weighted Contribution Total"] - data["Composite Factor Score"]
+    )
     data.loc[data["Available Factors"] < min_factors, "Composite Factor Score"] = np.nan
     data = data.sort_values(["Composite Factor Score", "Ticker"], ascending=[False, True], na_position="last")
     data["Factor Rank"] = pd.Series(
@@ -122,6 +127,11 @@ def calculate_factor_scores(
                 data[factor_column] * normalized_weights[name]
                 / sector_available_weight.where(sector_available_weight > 0)
             )
+        sector_contribution_cols = [f"Sector Relative {name} Weighted Contribution" for name in factor_names]
+        data["Sector Relative Weighted Contribution Total"] = data[sector_contribution_cols].sum(axis=1, min_count=1)
+        data["Sector Relative Contribution Reconciliation Difference"] = (
+            data["Sector Relative Weighted Contribution Total"] - data["Sector Relative Composite Score"]
+        )
         data["Sector Relative Available Factors"] = data[sector_score_cols].notna().sum(axis=1)
         data.loc[data["Sector Relative Available Factors"] < min_factors,
                  "Sector Relative Composite Score"] = np.nan
@@ -131,6 +141,8 @@ def calculate_factor_scores(
     else:
         data["Sector Relative Composite Score"] = np.nan
         data["Sector Relative Available Factors"] = 0
+        data["Sector Relative Weighted Contribution Total"] = np.nan
+        data["Sector Relative Contribution Reconciliation Difference"] = np.nan
         data["Sector Relative Rank"] = np.nan
     return data.reset_index(drop=True)
 
@@ -252,7 +264,8 @@ def advanced_factor_screener_page() -> None:
                     "Available Factors", "Sector Relative Available Factors",
                     "Momentum Score", "Value Score", "Quality Score", "Low Volatility Score",
                     "Momentum Weighted Contribution", "Value Weighted Contribution",
-                    "Quality Weighted Contribution", "Low Volatility Weighted Contribution"]
+                    "Quality Weighted Contribution", "Low Volatility Weighted Contribution",
+                    "Weighted Contribution Total", "Contribution Reconciliation Difference"]
     st.dataframe(view[[c for c in display_cols if c in view.columns]], use_container_width=True, hide_index=True)
     st.subheader("Sector-relative factor ranking")
     sector_view = view.dropna(subset=["Sector Relative Composite Score"]).sort_values(
@@ -264,7 +277,9 @@ def advanced_factor_screener_page() -> None:
                           "Sector Relative Momentum Weighted Contribution",
                           "Sector Relative Value Weighted Contribution",
                           "Sector Relative Quality Weighted Contribution",
-                          "Sector Relative Low Volatility Weighted Contribution"]
+                          "Sector Relative Low Volatility Weighted Contribution",
+                          "Sector Relative Weighted Contribution Total",
+                          "Sector Relative Contribution Reconciliation Difference"]
         st.dataframe(sector_view[[column for column in sector_display if column in sector_view]],
                      use_container_width=True, hide_index=True)
         sector_top = (sector_view.sort_values("Sector Relative Composite Score", ascending=False)
