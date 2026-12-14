@@ -11,6 +11,7 @@ from counterparty_risk_intelligence import (
     build_xva_stress_scenarios,
     evaluate_counterparty_concentration_limits,
     xva_sensitivity_analysis,
+    summarize_wrong_way_stress_attribution,
 )
 
 
@@ -73,19 +74,20 @@ def counterparty_risk_intelligence_page():
             netting = calculate_netting_exposure(trades, pfe_multiplier)
             xva_profile, xva_summary = calculate_xva(profile)
             wrong_way = wrong_way_risk_stress(profile, ee_multiplier, pd_multiplier, lgd_uplift)
+            wrong_way_attribution = summarize_wrong_way_stress_attribution(wrong_way)
             counterparty_summary = summarize_counterparty_exposure(netting)
             stress_scenarios = build_xva_stress_scenarios(profile)
             sensitivity = xva_sensitivity_analysis(profile)
             st.session_state["ulil_cpty_results"] = (
                 netting, xva_profile, xva_summary, wrong_way,
-                counterparty_summary, stress_scenarios, sensitivity
+                counterparty_summary, stress_scenarios, sensitivity, wrong_way_attribution
             )
             st.success("Counterparty and XVA analysis completed.")
         except Exception as exc:
             st.error(f"Analysis failed: {type(exc).__name__}: {exc}")
 
     if "ulil_cpty_results" in st.session_state:
-        netting, xva_profile, summary, wrong_way, counterparty_summary, stress_scenarios, sensitivity = st.session_state["ulil_cpty_results"]
+        netting, xva_profile, summary, wrong_way, counterparty_summary, stress_scenarios, sensitivity, wrong_way_attribution = st.session_state["ulil_cpty_results"]
         st.subheader("Counterparty exposure dashboard")
         cols = st.columns(4)
         cols[0].metric("Current exposure", f"{netting.current_exposure.sum():,.0f}")
@@ -141,6 +143,12 @@ def counterparty_risk_intelligence_page():
         stressed_cva = float(wrong_way.stressed_cva.sum())
         st.metric("Stressed CVA", f"{stressed_cva:,.2f}", f"{stressed_cva-base_cva:,.2f} vs base")
         st.dataframe(wrong_way, use_container_width=True, hide_index=True)
+        st.subheader("Wrong-way CVA attribution by counterparty / netting set")
+        st.caption("Incremental CVA is allocated to each supplied counterparty/netting-set profile; shares reconcile to total incremental CVA. Deterministic scenario attribution, not stochastic dependence calibration.")
+        st.dataframe(wrong_way_attribution, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT WRONG-WAY ATTRIBUTION CSV",
+                           wrong_way_attribution.to_csv(index=False).encode(),
+                           "ulil_wrong_way_cva_attribution.csv", "text/csv")
         st.download_button("EXPORT NETTING / PFE CSV", netting.to_csv(index=False).encode(),
                            "ulil_counterparty_netting_pfe.csv", "text/csv")
         st.download_button("EXPORT XVA PROFILE CSV", xva_profile.to_csv(index=False).encode(),
