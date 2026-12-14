@@ -172,7 +172,7 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
             order_rows.append({
                 "Date": row["Date"], "Side": "BUY" if open_change > 0 else "SELL",
                 "Target Weight Change": float(open_change), "Reference Price": open_price,
-                "Notional": float(initial_capital * abs(open_change)),
+                "Notional": float(equity * abs(open_change)),
                 "Order Status": "PAPER FILLED",
                 "Reason": "Circuit breaker liquidation" if halted and desired_weight == 0 else "Next-open strategy rebalance",
             })
@@ -208,7 +208,7 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
                 order_rows.append({
                     "Date": row["Date"], "Side": "SELL",
                     "Target Weight Change": float(-exit_turnover), "Reference Price": float(exit_price),
-                    "Notional": float(initial_capital * exit_turnover),
+                    "Notional": float(equity * exit_turnover),
                     "Order Status": "PAPER FILLED", "Reason": exit_reason,
                 })
                 end_position = 0.0
@@ -348,7 +348,7 @@ def algo_trading_engine_page():
                 st.json(metrics)
                 st.download_button("EXPORT ORDER LEDGER", orders.to_csv(index=False).encode(), "ulil_algo_paper_orders.csv", "text/csv")
                 st.download_button("EXPORT BACKTEST", result.to_csv(index=False).encode(), "ulil_algo_backtest.csv", "text/csv")
-                    st.caption("Market impact uses a square-root participation proxy: coefficient × √(order notional / daily traded-value proxy). Volume × open price is only a daily dollar-volume approximation; this is not order-book impact or a guaranteed fill model.")
+            st.caption("Market impact uses a square-root participation proxy: coefficient × √(order notional / daily traded-value proxy). Volume × open price is only a daily dollar-volume approximation; this is not order-book impact or a guaranteed fill model.")
             st.caption("No live broker, exchange, API-key or real-money routing. Orders are paper records; returns are historical simulation, not a forecast.")
     except (ValueError, KeyError, pd.errors.ParserError) as exc:
         st.error(str(exc))
