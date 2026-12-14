@@ -234,6 +234,21 @@ def backtest_historical_var(
     n = int(len(exceptions))
     x = int(exceptions.sum())
     expected = 1.0 - float(confidence)
+    # Keep breach chronology visible: a cluster of exceptions can be more
+    # concerning than the same count spread evenly across the sample.
+    exception_streak = []
+    current_streak = 0
+    maximum_streak = 0
+    for is_exception in exceptions:
+        current_streak = current_streak + 1 if is_exception else 0
+        maximum_streak = max(maximum_streak, current_streak)
+        exception_streak.append(current_streak)
+    result["Cumulative Exceptions"] = np.cumsum(exceptions.astype(int))
+    result["Exception Streak"] = exception_streak
+    result["Rolling 60D Exception Rate %"] = (
+        pd.Series(exceptions.astype(float)).rolling(60, min_periods=1).mean().to_numpy() * 100.0
+    )
+    result["Excess Loss %"] = result["Excess Loss"] * 100.0
 
     def bernoulli_log_likelihood(successes: int, total: int, probability: float) -> float:
         p = min(max(float(probability), 1e-12), 1.0 - 1e-12)
@@ -279,11 +294,18 @@ def backtest_historical_var(
         "Confidence": float(confidence),
         "Expected Exception Rate %": expected * 100.0,
         "Observed Exceptions": x,
+        "Expected Exceptions": float(n * expected),
+        "Exception Count / Expected": float(x / (n * expected)) if expected > 0 else np.nan,
         "Observed Exception Rate %": observed * 100.0,
+        "Maximum Consecutive Exceptions": int(maximum_streak),
         "Average VaR Forecast %": float(result["VaR Forecast"].mean() * 100.0),
         "Average Realized Loss %": float(result["Realized Loss"].mean() * 100.0),
         "Average Excess Loss on Exceptions %": (
             float(result.loc[result["Exception"], "Excess Loss"].mean() * 100.0)
+            if x else 0.0
+        ),
+        "Maximum Excess Loss on Exceptions %": (
+            float(result.loc[result["Exception"], "Excess Loss"].max() * 100.0)
             if x else 0.0
         ),
         "Kupiec POF LR": lr_pof,
