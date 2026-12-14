@@ -85,14 +85,28 @@ def calculate_portfolio_stress(holdings: pd.DataFrame, shocks: pd.DataFrame) -> 
         total = float(merged["Market Value"].sum())
         pnl = float(merged["P&L Impact"].sum())
         stressed_total = float(merged["Stressed Value"].sum())
+        gross_losses = float((-merged["P&L Impact"].clip(upper=0)).sum())
+        gross_gains = float(merged["P&L Impact"].clip(lower=0).sum())
     derived = merged[["Base Weight %", "P&L Impact", "Stressed Value", "Contribution to Portfolio P&L %"]].to_numpy(dtype=float)
-    if not np.isfinite([total, pnl, stressed_total]).all() or not np.isfinite(derived).all():
+    if not np.isfinite([total, pnl, stressed_total, gross_losses, gross_gains]).all() or not np.isfinite(derived).all():
         raise ValueError("Stress calculation produced non-finite or overflowed portfolio values.")
+    if stressed_total <= 0:
+        raise ValueError("Stressed portfolio value must remain positive.")
+    merged["Post-Stress Weight %"] = merged["Stressed Value"] / stressed_total * 100
+    merged["Allocation Drift pp"] = merged["Post-Stress Weight %"] - merged["Base Weight %"]
+    merged["Share of Gross Losses %"] = np.where(
+        gross_losses > 0, (-merged["P&L Impact"].clip(upper=0)) / gross_losses * 100, 0.0
+    )
+    merged["Share of Gross Gains %"] = np.where(
+        gross_gains > 0, merged["P&L Impact"].clip(lower=0) / gross_gains * 100, 0.0
+    )
     by_class = (merged.groupby("Asset Class", as_index=False)
                 .agg(**{"Base Value":("Market Value","sum"),
                         "P&L Impact":("P&L Impact","sum"),
                         "Stressed Value":("Stressed Value","sum")}))
     by_class["Base Weight %"] = by_class["Base Value"] / total * 100
+    by_class["Post-Stress Weight %"] = by_class["Stressed Value"] / stressed_total * 100
+    by_class["Allocation Drift pp"] = by_class["Post-Stress Weight %"] - by_class["Base Weight %"]
     by_class["Contribution to Portfolio P&L %"] = by_class["P&L Impact"] / total * 100
     by_class["Class Return %"] = np.where(by_class["Base Value"] > 0,
                                             by_class["P&L Impact"] / by_class["Base Value"] * 100, 0.0)
@@ -104,6 +118,9 @@ def calculate_portfolio_stress(holdings: pd.DataFrame, shocks: pd.DataFrame) -> 
         "pnl": pnl,
         "return_pct": pnl / total * 100,
         "loss_pct": max(0.0, -pnl / total * 100),
+        "gross_losses": gross_losses,
+        "gross_gains": gross_gains,
+        "loss_concentration_pct": float(merged["Share of Gross Losses %"].max()) if gross_losses > 0 else 0.0,
     }
 
 
@@ -347,7 +364,12 @@ def multi_asset_stress_page():
         c.metric("SCENARIO P&L", f'{result["pnl"]:+,.0f}', f'{result["return_pct"]:+.2f}%')
         d.metric("DOWNSIDE LOSS", f'{result["loss_pct"]:.2f}%')
         positions = result["positions"]
-        st.subheader("Asset-class risk contribution")
+        e, f, g = st.columns(3)
+        e.metric("GROSS LOSSES", f'{result["gross_losses"]:,.0f}')
+        f.metric("GROSS GAINS", f'{result["gross_gains"]:,.0f}')
+        g.metric("TOP POSITION LOSS SHARE", f'{result["loss_concentration_pct"]:.1f}%')
+        st.subheader("Asset-class risk & allocation migration")
+        st.caption("Post-stress weights show how the portfolio mix changes after applying the scenario; allocation drift is measured in percentage points.")
         st.dataframe(result["by_asset_class"], use_container_width=True, hide_index=True)
         st.download_button("EXPORT ASSET-CLASS SUMMARY", result["by_asset_class"].to_csv(index=False).encode(), "ulil_stress_asset_class_summary.csv", "text/csv")
         st.subheader("Position-level impact")

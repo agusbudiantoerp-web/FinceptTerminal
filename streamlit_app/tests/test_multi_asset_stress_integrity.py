@@ -30,6 +30,13 @@ class MultiAssetStressIntegrityTests(unittest.TestCase):
         self.assertAlmostEqual(result["stressed_value"], 90_000)
         self.assertAlmostEqual(result["return_pct"], -10)
         self.assertAlmostEqual(result["positions"]["P&L Impact"].sum(), result["pnl"])
+        self.assertAlmostEqual(result["positions"]["Post-Stress Weight %"].sum(), 100.0)
+        self.assertAlmostEqual(result["positions"]["Allocation Drift pp"].sum(), 0.0)
+        self.assertAlmostEqual(result["positions"]["Contribution to Portfolio P&L %"].sum(), result["return_pct"])
+        self.assertAlmostEqual(result["positions"]["Share of Gross Losses %"].sum(), 100.0)
+        self.assertAlmostEqual(result["gross_losses"], 12_000.0)
+        self.assertAlmostEqual(result["gross_gains"], 2_000.0)
+        self.assertGreaterEqual(result["loss_concentration_pct"], 0.0)
 
     def test_rejects_boolean_market_values(self):
         frame = sample_holdings().astype({"Market Value": "object"})
