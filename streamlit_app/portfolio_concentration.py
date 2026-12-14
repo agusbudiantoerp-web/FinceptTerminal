@@ -78,6 +78,16 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
         raise ValueError("Concentration metrics are not finite.")
     effective = float(1.0 / squared_weight_sum)
     snapshot["Cumulative Weight %"] = snapshot["Weight"].cumsum() * 100
+    # Exact additive decomposition: each position contributes w_i^2 to HHI.
+    snapshot["HHI Contribution"] = np.square(snapshot["Weight"]) * 10000
+    snapshot["HHI Contribution %"] = (
+        snapshot["HHI Contribution"] / hhi * 100 if hhi > 0 else 0.0
+    )
+    snapshot["Cumulative HHI Contribution"] = snapshot["HHI Contribution"].cumsum()
+    if not np.isfinite(snapshot[["HHI Contribution", "HHI Contribution %", "Cumulative HHI Contribution"]].to_numpy(dtype=float)).all():
+        raise ValueError("Position-level HHI contribution calculation produced non-finite values.")
+    if not np.isclose(float(snapshot["HHI Contribution"].sum()), hhi, atol=1e-8):
+        raise ValueError("Position-level HHI contributions do not reconcile to portfolio HHI.")
     if not np.isfinite(effective) or effective <= 0:
         raise ValueError("Effective holdings calculation overflowed.")
 
@@ -270,6 +280,12 @@ def portfolio_concentration_page() -> None:
     st.download_button("EXPORT CONCENTRATION LIMIT AUDIT", limit_report.to_csv(index=False).encode(),
                        "ulil_concentration_limit_audit.csv", "text/csv")
 
+    st.subheader("Position-level HHI contribution attribution")
+    st.caption("Additive decomposition of portfolio HHI: each holding contributes weight² × 10,000. Contributions reconcile exactly to total HHI; this is concentration attribution, not standalone volatility or loss risk.")
+    contribution_columns = ["Symbol", "Sector", "Issuer", "Weight %", "HHI Contribution", "HHI Contribution %", "Cumulative HHI Contribution"]
+    contribution_view = result["holdings"][contribution_columns].head(30)
+    st.dataframe(contribution_view, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT POSITION HHI ATTRIBUTION", result["holdings"][contribution_columns].to_csv(index=False).encode(), "ulil_position_hhi_attribution.csv", "text/csv")
     st.subheader("Largest positions")
     st.dataframe(result["holdings"].head(20), use_container_width=True, hide_index=True)
     tabs = st.tabs(["Sector", "Industry", "Issuer", "Account"])
