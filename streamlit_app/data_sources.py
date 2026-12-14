@@ -18,12 +18,19 @@ def _secret(name: str) -> str:
 
 
 def connector_health_grade(summary: dict) -> str:
-    """Classify connector checks from observed pass/fail counts."""
-    checks = int(summary.get("checks", 0) or 0)
-    passed = int(summary.get("passed", 0) or 0)
-    if checks <= 0:
+    """Classify connector checks from validated observed pass/fail counts."""
+    if not isinstance(summary, dict):
+        raise ValueError("Connector health summary must be an object.")
+    checks = summary.get("checks", 0)
+    passed = summary.get("passed", 0)
+    for name, value in (("checks", checks), ("passed", passed)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"Connector {name} must be a non-negative integer.")
+    if passed > checks:
+        raise ValueError("Connector passed checks cannot exceed total checks.")
+    if checks == 0:
         return "NOT TESTED"
-    if passed >= checks:
+    if passed == checks:
         return "HEALTHY"
     if passed > 0:
         return "DEGRADED"
@@ -114,6 +121,8 @@ def summarize_connector_health(history) -> list[dict]:
     required = {"Provider", "Result", "Latency (s)"}
     if frame.empty:
         return []
+    if not frame.columns.is_unique:
+        raise ValueError("Connector history columns must be unique.")
     if not required.issubset(frame.columns):
         raise ValueError("Connector history requires Provider, Result and Latency (s).")
     frame = frame.copy()
@@ -128,6 +137,7 @@ def summarize_connector_health(history) -> list[dict]:
         raise ValueError("Connector latency must be finite and non-negative.")
     rows = []
     for provider, group in frame.groupby("Provider", sort=True):
+        # The UI prepends each new test result, so the first row is the latest check.
         latest = group.iloc[0]
         checks = len(group)
         passed = int(group["Result"].eq("PASSED").sum())
