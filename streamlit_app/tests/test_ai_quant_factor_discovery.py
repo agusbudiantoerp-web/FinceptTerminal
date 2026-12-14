@@ -52,7 +52,7 @@ class AIFactorDiscoveryTests(unittest.TestCase):
         free = evaluate_long_flat_signal(actual, predicted, cost_bps=0)
         charged = evaluate_long_flat_signal(actual, predicted, cost_bps=10)
         self.assertEqual(free["observations"], 4)
-        self.assertAlmostEqual(charged["transaction_cost_drag"], 0.002)
+        self.assertAlmostEqual(charged["transaction_cost_drag"], 0.003)
         self.assertLess(charged["net_return"], free["net_return"])
         self.assertEqual(charged["turnover_units"], 3.0)
         self.assertEqual(len(charged["equity_curve"]), 4)
