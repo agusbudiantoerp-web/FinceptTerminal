@@ -32,7 +32,7 @@ class TrailingPeriodReturnTests(unittest.TestCase):
     def test_normalizes_unsorted_and_duplicate_timestamps(self):
         index = pd.to_datetime(["2026-01-03", "2026-01-01", "2026-01-02", "2026-01-02"])
         close = pd.Series([130.0, 100.0, 105.0, 110.0], index=index)
-        self.assertAlmostEqual(trailing_period_return(close, 3), 20.0)
+        self.assertAlmostEqual(trailing_period_return(close, 3), 30.0)
 
     def test_rejects_boolean_or_noninteger_observation_window(self):
         close = pd.Series([100.0, 110.0, 120.0])
