@@ -204,9 +204,11 @@ def news_workspace_page(history, close_series, fmt):
     with tab_ticker:
         st.caption("Price movement is shown as contemporaneous market context only. It does not establish that a headline caused the move.")
         rows = []
+        event_price_histories = {}
         for ticker in tickers:
             matched = frame[frame.get("Matched ticker", pd.Series("", index=frame.index)).eq(ticker)]
-            prices = close_series(history(ticker, "1mo"))
+            prices = close_series(history(ticker, "1y"))
+            event_price_histories[ticker] = prices
             daily = _safe_return_pct(prices, 1)
             week = _safe_return_pct(prices, 5)
             rows.append({"Ticker": ticker, "Headlines": len(matched), "Positive": int(matched["Sentiment"].eq("Positive").sum()),
@@ -222,6 +224,20 @@ def news_workspace_page(history, close_series, fmt):
                     st.dataframe(matched[["Headline", "Publisher", "Published", "Sentiment", "Event themes", "URL"]],
                                  use_container_width=True, hide_index=True,
                                  column_config={"URL": st.column_config.LinkColumn("Article", display_text="Open")})
+        st.divider()
+        st.subheader("News event impact — benchmark-relative")
+        benchmark_symbol = st.text_input("Benchmark symbol", "^JKSE", key="niw_event_benchmark").strip().upper()
+        event_window = st.slider("Trading sessions after event", 1, 20, 5, key="niw_event_window")
+        if benchmark_symbol:
+            benchmark_prices = close_series(history(benchmark_symbol, "1y"))
+            event_impact = build_news_event_impact(frame, event_price_histories, benchmark_prices, event_window)
+            if event_impact.empty:
+                st.info("Insufficient aligned price history or no matched ticker events for this event window.")
+            else:
+                st.metric("MATCHED NEWS EVENTS", f"{len(event_impact):,}")
+                st.dataframe(event_impact, use_container_width=True, hide_index=True)
+                st.download_button("EXPORT NEWS EVENT IMPACT CSV", event_impact.to_csv(index=False).encode("utf-8"), "ulil_news_event_impact.csv", "text/csv")
+        st.caption("Descriptive event-window price context only: first trading session on/after publication date, prior-close baseline, and benchmark-relative compounded return difference. Overlapping headlines are not independent; this is not causal attribution.")
     with tab_alerts:
         st.caption("Rules are evaluated against the currently loaded headlines when the page is rerun. They are not background monitoring.")
         keywords = st.text_input("Alert keywords (comma-separated)", "default, downgrade, investigation, sanctions, rate hike, earnings miss", key="niw_alert_terms")
