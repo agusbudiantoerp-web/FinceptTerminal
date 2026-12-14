@@ -31,6 +31,17 @@ class InstitutionalRollingTailRiskTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Confidence"):
             rolling_tail_risk_analytics(self.history, window=3, confidence=1.0)
 
+    def test_rolling_drawdown_tail_metrics_are_full_window_and_ordered(self):
+        result = rolling_tail_risk_analytics(self.history, window=3, confidence=0.90)
+        dar = result["Rolling Drawdown-at-Risk"]
+        cdar = result["Rolling Conditional Drawdown-at-Risk"]
+        self.assertTrue(dar.iloc[:2].isna().all())
+        self.assertTrue(cdar.iloc[:2].isna().all())
+        self.assertEqual(dar.notna().sum(), 5)
+        self.assertTrue((dar.dropna() >= 0).all())
+        self.assertTrue((cdar.dropna() >= dar.dropna()).all())
+        self.assertTrue(np.isfinite(result[["Rolling Drawdown-at-Risk", "Rolling Conditional Drawdown-at-Risk"]].dropna().to_numpy()).all())
+
     def test_historical_horizon_stress_ranks_observed_compounded_windows(self):
         result = historical_horizon_stress(self.history, horizons=(2, 4, 10))
         two = result.loc[result["Horizon"] == 2].iloc[0]
