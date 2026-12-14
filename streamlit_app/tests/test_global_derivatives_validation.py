@@ -11,6 +11,7 @@ from streamlit_app.global_derivatives import (
     parse_derivatives_chain,
     add_quote_quality_diagnostics,
     enrich_chain,
+    put_call_parity_diagnostics,
 )
 
 
@@ -106,6 +107,36 @@ class GlobalDerivativesValidationTests(unittest.TestCase):
         enriched = enrich_chain(frame, 100, 0.04)
         self.assertEqual(enriched.iloc[0]["Quote Quality"], "TIGHT")
         self.assertAlmostEqual(float(enriched.iloc[0]["Quote Spread %"]), 4.0, places=6)
+
+
+    def test_put_call_parity_diagnostics_reconciles_and_uses_quote_width(self):
+        import pandas as pd
+        expiry = pd.Timestamp("2027-01-15")
+        dte = 30
+        spot, strike, rate = 100.0, 100.0, 0.04
+        years = dte / 365
+        theoretical_cp = spot - strike * np.exp(-rate * years)
+        rows = pd.DataFrame([
+            {"Expiry": expiry, "DTE": dte, "Strike": strike, "OptionType": "Call",
+             "Mid": 5.0, "Bid": 4.9, "Ask": 5.1},
+            {"Expiry": expiry, "DTE": dte, "Strike": strike, "OptionType": "Put",
+             "Mid": 5.0 - theoretical_cp, "Bid": 4.8, "Ask": 5.2},
+        ])
+        result = put_call_parity_diagnostics(rows, spot, rate)
+        self.assertEqual(len(result), 1)
+        self.assertAlmostEqual(result.iloc[0]["Parity Residual"], 0.0, places=10)
+        self.assertAlmostEqual(result.iloc[0]["Quote Width Tolerance"], 0.6, places=10)
+        self.assertTrue(bool(result.iloc[0]["Within Quote Width"]))
+
+    def test_put_call_parity_requires_matching_pairs_and_valid_inputs(self):
+        import pandas as pd
+        rows = pd.DataFrame([
+            {"Expiry": "2027-01-15", "DTE": 30, "Strike": 100, "OptionType": "Call", "Mid": 5}
+        ])
+        self.assertTrue(put_call_parity_diagnostics(rows, 100, 0.04).empty)
+        for spot in [0, float("nan"), float("inf")]:
+            with self.subTest(spot=spot), self.assertRaises(ValueError):
+                put_call_parity_diagnostics(rows, spot, 0.04)
 
 
 if __name__ == "__main__":
