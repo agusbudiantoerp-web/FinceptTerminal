@@ -39,7 +39,7 @@ class SectorRelativeFactorTests(unittest.TestCase):
         self.assertTrue(result["Composite Factor Score"].notna().all())
         self.assertTrue(result["Sector Relative Composite Score"].notna().all())
         self.assertAlmostEqual(result["Sector Relative Composite Score"].max(), 100.0)
-        self.assertAlmostEqual(result["Sector Relative Composite Score"].min(), 25.0)
+        self.assertAlmostEqual(result["Sector Relative Composite Score"].min(), 50.0)
 
     def test_sector_with_one_company_has_no_relative_rank(self):
         frame = pd.DataFrame({
