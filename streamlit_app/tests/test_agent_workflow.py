@@ -150,6 +150,13 @@ def test_history_read_and_delete_close_database_connections(monkeypatch, tmp_pat
         def __getattr__(self, name):
             return getattr(self.connection, name)
 
+        def __enter__(self):
+            self.connection.__enter__()
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return self.connection.__exit__(exc_type, exc_value, traceback)
+
         def close(self):
             self.closed = True
             self.connection.close()
