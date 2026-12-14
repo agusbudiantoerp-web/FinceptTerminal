@@ -38,6 +38,64 @@ def black_scholes_greeks(spot: float, strike: float, days: float, rate: float,
     return {"theoretical":price,"delta":delta,"gamma":gamma,"vega":vega,"theta_daily":theta,"rho_1pct":rho}
 
 
+def exact_option_strategy_breakevens(legs: pd.DataFrame, multiplier: int = 100) -> list[float]:
+    """Solve expiry payoff roots exactly on every piecewise-linear strike interval."""
+    required = {"Type", "Side", "Quantity", "Strike", "Premium"}
+    if legs.empty or not required.issubset(legs.columns):
+        raise ValueError("Option legs require Type, Side, Quantity, Strike and Premium.")
+    frame = legs.copy()
+    for column in ("Quantity", "Strike", "Premium"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    if frame[list(required)].isna().any().any() or not np.isfinite(frame[list(required - {"Type", "Side"})].to_numpy(dtype=float)).all():
+        raise ValueError("Option leg values must be finite.")
+    if not frame["Type"].isin(["Call", "Put"]).all() or not frame["Side"].isin(["Long", "Short"]).all():
+        raise ValueError("Option type or side is invalid.")
+    if (frame["Quantity"] <= 0).any() or (frame["Strike"] <= 0).any() or (frame["Premium"] < 0).any():
+        raise ValueError("Quantity and strike must be positive; premium cannot be negative.")
+    if not isinstance(multiplier, (int, np.integer)) or multiplier <= 0:
+        raise ValueError("Contract multiplier must be a positive integer.")
+
+    signs = np.where(frame["Side"].eq("Long"), 1.0, -1.0)
+    quantity = frame["Quantity"].to_numpy(dtype=float)
+    strike = frame["Strike"].to_numpy(dtype=float)
+    premium_cashflow = -float(np.sum(signs * quantity * frame["Premium"].to_numpy(dtype=float) * multiplier))
+    strikes = sorted(set(strike.tolist()))
+    knots = [0.0, *strikes]
+    roots: list[float] = []
+
+    def pnl(price: float) -> float:
+        intrinsic = np.where(
+            frame["Type"].eq("Call").to_numpy(),
+            np.maximum(price - strike, 0.0),
+            np.maximum(strike - price, 0.0),
+        )
+        value = float(np.sum(signs * quantity * intrinsic * multiplier) + premium_cashflow)
+        if not np.isfinite(value):
+            raise ValueError("Option payoff produced a non-finite value.")
+        return value
+
+    # Each interval between strikes is linear; one finite point in each interval
+    # determines its slope, while endpoints capture exact roots at strike kinks.
+    boundaries = knots + [float("inf")]
+    for index, left in enumerate(knots):
+        right = boundaries[index + 1]
+        left_value = pnl(left)
+        if abs(left_value) <= 1e-9:
+            roots.append(left)
+        probe = left + 1.0 if np.isinf(right) else (left + right) / 2.0
+        probe_value = pnl(probe)
+        slope = (probe_value - left_value) / (probe - left) if probe != left else 0.0
+        if abs(slope) > 1e-12:
+            root = left - left_value / slope
+            if root >= left - 1e-9 and (np.isinf(right) or root <= right + 1e-9):
+                roots.append(max(0.0, float(root)))
+    unique: list[float] = []
+    for root in sorted(roots):
+        if not unique or abs(root - unique[-1]) > 1e-7 * max(1.0, abs(root)):
+            unique.append(root)
+    return unique
+
+
 def evaluate_option_strategy(spot: float, legs: pd.DataFrame, rate_pct: float=4.0,
                             multiplier: int=100, scan_low_pct: float=50,
                             scan_high_pct: float=150, points: int=401) -> dict:
@@ -75,11 +133,8 @@ def evaluate_option_strategy(spot: float, legs: pd.DataFrame, rate_pct: float=4.
         intrinsic=np.maximum(grid-strikes[i],0) if row["Type"]=="Call" else np.maximum(strikes[i]-grid,0)
         payoff+=signs[i]*qty[i]*intrinsic*multiplier
     payoff+=-net_premium
-    crossings=[]
-    for i in range(len(grid)-1):
-        if payoff[i]==0 or payoff[i]*payoff[i+1]<0:
-            x=grid[i] if payoff[i]==0 else grid[i]-payoff[i]*(grid[i+1]-grid[i])/(payoff[i+1]-payoff[i])
-            crossings.append(float(x))
+    crossings = exact_option_strategy_breakevens(frame, multiplier)
+    crossings = [value for value in crossings if grid[0] - 1e-9 <= value <= grid[-1] + 1e-9]
     net_greeks={k:0.0 for k in ("delta","gamma","vega","theta_daily","rho_1pct")}
     greek_rows=[]
     for i,row in frame.reset_index(drop=True).iterrows():
