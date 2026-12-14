@@ -513,6 +513,37 @@ def watchlist_page() -> None:
             st.warning(str(exc))
     performance = st.session_state.get("ulil_watchlist_performance_result")
     if isinstance(performance, pd.DataFrame) and not performance.empty:
+        st.markdown("#### Risk-adjusted performance overview")
+        numeric = performance.copy()
+        for column in ("Sharpe Ratio (Rf=0)", "Sortino Ratio (Rf=0)", "Annualized Volatility %",
+                       "Maximum Drawdown %", "Relative Return vs Benchmark %"):
+            if column in numeric:
+                numeric[column] = pd.to_numeric(numeric[column], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        sharpe_values = numeric["Sharpe Ratio (Rf=0)"].dropna() if "Sharpe Ratio (Rf=0)" in numeric else pd.Series(dtype=float)
+        volatility_values = numeric["Annualized Volatility %"].dropna() if "Annualized Volatility %" in numeric else pd.Series(dtype=float)
+        drawdown_values = numeric["Maximum Drawdown %"].dropna() if "Maximum Drawdown %" in numeric else pd.Series(dtype=float)
+        active_values = numeric["Relative Return vs Benchmark %"].dropna() if "Relative Return vs Benchmark %" in numeric else pd.Series(dtype=float)
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Instruments analyzed", f"{len(performance):,}")
+        k2.metric("Median Sharpe (Rf=0)", f"{sharpe_values.median():.2f}" if not sharpe_values.empty else "N/A")
+        k3.metric("Median annualized volatility", f"{volatility_values.median():.1f}%" if not volatility_values.empty else "N/A")
+        k4.metric("Best active return", f"{active_values.max():+.2f} pp" if not active_values.empty else "N/A")
+        chart_left, chart_right = st.columns(2)
+        with chart_left:
+            if not sharpe_values.empty:
+                chart_data = numeric.loc[sharpe_values.index].nlargest(12, "Sharpe Ratio (Rf=0)")
+                st.plotly_chart(px.bar(chart_data, x="Symbol", y="Sharpe Ratio (Rf=0)",
+                                       title="Top risk-adjusted performers (Sharpe, Rf=0)"),
+                                use_container_width=True)
+        with chart_right:
+            if not active_values.empty:
+                chart_data = numeric.loc[active_values.index].nlargest(12, "Relative Return vs Benchmark %")
+                st.plotly_chart(px.bar(chart_data, x="Symbol", y="Relative Return vs Benchmark %",
+                                       title="Top benchmark-relative returns"),
+                                use_container_width=True)
+        if not drawdown_values.empty:
+            st.caption(f"Median maximum drawdown: {drawdown_values.median():.2f}%. Risk ratios assume a zero risk-free rate; benchmark-relative statistics require aligned price observations and are descriptive, not forecasts.")
+        st.subheader("Full instrument diagnostics")
         st.dataframe(performance, use_container_width=True, hide_index=True)
         st.download_button("EXPORT PERFORMANCE CSV", performance.to_csv(index=False).encode(),
                            "ulil_watchlist_performance.csv", "text/csv", key="ulil_watchlist_performance_export")
