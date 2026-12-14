@@ -69,6 +69,43 @@ def curve_spreads(snapshot: pd.DataFrame) -> dict[str, float]:
             for label, (a, b) in pairs.items() if a in values and b in values}
 
 
+def curve_spread_history(curve: pd.DataFrame) -> pd.DataFrame:
+    """Calculate historical par-yield slope spreads in bps without forward-filling gaps."""
+    if not isinstance(curve, pd.DataFrame) or curve.empty:
+        raise ValueError("Yield curve history is empty.")
+    data = normalize_curve(curve)
+    pairs = {
+        "10Y–2Y (bps)": ("10Y", "2Y"),
+        "10Y–3M (bps)": ("10Y", "3M"),
+        "30Y–5Y (bps)": ("30Y", "5Y"),
+        "2Y–3M (bps)": ("2Y", "3M"),
+    }
+    result = pd.DataFrame(index=data.index)
+    for label, (long_tenor, short_tenor) in pairs.items():
+        if long_tenor in data.columns and short_tenor in data.columns:
+            result[label] = (data[long_tenor] - data[short_tenor]) * 100.0
+    if result.empty:
+        raise ValueError("At least one supported tenor pair is required to calculate curve spreads.")
+    result.index.name = "Date"
+    return result
+
+
+def classify_curve_regime(snapshot: pd.DataFrame) -> dict[str, object]:
+    """Classify the observed 10Y–2Y par-yield slope and calculate 2s10s30s curvature."""
+    values = dict(zip(snapshot["Tenor"], snapshot["Yield (%)"]))
+    slope = (float(values["10Y"]) - float(values["2Y"])) * 100.0 if {"10Y", "2Y"} <= values.keys() else np.nan
+    if not np.isfinite(slope):
+        regime = "Insufficient tenor coverage"
+    elif slope <= -25.0:
+        regime = "Inverted"
+    elif slope >= 25.0:
+        regime = "Steep"
+    else:
+        regime = "Flat"
+    butterfly = (2.0 * float(values["10Y"]) - float(values["2Y"]) - float(values["30Y"])) * 100.0 if {"2Y", "10Y", "30Y"} <= values.keys() else np.nan
+    return {"regime": regime, "10y_2y_bps": float(slope), "2s10s30s_butterfly_bps": float(butterfly)}
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_us_treasury_curve() -> tuple[pd.DataFrame, dict[str, str]]:
     """Fetch daily constant-maturity Treasury par yields from the FRED public graph CSV."""
@@ -122,6 +159,11 @@ def _render_curve(curve: pd.DataFrame, title: str) -> None:
         with col:
             value = values.get(tenor)
             st.metric(label, f"{value:.3f}%" if value is not None else "—")
+    regime = classify_curve_regime(snapshot)
+    st.metric("10Y–2Y CURVE REGIME", regime["regime"],
+              f'{regime["10y_2y_bps"]:+.1f} bps' if np.isfinite(regime["10y_2y_bps"]) else None)
+    if np.isfinite(regime["2s10s30s_butterfly_bps"]):
+        st.metric("2s10s30s CURVATURE / BUTTERFLY", f'{regime["2s10s30s_butterfly_bps"]:+.1f} bps')
     spreads = curve_spreads(snapshot)
     if spreads:
         st.subheader("Curve spreads · basis points")
@@ -144,6 +186,19 @@ def _render_curve(curve: pd.DataFrame, title: str) -> None:
         fig = px.line(hist_long, x="Date", y="Yield (%)", color="Tenor")
         fig.update_layout(template="plotly_dark", height=420)
         st.plotly_chart(fig, use_container_width=True)
+    st.subheader("Historical curve slope & inversion monitor")
+    spread_history = curve_spread_history(curve)
+    selected_spreads = st.multiselect("Curve spreads to monitor", list(spread_history.columns),
+                                      default=[name for name in ("10Y–2Y (bps)", "10Y–3M (bps)") if name in spread_history.columns],
+                                      key=f"rates_spreads_{title}")
+    if selected_spreads:
+        spread_long = spread_history[selected_spreads].reset_index().melt(id_vars="Date", var_name="Spread", value_name="Basis points")
+        spread_fig = px.line(spread_long, x="Date", y="Basis points", color="Spread", title="Historical sovereign curve spreads")
+        spread_fig.add_hline(y=0, line_dash="dash")
+        spread_fig.update_layout(template="plotly_dark", height=380)
+        st.plotly_chart(spread_fig, use_container_width=True)
+    st.download_button("EXPORT HISTORICAL CURVE SPREADS CSV", spread_history.reset_index().to_csv(index=False).encode("utf-8"),
+                       "ulil_historical_curve_spreads.csv", "text/csv")
     st.subheader("Tenor monitor")
     st.dataframe(snapshot, use_container_width=True, hide_index=True)
     st.download_button("EXPORT CURVE SNAPSHOT CSV", snapshot.to_csv(index=False).encode("utf-8"),
