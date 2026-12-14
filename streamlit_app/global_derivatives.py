@@ -177,7 +177,7 @@ def add_quote_quality_diagnostics(frame: pd.DataFrame, max_spread_pct: float = 2
     quality.loc[locked] = "LOCKED"
     zero_bid = has_both & (bid == 0) & (ask > 0)
     quality.loc[zero_bid & ~crossed] = "ZERO_BID"
-    wide = positive_mid & (result["Quote Spread %"] > threshold)
+    wide = positive_mid & ~zero_bid & (result["Quote Spread %"] > threshold)
     quality.loc[wide] = "WIDE"
     tight = positive_mid & (result["Quote Spread %"] <= threshold) & (bid > 0)
     quality.loc[tight] = "TIGHT"
@@ -221,9 +221,15 @@ def derivatives_intelligence_page():
     if uploaded is None:
         st.info("Upload a verified option chain to build the surface and calculate market Greeks. No sample market data is fabricated.")
         return
+    max_spread_pct = st.slider(
+        "Maximum relative spread for TIGHT quote classification (%)",
+        min_value=1.0, max_value=100.0, value=20.0, step=1.0,
+        key="derivatives_max_quote_spread",
+    )
     try:
         raw = parse_derivatives_chain(uploaded, float(spot), float(rate_pct) / 100)
         frame = enrich_chain(raw, float(spot), float(rate_pct) / 100)
+        frame = add_quote_quality_diagnostics(frame, max_spread_pct=max_spread_pct)
     except (ValueError, TypeError, OverflowError) as exc:
         st.error(str(exc))
         return
