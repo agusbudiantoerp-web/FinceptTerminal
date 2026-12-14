@@ -317,7 +317,7 @@
     {
       "name": "M&A Deal Structuring",
       "category": "Corporate Finance",
-      "scope": "Native exchange ratios, earnout and CVR valuation, cash/stock mix, collar protection, valuation range and premium checks, sale-process quality, three-year EPS accretion/dilution, sensitivity analysis and synergy DCF valuation; year-one financing sensitivity grid across independently varied debt interest cost and foregone cash yield, with EPS impact and CSV export; tiered earnout modeling across three mutually exclusive performance outcomes with probability-weighted discounted present value, threshold ordering checks and CSV export",
+      "scope": "Native exchange ratios, earnout and CVR valuation, cash/stock mix, collar protection, valuation range and premium checks, sale-process quality, three-year EPS accretion/dilution, sensitivity analysis and synergy DCF valuation; year-one financing sensitivity grid across independently varied debt interest cost and foregone cash yield, with EPS impact and CSV export; tiered earnout modeling across three mutually exclusive performance outcomes with probability-weighted discounted present value, threshold ordering checks and CSV export; three-tier earnout discount-rate sensitivity across lower/base/higher discount assumptions, probability-weighted nominal and present-value earnout, total consideration PV, input validation and CSV export",
       "status": "partial"
     },
     {
