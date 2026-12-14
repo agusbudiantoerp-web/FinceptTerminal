@@ -237,6 +237,62 @@ def validate_native_walk_forward_request(payload: dict) -> None:
         raise ValueError("Walk-forward mode must be rolling or anchored.")
 
 
+
+def summarize_walk_forward_windows(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
+    """Summarize observed out-of-sample consistency across chronological windows."""
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Walk-forward summary requires at least one result window.")
+    metrics = {
+        "Test return": "test_return",
+        "Test CAGR": "test_cagr",
+        "Test Sharpe": "test_sharpe",
+        "Test max drawdown": "test_max_drawdown",
+    }
+    frame = pd.DataFrame(rows).copy()
+    if "Window" not in frame or frame["Window"].isna().any():
+        raise ValueError("Every walk-forward row must include a window identifier.")
+    if frame["Window"].duplicated().any():
+        raise ValueError("Walk-forward window identifiers must be unique.")
+    output = []
+    for source, label in metrics.items():
+        if source not in frame:
+            values = pd.Series(dtype=float)
+        else:
+            values = pd.to_numeric(frame[source], errors="coerce")
+            raw_present = frame[source].notna()
+            if raw_present.any() and values[raw_present].isna().any():
+                raise ValueError(f"{source} contains non-numeric values.")
+            finite = values.dropna().to_numpy(dtype=float)
+            if not all(math.isfinite(float(value)) for value in finite):
+                raise ValueError(f"{source} contains non-finite values.")
+            values = values.dropna()
+        if values.empty:
+            stats = {"Observations": 0, "Mean": None, "Median": None,
+                     "Std. dev.": None, "Best": None, "Worst": None}
+        else:
+            stats = {
+                "Observations": int(len(values)),
+                "Mean": float(values.mean()),
+                "Median": float(values.median()),
+                "Std. dev.": float(values.std(ddof=0)),
+                "Best": float(values.max()),
+                "Worst": float(values.min()),
+            }
+        output.append({"Metric": label, **stats})
+    returns = pd.to_numeric(frame.get("Test return", pd.Series(dtype=float)), errors="coerce").dropna()
+    summary = {
+        "windows": int(len(frame)),
+        "return_observations": int(len(returns)),
+        "positive_return_windows": int((returns > 0).sum()),
+        "negative_return_windows": int((returns < 0).sum()),
+        "flat_return_windows": int((returns == 0).sum()),
+        "positive_window_rate": float((returns > 0).mean()) if len(returns) else None,
+        "median_test_return": float(returns.median()) if len(returns) else None,
+        "worst_test_return": float(returns.min()) if len(returns) else None,
+        "best_test_return": float(returns.max()) if len(returns) else None,
+    }
+    return pd.DataFrame(output), summary
+
 def _native_backtest_call(command: str, payload: dict, timeout: int = 600):
     if command in {"run_backtest", "monte_carlo", "optimize"}:
         validate_backtest_request(payload)
@@ -980,6 +1036,21 @@ def native_backtesting_page():
             st.subheader("Rolling walk-forward results")
             walk_frame = pd.DataFrame(walk_rows)
             st.dataframe(walk_frame, use_container_width=True, hide_index=True)
+            consistency_frame, consistency = summarize_walk_forward_windows(walk_rows)
+            st.subheader("Out-of-sample consistency diagnostics")
+            wc1, wc2, wc3, wc4 = st.columns(4)
+            wc1.metric("POSITIVE TEST WINDOWS", f"{consistency['positive_return_windows']}/{consistency['return_observations']}")
+            wc2.metric("POSITIVE WINDOW RATE", f"{consistency['positive_window_rate']:.1%}" if consistency["positive_window_rate"] is not None else "N/A")
+            wc3.metric("MEDIAN TEST RETURN", f"{consistency['median_test_return']:.2%}" if consistency["median_test_return"] is not None else "N/A")
+            wc4.metric("WORST TEST RETURN", f"{consistency['worst_test_return']:.2%}" if consistency["worst_test_return"] is not None else "N/A")
+            st.dataframe(consistency_frame, use_container_width=True, hide_index=True)
+            st.caption("Consistency statistics summarize realized test windows only. They are not independent observations when test windows overlap and do not imply a probability forecast.")
+            st.download_button(
+                "EXPORT WALK-FORWARD CONSISTENCY CSV",
+                consistency_frame.to_csv(index=False).encode(),
+                "native_fincept_walk_forward_consistency.csv",
+                "text/csv",
+            )
             st.session_state["native_bt_walk_forward_result"] = walk_forward_data
             st.download_button(
                 "EXPORT WALK-FORWARD RESULTS JSON",
