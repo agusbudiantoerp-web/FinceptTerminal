@@ -23,7 +23,7 @@
     {
       "name": "News",
       "category": "Core",
-      "scope": "Unified GDELT and Google News RSS headline wire, query-based ticker coverage, explainable headline sentiment, event taxonomy, contemporaneous ticker price context, keyword alert rules and CSV export; no push monitoring or causal attribution",
+      "scope": "Unified GDELT and Google News RSS headline wire, query-based ticker coverage, explainable headline sentiment, event taxonomy, contemporaneous ticker price context, keyword alert rules and CSV export; no push monitoring or causal attribution; benchmark-relative ticker news event-window analysis using the first trading session on/after publication, prior-close baseline, configurable 1–20-session horizon, ticker and benchmark compounded simple returns, active-return difference, aligned-history validation and CSV export; overlapping events are descriptive and not causal or independent",
       "status": "partial"
     },
     {
