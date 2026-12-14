@@ -7,9 +7,41 @@ import pandas as pd
 
 from streamlit_app.dbnomics_data import (
     get_dbnomics_series,
+    enrich_dbnomics_series,
     normalize_dbnomics_series,
     search_dbnomics,
 )
+
+
+
+class DBnomicsSeriesEnrichmentTests(unittest.TestCase):
+    def test_monthly_series_adds_period_and_seasonal_changes(self):
+        frame = pd.DataFrame({"Period": [f"2025-{month:02d}" for month in range(1, 14)], "Value": list(range(100, 113))})
+        result = enrich_dbnomics_series(frame, frequency="Monthly")
+        self.assertAlmostEqual(result.iloc[1]["Change"], 1.0)
+        self.assertAlmostEqual(result.iloc[12]["YoY / Seasonal Change"], 12.0)
+        self.assertAlmostEqual(result.iloc[12]["YoY / Seasonal Change %"], 12.0)
+        self.assertAlmostEqual(result.iloc[2]["Rolling Mean"], 101.0)
+        self.assertTrue(pd.isna(result.iloc[0]["Rolling Mean"]))
+
+    def test_quarterly_and_annual_frequency_lags(self):
+        quarterly = enrich_dbnomics_series(pd.DataFrame({"Period": [str(i) for i in range(5)], "Value": [10, 11, 12, 13, 15]}), "Quarterly")
+        annual = enrich_dbnomics_series(pd.DataFrame({"Period": ["2020", "2021", "2022"], "Value": [10, 12, 15]}), "Annual")
+        self.assertEqual(quarterly.iloc[4]["YoY / Seasonal Change"], 5.0)
+        self.assertEqual(annual.iloc[2]["YoY / Seasonal Change"], 3.0)
+
+    def test_zero_previous_value_preserves_missing_percent_change(self):
+        result = enrich_dbnomics_series(pd.DataFrame({"Period": ["A", "B", "C"], "Value": [0.0, 2.0, 4.0]}))
+        self.assertTrue(pd.isna(result.iloc[1]["Change %"]))
+        self.assertEqual(result.iloc[2]["Change %"], 100.0)
+
+    def test_rejects_duplicate_periods_nonfinite_values_and_bad_window(self):
+        with self.assertRaisesRegex(ValueError, "unique"):
+            enrich_dbnomics_series(pd.DataFrame({"Period": ["A", "A"], "Value": [1.0, 2.0]}))
+        with self.assertRaisesRegex(ValueError, "finite"):
+            enrich_dbnomics_series(pd.DataFrame({"Period": ["A"], "Value": [float("inf")]}))
+        with self.assertRaisesRegex(ValueError, "window"):
+            enrich_dbnomics_series(pd.DataFrame({"Period": ["A"], "Value": [1.0]}), rolling_window=1)
 
 
 class DBnomicsSeriesValidationTests(unittest.TestCase):
