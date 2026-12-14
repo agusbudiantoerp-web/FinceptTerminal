@@ -10,6 +10,7 @@ from streamlit_app.counterparty_risk_intelligence import (
     build_xva_stress_scenarios,
     evaluate_counterparty_concentration_limits,
     xva_sensitivity_analysis,
+    summarize_wrong_way_stress_attribution,
 )
 
 
@@ -229,6 +230,33 @@ class CounterpartyRiskTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     xva_sensitivity_analysis(self.profile, multipliers=multipliers)
 
+
+    def test_wrong_way_attribution_reconciles_by_counterparty_and_netting_set(self):
+        profile = pd.concat([
+            self.profile,
+            self.profile.assign(counterparty="CP2", netting_set="N2",
+                                ee=self.profile.ee * 2,
+                                marginal_pd=self.profile.marginal_pd * 1.5),
+        ], ignore_index=True)
+        stress = wrong_way_risk_stress(profile, 1.5, 1.5, 0.05)
+        attribution = summarize_wrong_way_stress_attribution(stress)
+        self.assertEqual(len(attribution), 2)
+        self.assertAlmostEqual(attribution.base_cva.sum(), stress.base_cva.sum())
+        self.assertAlmostEqual(attribution.stressed_cva.sum(), stress.stressed_cva.sum())
+        self.assertAlmostEqual(attribution.incremental_cva.sum(),
+                               stress.stressed_cva.sum() - stress.base_cva.sum())
+        self.assertAlmostEqual(attribution.incremental_cva_share_pct.sum(), 100.0)
+        self.assertEqual(attribution.iloc[0].counterparty, "CP2")
+
+    def test_wrong_way_attribution_rejects_duplicate_profile_keys_and_nonfinite(self):
+        stress = wrong_way_risk_stress(self.profile)
+        duplicate = pd.concat([stress, stress.iloc[[0]]], ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "unique"):
+            summarize_wrong_way_stress_attribution(duplicate)
+        invalid = stress.copy()
+        invalid.loc[0, "stressed_cva"] = float("inf")
+        with self.assertRaisesRegex(ValueError, "finite"):
+            summarize_wrong_way_stress_attribution(invalid)
 
 
 if __name__ == "__main__":
