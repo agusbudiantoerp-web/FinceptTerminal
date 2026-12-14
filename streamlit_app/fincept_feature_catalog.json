@@ -245,7 +245,7 @@
     {
       "name": "Data Mapping",
       "category": "Tools",
-      "scope": "Schema-driven target-to-source field mapping with typed casts for strings, numbers, integers, booleans, dates, datetimes, periods and JSON; locale-aware financial number parsing; explicit defaults and required fields; per-cell diagnostics and field statistics; scaling and safe text transforms; duplicate-key keep/flag/drop policies; optional invalid-row exclusion; preview-ready mapped output and CSV-compatible diagnostics. Source loading, saved mapping revisions, asynchronous runs, DataHub publication and SQLite export remain dependent on native Fincept services not yet fully ported.",
+      "scope": "Schema-driven target-to-source field mapping with typed casts for strings, numbers, integers, booleans, dates, datetimes, periods and JSON; locale-aware financial number parsing; explicit defaults and required fields; per-cell diagnostics and field statistics; scaling and safe text transforms; duplicate-key keep/flag/drop policies; optional invalid-row exclusion; preview-ready mapped output and CSV-compatible diagnostics. Source loading, asynchronous runs and DataHub publication remain dependent on native Fincept services not yet fully ported; named mapping specifications now support immutable SQLite revisions, sequential versioning, listing, retrieval and SHA-256 integrity verification.",
       "status": "partial"
     },
     {
