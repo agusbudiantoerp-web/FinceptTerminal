@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import time
 from datetime import datetime, timezone
@@ -123,7 +124,7 @@ def summarize_connector_health(history) -> list[dict]:
         raise ValueError("Connector provider names cannot be empty.")
     if not frame["Result"].isin(["PASSED", "FAILED"]).all():
         raise ValueError("Connector result must be PASSED or FAILED.")
-    if frame["Latency (s)"].isna().any() or (~frame["Latency (s)"].map(lambda value: __import__("math").isfinite(value))).any() or (frame["Latency (s)"] < 0).any():
+    if frame["Latency (s)"].isna().any() or (~frame["Latency (s)"].map(math.isfinite)).any() or (frame["Latency (s)"] < 0).any():
         raise ValueError("Connector latency must be finite and non-negative.")
     rows = []
     for provider, group in frame.groupby("Provider", sort=True):
