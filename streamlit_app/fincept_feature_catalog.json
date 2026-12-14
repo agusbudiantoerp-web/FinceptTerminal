@@ -425,7 +425,7 @@
     {
       "name": "Global Derivatives & Volatility Intelligence",
       "category": "Derivatives & Volatility",
-      "scope": "User-supplied option-chain CSV; Black-Scholes implied volatility inversion from bid/ask mid; European option price and Greeks; multi-expiry implied-volatility surface, term structure and skew; open-interest/volume analytics; put-call parity and synthetic-forward diagnostics; no live chain or execution; bid/ask quote-quality diagnostics classifying tight, wide, locked, zero-bid, crossed and missing markets; configurable relative-spread threshold, quote usability flag, spread percentage, quality counters and filterable/exportable enriched chain; quality flags are analytical proxies, not execution guarantees",
+      "scope": "User-supplied option-chain CSV; Black-Scholes implied volatility inversion from bid/ask mid; European option price and Greeks; multi-expiry implied-volatility surface, term structure and skew; open-interest/volume analytics; put-call parity and synthetic-forward diagnostics; no live chain or execution; bid/ask quote-quality diagnostics classifying tight, wide, locked, zero-bid, crossed and missing markets; configurable relative-spread threshold, quote usability flag, spread percentage, quality counters and filterable/exportable enriched chain; quality flags are analytical proxies, not execution guarantees; nearest-observed 25-delta call/put wing volatility, risk-reversal and butterfly summary by expiry, missing-wing preservation and CSV export",
       "status": "partial"
     },
     {
