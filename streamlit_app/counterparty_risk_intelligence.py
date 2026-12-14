@@ -271,6 +271,66 @@ def evaluate_counterparty_concentration_limits(summary, limits):
         })
     return pd.DataFrame(rows)
 
+
+def xva_sensitivity_analysis(exposure_profile, multipliers=(0.5, 0.75, 1.0, 1.25, 1.5)):
+    """One-factor XVA sensitivity grid; each factor is shocked independently."""
+    base_profile, base_summary = calculate_xva(exposure_profile)
+    if isinstance(multipliers, (str, bytes)):
+        raise ValueError("Sensitivity multipliers must be a finite iterable of positive numbers.")
+    try:
+        shocks = list(multipliers)
+    except TypeError as exc:
+        raise ValueError("Sensitivity multipliers must be a finite iterable of positive numbers.") from exc
+    if not shocks:
+        raise ValueError("At least one sensitivity multiplier is required.")
+    parsed = []
+    for value in shocks:
+        if isinstance(value, (bool, np.bool_)):
+            raise ValueError("Sensitivity multipliers must be numeric, not boolean.")
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Sensitivity multipliers must be numeric.") from exc
+        if not np.isfinite(number) or number <= 0 or number > 10:
+            raise ValueError("Sensitivity multipliers must be finite and in (0, 10].")
+        parsed.append(number)
+    if len(set(parsed)) != len(parsed):
+        raise ValueError("Sensitivity multipliers must be unique.")
+    factors = {
+        "EE": ("ee", "CVA/FVA exposure"),
+        "ENE": ("ene", "DVA exposure"),
+        "Counterparty PD": ("marginal_pd", "CVA default probability"),
+        "Own PD": ("own_marginal_pd", "DVA default probability"),
+        "Counterparty LGD": ("counterparty_lgd", "CVA loss given default"),
+        "Own LGD": ("own_lgd", "DVA loss given default"),
+        "Funding Spread": ("funding_spread_bps", "FVA funding spread"),
+    }
+    rows = []
+    for factor, (column, description) in factors.items():
+        for multiplier in parsed:
+            scenario = base_profile.copy()
+            scenario[column] = scenario[column] * multiplier
+            if column in {"marginal_pd", "own_marginal_pd", "counterparty_lgd", "own_lgd"}:
+                scenario[column] = scenario[column].clip(upper=1.0)
+            _, summary = calculate_xva(scenario)
+            net = summary["Net XVA (CVA-DVA+FVA)"]
+            rows.append({
+                "Factor": factor, "Description": description, "Multiplier": multiplier,
+                "CVA": summary["CVA"], "DVA": summary["DVA"], "FVA": summary["FVA"],
+                "Net XVA": net,
+                "Change vs Base": net - base_summary["Net XVA (CVA-DVA+FVA)"],
+                "Change vs Base (%)": (
+                    (net / base_summary["Net XVA (CVA-DVA+FVA)"] - 1) * 100
+                    if base_summary["Net XVA (CVA-DVA+FVA)"] != 0 else np.nan
+                ),
+            })
+    result = pd.DataFrame(rows)
+    numeric = result.select_dtypes(include=[np.number]).to_numpy(dtype=float)
+    if not np.isfinite(numeric).all():
+        raise ValueError("XVA sensitivity output is not finite.")
+    return result
+
+
 def build_xva_stress_scenarios(exposure_profile):
     """Return base, moderate and severe deterministic wrong-way CVA scenarios."""
     base_profile, base_summary = calculate_xva(exposure_profile)
