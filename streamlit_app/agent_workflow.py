@@ -7,6 +7,7 @@ import os
 import sqlite3
 import uuid
 from datetime import datetime, timezone
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -186,6 +187,16 @@ def _connect_agent_db(db_path: str | Path | None = None):
     return connection
 
 
+@contextmanager
+def _agent_db(db_path: str | Path | None = None):
+    connection = _connect_agent_db(db_path)
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
 def save_agent_run(run: dict[str, Any], db_path: str | Path | None = None) -> dict[str, str]:
     """Persist a validated checkpoint in the local SQLite run registry."""
     validate_agent_run(run)
@@ -195,7 +206,7 @@ def save_agent_run(run: dict[str, Any], db_path: str | Path | None = None) -> di
     now = datetime.now(timezone.utc).isoformat()
     payload = json.dumps(run, ensure_ascii=False, sort_keys=True, allow_nan=False)
     created_at = str(run.get("created_at") or now)
-    with _connect_agent_db(db_path) as connection:
+    with _agent_db(db_path) as connection:
         existing = connection.execute("SELECT created_at FROM agent_runs WHERE run_id = ?", (run_id,)).fetchone()
         if existing:
             created_at = existing[0]
