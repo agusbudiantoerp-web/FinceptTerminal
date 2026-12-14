@@ -209,6 +209,57 @@ def calculate_calendar_surprises(frame: pd.DataFrame) -> pd.DataFrame:
     result.loc[valid & result["Surprise"].gt(0), "Surprise status"] = "ABOVE CONSENSUS"
     result.loc[valid & result["Surprise"].lt(0), "Surprise status"] = "BELOW CONSENSUS"
     return result
+
+def calculate_surprise_history(
+    frame: pd.DataFrame,
+    lookback: int = 20,
+    min_history: int = 5,
+) -> pd.DataFrame:
+    """Add expanding/rolling historical surprise z-scores without look-ahead.
+
+    Observations are grouped by normalized event, country and currency. Each
+    row is standardized only against earlier reported surprises in its group.
+    A score is emitted only after min_history prior observations and when the
+    prior-window sample standard deviation is finite and non-zero.
+    """
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("Surprise history must be a DataFrame.")
+    required = {"Date", "Event", "Country", "Currency", "Forecast", "Actual"}
+    if not required.issubset(frame.columns):
+        raise ValueError("Surprise history requires Date, Event, Country, Currency, Forecast and Actual.")
+    if isinstance(lookback, bool) or not isinstance(lookback, int) or not 5 <= lookback <= 250:
+        raise ValueError("Lookback must be an integer from 5 to 250.")
+    if isinstance(min_history, bool) or not isinstance(min_history, int) or not 3 <= min_history <= lookback:
+        raise ValueError("Minimum history must be an integer from 3 to lookback.")
+    result = calculate_calendar_surprises(frame)
+    result["_event_key"] = result["Event"].astype(str).str.strip().str.casefold()
+    result["_country_key"] = result["Country"].fillna("").astype(str).str.strip().str.casefold()
+    result["_currency_key"] = result["Currency"].fillna("").astype(str).str.strip().str.upper()
+    result["_date_key"] = pd.to_datetime(result["Date"], errors="coerce", utc=True)
+    result["_row_order"] = range(len(result))
+    result = result.sort_values(["_date_key", "_row_order"], kind="stable")
+    result["Prior surprise mean"] = float("nan")
+    result["Prior surprise std"] = float("nan")
+    result["Historical surprise z-score"] = float("nan")
+    keys = ["_event_key", "_country_key", "_currency_key"]
+    for _, group in result.groupby(keys, dropna=False, sort=False):
+        values = pd.to_numeric(group["Surprise"], errors="coerce")
+        prior = values.shift(1).rolling(window=lookback, min_periods=min_history)
+        means = prior.mean()
+        stds = prior.std(ddof=1)
+        zscore = ((values - means) / stds).where(stds.gt(0) & stds.notna())
+        result.loc[group.index, "Prior surprise mean"] = means.to_numpy()
+        result.loc[group.index, "Prior surprise std"] = stds.to_numpy()
+        result.loc[group.index, "Historical surprise z-score"] = zscore.to_numpy()
+    result = result.sort_values("_row_order", kind="stable").drop(
+        columns=["_event_key", "_country_key", "_currency_key", "_date_key", "_row_order"]
+    )
+    result["Historical surprise signal"] = "INSUFFICIENT HISTORY"
+    valid = result["Historical surprise z-score"].notna()
+    result.loc[valid, "Historical surprise signal"] = "NORMAL RANGE"
+    result.loc[valid & result["Historical surprise z-score"].abs().ge(2), "Historical surprise signal"] = "UNUSUAL (|Z| >= 2)"
+    return result.reset_index(drop=True)
+
 def economic_calendar_page() -> None:
     st.title("GLOBAL ECONOMIC RELEASE CALENDAR")
     st.caption("Official FRED release-date feed plus validated user-imported events. Dates are provider-supplied; this page does not forecast release times or market impact.")
@@ -276,8 +327,8 @@ def economic_calendar_page() -> None:
         st.metric("IMPORTED EVENTS IN SELECTED WINDOW", len(filtered))
         st.dataframe(filtered, use_container_width=True, hide_index=True)
         if {"Forecast", "Actual"}.issubset(filtered.columns):
-            st.subheader("Actual vs consensus surprise monitor")
-            surprise_frame = calculate_calendar_surprises(filtered)
+            st.subheader("Actual vs consensus surprise monitor")\n            st.caption("Historical z-score compares each release only with prior observations for the same event, country and currency. Requires at least five prior observations; it is a statistical outlier flag, not a market-direction or trading signal.")
+            surprise_frame = calculate_surprise_history(filtered)
             completed_surprises = surprise_frame[surprise_frame["Surprise status"] != "PENDING / UNAVAILABLE"]
             s1, s2, s3 = st.columns(3)
             s1.metric("REPORTED EVENTS", f"{len(completed_surprises):,}")

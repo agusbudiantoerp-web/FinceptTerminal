@@ -89,6 +89,39 @@ class EconomicCalendarTests(unittest.TestCase):
         self.assertTrue(pd.isna(result.iloc[2]["Surprise % of consensus"]))
         self.assertEqual(result.iloc[3]["Surprise status"], "PENDING / UNAVAILABLE")
 
+    def test_historical_surprise_zscore_uses_prior_observations_only(self):
+        from streamlit_app.ulil_economic_calendar import calculate_surprise_history
+        rows = []
+        for i, actual in enumerate([1, 1, 1, 1, 1, 1, 5]):
+            rows.append({
+                "Date": f"2026-01-{i + 1:02d}", "Event": "CPI",
+                "Country": "US", "Currency": "USD",
+                "Forecast": "0", "Actual": str(actual),
+            })
+        result = calculate_surprise_history(pd.DataFrame(rows), lookback=5, min_history=5)
+        self.assertTrue(result["Historical surprise z-score"].iloc[:5].isna().all())
+        self.assertAlmostEqual(result["Historical surprise z-score"].iloc[5], 0.0)
+        self.assertEqual(result["Historical surprise signal"].iloc[5], "NORMAL RANGE")
+        # The seventh observation is not allowed to influence its own baseline.
+        self.assertGreater(result["Historical surprise z-score"].iloc[6], 1.0)
+
+    def test_historical_surprise_groups_events_and_rejects_invalid_windows(self):
+        from streamlit_app.ulil_economic_calendar import calculate_surprise_history
+        rows = [{
+            "Date": f"2026-01-{i + 1:02d}", "Event": "CPI",
+            "Country": "US", "Currency": "USD", "Forecast": "0", "Actual": str(i + 1),
+        } for i in range(5)]
+        rows.append({
+            "Date": "2026-01-06", "Event": "PPI", "Country": "US",
+            "Currency": "USD", "Forecast": "0", "Actual": "100",
+        })
+        result = calculate_surprise_history(pd.DataFrame(rows), lookback=5, min_history=5)
+        self.assertTrue(pd.isna(result.iloc[-1]["Historical surprise z-score"]))
+        with self.assertRaisesRegex(ValueError, "Lookback"):
+            calculate_surprise_history(pd.DataFrame(rows), lookback=True)
+        with self.assertRaisesRegex(ValueError, "Minimum history"):
+            calculate_surprise_history(pd.DataFrame(rows), lookback=5, min_history=6)
+
     def test_calendar_surprise_requires_expected_columns(self):
         from streamlit_app.ulil_economic_calendar import calculate_calendar_surprises
         with self.assertRaisesRegex(ValueError, "Forecast and Actual"):
