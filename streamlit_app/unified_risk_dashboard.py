@@ -101,6 +101,8 @@ def calculate_var_cvar(returns: pd.Series, confidence: float = 0.95) -> dict[str
         raise ValueError("VaR/CVaR requires at least 30 valid daily portfolio returns.")
     if not 0.90 <= confidence <= 0.99:
         raise ValueError("Confidence must be between 90% and 99%.")
+    if np.any(values <= -1.0):
+        raise ValueError("Daily portfolio returns must be greater than -100%.")
     losses = -values
     var_hist = float(np.quantile(losses, confidence))
     tail = losses[losses >= var_hist]
@@ -111,11 +113,27 @@ def calculate_var_cvar(returns: pd.Series, confidence: float = 0.95) -> dict[str
     density = math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
     parametric_var = -mu + z * sigma
     parametric_cvar = -mu + sigma * density / (1.0 - float(confidence))
+    # Square-root-of-time scaling is a transparent approximation, not a
+    # full multi-period revaluation or a guarantee under serial dependence.
+    wealth = np.cumprod(1.0 + values)
+    peaks = np.maximum.accumulate(np.concatenate(([1.0], wealth)))[1:]
+    drawdowns = wealth / peaks - 1.0
+    annual_volatility = sigma * math.sqrt(252.0)
     return {
         "Observations": int(len(values)), "Confidence": confidence,
-        "Historical VaR": var_hist, "Historical CVaR": cvar_hist,
-        "Parametric VaR": float(parametric_var), "Parametric CVaR": float(parametric_cvar),
+        "Historical VaR (1D)": var_hist, "Historical CVaR (1D)": cvar_hist,
+        "Parametric VaR (1D)": float(parametric_var),
+        "Parametric CVaR (1D)": float(parametric_cvar),
+        "Historical VaR (10D approx.)": var_hist * math.sqrt(10.0),
+        "Historical CVaR (10D approx.)": cvar_hist * math.sqrt(10.0),
+        "Parametric VaR (10D approx.)": float(parametric_var * math.sqrt(10.0)),
+        "Parametric CVaR (10D approx.)": float(parametric_cvar * math.sqrt(10.0)),
         "Daily Mean Return": mu, "Daily Volatility": sigma,
+        "Annualized Volatility": float(annual_volatility),
+        "Maximum Drawdown": float(drawdowns.min()),
+        "Worst Daily Return": float(values.min()),
+        "Return Skewness": float(pd.Series(values).skew()),
+        "Excess Kurtosis": float(pd.Series(values).kurt()),
     }
 
 
@@ -187,7 +205,7 @@ def unified_risk_dashboard_page() -> None:
                 raise ValueError("CSV must contain a 'Portfolio Return' column.")
             metrics = calculate_var_cvar(frame["Portfolio Return"], confidence)
             st.dataframe(pd.DataFrame([metrics]), use_container_width=True, hide_index=True)
-            st.caption("VaR/CVaR shown as daily loss fractions of portfolio NAV. Historical estimates are sample-dependent; parametric estimate assumes normal returns.")
+            st.caption("VaR/CVaR are loss fractions of portfolio NAV. 10-day figures use square-root-of-time scaling (approximation only); annualized volatility uses 252 trading days. Maximum drawdown is computed from compounded uploaded returns. Historical estimates are sample-dependent; parametric estimates assume normal returns.")
         except Exception as exc:
             st.error(f"VaR/CVaR tidak dihitung: {exc}")
     st.caption("Risk dashboard is an analytical overlay on paper ledger data, not a regulated risk engine or investment advice. FX translation, derivatives Greeks/margin, issuer look-through and historical NAV tracking are not inferred.")
