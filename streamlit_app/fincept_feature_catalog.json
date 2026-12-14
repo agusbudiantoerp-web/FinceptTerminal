@@ -167,7 +167,7 @@
     {
       "name": "DBnomics",
       "category": "Economics",
-      "scope": "Search and retrieve cross-provider macroeconomic time series with charts, metadata context and CSV export",
+      "scope": "Search and retrieve cross-provider macroeconomic time series with charts, metadata context and CSV export; frequency-aware period change and percentage change, monthly 12-period/quarterly 4-period/annual 1-period seasonal comparison, rolling mean and standard deviation, latest-period KPI diagnostics, explicit zero-denominator/missing-value handling and enriched CSV export",
       "status": "partial"
     },
     {
