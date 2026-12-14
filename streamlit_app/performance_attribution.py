@@ -280,6 +280,14 @@ def rolling_performance_analytics(nav: pd.DataFrame, window: int = 63,
     out["Rolling Sharpe"] = (mean - rf) / std.replace(0, np.nan) * np.sqrt(periods_per_year)
     out["Rolling Maximum Drawdown"] = roll.apply(
         lambda x: float((np.cumprod(1 + x) / np.maximum.accumulate(np.cumprod(1 + x)) - 1).min()), raw=True)
+    downside = np.minimum((p - rf).to_numpy(dtype=float), 0.0)
+    downside_series = pd.Series(downside, index=p.index)
+    downside_deviation = downside_series.pow(2).rolling(window, min_periods=window).mean().pow(0.5) * np.sqrt(periods_per_year)
+    out["Rolling Annualized Downside Deviation"] = downside_deviation
+    out["Rolling Sortino"] = ((mean - rf) * periods_per_year) / downside_deviation.replace(0, np.nan)
+    rolling_years = window / periods_per_year
+    rolling_cagr = (1 + out["Rolling Cumulative Return"]).clip(lower=0).pow(1 / rolling_years) - 1
+    out["Rolling Calmar"] = rolling_cagr / out["Rolling Maximum Drawdown"].abs().replace(0, np.nan)
     if "Benchmark Return" in data:
         paired = data[["Portfolio Return", "Benchmark Return"]].dropna()
         p, b = paired["Portfolio Return"].astype(float), paired["Benchmark Return"].astype(float)
@@ -291,6 +299,18 @@ def rolling_performance_analytics(nav: pd.DataFrame, window: int = 63,
         pg = (1 + p).rolling(window, min_periods=window).apply(lambda x: float(np.prod(x)), raw=True)
         bg = (1 + b).rolling(window, min_periods=window).apply(lambda x: float(np.prod(x)), raw=True)
         out["Rolling Active Return"] = pg / bg - 1
+        def capture_ratio(mask: pd.Series) -> pd.Series:
+            selected_portfolio = p.where(mask)
+            selected_benchmark = b.where(mask)
+            portfolio_growth = (1 + selected_portfolio).rolling(window, min_periods=window).apply(
+                lambda x: float(np.prod(x)), raw=True
+            )
+            benchmark_growth = (1 + selected_benchmark).rolling(window, min_periods=window).apply(
+                lambda x: float(np.prod(x)), raw=True
+            )
+            return (portfolio_growth - 1) / (benchmark_growth - 1).replace(0, np.nan)
+        out["Rolling Upside Capture"] = capture_ratio(b > 0)
+        out["Rolling Downside Capture"] = capture_ratio(b < 0)
     return out.replace([np.inf, -np.inf], np.nan)
 
 
