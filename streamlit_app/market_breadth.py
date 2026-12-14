@@ -102,6 +102,13 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
     advances = (returns > 0).sum(axis=1).where(return_coverage >= min_coverage)
     declines = (returns < 0).sum(axis=1).where(return_coverage >= min_coverage)
     unchanged = (returns == 0).sum(axis=1).where(return_coverage >= min_coverage)
+    # Equal-weight daily return uses only instruments with an observed return that session.
+    # It is a transparent proxy, not an exchange-weighted index or a tradable portfolio.
+    equal_weight_return = returns.mean(axis=1, skipna=True).where(return_coverage >= min_coverage)
+    median_cross_section_return = returns.median(axis=1, skipna=True).where(return_coverage >= min_coverage)
+    equal_weight_index = (1.0 + equal_weight_return.fillna(0.0)).cumprod() * 100.0
+    equal_weight_index = equal_weight_index.where(return_coverage >= min_coverage)
+    pct_return_coverage = (return_coverage / max(1, len(normalized)) * 100.0).where(return_coverage >= min_coverage)
     net_advances = (advances - declines).astype(float)
     net_advances = net_advances.where(return_coverage >= min_coverage)
     advance_decline_ratio = (advances / declines.replace(0, np.nan)).where(return_coverage >= min_coverage)
@@ -134,6 +141,10 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
     result = pd.DataFrame({
         "Coverage": coverage,
         "Return Coverage": return_coverage,
+        "% Return Coverage": pct_return_coverage,
+        "Equal-Weight Daily Return %": equal_weight_return * 100.0,
+        "Median Cross-Section Return %": median_cross_section_return * 100.0,
+        "Equal-Weight Index (100)": equal_weight_index,
         "Advancers": advances,
         "Decliners": declines,
         "Unchanged": unchanged,
@@ -257,8 +268,10 @@ def market_breadth_page(history_fn):
     breadth_history = st.session_state.get("market_breadth_timeseries", pd.DataFrame())
     if not breadth_history.empty:
         st.subheader("Historical market internals")
-        st.caption(f"Daily cross-sectional indicators from the requested ticker universe. Minimum daily return coverage is {coverage_percent}% of successfully loaded tickers (at least two).")
+        st.caption(f"Daily cross-sectional indicators from the requested ticker universe. Minimum daily return coverage is {coverage_percent}% of successfully loaded tickers (at least two). Equal-weight index compounds only observed cross-sectional daily returns and is a research proxy, not an investable index.")
         st.line_chart(breadth_history[["% Advancers", "% Decliners", "% Unchanged"]], use_container_width=True)
+        st.line_chart(breadth_history[["Equal-Weight Index (100)"]], use_container_width=True)
+        st.line_chart(breadth_history[["Equal-Weight Daily Return %", "Median Cross-Section Return %"]], use_container_width=True)
         st.line_chart(breadth_history[["Advance-Decline Ratio"]], use_container_width=True)
         st.line_chart(breadth_history[["Advance-Decline Line"]], use_container_width=True)
         st.line_chart(breadth_history[["McClellan Oscillator"]], use_container_width=True)
