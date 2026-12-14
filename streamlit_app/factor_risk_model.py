@@ -259,6 +259,60 @@ def build_factor_returns_from_warehouse(
         raise ValueError("Warehouse returns contain invalid or non-finite values.")
     return returns.loc[:, assets].copy(), returns.loc[:, factors].copy()
 
+def calculate_weighted_portfolio_factor_exposure(betas: pd.DataFrame, factor_covariance: np.ndarray, weights: pd.Series, factor_shocks: pd.Series | None = None) -> dict:
+    """Aggregate asset factor betas into a fully invested long-only portfolio view.
+
+    Weights are normalized after validation. Euler factor variance contribution
+    reconciles to total systematic variance; contributions can be negative when
+    factors hedge. Shock impacts are linear estimates, not nonlinear repricing.
+    """
+    required = {"Asset", "Factor", "Beta"}
+    if not isinstance(betas, pd.DataFrame) or not required.issubset(betas.columns):
+        raise ValueError("Beta table must include Asset, Factor and Beta columns.")
+    if not isinstance(weights, pd.Series) or weights.empty:
+        raise ValueError("Provide portfolio weights for at least one asset.")
+    if weights.index.has_duplicates or weights.index.map(lambda x: not str(x).strip()).any():
+        raise ValueError("Portfolio asset identifiers must be unique and nonblank.")
+    w = pd.to_numeric(weights, errors="coerce").astype(float)
+    if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or float(w.sum()) <= 0:
+        raise ValueError("Portfolio weights must be finite, non-negative and have a positive total.")
+    w = w / float(w.sum())
+    beta_frame = betas.pivot(index="Asset", columns="Factor", values="Beta")
+    if set(w.index) != set(beta_frame.index):
+        raise ValueError("Weights must match the beta model asset universe exactly.")
+    beta_frame = beta_frame.reindex(index=w.index)
+    if beta_frame.empty or beta_frame.isna().any().any():
+        raise ValueError("Every portfolio asset must have a beta for every modeled factor.")
+    beta_values = beta_frame.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    covariance = np.asarray(factor_covariance, dtype=float)
+    factor_count = beta_values.shape[1]
+    if covariance.shape != (factor_count, factor_count) or not np.isfinite(covariance).all():
+        raise ValueError("Factor covariance dimensions or values do not match the beta matrix.")
+    covariance = (covariance + covariance.T) / 2.0
+    if np.linalg.eigvalsh(covariance).min() < -1e-10:
+        raise ValueError("Factor covariance must be positive semidefinite.")
+    portfolio_beta = w.to_numpy() @ beta_values
+    components = portfolio_beta * (covariance @ portfolio_beta)
+    systematic_variance = float(portfolio_beta @ covariance @ portfolio_beta)
+    if not np.isfinite([*portfolio_beta, *components, systematic_variance]).all() or systematic_variance < -1e-10:
+        raise ValueError("Portfolio systematic factor variance is invalid.")
+    factor_names = beta_frame.columns.tolist()
+    exposure = pd.DataFrame({"Factor": factor_names, "Portfolio beta": portfolio_beta,
+        "Systematic variance contribution %": components / systematic_variance * 100 if systematic_variance > 0 else np.nan})
+    scenario = pd.DataFrame(columns=["Factor", "Shock (%)", "Estimated portfolio impact (%)"])
+    if factor_shocks is not None:
+        if not isinstance(factor_shocks, pd.Series) or set(factor_shocks.index) != set(factor_names):
+            raise ValueError("Factor shocks must contain exactly one shock for every modeled factor.")
+        shocks = pd.to_numeric(factor_shocks.reindex(factor_names), errors="coerce").to_numpy(dtype=float)
+        if not np.isfinite(shocks).all():
+            raise ValueError("Factor shocks must be finite percentages.")
+        scenario = pd.DataFrame({"Factor": factor_names, "Shock (%)": shocks,
+                                 "Estimated portfolio impact (%)": portfolio_beta * shocks})
+    summary = pd.DataFrame([{"Assets": len(w), "Weight total (%)": float(w.sum() * 100),
+        "Annualized systematic volatility (%)": float(np.sqrt(max(systematic_variance, 0.0)) * np.sqrt(252) * 100),
+        "Systematic factor variance": systematic_variance}])
+    return {"summary": summary, "exposures": exposure, "scenario": scenario,
+            "normalized_weights": w, "portfolio_betas": pd.Series(portfolio_beta, index=factor_names)}
 def factor_risk_model_page():
     st.title("FACTOR RISK MODEL")
     st.caption("OLS multi-factor attribution of asset returns into systematic and residual risk. Use shared historical warehouse prices or upload aligned CSV returns; this is a historical statistical model, not a forecast or commercial risk-factor feed.")
@@ -348,6 +402,21 @@ def factor_risk_model_page():
         st.caption("Approximate 95% beta confidence intervals use Beta ± 1.96 × standard error. HAC standard errors are robust estimates; intervals are asymptotic normal approximations, not exact small-sample t intervals.")
         st.subheader("Factor contribution to systematic variance")
         st.dataframe(result["factor_contributions"], use_container_width=True, hide_index=True)
+        st.subheader("Weighted portfolio factor exposure & shock analysis")
+        st.caption("Set long-only asset weights; weights are normalized automatically. Shock impacts are linear beta × factor shock estimates, not nonlinear repricing or forecasts.")
+        default_weights = pd.DataFrame({"Asset": result["summary"]["Asset"].tolist(), "Weight (%)": [100.0 / len(result["summary"])] * len(result["summary"])})
+        edited_weights = st.data_editor(default_weights, use_container_width=True, hide_index=True, key="ulil_factor_portfolio_weights", disabled=["Asset"])
+        shock_defaults = pd.DataFrame({"Factor": result["betas"]["Factor"].drop_duplicates().tolist(), "Shock (%)": [0.0] * result["betas"]["Factor"].nunique()})
+        edited_shocks = st.data_editor(shock_defaults, use_container_width=True, hide_index=True, key="ulil_factor_portfolio_shocks", disabled=["Factor"])
+        try:
+            portfolio_result = calculate_weighted_portfolio_factor_exposure(result["betas"], result["factor_covariance"], pd.Series(pd.to_numeric(edited_weights["Weight (%)"], errors="coerce").to_numpy(), index=edited_weights["Asset"]), pd.Series(pd.to_numeric(edited_shocks["Shock (%)"], errors="coerce").to_numpy(), index=edited_shocks["Factor"]))
+            st.dataframe(portfolio_result["summary"], use_container_width=True, hide_index=True)
+            st.dataframe(portfolio_result["exposures"], use_container_width=True, hide_index=True)
+            st.dataframe(portfolio_result["scenario"], use_container_width=True, hide_index=True)
+            st.download_button("EXPORT PORTFOLIO FACTOR EXPOSURE CSV", portfolio_result["exposures"].to_csv(index=False).encode(), "ulil_weighted_portfolio_factor_exposure.csv", "text/csv")
+            st.download_button("EXPORT FACTOR SHOCK SCENARIO CSV", portfolio_result["scenario"].to_csv(index=False).encode(), "ulil_factor_shock_scenario.csv", "text/csv")
+        except (ValueError, TypeError, KeyError) as exc:
+            st.warning(f"Portfolio aggregation unavailable: {exc}")
         fig = px.bar(result["summary"], x="Asset", y=["Systematic Volatility %", "Idiosyncratic Volatility %"], barmode="stack", title="Annualized risk decomposition")
         st.plotly_chart(fig, use_container_width=True)
         st.download_button("EXPORT RISK SUMMARY", result["summary"].to_csv(index=False).encode(), "ulil_factor_risk_summary.csv", "text/csv")
