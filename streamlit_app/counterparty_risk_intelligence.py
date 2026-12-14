@@ -224,6 +224,53 @@ def summarize_counterparty_exposure(netting_exposure):
     return result
 
 
+
+def evaluate_counterparty_concentration_limits(summary, limits):
+    """Flag counterparty exposure/PFE share breaches against operator-defined limits (%)."""
+    frame = pd.DataFrame(summary).copy()
+    required = {"counterparty", "current_exposure_share_pct", "pfe_share_pct"}
+    if frame.columns.has_duplicates:
+        raise ValueError("Counterparty summary columns must be unique.")
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError("Counterparty summary missing: " + ", ".join(sorted(missing)))
+    if frame.empty:
+        raise ValueError("Counterparty summary cannot be empty.")
+    if not isinstance(limits, dict) or not limits:
+        raise ValueError("At least one counterparty concentration limit is required.")
+    allowed = {"current_exposure_share_pct", "pfe_share_pct"}
+    unknown = set(limits) - allowed
+    if unknown:
+        raise ValueError("Unknown counterparty concentration limits: " + ", ".join(sorted(unknown)))
+    frame = _numeric(frame, ["current_exposure_share_pct", "pfe_share_pct"], "Counterparty summary")
+    if ((frame[["current_exposure_share_pct", "pfe_share_pct"]] < 0) |
+            (frame[["current_exposure_share_pct", "pfe_share_pct"]] > 100)).any().any():
+        raise ValueError("Counterparty concentration shares must be between 0 and 100.")
+    rows = []
+    labels = {
+        "current_exposure_share_pct": ("Current exposure share", "Current Exposure Share %"),
+        "pfe_share_pct": ("PFE proxy share", "PFE Share %"),
+    }
+    for key, raw_limit in limits.items():
+        if isinstance(raw_limit, (bool, np.bool_)):
+            raise ValueError(f"Limit for {key} must be numeric, not boolean.")
+        try:
+            limit = float(raw_limit)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"Limit for {key} must be numeric.") from exc
+        if not np.isfinite(limit) or not 0 <= limit <= 100:
+            raise ValueError(f"Limit for {key} must be finite and between 0 and 100 percent.")
+        label, column = labels[key]
+        idx = frame[column].astype(float).idxmax()
+        observed = float(frame.loc[idx, column])
+        headroom = limit - observed
+        rows.append({
+            "Metric": label, "Largest Counterparty": str(frame.loc[idx, "counterparty"]),
+            "Observed %": observed, "Limit %": limit, "Headroom (pp)": headroom,
+            "Status": "BREACH" if headroom < -1e-9 else "WITHIN LIMIT",
+        })
+    return pd.DataFrame(rows)
+
 def build_xva_stress_scenarios(exposure_profile):
     """Return base, moderate and severe deterministic wrong-way CVA scenarios."""
     base_profile, base_summary = calculate_xva(exposure_profile)
