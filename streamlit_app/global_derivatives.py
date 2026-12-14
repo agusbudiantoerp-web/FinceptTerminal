@@ -182,7 +182,7 @@ def add_quote_quality_diagnostics(frame: pd.DataFrame, max_spread_pct: float = 2
     tight = positive_mid & (result["Quote Spread %"] <= threshold) & (bid > 0)
     quality.loc[tight] = "TIGHT"
     result["Quote Quality"] = quality
-    result["Quote Usable for Mid Analysis"] = quality.isin(["TIGHT", "WIDE", "LOCKED"])
+    result["Quote Usable for Mid Analysis"] = quality.isin(["TIGHT", "LOCKED"])
     result["Quote Spread Threshold (%)"] = threshold
     return result
 
@@ -237,8 +237,8 @@ def derivatives_intelligence_page():
         cols[4].metric("TOTAL VOLUME", f"{frame['Volume'].sum():,.0f}")
         quality_counts = frame["Quote Quality"].value_counts()
         st.caption("Quote quality is a bid/ask data-integrity and spread proxy, not a promise of fillability or executable liquidity.")
-        qcols = st.columns(5)
-        for col, label in zip(qcols, ["TIGHT", "WIDE", "LOCKED", "CROSSED", "MISSING"]):
+        qcols = st.columns(6)
+        for col, label in zip(qcols, ["TIGHT", "WIDE", "LOCKED", "ZERO_BID", "CROSSED", "MISSING"]):
             col.metric(f"{label} QUOTES", f"{int(quality_counts.get(label, 0)):,}")
         quality_filter = st.multiselect(
             "Quote-quality filter",
