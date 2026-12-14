@@ -53,6 +53,10 @@ jobs:
 
       - name: Test native real-estate underwriting and REIT engine
         run: python -m pytest -q fincept-qt/scripts/Analytics/alternateInvestment/tests/test_real_estate_proforma.py
+      - name: Test AI Quant Lab walk-forward factor discovery
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_ai_quant_factor_discovery.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
