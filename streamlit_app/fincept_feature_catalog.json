@@ -191,7 +191,7 @@
     {
       "name": "Government Data",
       "category": "Geopolitics",
-      "scope": "Search official government open-data catalogues and retrieve fiscal and macroeconomic series",
+      "scope": "Official government open-data discovery across U.S. Data.gov plus eight allow-listed public CKAN portals (United States, United Kingdom, Australia, Italy, Brazil, Latvia, Slovenia and Uruguay); normalized publisher, modified-date, resource-format/count, tags, dataset identifiers and catalogue links; metadata coverage diagnostics and CSV export; U.S. Treasury Debt to the Penny series; World Bank country indicators for GDP growth, inflation, unemployment, current account and GDP per capita; explicit provider provenance, cache windows and error handling. Catalogue metadata coverage is descriptive only and does not certify dataset accuracy, licence terms or freshness. Does not yet port every native Fincept government provider (Congress.gov, France, Switzerland, Germany, Singapore, Hong Kong, Canada, UK country-specific APIs) or native asynchronous/DataHub service.",
       "status": "partial"
     },
     {
