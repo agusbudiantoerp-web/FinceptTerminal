@@ -7,6 +7,8 @@ import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 
+from trade_visualization import build_trade_blotter_analytics
+
 
 def calendars_page():
     st.title("EVENT & CORPORATE ACTION CALENDAR")
@@ -125,6 +127,36 @@ def algo_paper_page(history_fn):
     st.subheader("Signal and rebalance log")
     st.dataframe(trades.tail(250), use_container_width=True)
     st.download_button("EXPORT STRATEGY LOG CSV", trades.to_csv().encode("utf-8"), "algo_strategy_log.csv", "text/csv")
+    st.subheader("External Trade Blotter · FIFO P&L Overlay")
+    st.caption("Optional CSV analysis of executed BUY/SELL records. Long-only FIFO accounting; sell-before-buy and oversell records are rejected. No broker connection or order routing.")
+    blotter_file = st.file_uploader("Upload trade blotter CSV (Date, Side, Quantity, Price)", type=["csv"], key="trade_viz_blotter")
+    if blotter_file is not None:
+        try:
+            blotter = pd.read_csv(blotter_file)
+            ledger, summary = build_trade_blotter_analytics(blotter, float(close.iloc[-1]), fee_bps)
+            metric_cols = st.columns(4)
+            metric_items = [("REALIZED P&L", summary["Realized P&L (gross)"]),
+                            ("UNREALIZED P&L", summary["Unrealized P&L (gross)"]),
+                            ("FEES", summary["Fees"]), ("NET P&L", summary["Net P&L after fees"])]
+            for col, (label, value) in zip(metric_cols, metric_items):
+                col.metric(label, f"{value:,.2f}")
+            overlay = go.Figure()
+            overlay.add_trace(go.Scatter(x=close.index, y=close, name="Close price"))
+            dates = pd.to_datetime(ledger["Date"], utc=True).dt.tz_convert(None)
+            buy_rows = ledger[ledger["Side"] == "BUY"]
+            sell_rows = ledger[ledger["Side"] == "SELL"]
+            if not buy_rows.empty:
+                overlay.add_trace(go.Scatter(x=pd.to_datetime(buy_rows["Date"], utc=True).dt.tz_convert(None), y=buy_rows["Price"], mode="markers", name="Executed BUY", marker=dict(symbol="triangle-up", size=11)))
+            if not sell_rows.empty:
+                overlay.add_trace(go.Scatter(x=pd.to_datetime(sell_rows["Date"], utc=True).dt.tz_convert(None), y=sell_rows["Price"], mode="markers", name="Executed SELL", marker=dict(symbol="triangle-down", size=11)))
+            overlay.update_layout(template="plotly_dark", height=460, title=f"{symbol} · Executed trade blotter overlay", yaxis_title="Price")
+            st.plotly_chart(overlay, use_container_width=True)
+            st.dataframe(ledger, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT FIFO TRADE LEDGER CSV", ledger.to_csv(index=False).encode("utf-8"), "ulil_fifo_trade_ledger.csv", "text/csv")
+            st.json(summary)
+        except Exception as exc:
+            st.error(f"Trade blotter validation failed: {exc}")
+
     st.warning("Backtest is a simplified long/cash moving-average strategy. Signals are shifted one bar to reduce look-ahead bias. It excludes taxes, market impact, borrow costs, intraday execution, survivorship bias, and corporate-action validation. Historical results do not predict future returns.")
 
 
