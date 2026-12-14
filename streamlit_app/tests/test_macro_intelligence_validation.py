@@ -122,6 +122,36 @@ class MacroIntelligenceValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid JSON"):
                 fetch_world_bank_indicator("IDN", "NY.GDP.MKTP.KD.ZG", 2020, 2025)
 
+    def test_growth_inflation_regime_matrix_classifies_four_quadrants(self):
+        from streamlit_app.macro_intelligence import build_growth_inflation_regimes
+        rows = []
+        scenarios = {
+            "Goldilocks": ([2.0, 2.4], [4.0, 3.5], "GOLDILOCKS-LIKE MOMENTUM"),
+            "Stagflation": ([3.0, 2.5], [2.0, 2.5], "STAGFLATIONARY PRESSURE"),
+            "Reflation": ([2.0, 2.5], [2.0, 2.5], "REFLATIONARY EXPANSION"),
+            "Disinflation": ([3.0, 2.5], [4.0, 3.5], "DISINFLATIONARY SLOWDOWN"),
+        }
+        for country, (growth, inflation, _) in scenarios.items():
+            for indicator, values in (("GDP growth (%)", growth), ("Inflation (%)", inflation)):
+                for year, value in zip((2023, 2024), values):
+                    rows.append({"Country": country, "Indicator": indicator, "Year": year, "Value": value, "Unit": "%"})
+        result = build_growth_inflation_regimes(pd.DataFrame(rows)).set_index("Country")
+        for country, (_, _, expected) in scenarios.items():
+            self.assertEqual(result.loc[country, "Descriptive regime"], expected)
+
+    def test_growth_inflation_regime_flags_missing_history_and_validates_threshold(self):
+        from streamlit_app.macro_intelligence import build_growth_inflation_regimes
+        panel = pd.DataFrame([
+            {"Country": "Indonesia", "Indicator": "GDP growth (%)", "Year": 2024, "Value": 5.0, "Unit": "%"},
+            {"Country": "Japan", "Indicator": "GDP growth (%)", "Year": 2023, "Value": 1.0, "Unit": "%"},
+            {"Country": "Japan", "Indicator": "GDP growth (%)", "Year": 2024, "Value": 1.0, "Unit": "%"},
+            {"Country": "Japan", "Indicator": "Inflation (%)", "Year": 2024, "Value": 2.0, "Unit": "%"},
+        ])
+        result = build_growth_inflation_regimes(panel).set_index("Country")
+        self.assertEqual(result.loc["Indonesia", "Descriptive regime"], "INSUFFICIENT INDICATOR COVERAGE")
+        self.assertEqual(result.loc["Japan", "Descriptive regime"], "INSUFFICIENT HISTORY")
+        with self.assertRaisesRegex(ValueError, "threshold"):
+            build_growth_inflation_regimes(panel, True)
 
 if __name__ == "__main__":
     unittest.main()
