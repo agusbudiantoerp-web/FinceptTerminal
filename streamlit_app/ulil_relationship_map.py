@@ -17,7 +17,7 @@ def _clean_edges(frame: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Missing required columns: " + ", ".join(missing))
     out = frame.copy()
     for col in REQUIRED:
-        out[col] = out[col].astype(str).str.strip()
+        out[col] = out[col].fillna("").astype(str).str.strip()
     out = out[(out["Source"] != "") & (out["Target"] != "") & (out["Relationship"] != "")]
     if "Source URL" not in out:
         out["Source URL"] = ""
