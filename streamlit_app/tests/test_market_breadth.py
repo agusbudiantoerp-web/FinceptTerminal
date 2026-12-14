@@ -29,6 +29,16 @@ class TrailingPeriodReturnTests(unittest.TestCase):
         self.assertTrue(np.isnan(trailing_period_return(pd.Series([0.0, 100.0]), 64)))
         self.assertTrue(np.isnan(trailing_period_return(pd.Series([100.0, 110.0]), 1)))
 
+    def test_normalizes_unsorted_and_duplicate_timestamps(self):
+        index = pd.to_datetime(["2026-01-03", "2026-01-01", "2026-01-02", "2026-01-02"])
+        close = pd.Series([130.0, 100.0, 105.0, 110.0], index=index)
+        self.assertAlmostEqual(trailing_period_return(close, 3), 20.0)
+
+    def test_rejects_boolean_or_noninteger_observation_window(self):
+        close = pd.Series([100.0, 110.0, 120.0])
+        self.assertTrue(np.isnan(trailing_period_return(close, True)))
+        self.assertTrue(np.isnan(trailing_period_return(close, 2.5)))
+
 
 class BreadthRowTests(unittest.TestCase):
     def test_short_history_does_not_count_missing_moving_averages_as_bearish(self):

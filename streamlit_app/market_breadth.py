@@ -8,7 +8,13 @@ import streamlit as st
 
 def trailing_period_return(close: pd.Series, observations: int = 64) -> float:
     """Return over the latest N observations; avoids comparing mismatched horizons."""
-    values = pd.to_numeric(close, errors="coerce").dropna()
+    if not isinstance(close, pd.Series):
+        return float("nan")
+    values = pd.to_numeric(close, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    # Apply the same chronological and duplicate-timestamp policy as breadth rows.
+    values = values[~values.index.duplicated(keep="last")].sort_index()
+    if isinstance(observations, (bool, np.bool_)) or not isinstance(observations, (int, np.integer)):
+        return float("nan")
     if observations < 2 or len(values) < 2:
         return float("nan")
     start = values.iloc[-min(int(observations), len(values))]
