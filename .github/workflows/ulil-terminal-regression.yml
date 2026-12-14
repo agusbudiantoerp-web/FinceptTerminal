@@ -69,6 +69,14 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_agent_tools.py
+      - name: Test equity research DuPont decomposition
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_fundamental_research_quality.py
+      - name: Test portfolio concentration attribution
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_portfolio_concentration.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
