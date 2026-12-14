@@ -10,7 +10,7 @@ import streamlit as st
 try:
     from .news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled, set_news_alert_match_mode
 except ImportError:
-    from news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled
+    from news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled, set_news_alert_match_mode
 
 try:
     from .intelligence import _gdelt_headlines, _google_news_rss, enrich_news_frame
