@@ -19,6 +19,7 @@ from data_sources import data_sources_page
 from advanced_workbench import calendars_page, algo_paper_page, notes_settings_page
 from quantlib_suite import quantlib_suite_page
 from intelligence_expansion import crypto_center_page, geopolitics_maritime_page, portfolio_optimizer_page
+from geopolitics_analytics import geopolitics_analytics_page
 from private_markets import private_markets_page
 from data_studio import data_mapping_page, report_builder_page
 from etl_pipeline import etl_pipeline_page
@@ -1340,7 +1341,7 @@ def main():
     elif page=="Terminal Notes & Settings": notes_settings_page()
     elif page=="Quantitative Finance Suite": quantlib_suite_page()
     elif page=="Crypto & Digital Assets": crypto_center_page()
-    elif page=="Geopolitics & Maritime": geopolitics_maritime_page()
+    elif page=="Geopolitics & Maritime": geopolitics_analytics_page(gdelt_search)
     elif page=="Portfolio Optimization Lab": portfolio_optimizer_page(history)
     elif page=="Private Markets PE VC": private_markets_page()
     elif page=="Data Mapping Studio": data_mapping_page()
