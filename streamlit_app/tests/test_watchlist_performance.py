@@ -36,6 +36,7 @@ class WatchlistPerformanceTests(unittest.TestCase):
         result = build_watchlist_performance({"SHORT": prices})
         self.assertTrue(np.isnan(result.iloc[0]["Distance to 1Y High %"]))
         self.assertIsNone(result.iloc[0]["Above MA50"])
+        self.assertTrue(np.isnan(result.iloc[0]["1M Return %"]))
 
     def test_relative_return_uses_aligned_benchmark_observations(self):
         asset = pd.Series(np.linspace(100.0, 130.0, 80), index=self.index[:80])
@@ -50,8 +51,10 @@ class WatchlistPerformanceTests(unittest.TestCase):
             build_watchlist_performance({"BAD": pd.Series([0.0, np.nan])})
 
     def test_invalid_prices_are_filtered_and_symbols_rank_by_one_month_return(self):
-        rising = pd.Series([100.0, np.inf, 110.0, 120.0], index=pd.date_range("2026-01-01", periods=4))
-        falling = pd.Series([120.0, 110.0, 100.0, 90.0], index=pd.date_range("2026-01-01", periods=4))
+        index = pd.date_range("2026-01-01", periods=30)
+        rising = pd.Series(np.linspace(100.0, 130.0, 30), index=index)
+        rising.iloc[10] = np.inf
+        falling = pd.Series(np.linspace(130.0, 90.0, 30), index=index)
         result = build_watchlist_performance({"DOWN": falling, "UP": rising})
         self.assertEqual(result.iloc[0]["Symbol"], "UP")
         self.assertEqual(int(result.loc[result["Symbol"] == "UP", "Observations"].iloc[0]), 3)
