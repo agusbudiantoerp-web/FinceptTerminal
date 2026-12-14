@@ -545,5 +545,47 @@ def risk_budgeting_page():
             st.download_button("EXPORT OPTIMIZED WEIGHTS CSV", comparison.to_csv(index=False).encode(), "ulil_optimized_risk_budgets.csv", "text/csv")
             st.download_button("EXPORT RISK CONTRIBUTIONS CSV", report["contributions"].to_csv(index=False).encode(), "ulil_risk_budget_contributions.csv", "text/csv")
             st.caption("Long-only, fully invested SLSQP solution. Volatility budgeting uses sample or EWMA covariance. Historical CVaR budgeting uses empirical portfolio-tail observations and component expected-shortfall contributions; results can be sensitive to ties, regime shifts and sample length. No transaction costs, taxes, leverage, shorting, or liquidity constraints are modeled.")
+
+            with st.expander("WALK-FORWARD OUT-OF-SAMPLE BACKTEST", expanded=False):
+                st.caption("Trailing-only estimation window; weights are recalculated on scheduled rebalance dates. Turnover costs are deducted from portfolio value. This is a historical simulation, not a forecast.")
+                backtest_lookback = st.number_input("Backtest estimation lookback", min_value=30, max_value=max(30, len(data)-1), value=min(60, max(30, len(data)-1)), step=5, key="ulil_rb_bt_lookback")
+                backtest_frequency = st.number_input("Rebalance every N observations", min_value=1, max_value=252, value=21, step=1, key="ulil_rb_bt_frequency")
+                backtest_cost = st.number_input("One-way transaction cost (bps)", min_value=0.0, max_value=500.0, value=10.0, step=1.0, key="ulil_rb_bt_cost")
+                if st.button("RUN WALK-FORWARD BACKTEST", key="ulil_rb_bt_run", type="primary"):
+                    try:
+                        if budget_method != "Volatility (Euler)":
+                            raise ValueError("Walk-forward backtest currently supports volatility (Euler) risk budgets only.")
+                        st.session_state["ulil_rb_backtest"] = backtest_risk_budget_strategy(
+                            data, result["target_budgets"], lookback=int(backtest_lookback),
+                            rebalance_every=int(backtest_frequency), transaction_cost_bps=float(backtest_cost),
+                            min_weight=min_weight, max_weight=max_weight,
+                            covariance_method=covariance_method, half_life=float(half_life),
+                        )
+                        st.session_state["ulil_rb_backtest_key"] = (
+                            tuple(data.columns), len(data), int(backtest_lookback), int(backtest_frequency),
+                            float(backtest_cost), tuple(np.round(result["target_budgets"], 10)),
+                            min_weight, max_weight, covariance_method, float(half_life),
+                        )
+                    except (ValueError, TypeError, RuntimeError) as exc:
+                        st.error(str(exc))
+                backtest_key = (
+                    tuple(data.columns), len(data), int(backtest_lookback), int(backtest_frequency),
+                    float(backtest_cost), tuple(np.round(result["target_budgets"], 10)),
+                    min_weight, max_weight, covariance_method, float(half_life),
+                )
+                backtest = st.session_state.get("ulil_rb_backtest")
+                if isinstance(backtest, dict) and st.session_state.get("ulil_rb_backtest_key") == backtest_key:
+                    summary = backtest["summary"]
+                    m1, m2, m3, m4 = st.columns(4)
+                    m1.metric("NET CUMULATIVE RETURN", f'{summary["cumulative_net_return"]*100:.2f}%')
+                    m2.metric("ANNUALIZED NET VOLATILITY", f'{summary["annualized_net_volatility"]*100:.2f}%')
+                    m3.metric("MAXIMUM DRAWDOWN", f'{summary["maximum_net_drawdown"]*100:.2f}%')
+                    m4.metric("TOTAL TURNOVER", f'{summary["total_one_way_turnover"]*100:.1f}%')
+                    st.caption(f'{summary["observations"]} out-of-sample observations · {summary["rebalances"]} rebalances · cumulative transaction cost {summary["total_transaction_cost"]*100:.3f}% · zero-risk-free Sharpe {summary["net_sharpe_zero_rf"]:.3f}')
+                    st.line_chart(backtest["path"].set_index("Date")[["Gross Growth", "Net Growth"]])
+                    st.dataframe(backtest["path"], use_container_width=True, hide_index=True)
+                    st.download_button("EXPORT WALK-FORWARD BACKTEST CSV", backtest["path"].to_csv(index=False).encode(), "ulil_risk_budget_walk_forward_backtest.csv", "text/csv")
+                    st.download_button("EXPORT BACKTEST WEIGHT HISTORY", backtest["weights"].to_csv(index=False).encode(), "ulil_risk_budget_backtest_weights.csv", "text/csv")
+
     except (ValueError, KeyError, TypeError) as exc:
         st.error(str(exc))
