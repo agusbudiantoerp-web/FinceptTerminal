@@ -128,6 +128,24 @@ class PortfolioConcentrationTests(unittest.TestCase):
         self.assertAlmostEqual(history.iloc[1]["HHI"], 3450.0)
         self.assertTrue((history["Top 10 %"] <= 100.0 + 1e-9).all())
 
+    def test_concentration_history_adds_period_changes_without_interpolation(self):
+        history = calculate_concentration_history(self.holdings)
+        self.assertIn("HHI Change", history.columns)
+        self.assertIn("Top 5 Change (pp)", history.columns)
+        self.assertEqual(history.iloc[0]["Concentration Trend"], "BASELINE")
+        self.assertAlmostEqual(history.iloc[1]["HHI Change"], 450.0)
+        self.assertAlmostEqual(
+            history.iloc[1]["Top 5 Change (pp)"],
+            history.iloc[1]["Top 5 %"] - history.iloc[0]["Top 5 %"],
+        )
+        self.assertEqual(history.iloc[1]["Concentration Trend"], "INCREASING")
+
+    def test_concentration_history_first_snapshot_has_no_inferred_change(self):
+        history = calculate_concentration_history(self.holdings.iloc[:4].copy())
+        self.assertEqual(len(history), 1)
+        self.assertTrue(pd.isna(history.iloc[0]["HHI Change"]))
+        self.assertEqual(history.iloc[0]["Concentration Trend"], "BASELINE")
+
     def test_concentration_history_allows_currency_change_between_dates(self):
         frame = self.holdings.copy()
         frame["Currency"] = ["IDR"] * 4 + ["USD"] * 4
