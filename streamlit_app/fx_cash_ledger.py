@@ -9,6 +9,12 @@ from datetime import datetime, timezone
 
 import pandas as pd
 import streamlit as st
+from datetime import date
+
+try:
+    from .fx_cash_valuation import value_fx_cash_balances
+except ImportError:  # Streamlit direct-script execution
+    from fx_cash_valuation import value_fx_cash_balances
 
 
 def database_path() -> Path:
@@ -301,6 +307,32 @@ def fx_cash_ledger_page():
     bal = pd.DataFrame(snap["balances"])
     if not bal.empty:
         st.dataframe(bal,use_container_width=True,hide_index=True)
+    st.subheader("Open FX cash valuation & unrealized FX P&L")
+    st.caption("Mark existing currency balances using dated user-supplied FX rates. This is a read-only valuation; it does not post or alter ledger balances.")
+    fx_file = st.file_uploader(
+        "Upload FX rates CSV (Currency, Rate to Base, Valuation Date)",
+        type=["csv"], key="ulil_fx_cash_valuation_rates")
+    if fx_file is not None:
+        as_of = st.date_input("Cash FX valuation date", value=date.today(),
+                              max_value=date.today(), key="ulil_fx_cash_valuation_asof")
+        max_age = st.number_input("Maximum FX rate age (days)", min_value=0,
+                                  max_value=60, value=3, key="ulil_fx_cash_valuation_age")
+        try:
+            valuation = value_fx_cash_balances(
+                snap["account"], snap["balances"], pd.read_csv(fx_file),
+                as_of, int(max_age))
+            v1, v2, v3 = st.columns(3)
+            v1.metric("CURRENT CASH VALUE", f'{valuation["current_base_value"]:,.2f} {valuation["base_currency"]}')
+            v2.metric("HISTORICAL BASE COST", f'{valuation["base_cost"]:,.2f} {valuation["base_currency"]}')
+            v3.metric("UNREALIZED FX P&L", f'{valuation["unrealized_fx_pnl"]:+,.2f} {valuation["base_currency"]}')
+            if valuation["stale_currency_count"]:
+                st.warning(f'{valuation["stale_currency_count"]} currency rates are stale; review before relying on the valuation.')
+            st.dataframe(valuation["positions"], use_container_width=True, hide_index=True)
+            st.download_button("EXPORT FX CASH VALUATION CSV",
+                valuation["positions"].to_csv(index=False).encode("utf-8"),
+                "ulil_fx_cash_valuation.csv", "text/csv")
+        except (ValueError, KeyError, TypeError) as exc:
+            st.error(str(exc))
     with st.expander("Post deposit / withdrawal"):
         with st.form("ulil_fx_cash_movement"):
             a,b,c = st.columns(3)
