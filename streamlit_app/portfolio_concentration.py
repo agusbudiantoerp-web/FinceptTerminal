@@ -402,7 +402,9 @@ def calculate_concentration_history(frame: pd.DataFrame) -> pd.DataFrame:
         default="UNCHANGED",
     )
     history.loc[history.index[0], "Concentration Trend"] = "BASELINE"
-    numeric = history.select_dtypes(include=[np.number]).to_numpy(dtype=float)
-    if not np.isfinite(numeric).all():
+    change_columns = list(change_sources.values())
+    base_numeric = history.drop(columns=change_columns).select_dtypes(include=[np.number]).to_numpy(dtype=float)
+    subsequent_changes = history.loc[history.index[1:], change_columns].to_numpy(dtype=float)
+    if not np.isfinite(base_numeric).all() or not np.isfinite(subsequent_changes).all():
         raise ValueError("Concentration history contains non-finite metrics.")
     return history
