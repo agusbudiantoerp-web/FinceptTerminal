@@ -176,6 +176,12 @@ def parse_orderbook_ladder(upload) -> tuple[pd.DataFrame, pd.DataFrame]:
         mid = best_bid / 2 + best_ask / 2
         total_notional = bid_notional + ask_notional
         top_size = top_bid_size + top_ask_size
+        derived_snapshot = [best_bid, best_ask, mid, (best_ask - best_bid) / mid * 10000,
+                            bid_size, ask_size, bid_notional, ask_notional, total_notional]
+        if not np.isfinite(derived_snapshot).all():
+            raise ValueError("Depth-ladder aggregate metrics overflowed.")
+        if total_notional > 0 and not np.isfinite((bid_notional - ask_notional) / total_notional):
+            raise ValueError("Depth-ladder imbalance calculation overflowed.")
         summaries.append({
             "Symbol": symbol, "Timestamp": timestamp, "Best Bid": best_bid, "Best Ask": best_ask,
             "MidPrice": mid, "Spread": best_ask - best_bid,
@@ -193,6 +199,9 @@ def parse_orderbook_ladder(upload) -> tuple[pd.DataFrame, pd.DataFrame]:
     enriched = frame.merge(summary, on=["Symbol", "Timestamp"], how="left", validate="many_to_one")
     enriched["Cumulative Depth"] = enriched.groupby(["Symbol", "Timestamp", "Side"], sort=False)["Size"].cumsum()
     enriched["Cumulative Notional"] = enriched.groupby(["Symbol", "Timestamp", "Side"], sort=False)["Notional"].cumsum()
+    cumulative = enriched[["Cumulative Depth", "Cumulative Notional"]].to_numpy(dtype=float)
+    if not np.isfinite(cumulative).all():
+        raise ValueError("Depth-ladder cumulative depth calculation overflowed.")
     return enriched, summary
 
 
