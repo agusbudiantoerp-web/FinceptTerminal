@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from unified_multicurrency_portfolio import build_unified_multicurrency_view, summarize_portfolio_ledger_activity
+from unified_multicurrency_portfolio import (build_unified_multicurrency_view, summarize_portfolio_ledger_activity, build_institutional_nav_bridge)
 
 
 def sample(oms_cash=1000.0, fx_base=1000.0):
@@ -95,3 +95,30 @@ def test_rejects_nonfinite_balance_and_valuation_overflow():
     rates.loc[rates["Currency"] == "USD", "Rate to Base"] = 1e308
     with pytest.raises(ValueError, match="overflowed"):
         build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date())
+
+
+
+def test_institutional_nav_uses_one_explicit_cash_source_without_double_counting():
+    oms, fx, rates = sample()
+    result = build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date())
+    nav = build_institutional_nav_bridge(
+        "FX_CASH_LEDGER", result["oms_cash"], result["fx_cash_market_value"],
+        250000.0, "IDR", result["cash_reconciliation"],
+    )
+    assert nav["selected_cash"] == pytest.approx(151000.0)
+    assert nav["omitted_alternative_cash"] == pytest.approx(1000.0)
+    assert nav["nav"] == pytest.approx(401000.0)
+    assert nav["double_counting_prevented"] is True
+    assert nav["components"].iloc[-1]["NAV Weight (%)"] == pytest.approx(100.0)
+
+
+def test_institutional_nav_can_select_oms_cash_and_reject_invalid_inputs():
+    nav = build_institutional_nav_bridge("OMS_LEDGER", 1000.0, 151000.0, 250000.0, "IDR")
+    assert nav["nav"] == pytest.approx(251000.0)
+    assert nav["omitted_alternative_cash"] == pytest.approx(151000.0)
+    with pytest.raises(ValueError, match="Cash source"):
+        build_institutional_nav_bridge("BOTH", 1000.0, 151000.0, 250000.0, "IDR")
+    with pytest.raises(ValueError, match="finite"):
+        build_institutional_nav_bridge("OMS_LEDGER", float("inf"), 151000.0, 250000.0, "IDR")
+    with pytest.raises(ValueError, match="cannot be negative"):
+        build_institutional_nav_bridge("OMS_LEDGER", 1000.0, 151000.0, -1.0, "IDR")
