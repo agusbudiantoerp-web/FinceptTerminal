@@ -200,7 +200,7 @@ class ConcentrationLimitMonitorTests(unittest.TestCase):
         from streamlit_app.portfolio_concentration import evaluate_concentration_limits
         report = evaluate_concentration_limits(self.result, {
             "top1_weight": 40, "top5_weight": 100, "top10_weight": 100,
-            "sector": 60, "industry": 30, "issuer": 30, "account": 60,
+            "sector": 80, "industry": 30, "issuer": 30, "account": 60,
         })
         top1 = report.loc[report["Metric"].eq("Top 1 holding")].iloc[0]
         sector = report.loc[report["Metric"].eq("Maximum Sector weight")].iloc[0]
