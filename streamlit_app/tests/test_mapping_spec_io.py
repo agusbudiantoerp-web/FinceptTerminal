@@ -57,6 +57,31 @@ class MappingSpecIOTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "native target schema"):
             parse_mapping_spec_json(__import__("json").dumps(invalid))
 
+
+    def test_reconciles_saved_columns_against_new_file_using_native_suggestions(self):
+        from mapping_spec_io import reconcile_source_columns
+        spec = sample_spec()
+        result = reconcile_source_columns(
+            spec,
+            ["Ticker", "Trade Date", "Open", "High", "Low", "Close", "Volume"],
+            suggestions={
+                "symbol": "Ticker", "timestamp": "Trade Date", "open": "Open",
+                "high": "High", "low": "Low", "close": "Close", "volume": "Volume",
+            },
+        )
+        self.assertEqual(result["mapping"]["symbol"], "Ticker")
+        self.assertEqual(result["mapping"]["timestamp"], "Trade Date")
+        self.assertEqual(result["remapped"]["symbol"], ("ticker", "Ticker"))
+        self.assertEqual(result["missing"], {})
+
+    def test_unmatched_saved_source_is_left_unmapped_not_guessed(self):
+        from mapping_spec_io import reconcile_source_columns
+        spec = sample_spec()
+        result = reconcile_source_columns(spec, ["unrelated"], suggestions={})
+        self.assertNotIn("symbol", result["mapping"])
+        self.assertEqual(result["missing"]["symbol"], "ticker")
+        self.assertEqual(result["remapped"], {})
+
     def test_rejects_non_finite_json_values(self):
         invalid = sample_spec()
         invalid["scales"] = {"close": float("inf")}

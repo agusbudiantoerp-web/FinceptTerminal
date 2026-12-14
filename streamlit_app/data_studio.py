@@ -101,19 +101,33 @@ def data_mapping_page():
     suggestions = suggest_columns(target_schema, list(source.columns))
     # Apply a selected saved mapping before rendering widgets so Streamlit state is set safely.
     if pending_spec:
+        from mapping_spec_io import reconcile_source_columns
         saved = pending_spec.get("spec", {})
-        valid_targets = {
-            target for target, source_col in saved.get("mapping", {}).items()
-            if target in schema and (source_col == "" or source_col in source.columns)
-        }
+        resolution = reconcile_source_columns(
+            saved, list(source.columns), suggestions=suggestions
+        )
+        resolved_mapping = resolution["mapping"]
+        valid_targets = set(resolved_mapping)
         for target in schema:
             st.session_state[f"map_{target}"] = "— Not mapped —"
         schema_types = {field.name: field.kind for field in target_schema.fields}
         for target in schema:
             st.session_state[f"map_type_{target}"] = schema_types.get(target, "string")
-        for target, source_col in saved.get("mapping", {}).items():
+        for target, source_col in resolved_mapping.items():
             if target in valid_targets:
                 st.session_state[f"map_{target}"] = "— Constant / default —" if source_col == "" else source_col
+        if resolution["remapped"]:
+            details = "; ".join(
+                f"{target}: {old} → {new}"
+                for target, (old, new) in resolution["remapped"].items()
+            )
+            st.info(f"Source columns automatically matched by native schema aliases. Review these suggestions before applying: {details}")
+        if resolution["missing"]:
+            details = "; ".join(
+                f"{target} expected '{old}'"
+                for target, old in resolution["missing"].items()
+            )
+            st.warning(f"Some saved source columns are unavailable and were left unmapped: {details}")
         for target, kind in saved.get("field_types", {}).items():
             if target in valid_targets:
                 st.session_state[f"map_type_{target}"] = kind
