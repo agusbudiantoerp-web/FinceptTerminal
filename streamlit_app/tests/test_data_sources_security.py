@@ -4,7 +4,7 @@ import unittest
 
 import requests
 
-from data_sources import safe_connector_error, summarize_connector_health
+from data_sources import connector_health_grade, safe_connector_error, summarize_connector_health
 
 
 class ConnectorDiagnosticSecurityTests(unittest.TestCase):
@@ -44,6 +44,19 @@ class ConnectorHealthSummaryTests(unittest.TestCase):
         self.assertEqual(yahoo["Health"], "DEGRADED")
         self.assertEqual(yahoo["Median latency (s)"], 0.3)
         self.assertEqual(gdelt["Health"], "UNAVAILABLE")
+
+    def test_connector_health_grade_rejects_inconsistent_or_invalid_counts(self):
+        self.assertEqual(connector_health_grade({"checks": 0, "passed": 0}), "NOT TESTED")
+        self.assertEqual(connector_health_grade({"checks": 2, "passed": 2}), "HEALTHY")
+        for summary in [
+            {"checks": -1, "passed": 0},
+            {"checks": 1, "passed": 2},
+            {"checks": True, "passed": 0},
+            {"checks": 2, "passed": 1.0},
+            None,
+        ]:
+            with self.subTest(summary=summary), self.assertRaises(ValueError):
+                connector_health_grade(summary)
 
     def test_empty_health_history_is_empty_and_invalid_rows_rejected(self):
         self.assertEqual(summarize_connector_health([]), [])
