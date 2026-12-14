@@ -66,3 +66,38 @@ def test_audit_chain_verifies_and_detects_tampering():
 def test_audit_rejects_unknown_tool():
     with pytest.raises(ValueError):
         append_tool_audit([], "place_order", {})
+
+
+def test_tool_audit_persists_and_restores_across_sessions(tmp_path):
+    from agent_tools import load_tool_audit, save_tool_audit
+    path = tmp_path / "agent.sqlite3"
+    events = append_tool_audit([], "market_snapshot", {"ticker": "BBCA.JK"})
+    events = append_tool_audit(events, "risk_summary", {"vol": 18.4})
+    assert save_tool_audit(events, path) == 2
+    restored = load_tool_audit(path)
+    assert restored == events
+    assert verify_tool_audit(restored)
+
+
+def test_tool_audit_refuses_tampered_persisted_chain(tmp_path):
+    import json
+    import sqlite3
+    from agent_tools import load_tool_audit, save_tool_audit
+    path = tmp_path / "agent.sqlite3"
+    events = append_tool_audit([], "market_snapshot", {"ticker": "BBCA.JK"})
+    save_tool_audit(events, path)
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("UPDATE agent_tool_audit SET payload=? WHERE audit_id='default'",
+                           (json.dumps([dict(events[0], actor="tampered")]),))
+        connection.commit()
+    finally:
+        connection.close()
+    with pytest.raises(ValueError, match="integrity"):
+        load_tool_audit(path)
+
+
+def test_tool_audit_enforces_size_and_validity(tmp_path):
+    from agent_tools import save_tool_audit
+    with pytest.raises(ValueError, match="invalid"):
+        save_tool_audit([{"event_hash": "bad"}], tmp_path / "agent.sqlite3")
