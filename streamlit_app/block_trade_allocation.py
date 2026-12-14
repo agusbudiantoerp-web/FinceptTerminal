@@ -287,7 +287,7 @@ def block_trade_allocation_page() -> None:
                            "ulil_block_instrument_summary.csv", "text/csv")
     with t4:
         st.subheader("Account-level allocation & execution-quality attribution (currency-separated)")
-        st.caption("Account weighted-average execution price is compared with the full broker-fill VWAP for the same symbol, side and currency. Negative deviation bps indicates execution below block VWAP for BUY orders; interpret SELL orders in reverse. Commission bps and notional share are reported separately.")
+        st.caption("Account weighted-average execution price is compared with the full broker-fill VWAP for the same symbol, side and currency. Direction-normalized execution cost is positive when adverse and negative when favorable for both BUY and SELL; estimated cost notional is a benchmark-relative diagnostic, not a realized broker fee. Raw price deviation, commission bps and notional share remain separately visible.")
         st.dataframe(result["account_summary"], use_container_width=True, hide_index=True)
         st.download_button("EXPORT ACCOUNT ATTRIBUTION CSV",
                            result["account_summary"].to_csv(index=False).encode(),
