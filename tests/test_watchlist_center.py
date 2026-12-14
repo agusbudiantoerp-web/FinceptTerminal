@@ -191,6 +191,7 @@ def test_watchlist_performance_marks_insufficient_history_as_missing():
     result = build_watchlist_performance({"SHORT": prices})
     assert np.isnan(result.iloc[0]["Distance to 1Y High %"])
     assert result.iloc[0]["Above MA50"] is None
+    assert np.isnan(result.iloc[0]["1M Return %"])
 
 
 def test_watchlist_performance_relative_return_uses_aligned_benchmark():
@@ -209,9 +210,10 @@ def test_watchlist_performance_rejects_empty_or_invalid_histories():
 
 
 def test_watchlist_performance_filters_invalid_prices_and_ranks_symbols():
-    index = pd.date_range("2026-01-01", periods=4)
-    rising = pd.Series([100.0, np.inf, 110.0, 120.0], index=index)
-    falling = pd.Series([120.0, 110.0, 100.0, 90.0], index=index)
+    index = pd.date_range("2026-01-01", periods=30)
+    rising = pd.Series(np.linspace(100.0, 130.0, 30), index=index)
+    rising.iloc[10] = np.inf
+    falling = pd.Series(np.linspace(130.0, 90.0, 30), index=index)
     result = build_watchlist_performance({"DOWN": falling, "UP": rising})
     assert result.iloc[0]["Symbol"] == "UP"
     assert int(result.loc[result["Symbol"] == "UP", "Observations"].iloc[0]) == 3
