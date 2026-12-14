@@ -357,7 +357,7 @@ def backtest_risk_budget_strategy(
                 covariance_method=covariance_method, half_life=half_life,
             )
             current = np.asarray(fit["weights"], dtype=float)
-            turnover = float(np.abs(current - previous).sum())
+            turnover = float(current.sum()) if previous.sum() == 0 else float(0.5 * np.abs(current - previous).sum())
             previous = current
         else:
             current = previous
