@@ -179,7 +179,7 @@
     {
       "name": "Asia Markets",
       "category": "Economics",
-      "scope": "Asia-Pacific index monitor across Southeast Asia, Japan, Korea, India, China, Hong Kong, Taiwan, Australia and New Zealand; regional performance comparison and CSV export",
+      "scope": "Asia-Pacific index monitor across Southeast Asia, Japan, Korea, India, China, Hong Kong, Taiwan, Australia and New Zealand; regional performance comparison, lookback total return, annualized daily volatility, maximum close-to-close drawdown, positive-day rate, explicit insufficient-history handling and CSV export. Yahoo Finance daily-close proxy; differing exchange holidays/calendars are not synchronized and no exchange-grade real-time feed.",
       "status": "partial"
     },
     {
