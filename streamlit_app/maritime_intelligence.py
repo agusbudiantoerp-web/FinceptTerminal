@@ -70,6 +70,47 @@ def normalize_wikidata_ports(payload: Any, limit: int = 50) -> pd.DataFrame:
     return frame.sort_values(["Country", "Name"], na_position="last").reset_index(drop=True)
 
 
+
+def ports_to_geojson(frame: pd.DataFrame) -> dict:
+    """Convert validated port rows to GeoJSON Point features for GIS workflows."""
+    if not isinstance(frame, pd.DataFrame):
+        raise TypeError("Port records must be a pandas DataFrame.")
+    required = {"Name", "Country", "UN/LOCODE", "Latitude", "Longitude", "Source", "Wikidata URL"}
+    if not required.issubset(frame.columns):
+        raise ValueError("Port records are missing required catalogue columns.")
+    features = []
+    for row in frame.to_dict(orient="records"):
+        try:
+            latitude, longitude = float(row["Latitude"]), float(row["Longitude"])
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(latitude) and math.isfinite(longitude)
+                and -90 <= latitude <= 90 and -180 <= longitude <= 180):
+            continue
+        properties = {
+            "name": str(row.get("Name", "")),
+            "country": str(row.get("Country", "")),
+            "unlocode": str(row.get("UN/LOCODE", "")),
+            "source": str(row.get("Source", "")),
+            "source_url": _safe_source_url(row.get("Wikidata URL", "")),
+        }
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [longitude, latitude]},
+            "properties": properties,
+        })
+    return {"type": "FeatureCollection", "features": features}
+
+
+def _safe_source_url(value: object) -> str:
+    from urllib.parse import urlparse
+    raw = str(value or "").strip()
+    parsed = urlparse(raw)
+    if parsed.scheme not in {"http", "https"} or parsed.netloc not in {"www.wikidata.org", "wikidata.org"}:
+        return ""
+    return raw
+
+
 def build_port_name_query(name: str, limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("Port result limit must be an integer from 1 to 100.")
@@ -137,6 +178,10 @@ def maritime_port_catalog_page() -> None:
         st.map(frame.rename(columns={"Latitude": "lat", "Longitude": "lon"})[["lat", "lon"]])
         st.download_button("EXPORT PORT DIRECTORY CSV", frame.to_csv(index=False).encode("utf-8"),
                            "ulil_maritime_port_directory.csv", "text/csv", key="ulil_port_export")
+        import json
+        geojson = ports_to_geojson(frame)
+        st.download_button("EXPORT PORT DIRECTORY GEOJSON", json.dumps(geojson, ensure_ascii=False, indent=2).encode("utf-8"),
+                           "ulil_maritime_port_directory.geojson", "application/geo+json", key="ulil_port_geojson_export")
         st.caption("Search: " + str(st.session_state.get("ulil_port_query", "")))
     else:
         st.info("Search for a port or city to populate the public directory.")
