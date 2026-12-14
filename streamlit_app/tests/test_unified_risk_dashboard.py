@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from streamlit_app.unified_risk_dashboard import calculate_var_cvar
+from streamlit_app.unified_risk_dashboard import calculate_var_cvar, backtest_historical_var
+import unittest
 
 
 def test_var_cvar_exposes_one_day_and_ten_day_risk():
@@ -40,3 +41,34 @@ def test_invalid_total_loss_return_is_rejected():
 def test_insufficient_history_is_rejected():
     with pytest.raises(ValueError, match="at least 30"):
         calculate_var_cvar(pd.Series([0.01] * 29))
+
+
+class TestRollingHistoricalVaRBacktest(unittest.TestCase):
+    def test_rolling_var_uses_prior_window_and_reports_coverage(self):
+        returns = pd.Series(np.tile([0.002, -0.004, 0.001, -0.003, 0.0005], 24))
+        frame, summary = backtest_historical_var(returns, confidence=0.95, window=60)
+        self.assertEqual(len(frame), 60)
+        self.assertEqual(summary["Backtest Observations"], 60)
+        self.assertEqual(summary["Observed Exceptions"], int(frame["Exception"].sum()))
+        self.assertAlmostEqual(summary["Expected Exception Rate %"], 5.0)
+        self.assertTrue(np.isfinite(summary["Kupiec POF p-value"]))
+
+    def test_shock_exception_is_flagged_out_of_sample(self):
+        returns = pd.Series([0.001] * 40 + [-0.15] + [0.001] * 10)
+        frame, summary = backtest_historical_var(returns, confidence=0.95, window=40)
+        self.assertTrue(bool(frame.iloc[0]["Exception"]))
+        self.assertAlmostEqual(float(frame.iloc[0]["Realized Loss"]), 0.15)
+        self.assertEqual(summary["Observed Exceptions"], 1)
+
+    def test_invalid_window_and_short_history_rejected(self):
+        with self.assertRaisesRegex(ValueError, "at least 30"):
+            backtest_historical_var(pd.Series([0.001] * 50), window=20)
+        with self.assertRaisesRegex(ValueError, "more than 60"):
+            backtest_historical_var(pd.Series([0.001] * 60), window=60)
+
+    def test_duplicate_dates_are_preserved_by_engine_index(self):
+        dates = pd.to_datetime(["2026-01-01"] * 41 + list(pd.date_range("2026-01-02", periods=40)))
+        returns = pd.Series([0.001] * len(dates), index=dates)
+        frame, summary = backtest_historical_var(returns, window=60)
+        self.assertEqual(len(frame), len(returns) - 60)
+        self.assertEqual(summary["Backtest Observations"], len(frame))
