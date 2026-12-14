@@ -206,6 +206,27 @@ def evaluate_concentration_limits(result: dict, limits: dict[str, float]) -> pd.
     return pd.DataFrame(rows)
 
 
+def evaluate_concentration_history_limits(
+    frame: pd.DataFrame, limits: dict[str, float]
+) -> pd.DataFrame:
+    """Evaluate operator-defined concentration limits independently on every dated snapshot."""
+    data = normalize_holdings(frame)
+    rows = []
+    for snapshot_date, group in data.groupby("Date", sort=True):
+        metrics = calculate_concentration(group)
+        report = evaluate_concentration_limits(metrics, limits)
+        report.insert(0, "Snapshot Date", snapshot_date)
+        report.insert(1, "Currency", metrics["currency"])
+        rows.append(report)
+    if not rows:
+        raise ValueError("No dated portfolio snapshots are available for limit monitoring.")
+    history_report = pd.concat(rows, ignore_index=True)
+    numeric = history_report[["Observed %", "Limit %", "Headroom (pp)"]].to_numpy(dtype=float)
+    if not np.isfinite(numeric).all():
+        raise ValueError("Historical concentration limit report contains non-finite values.")
+    return history_report
+
+
 def portfolio_concentration_page() -> None:
     st.title("PORTFOLIO CONCENTRATION INTELLIGENCE")
     st.caption("Position, issuer, sector, industry and account concentration using actual user-supplied market values. Latest snapshot date is analyzed.")
@@ -279,6 +300,18 @@ def portfolio_concentration_page() -> None:
     st.dataframe(limit_report, use_container_width=True, hide_index=True)
     st.download_button("EXPORT CONCENTRATION LIMIT AUDIT", limit_report.to_csv(index=False).encode(),
                        "ulil_concentration_limit_audit.csv", "text/csv")
+    historical_limit_report = evaluate_concentration_history_limits(holdings_frame, configured_limits)
+    st.subheader("Historical concentration limit surveillance")
+    st.caption("Each dated snapshot is tested independently against the same operator-defined limits; no breach is carried forward or inferred between reporting dates.")
+    historical_breaches = int(historical_limit_report["Status"].eq("BREACH").sum())
+    hist_a, hist_b, hist_c = st.columns(3)
+    hist_a.metric("SNAPSHOTS TESTED", f'{historical_limit_report["Snapshot Date"].nunique():,}')
+    hist_b.metric("HISTORICAL TESTS", f'{len(historical_limit_report):,}')
+    hist_c.metric("HISTORICAL BREACHES", f'{historical_breaches:,}')
+    st.dataframe(historical_limit_report, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT HISTORICAL LIMIT SURVEILLANCE CSV",
+                       historical_limit_report.to_csv(index=False).encode(),
+                       "ulil_historical_concentration_limit_surveillance.csv", "text/csv")
 
     st.subheader("Position-level HHI contribution attribution")
     st.caption("Additive decomposition of portfolio HHI: each holding contributes weight² × 10,000. Contributions reconcile exactly to total HHI; this is concentration attribution, not standalone volatility or loss risk.")
