@@ -617,7 +617,7 @@
     {
       "name": "Multi-Currency Institutional Valuation",
       "category": "Portfolio & Accounting",
-      "scope": "Converts user-supplied security price marks into account base currency using explicit dated FX rates; validates base rate, missing currencies, future/stale marks, reports local and base-currency market value, current-FX-translated cost basis, NAV and CSV audit; cash remains base-currency ledger balance, no historical FX P&L decomposition or multi-currency transaction posting",
+      "scope": "Converts user-supplied security price marks into account base currency using explicit dated FX rates; validates base rate, missing currencies, future/stale marks, reports local and base-currency market value, current-FX-translated cost basis, NAV and CSV audit; cash remains base-currency ledger balance, no historical FX P&L decomposition or multi-currency transaction posting; deterministic currency-level FX exposure sensitivity for security positions, with configurable signed spot-rate shocks by currency, position and currency-level P&L impacts, stressed base-currency market value, reconciliation controls, numeric/range validation and CSV exports; excludes base-currency cash and is not a forecast, VaR or historical FX attribution",
       "status": "partial"
     },
     {
