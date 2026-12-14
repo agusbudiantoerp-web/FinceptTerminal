@@ -417,9 +417,13 @@ def performance_attribution_page() -> None:
             rolling_window = st.selectbox("Rolling window (observations)", [21, 63, 126, 252], index=1, key="perf_rolling_window")
             rolling_metrics = rolling_performance_analytics(nav, int(rolling_window), int(periods), risk_free)
             st.line_chart(rolling_metrics[["Rolling Cumulative Return", "Rolling Maximum Drawdown"]].dropna())
-            risk_columns = [c for c in ["Rolling Annualized Volatility", "Rolling Sharpe", "Rolling Beta",
-                                         "Rolling Tracking Error", "Rolling Information Ratio", "Rolling Active Return"]
-                            if c in rolling_metrics.columns]
+            risk_columns = [c for c in [
+                "Rolling Annualized Volatility", "Rolling Annualized Downside Deviation",
+                "Rolling Sharpe", "Rolling Sortino", "Rolling Calmar", "Rolling Beta",
+                "Rolling Tracking Error", "Rolling Information Ratio", "Rolling Active Return",
+                "Rolling Upside Capture", "Rolling Downside Capture",
+            ] if c in rolling_metrics.columns]
+            st.subheader("Rolling institutional risk, efficiency & benchmark capture")
             st.line_chart(rolling_metrics[risk_columns].dropna(how="all"))
             st.download_button("EXPORT ROLLING RISK & RETURN CSV", rolling_metrics.to_csv().encode(),
                                "ulil_rolling_risk_return_analytics.csv", "text/csv")
