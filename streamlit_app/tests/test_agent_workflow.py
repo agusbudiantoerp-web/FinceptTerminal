@@ -94,3 +94,42 @@ def test_agent_checkpoint_export_rejects_corrupt_run():
     with pytest.raises(ValueError):
         export_agent_run({"fingerprint": "x", "planned_roles": ["A", "B"],
                           "completed_roles": ["B"], "outputs": [], "status": "running"})
+
+
+
+def test_sqlite_agent_run_registry_round_trip_and_history(tmp_path):
+    from agent_workflow import save_agent_run, list_agent_runs, load_agent_run
+
+    db = tmp_path / "agent_history.sqlite3"
+    run = create_agent_run("persisted-fingerprint", ["Equity Analyst", "Quant Risk Analyst"])
+    record_agent_result(run, "Equity Analyst", "Stored analyst note")
+    saved = save_agent_run(run, db)
+    assert saved["run_id"] == run["run_id"]
+    assert load_agent_run(run["run_id"], db) == run
+    history = list_agent_runs(db_path=db)
+    assert len(history) == 1
+    assert history[0]["status"] == "running"
+    assert history[0]["fingerprint"] == "persisted-fingerprint"
+
+
+def test_sqlite_agent_run_registry_updates_same_run_and_deletes(tmp_path):
+    from agent_workflow import save_agent_run, list_agent_runs, load_agent_run, delete_agent_run
+
+    db = tmp_path / "agent_history.sqlite3"
+    run = create_agent_run("fingerprint", ["Equity Analyst"])
+    save_agent_run(run, db)
+    record_agent_result(run, "Equity Analyst", "Completed note")
+    save_agent_run(run, db)
+    assert len(list_agent_runs(db_path=db)) == 1
+    assert load_agent_run(run["run_id"], db)["status"] == "completed"
+    assert delete_agent_run(run["run_id"], db) is True
+    assert list_agent_runs(db_path=db) == []
+
+
+def test_sqlite_registry_rejects_invalid_run_and_limit(tmp_path):
+    from agent_workflow import save_agent_run, list_agent_runs
+
+    with pytest.raises(ValueError):
+        save_agent_run({"fingerprint": "bad"}, tmp_path / "bad.sqlite3")
+    with pytest.raises(ValueError):
+        list_agent_runs(limit=101, db_path=tmp_path / "bad.sqlite3")
