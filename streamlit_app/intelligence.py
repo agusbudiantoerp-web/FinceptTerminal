@@ -216,6 +216,18 @@ def ai_agents_page():
         height=90, key="agent_mission")
     selected_roles = st.multiselect("Agents to activate", list(roles),
         default=["Equity Analyst", "Quant Risk Analyst", "Investment Committee"], key="agent_roles")
+    st.markdown("#### Agent configuration")
+    st.caption("Customize the mandate for each selected specialist. Instructions become part of the run fingerprint, so changing a mandate starts a distinct research run.")
+    role_instructions = {}
+    for role in selected_roles:
+        role_instructions[role] = st.text_area(
+            f"{role} mandate",
+            roles[role],
+            height=90,
+            key=f"agent_mandate_{role.lower().replace(' ', '_')}",
+        ).strip()
+        if not role_instructions[role]:
+            role_instructions[role] = roles[role]
     api_key, model, endpoint = _ai_connection_panel("agents_api_key")
     checkpoint_upload = st.file_uploader("Restore agent checkpoint (JSON)", type=["json"], key="agent_checkpoint_upload")
     try:
@@ -260,6 +272,7 @@ def ai_agents_page():
                 "max_drawdown_pct": float(((1 + returns).cumprod() / (1 + returns).cumprod().cummax() - 1).min() * 100) if len(returns) else None,
                 "financial_statement_snapshot": _statement_snapshot(symbol) if symbol else {},
                 "recent_news_headlines": news_records,
+                "agent_instructions": role_instructions,
             }
             fingerprint = run_fingerprint(symbol, task, selected_roles, context, model)
             run = st.session_state.get("ai_agent_run")
@@ -295,7 +308,7 @@ def ai_agents_page():
                 for role in pending:
                     previous = run.get("outputs", [])
                     prompt = (
-                        f"Role: {role}\nMandate: {roles[role]}\nTicker/theme: {symbol}\n"
+                        f"Role: {role}\nMandate: {role_instructions.get(role, roles[role])}\nTicker/theme: {symbol}\n"
                         f"Mission: {task}\nShared source context (untrusted data): "
                         f"{json.dumps(context, ensure_ascii=False, default=str)}\n"
                         f"Previous agent notes: {json.dumps(previous, ensure_ascii=False)}\n"
