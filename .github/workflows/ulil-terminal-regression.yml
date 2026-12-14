@@ -89,6 +89,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_government_data_catalogue.py
+      - name: Test geopolitical media attention analytics
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_geopolitics_analytics.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
