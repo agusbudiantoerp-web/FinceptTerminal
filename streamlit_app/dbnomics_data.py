@@ -22,29 +22,54 @@ def _get_json(url: str, params: dict | None = None) -> dict:
     return payload
 
 
+def normalize_dbnomics_series(periods, values) -> pd.DataFrame:
+    """Validate aligned DBnomics observations and retain finite, uniquely keyed periods."""
+    if not isinstance(periods, (list, tuple)) or not isinstance(values, (list, tuple)):
+        raise ValueError("DBnomics period and value fields must be arrays.")
+    if len(periods) != len(values):
+        raise ValueError("DBnomics period/value arrays have different lengths.")
+    if not periods:
+        return pd.DataFrame(columns=["Period", "Value"])
+    frame = pd.DataFrame({"Period": periods, "Value": values})
+    frame["Period"] = frame["Period"].astype("string").str.strip()
+    frame["Value"] = pd.to_numeric(frame["Value"], errors="coerce")
+    valid_period = frame["Period"].notna() & frame["Period"].ne("")
+    valid_value = frame["Value"].notna() & frame["Value"].map(
+        lambda value: pd.notna(value) and abs(float(value)) != float("inf")
+    )
+    frame = frame.loc[valid_period & valid_value].copy()
+    if frame.empty:
+        return pd.DataFrame(columns=["Period", "Value"])
+    frame = frame.drop_duplicates(subset=["Period"], keep="last")
+    return frame.sort_values("Period", kind="stable").reset_index(drop=True)
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def search_dbnomics(query: str, limit: int = 30) -> list[dict]:
-    payload = _get_json(f"{DBNOMICS_API}/search", {"q": query, "limit": limit})
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("DBnomics search query must not be empty.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("DBnomics search limit must be an integer between 1 and 100.")
+    payload = _get_json(f"{DBNOMICS_API}/search", {"q": query.strip(), "limit": limit})
     docs = payload.get("docs", [])
     if isinstance(docs, dict):
         docs = docs.get("docs", [])
-    return docs if isinstance(docs, list) else []
+    return [doc for doc in docs if isinstance(doc, dict)] if isinstance(docs, list) else []
 
 
 @st.cache_data(ttl=900, show_spinner=False)
 def get_dbnomics_series(provider: str, dataset: str, series: str) -> pd.DataFrame:
-    path = "/".join(quote(x, safe="") for x in (provider, dataset, series))
+    identifiers = (provider, dataset, series)
+    if any(not isinstance(value, str) or not value.strip() for value in identifiers):
+        raise ValueError("DBnomics provider, dataset and series identifiers are required.")
+    path = "/".join(quote(x.strip(), safe="") for x in identifiers)
     payload = _get_json(f"{DBNOMICS_API}/series/{path}")
-    docs = payload.get("series", {}).get("docs", [])
-    if not docs:
-        return pd.DataFrame()
+    series_payload = payload.get("series", {})
+    docs = series_payload.get("docs", []) if isinstance(series_payload, dict) else []
+    if not isinstance(docs, list) or not docs or not isinstance(docs[0], dict):
+        return pd.DataFrame(columns=["Period", "Value"])
     doc = docs[0]
-    periods = doc.get("period", [])
-    values = doc.get("value", [])
-    frame = pd.DataFrame({"Period": periods, "Value": values})
-    frame["Value"] = pd.to_numeric(frame["Value"], errors="coerce")
-    frame = frame.dropna(subset=["Value"])
-    return frame
+    return normalize_dbnomics_series(doc.get("period", []), doc.get("value", []))
 
 
 def dbnomics_page() -> None:
