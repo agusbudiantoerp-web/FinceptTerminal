@@ -232,6 +232,8 @@ def advanced_factor_screener_page() -> None:
     if st.button("RUN GLOBAL FACTOR SCAN", type="primary", key="run_global_factor_scan"):
         if not symbols:
             st.error("Enter at least one ticker.")
+        elif sum(factor_weights.values()) <= 0:
+            st.error("At least one factor weight must be greater than zero.")
         else:
             with st.spinner(f"Scanning {len(symbols)} instruments…"):
                 result, failures = fetch_factor_universe(symbols, period)
@@ -259,6 +261,11 @@ def advanced_factor_screener_page() -> None:
     d.metric("TOP FACTOR SCORE", f"{view['Composite Factor Score'].max():.1f}" if not view.empty else "—")
     st.subheader("Composite factor ranking")
     st.caption("Global ranks compare the full scanned universe; sector-relative ranks compare only instruments with the same provider-reported sector.")
+    total_weight = float(sum(factor_weights.values()))
+    normalized_weight_text = " · ".join(
+        f"{name} {weight / total_weight:.0%}" for name, weight in factor_weights.items()
+    ) if total_weight > 0 else "Weights unavailable"
+    st.caption(f"Active factor weighting · {normalized_weight_text}. Weights are renormalized per instrument over its available factors.")
     display_cols = ["Factor Rank", "Sector Relative Rank", "Ticker", "Company", "Sector", "Last",
                     "Composite Factor Score", "Sector Relative Composite Score",
                     "Available Factors", "Sector Relative Available Factors",
@@ -290,6 +297,35 @@ def advanced_factor_screener_page() -> None:
                                template="plotly_dark"), use_container_width=True)
     else:
         st.info("Sector-relative ranks require at least two valid observations per sector and the selected minimum factor coverage.")
+    st.subheader("Risk-return and factor contribution analysis")
+    scatter_data = view.dropna(subset=["Annualized Volatility %", "12M Momentum %", "Composite Factor Score"])
+    if not scatter_data.empty:
+        scatter = px.scatter(
+            scatter_data, x="Annualized Volatility %", y="12M Momentum %",
+            color="Sector", size="Composite Factor Score", hover_name="Ticker",
+            hover_data=["Company", "Composite Factor Score", "Maximum Drawdown %"],
+            title="Momentum versus realized volatility · bubble size = composite score",
+            template="plotly_dark",
+        )
+        scatter.update_layout(height=430)
+        st.plotly_chart(scatter, use_container_width=True)
+    contribution_columns = [f"{name} Weighted Contribution"
+                            for name in ("Momentum", "Value", "Quality", "Low Volatility")]
+    if not view.empty:
+        top_contributors = view.head(15)[["Ticker", *contribution_columns]].melt(
+            id_vars="Ticker", var_name="Factor", value_name="Weighted Contribution"
+        ).dropna(subset=["Weighted Contribution"])
+        top_contributors["Factor"] = top_contributors["Factor"].str.replace(
+            " Weighted Contribution", "", regex=False
+        )
+        if not top_contributors.empty:
+            contribution_chart = px.bar(
+                top_contributors, x="Ticker", y="Weighted Contribution", color="Factor",
+                title="Composite score decomposition · top 15 ranked instruments",
+                barmode="relative", template="plotly_dark",
+            )
+            contribution_chart.update_layout(height=430)
+            st.plotly_chart(contribution_chart, use_container_width=True)
     st.subheader("Fundamental and risk diagnostics")
     detail_cols = ["Ticker", "1M Momentum %", "3M Momentum %", "6M Momentum %", "12M Momentum %",
                    "Annualized Volatility %", "Maximum Drawdown %", "RSI 14", "P/E", "P/B",

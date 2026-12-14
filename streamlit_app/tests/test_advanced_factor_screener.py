@@ -49,6 +49,12 @@ class FactorContributionReconciliationTests(unittest.TestCase):
         self.assertTrue(pd.isna(ddd["Composite Factor Score"]))
         self.assertTrue(pd.isna(ddd["Factor Rank"]))
 
+    def test_all_zero_weights_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "At least one factor weight must be positive"):
+            calculate_factor_scores(self.frame, {
+                "Momentum": 0, "Value": 0, "Quality": 0, "Low Volatility": 0,
+            })
+
     def test_zero_weight_factor_has_zero_contribution(self):
         result = calculate_factor_scores(self.frame, {
             "Momentum": 100, "Value": 0, "Quality": 0, "Low Volatility": 0,
