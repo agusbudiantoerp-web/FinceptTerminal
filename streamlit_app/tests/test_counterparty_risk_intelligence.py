@@ -8,6 +8,7 @@ from streamlit_app.counterparty_risk_intelligence import (
     wrong_way_risk_stress,
     summarize_counterparty_exposure,
     build_xva_stress_scenarios,
+    evaluate_counterparty_concentration_limits,
 )
 
 
@@ -169,6 +170,39 @@ class CounterpartyRiskTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not finite"):
             calculate_netting_exposure(trades)
 
+
+    def test_counterparty_concentration_limits_report_breaches_and_headroom(self):
+        netting = calculate_netting_exposure(self.trades, 2.0)
+        second = self.trades.iloc[[0]].copy()
+        second["trade_id"] = "T3"
+        second["counterparty"] = "CP2"
+        second["netting_set"] = "N2"
+        second["mtm"] = 500
+        second["collateral_received"] = 0
+        second["threshold"] = 0
+        second["independent_amount"] = 0
+        second["minimum_transfer_amount"] = 0
+        combined = pd.concat([netting, calculate_netting_exposure(second, 2.0)], ignore_index=True)
+        summary = summarize_counterparty_exposure(combined)
+        report = evaluate_counterparty_concentration_limits(summary, {
+            "current_exposure_share_pct": 40, "pfe_share_pct": 100
+        })
+        self.assertEqual(report.iloc[0]["Status"], "BREACH")
+        self.assertLess(report.iloc[0]["Headroom (pp)"], 0)
+        self.assertEqual(report.iloc[0]["Largest Counterparty"], "CP2")
+        self.assertEqual(report.iloc[1]["Status"], "WITHIN LIMIT")
+
+    def test_counterparty_concentration_limits_reject_invalid_values(self):
+        netting = calculate_netting_exposure(self.trades, 2.0)
+        summary = summarize_counterparty_exposure(netting)
+        for invalid in (True, float("nan"), float("inf"), -1, 101, "bad"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    evaluate_counterparty_concentration_limits(
+                        summary, {"pfe_share_pct": invalid}
+                    )
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            evaluate_counterparty_concentration_limits(summary, {"other": 50})
 
 
 if __name__ == "__main__":
