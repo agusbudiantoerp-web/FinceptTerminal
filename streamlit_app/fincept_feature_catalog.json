@@ -143,7 +143,7 @@
     {
       "name": "Agent Workbench",
       "category": "AI",
-      "scope": "Tool-using coding/research agents and schedules",
+      "scope": "Tool-using coding/research agents and schedules; SQLite-backed local run registry with run IDs, status, creation/update timestamps, list/load/delete APIs, bounded history and automatic per-agent checkpoint persistence; optional ULIL_AGENT_DB_PATH for durable mounted storage and history restoration UI; user-controlled JSON checkpoint transfer remains available; hosting must attach persistent storage to retain history across restarts",
       "status": "partial"
     },
     {
