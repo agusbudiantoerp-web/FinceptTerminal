@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import plotly.express as px
+from scipy.stats import f as f_distribution
 import streamlit as st
 
 
@@ -105,7 +106,10 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
                 raise ValueError(f"OLS coefficient covariance is non-finite for {asset}.")
         else:
             covariance_beta = _newey_west_covariance(design, residual, min(hac_lags, len(y) - 1))
-        beta_standard_errors = np.sqrt(np.maximum(np.diag(covariance_beta)[1:], 0.0))
+        coefficient_standard_errors = np.sqrt(np.maximum(np.diag(covariance_beta), 0.0))
+        alpha_standard_error = float(coefficient_standard_errors[0])
+        alpha_t_statistic = float(coef[0] / alpha_standard_error) if alpha_standard_error > 0 else np.nan
+        beta_standard_errors = coefficient_standard_errors[1:]
         factor_beta = coef[1:]
         beta_t_statistics = np.divide(factor_beta, beta_standard_errors,
                                       out=np.full_like(factor_beta, np.nan),
@@ -126,9 +130,20 @@ def calculate_factor_decomposition(asset_returns: pd.DataFrame, factor_returns: 
         if not np.isclose(systematic_var, max(explained_variance, 0.0), rtol=1e-6, atol=1e-12):
             raise RuntimeError(f"Factor variance attribution does not reconcile for {asset}.")
         r2 = 1.0 - float(np.sum(residual**2) / np.sum((y-y.mean())**2)) if total_var > 0 else np.nan
+        adjusted_r2 = 1.0 - (1.0 - r2) * (len(y) - 1) / degrees_freedom if np.isfinite(r2) else np.nan
+        model_f_stat = ((r2 / factors.shape[1]) / ((1.0 - r2) / degrees_freedom)
+                        if np.isfinite(r2) and r2 < 1.0 and r2 >= 0 else np.nan)
+        model_f_p_value = float(f_distribution.sf(model_f_stat, factors.shape[1], degrees_freedom)) if np.isfinite(model_f_stat) and model_f_stat >= 0 else np.nan
         rows.append({
             "Asset": asset, "Observations": len(y), "Alpha (daily %)": coef[0]*100,
-            "R-squared %": r2*100, "Total Volatility %": np.sqrt(total_var)*annualizer*100,
+            "Alpha (annualized arithmetic %)": coef[0]*252.0*100,
+            "Alpha Std Error (daily %)": alpha_standard_error*100,
+            "Alpha t-stat": alpha_t_statistic,
+            "Alpha 95% CI Lower (daily %)": (coef[0]-1.96*alpha_standard_error)*100,
+            "Alpha 95% CI Upper (daily %)": (coef[0]+1.96*alpha_standard_error)*100,
+            "R-squared %": r2*100, "Adjusted R-squared %": adjusted_r2*100,
+            "Model F-stat": model_f_stat, "Model F-test p-value": model_f_p_value,
+            "Total Volatility %": np.sqrt(total_var)*annualizer*100,
             "Systematic Volatility %": np.sqrt(max(systematic_var,0))*annualizer*100,
             "Idiosyncratic Volatility %": np.sqrt(max(residual_var,0))*annualizer*100,
             "Systematic Variance Share %": systematic_var/total_var*100 if total_var>0 else np.nan,
