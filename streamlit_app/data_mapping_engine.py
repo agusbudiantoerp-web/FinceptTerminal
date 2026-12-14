@@ -144,9 +144,13 @@ def apply_mapping(
         raise ValueError("Source columns must be unique.")
     if not isinstance(mapping, dict) or not mapping:
         raise ValueError("At least one target-to-source field mapping is required.")
-    if any(not str(k).strip() or (v != "" and v not in source.columns) for k, v in mapping.items()):
-        raise ValueError("Every mapping needs a target name and an existing source column.")
-    if len({str(k).casefold() for k in mapping}) != len(mapping):
+    if any(not isinstance(v, str) for v in mapping.values()):
+        raise ValueError("Source column references must be strings.")
+    if any(not isinstance(k, str) or not k.strip() for k in mapping):
+        raise ValueError("Target field names must be non-empty strings.")
+    if any(v != "" and v not in source.columns for v in mapping.values()):
+        raise ValueError("Every mapping needs an existing source column.")
+    if len({k.casefold() for k in mapping}) != len(mapping):
         raise ValueError("Target field names must be unique.")
     if duplicate_policy not in {"keep", "flag", "drop"}:
         raise ValueError("duplicate_policy must be keep, flag, or drop.")
