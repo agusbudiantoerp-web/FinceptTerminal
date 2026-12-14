@@ -115,6 +115,106 @@ def parse_orderbook(upload) -> pd.DataFrame:
     return frame
 
 
+
+TRADE_REQUIRED = {"Timestamp", "Symbol", "Price", "Size", "Side"}
+
+
+def parse_trade_prints(upload) -> pd.DataFrame:
+    """Validate user-supplied executed trade prints and derive signed flow diagnostics."""
+    try:
+        frame = pd.read_csv(upload)
+    except Exception as exc:
+        raise ValueError(f"Cannot read trade-print CSV: {exc}") from exc
+    missing = TRADE_REQUIRED.difference(frame.columns)
+    if missing:
+        raise ValueError("Missing trade-print columns: " + ", ".join(sorted(missing)))
+    if frame.empty:
+        raise ValueError("Trade-print CSV contains no data rows.")
+    if frame["Symbol"].isna().any() or frame["Side"].isna().any():
+        raise ValueError("Trade-print Symbol and Side values must be populated.")
+    frame["Timestamp"] = pd.to_datetime(frame["Timestamp"], errors="coerce", utc=True)
+    frame["Symbol"] = frame["Symbol"].astype(str).str.strip().str.upper()
+    frame["Side"] = frame["Side"].astype(str).str.strip().str.upper()
+    for column in ("Price", "Size"):
+        if pd.api.types.is_bool_dtype(frame[column]):
+            raise ValueError("Trade-print Price and Size cannot be boolean.")
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    if (frame["Timestamp"].isna().any() or frame[["Price", "Size"]].isna().any().any()
+            or not np.isfinite(frame[["Price", "Size"]].to_numpy(dtype=float)).all()):
+        raise ValueError("Trade-print timestamps and numeric fields must be finite and valid.")
+    if frame["Symbol"].eq("").any() or frame["Side"].eq("").any():
+        raise ValueError("Trade-print Symbol and Side values must be populated.")
+    if not frame["Side"].isin(["BUY", "SELL"]).all():
+        raise ValueError("Trade-print Side must contain only BUY or SELL.")
+    if (frame["Price"] <= 0).any() or (frame["Size"] <= 0).any():
+        raise ValueError("Trade-print Price and Size must be positive.")
+    with np.errstate(over="ignore", invalid="ignore"):
+        frame["Notional"] = frame["Price"] * frame["Size"]
+    if not np.isfinite(frame["Notional"].to_numpy(dtype=float)).all():
+        raise ValueError("Trade-print notional overflowed.")
+    frame["Signed Size"] = np.where(frame["Side"].eq("BUY"), frame["Size"], -frame["Size"])
+    frame["Signed Notional"] = np.where(frame["Side"].eq("BUY"), frame["Notional"], -frame["Notional"])
+    frame = frame.sort_values(["Symbol", "Timestamp"], kind="stable").reset_index(drop=True)
+    frame["Cumulative Volume Delta"] = frame.groupby("Symbol", sort=False)["Signed Size"].cumsum()
+    frame["Cumulative Signed Notional"] = frame.groupby("Symbol", sort=False)["Signed Notional"].cumsum()
+    frame["Trade VWAP"] = (
+        frame.groupby("Symbol", sort=False)["Notional"].cumsum()
+        / frame.groupby("Symbol", sort=False)["Size"].cumsum()
+    )
+    if not np.isfinite(frame[["Signed Size", "Signed Notional", "Cumulative Volume Delta",
+                              "Cumulative Signed Notional", "Trade VWAP"]].to_numpy(dtype=float)).all():
+        raise ValueError("Trade-flow derived metrics overflowed.")
+    return frame
+
+
+def trade_flow_metrics(trades: pd.DataFrame, window: int = 50) -> tuple[pd.DataFrame, dict]:
+    """Aggregate signed trade flow; requires actual aggressor-side labels supplied by user."""
+    if not isinstance(trades, pd.DataFrame) or trades.empty or trades.columns.has_duplicates:
+        raise ValueError("Trade prints must be a non-empty DataFrame with unique columns.")
+    if isinstance(window, bool) or not isinstance(window, int) or window < 1 or window > 10000:
+        raise ValueError("Trade-flow rolling window must be an integer between 1 and 10000.")
+    required = TRADE_REQUIRED | {"Notional", "Signed Size", "Signed Notional"}
+    missing = required.difference(trades.columns)
+    if missing:
+        raise ValueError("Trade-flow data missing: " + ", ".join(sorted(missing)))
+    data = trades.copy().sort_values(["Timestamp", "Symbol"], kind="stable")
+    for column in ("Price", "Size", "Notional", "Signed Size", "Signed Notional"):
+        if pd.api.types.is_bool_dtype(data[column]):
+            raise ValueError("Trade-flow numeric fields cannot be boolean.")
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    numeric = data[["Price", "Size", "Notional", "Signed Size", "Signed Notional"]].to_numpy(dtype=float)
+    if not np.isfinite(numeric).all() or (data[["Price", "Size", "Notional"]] <= 0).any().any():
+        raise ValueError("Trade-flow numeric fields must be finite and positive.")
+    data["Signed Volume Imbalance"] = (
+        data["Signed Size"].rolling(window, min_periods=1).sum()
+        / data["Size"].rolling(window, min_periods=1).sum()
+    )
+    data["Signed Notional Imbalance"] = (
+        data["Signed Notional"].rolling(window, min_periods=1).sum()
+        / data["Notional"].rolling(window, min_periods=1).sum()
+    )
+    buys = data[data["Side"].eq("BUY")]
+    sells = data[data["Side"].eq("SELL")]
+    total_size = float(data["Size"].sum())
+    total_notional = float(data["Notional"].sum())
+    if not np.isfinite([total_size, total_notional]).all():
+        raise ValueError("Trade-flow aggregation overflowed.")
+    metrics = {
+        "Trade Count": int(len(data)),
+        "Buy Volume": float(buys["Size"].sum()),
+        "Sell Volume": float(sells["Size"].sum()),
+        "Net Aggressive Volume": float(data["Signed Size"].sum()),
+        "Buy Notional": float(buys["Notional"].sum()),
+        "Sell Notional": float(sells["Notional"].sum()),
+        "Net Aggressive Notional": float(data["Signed Notional"].sum()),
+        "Volume Imbalance (%)": float(data["Signed Size"].sum() / total_size * 100) if total_size else np.nan,
+        "Notional Imbalance (%)": float(data["Signed Notional"].sum() / total_notional * 100) if total_notional else np.nan,
+        "Trade VWAP": float(data["Notional"].sum() / total_size) if total_size else np.nan,
+        "Average Trade Size": float(total_size / len(data)),
+    }
+    return data, metrics
+
+
 def microstructure_metrics(bars: pd.DataFrame, bins: int = 40) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     if not isinstance(bars, pd.DataFrame) or bars.empty or bars.columns.has_duplicates:
         raise ValueError("OHLCV bars must be a non-empty DataFrame with unique columns.")
