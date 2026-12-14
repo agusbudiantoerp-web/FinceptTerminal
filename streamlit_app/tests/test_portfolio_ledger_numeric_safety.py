@@ -28,6 +28,15 @@ class PortfolioLedgerNumericSafetyTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "finite"):
                 create_account("BAD", "Bad", value, path=self.db)
 
+    def test_rejects_boolean_financial_inputs(self):
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            create_account("BOOL", "Boolean Cash", True, path=self.db)
+        for qty, price, fees in ((True, 100, 0), (1, False, 0), (1, 100, True)):
+            with self.subTest(qty=qty, price=price, fees=fees), self.assertRaisesRegex(ValueError, "boolean"):
+                self._post(qty=qty, price=price, fees=fees)
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            post_cash_adjustment("TEST", "BOOL-CASH", True, "IDR", "Boolean", path=self.db)
+
     def test_rejects_nonfinite_fill_fields(self):
         for qty, price, fees in ((float("nan"), 100, 0), (1, float("inf"), 0), (1, 100, float("nan"))):
             with self.subTest(qty=qty, price=price, fees=fees), self.assertRaises(ValueError):
@@ -101,6 +110,15 @@ class PortfolioLedgerNumericSafetyTests(unittest.TestCase):
         self.assertEqual(first["status"], "posted")
         self.assertEqual(second["status"], "duplicate")
         self.assertAlmostEqual(account_snapshot("TEST", path=self.db)["positions"][0]["quantity"], 1)
+
+    def test_execution_ids_reject_null_and_boolean_values(self):
+        for values in ([None], [True], [False]):
+            with self.subTest(values=values), self.assertRaisesRegex(ValueError, "non-null, non-boolean"):
+                post_fill(
+                    "TEST", {"Side": "BUY", "Symbol": "AAA", "Order ID": "EMS-4", "Filled Quantity": 1},
+                    {"Fill Quantity": 1, "Fill Price": 100}, path=self.db,
+                    idempotency_key="EMS-4:" + str(values), execution_ids=values,
+                )
 
     def test_execution_ids_must_be_nonempty_and_unique(self):
         for values in ([], ["", "EX-1"], ["EX-1", "EX-1"]):

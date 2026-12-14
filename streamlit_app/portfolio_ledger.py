@@ -95,6 +95,8 @@ def create_account(account_id: str, account_name: str, initial_cash: float,
         raise ValueError("Account ID/nama terlalu panjang.")
     if currency not in {"IDR", "USD", "SGD", "AUD", "EUR", "GBP"}:
         raise ValueError("Mata uang akun tidak didukung.")
+    if isinstance(initial_cash, bool):
+        raise ValueError("Initial cash harus berupa angka finite dan non-negatif.")
     try:
         initial_cash = float(initial_cash)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -116,9 +118,13 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
               idempotency_key: str | None = None,
               execution_ids: list[str] | tuple[str, ...] | None = None) -> dict[str, Any]:
     account_id = str(account_id or "PAPER-DEFAULT").strip().upper()
+    raw_qty = event.get("Fill Quantity")
+    raw_price = event.get("Fill Price")
+    if any(isinstance(value, bool) for value in (raw_qty, raw_price, fees)):
+        raise ValueError("Fill quantity, price, dan fees harus numerik; boolean tidak valid.")
     try:
-        qty = float(event.get("Fill Quantity") or 0)
-        price = float(event.get("Fill Price") or 0)
+        qty = float(raw_qty or 0)
+        price = float(raw_price or 0)
         fees = float(fees)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Fill quantity, price, dan fees harus numerik.") from exc
@@ -140,6 +146,8 @@ def post_fill(account_id: str, order: dict[str, Any], event: dict[str, Any],
     if execution_ids is not None:
         if not isinstance(execution_ids, (list, tuple)) or not execution_ids:
             raise ValueError("Execution IDs must be a non-empty list for execution-level idempotency.")
+        if any(value is None or isinstance(value, bool) for value in execution_ids):
+            raise ValueError("Every Execution ID must be a non-null, non-boolean identifier.")
         normalized_execution_ids = [str(value).strip() for value in execution_ids]
         if any(not value or len(value) > 200 for value in normalized_execution_ids):
             raise ValueError("Every Execution ID must be non-empty and at most 200 characters.")
@@ -243,6 +251,8 @@ def post_cash_adjustment(account_id: str, reference_key: str, amount: float,
     transaction_type = str(transaction_type or "").strip().upper()
     if transaction_type not in {"CASH_ADJUSTMENT", "DIVIDEND"}:
         raise ValueError("Transaction type harus CASH_ADJUSTMENT atau DIVIDEND.")
+    if isinstance(amount, bool):
+        raise ValueError("Nominal cash adjustment harus numerik; boolean tidak valid.")
     try:
         amount = float(amount)
     except (TypeError, ValueError, OverflowError) as exc:
