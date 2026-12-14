@@ -141,6 +141,7 @@ def market_breadth_page(history_fn):
     if st.button("CALCULATE MARKET BREADTH", type="primary", key="run_market_breadth"):
         rows = []
         diagnostics = []
+        price_histories = {}
         progress = st.progress(0.0, text="Loading cross-sectional price history…")
         for i, symbol in enumerate(symbols):
             try:
@@ -148,6 +149,7 @@ def market_breadth_page(history_fn):
                 if data is None or data.empty or "Close" not in data:
                     diagnostics.append({"Ticker": symbol, "Status": "NO DATA", "Observations": 0, "Message": "Provider returned no usable Close history"})
                 else:
+                    price_histories[symbol] = data["Close"].copy()
                     row = calculate_breadth_row(data["Close"], symbol)
                     if row is None:
                         diagnostics.append({"Ticker": symbol, "Status": "INSUFFICIENT", "Observations": 0, "Message": "Fewer than two valid positive closes"})
@@ -161,6 +163,12 @@ def market_breadth_page(history_fn):
         frame = pd.DataFrame(rows)
         st.session_state["market_breadth_results"] = frame
         st.session_state["market_breadth_diagnostics"] = pd.DataFrame(diagnostics)
+        try:
+            st.session_state["market_breadth_timeseries"] = calculate_breadth_timeseries(
+                price_histories, min_coverage=max(2, int(np.ceil(len(price_histories) * 0.25)))
+            )
+        except ValueError:
+            st.session_state["market_breadth_timeseries"] = pd.DataFrame()
         try:
             bdata = history_fn(benchmark, period)
             bclose = pd.to_numeric(bdata["Close"], errors="coerce").dropna() if bdata is not None and not bdata.empty and "Close" in bdata else pd.Series(dtype=float)
@@ -203,6 +211,21 @@ def market_breadth_page(history_fn):
     ]):
         with col:
             st.metric(label, value, note)
+
+    breadth_history = st.session_state.get("market_breadth_timeseries", pd.DataFrame())
+    if not breadth_history.empty:
+        st.subheader("Historical market internals")
+        st.caption("Daily cross-sectional indicators from the requested ticker universe. Minimum daily coverage is 25% of successfully loaded tickers (at least two).")
+        st.line_chart(breadth_history[["Advance-Decline Line"]], use_container_width=True)
+        st.line_chart(breadth_history[["McClellan Oscillator"]], use_container_width=True)
+        st.line_chart(breadth_history[["% Above MA50", "% Above MA200"]], use_container_width=True)
+        st.line_chart(breadth_history[["New 52W Highs", "New 52W Lows"]], use_container_width=True)
+        st.dataframe(breadth_history.tail(30), use_container_width=True)
+        st.download_button(
+            "EXPORT HISTORICAL MARKET INTERNALS CSV",
+            breadth_history.to_csv(index=True).encode("utf-8"),
+            "ulil_market_breadth_history.csv", "text/csv",
+        )
 
     st.subheader("Market participation")
     breadth = pd.DataFrame({
