@@ -67,6 +67,24 @@ class FundamentalQualityAnalyticsTests(unittest.TestCase):
         self.assertAlmostEqual(latest["Assets Common Size Cash (%)"], 8.0)
         self.assertAlmostEqual(latest["Assets Common Size Debt (%)"], 20.0)
 
+    def test_three_factor_dupont_uses_average_balances_and_reconciles_to_roe(self):
+        panel = build_fundamental_panel(self.income, self.balance, self.cashflow)
+        latest = panel.iloc[0]
+        # 2024 average assets = 450; average equity = 175.
+        self.assertAlmostEqual(latest["DuPont Net Profit Margin (%)"], 10.0)
+        self.assertAlmostEqual(latest["DuPont Asset Turnover (x)"], 300.0 / 450.0)
+        self.assertAlmostEqual(latest["DuPont Equity Multiplier (x)"], 450.0 / 175.0)
+        self.assertAlmostEqual(latest["DuPont ROE (%)"], 30.0 / 175.0 * 100.0)
+        self.assertAlmostEqual(latest["Average Equity ROE (%)"], latest["DuPont ROE (%)"])
+        self.assertAlmostEqual(latest["DuPont Reconciliation Difference (pp)"], 0.0)
+        self.assertTrue(np.isnan(panel.iloc[-1]["DuPont ROE (%)"]))
+
+    def test_dupont_does_not_invent_values_when_average_balance_is_unavailable(self):
+        balance = self.balance.drop(index=["Stockholders Equity"])
+        panel = build_fundamental_panel(self.income, balance, self.cashflow)
+        self.assertTrue(panel["DuPont Equity Multiplier (x)"].isna().all())
+        self.assertTrue(panel["DuPont ROE (%)"].isna().all())
+
     def test_balance_sheet_check_is_missing_when_required_statement_line_is_missing(self):
         balance = self.balance.drop(index=["Total Liabilities"])
         panel = build_fundamental_panel(self.income, balance, self.cashflow)
