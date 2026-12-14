@@ -223,6 +223,8 @@ def build_watchlist_performance(
         raise ValueError("Provide at least one symbol price history.")
     benchmark = None
     if benchmark_prices is not None:
+        if not isinstance(benchmark_prices, pd.Series):
+            raise ValueError("Benchmark prices must be supplied as a pandas Series.")
         benchmark = pd.to_numeric(benchmark_prices, errors="coerce")
         benchmark = benchmark.replace([np.inf, -np.inf], np.nan).dropna()
         benchmark = benchmark[benchmark > 0].sort_index()
@@ -231,8 +233,13 @@ def build_watchlist_performance(
             benchmark = None
 
     rows = []
+    normalized_symbols = set()
     for raw_symbol, raw_prices in price_histories.items():
         symbol = str(raw_symbol).strip().upper()
+        if symbol and symbol in normalized_symbols:
+            raise ValueError(f"Duplicate symbol after normalization: {symbol}.")
+        if symbol:
+            normalized_symbols.add(symbol)
         if not symbol or not isinstance(raw_prices, pd.Series):
             continue
         close = pd.to_numeric(raw_prices, errors="coerce")
