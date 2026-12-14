@@ -7,6 +7,10 @@ import pandas as pd
 import streamlit as st
 
 from portfolio_ledger import account_snapshot, list_accounts
+try:
+    from .fx_exposure_sensitivity import calculate_fx_exposure_sensitivity
+except ImportError:  # Streamlit direct-script execution
+    from fx_exposure_sensitivity import calculate_fx_exposure_sensitivity
 
 PRICE_COLUMNS = ["Symbol", "Price", "Currency", "Valuation Date"]
 FX_COLUMNS = ["Currency", "Rate to Base", "Valuation Date"]
@@ -189,6 +193,34 @@ def institutional_fx_valuation_page() -> None:
     st.dataframe(result["positions"], use_container_width=True, hide_index=True)
     st.subheader("FX conversion table")
     st.dataframe(result["fx_rates"], use_container_width=True, hide_index=True)
+    st.subheader("Currency exposure & FX sensitivity")
+    st.caption("Deterministic spot-FX shock applied to security market values by currency. Base-currency cash is excluded; this is a sensitivity, not an FX forecast or VaR.")
+    if not result["positions"].empty:
+        fx_currencies = sorted(result["positions"]["Currency"].dropna().astype(str).str.upper().unique())
+        with st.expander("Configure currency shocks", expanded=False):
+            shock_cols = st.columns(min(4, max(1, len(fx_currencies))))
+            fx_shocks = {}
+            for index, currency in enumerate(fx_currencies):
+                fx_shocks[currency] = shock_cols[index % len(shock_cols)].number_input(
+                    f"{currency} shock (%)", min_value=-100.0, max_value=100.0,
+                    value=0.0, step=1.0, key=f"ulil_fx_exposure_shock_{currency}")
+            selected_fx_shocks = {key: value for key, value in fx_shocks.items() if value != 0.0}
+            if selected_fx_shocks:
+                fx_detail, fx_currency_detail, fx_summary = calculate_fx_exposure_sensitivity(
+                    result["positions"], selected_fx_shocks)
+                fx_cols = st.columns(4)
+                fx_cols[0].metric("SECURITY FX EXPOSURE", f'{fx_summary["base_exposure"]:,.2f} {result["base_currency"]}')
+                fx_cols[1].metric("FX SCENARIO P&L", f'{fx_summary["fx_pnl_impact"]:+,.2f} {result["base_currency"]}')
+                fx_cols[2].metric("FX SCENARIO RETURN", f'{fx_summary["return_pct"]:+.2f}%')
+                fx_cols[3].metric("STRESSED VALUE", f'{fx_summary["stressed_market_value"]:,.2f} {result["base_currency"]}')
+                st.dataframe(fx_currency_detail, use_container_width=True, hide_index=True)
+                st.download_button("EXPORT CURRENCY FX SENSITIVITY CSV",
+                    fx_currency_detail.to_csv(index=False).encode("utf-8"),
+                    "ulil_currency_fx_sensitivity.csv", "text/csv")
+                st.dataframe(fx_detail, use_container_width=True, hide_index=True)
+                st.download_button("EXPORT POSITION FX SENSITIVITY CSV",
+                    fx_detail.to_csv(index=False).encode("utf-8"),
+                    "ulil_position_fx_sensitivity.csv", "text/csv")
     if result["stale_price_count"] or result["stale_fx_count"]:
         st.warning(f"Stale inputs detected: {result['stale_price_count']} price marks, {result['stale_fx_count']} FX rates.")
     st.warning("Unrealized P&L diterjemahkan memakai FX saat ini. Ini bukan pemisahan security return vs FX return; historical acquisition FX tidak tersedia pada ledger saat ini.")
