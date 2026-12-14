@@ -250,6 +250,44 @@ def sensitivity(x: Dict[str, Any], steps: int = 5) -> Dict[str, Any]:
     }
 
 
+
+def financing_sensitivity(
+    x: Dict[str, Any],
+    debt_costs: Tuple[float, ...] = (0.00, 0.03, 0.06, 0.09, 0.12),
+    cash_yields: Tuple[float, ...] = (0.00, 0.02, 0.04, 0.06),
+) -> List[Dict[str, Any]]:
+    """Year-1 EPS accretion grid across debt cost and foregone cash yield assumptions."""
+    import math
+
+    for label, values in (("debt_costs", debt_costs), ("cash_yields", cash_yields)):
+        if not values:
+            raise ValueError(f"{label} must contain at least one rate.")
+        for value in values:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{label} must contain numeric rates.")
+            if not math.isfinite(float(value)) or not 0.0 <= float(value) <= 1.0:
+                raise ValueError(f"{label} rates must be finite and between 0 and 1.")
+
+    rows: List[Dict[str, Any]] = []
+    for debt_cost in debt_costs:
+        for cash_yield in cash_yields:
+            scenario = dict(x)
+            scenario["cost_of_debt"] = float(debt_cost)
+            scenario["cash_yield"] = float(cash_yield)
+            year_one = _year(
+                scenario, 1, scenario["price"], scenario["cash_pct"], scenario["synergies"]
+            )
+            rows.append({
+                "Cost of debt %": float(debt_cost) * 100.0,
+                "Cash yield %": float(cash_yield) * 100.0,
+                "Year-1 pro forma EPS": year_one["pro_forma_eps"],
+                "Year-1 EPS change": year_one["eps_change"],
+                "Accretion / dilution %": year_one["accretion_dilution_pct"],
+                "New debt": year_one["new_debt"],
+                "Cash used": year_one["cash_used"],
+            })
+    return rows
+
 def analyze(p: Dict[str, Any]) -> Dict[str, Any]:
     x = normalize(p)
     years = [_year(x, y, x["price"], x["cash_pct"], x["synergies"]) for y in range(1, _YEARS + 1)]
@@ -290,6 +328,7 @@ def analyze(p: Dict[str, Any]) -> Dict[str, Any]:
         "breakeven_synergies": be,
         "max_premium_eps_neutral_pct": max_premium_eps_neutral(x),
         "sensitivity": sensitivity(x, int(_num(p, "sensitivity_steps", default=5))),
+        "financing_sensitivity": financing_sensitivity(x),
         "assumptions": assumptions,
     }
     if acc is None:
