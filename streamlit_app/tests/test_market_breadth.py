@@ -95,6 +95,20 @@ class BreadthTimeSeriesTests(unittest.TestCase):
         self.assertIn("McClellan Oscillator", result.columns)
         self.assertEqual(int(result.iloc[-1]["Coverage"]), 3)
 
+    def test_mcclellan_summation_and_ten_session_breadth_thrust(self):
+        index = pd.date_range("2026-01-01", periods=11, freq="B")
+        histories = {
+            "UP1": pd.Series(np.arange(100.0, 111.0), index=index),
+            "UP2": pd.Series(np.arange(200.0, 211.0), index=index),
+            "DOWN": pd.Series(np.arange(300.0, 289.0, -1.0), index=index),
+        }
+        result = calculate_breadth_timeseries(histories, min_coverage=3)
+        last = result.iloc[-1]
+        self.assertAlmostEqual(last["10D Breadth Thrust %"], 200.0 / 300.0 * 100.0)
+        expected_sum = result["McClellan Oscillator"].fillna(0.0).cumsum().iloc[-1]
+        self.assertAlmostEqual(last["McClellan Summation Index"], expected_sum)
+        self.assertTrue(result["10D Breadth Thrust %"].iloc[:9].isna().all())
+
     def test_moving_average_participation_requires_full_window(self):
         index = pd.date_range("2025-01-01", periods=60, freq="B")
         prices = pd.Series(np.linspace(100, 120, 60), index=index)
