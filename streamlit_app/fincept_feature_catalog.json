@@ -113,7 +113,7 @@
     {
       "name": "Alt. Investments",
       "category": "Research",
-      "scope": "Private markets, real assets and infrastructure screens",
+      "scope": "Native Fincept alternative-investment analyzers for digital assets, commodities, private capital, real estate, hedge funds, specialist bonds, annuities and strategy/risk; institutional real-estate underwriting pro forma with annual operating schedule, vacancy, rent/opex growth, capex reserve, management fee, monthly amortising or interest-only debt, levered/unlevered IRR, equity multiple, DSCR, debt yield, exit valuation and exit-cap × rent-growth sensitivity; listed REIT peer comparison with Yahoo Finance price, dividend yield, market cap, leverage, price/book and 1-year total return, with P/FFO only from user-supplied FFO/share; exports CSV/JSON; provider and user-input dependent, analytical only.",
       "status": "partial"
     },
     {
