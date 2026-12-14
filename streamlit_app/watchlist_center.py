@@ -267,9 +267,11 @@ def build_watchlist_performance(
         beta = annualized_alpha = tracking_error = information_ratio = benchmark_corr = np.nan
         if benchmark is not None:
             aligned = pd.concat([close.rename("asset"), benchmark.rename("benchmark")], axis=1).dropna()
-            if len(aligned) >= 2:
-                relative_1m = ((aligned["asset"].iloc[-1] / aligned["asset"].iloc[max(0, len(aligned)-22)] - 1)
-                               - (aligned["benchmark"].iloc[-1] / aligned["benchmark"].iloc[max(0, len(aligned)-22)] - 1)) * 100
+            # A 1M relative return requires 22 aligned daily closes (21 return intervals).
+            # Shorter histories must remain unavailable rather than being mislabeled as 1M.
+            if len(aligned) >= 22:
+                relative_1m = ((aligned["asset"].iloc[-1] / aligned["asset"].iloc[-22] - 1)
+                               - (aligned["benchmark"].iloc[-1] / aligned["benchmark"].iloc[-22] - 1)) * 100
             aligned_returns = aligned.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
             if len(aligned_returns) >= 2:
                 asset_returns = aligned_returns["asset"]

@@ -44,6 +44,13 @@ class WatchlistPerformanceTests(unittest.TestCase):
         result = build_watchlist_performance({"ASSET": asset}, benchmark)
         self.assertGreater(result.iloc[0]["Relative Return vs Benchmark %"], 0)
 
+    def test_relative_one_month_return_requires_22_aligned_closes(self):
+        index = self.index[:10]
+        asset = pd.Series(np.linspace(100.0, 120.0, len(index)), index=index)
+        benchmark = pd.Series(np.linspace(100.0, 105.0, len(index)), index=index)
+        result = build_watchlist_performance({"ASSET": asset}, benchmark)
+        self.assertTrue(np.isnan(result.iloc[0]["Relative Return vs Benchmark %"]))
+
     def test_risk_adjusted_and_benchmark_metrics_are_available(self):
         rng = np.random.default_rng(42)
         asset_returns = rng.normal(0.0008, 0.012, 280)
