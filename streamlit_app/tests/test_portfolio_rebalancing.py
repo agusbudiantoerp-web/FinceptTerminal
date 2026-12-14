@@ -79,6 +79,44 @@ class PortfolioRebalancingValidationTests(unittest.TestCase):
             calculate_rebalance(frame)
 
 
+
+    def test_lot_aware_execution_plan_sizes_sells_then_cash_limited_buys(self):
+        from portfolio_rebalancing import build_execution_plan
+        trades = pd.DataFrame([
+            {"Ticker": "AAA", "Trade Value": -3000.0, "Estimated Cost": 3.0},
+            {"Ticker": "BBB", "Trade Value": 5000.0, "Estimated Cost": 5.0},
+        ])
+        inputs = pd.DataFrame([
+            {"Ticker": "AAA", "Market Price": 100.0, "Current Quantity": 20, "Lot Size": 10},
+            {"Ticker": "BBB", "Market Price": 100.0, "Current Quantity": 0, "Lot Size": 10},
+        ])
+        result = build_execution_plan(trades, inputs, cash_available=0)
+        orders = result["orders"].set_index("Ticker")
+        self.assertEqual(orders.loc["AAA", "Planned Quantity"], 20)
+        self.assertEqual(orders.loc["AAA", "Executable Trade Value"], -2000)
+        self.assertEqual(orders.loc["BBB", "Planned Quantity"], 10)
+        self.assertEqual(orders.loc["BBB", "Executable Trade Value"], 1000)
+        self.assertGreater(result["summary"]["unfilled_trade_value"], 0)
+        self.assertGreaterEqual(result["summary"]["ending_cash"], -1e-8)
+
+    def test_execution_plan_rejects_missing_price_or_insufficient_symbols(self):
+        from portfolio_rebalancing import build_execution_plan
+        trades = pd.DataFrame([{"Ticker": "AAA", "Trade Value": 1000.0, "Estimated Cost": 1.0}])
+        with self.assertRaisesRegex(ValueError, "require Ticker"):
+            build_execution_plan(trades, pd.DataFrame([{"Ticker": "AAA"}]))
+        with self.assertRaisesRegex(ValueError, "match"):
+            build_execution_plan(trades, pd.DataFrame([{"Ticker": "BBB", "Market Price": 10, "Current Quantity": 0}]))
+
+    def test_execution_plan_caps_sells_at_available_quantity_and_respects_lot(self):
+        from portfolio_rebalancing import build_execution_plan
+        trades = pd.DataFrame([{"Ticker": "AAA", "Trade Value": -2500.0, "Estimated Cost": 2.5}])
+        inputs = pd.DataFrame([{"Ticker": "AAA", "Market Price": 100, "Current Quantity": 15, "Lot Size": 10}])
+        result = build_execution_plan(trades, inputs)
+        order = result["orders"].iloc[0]
+        self.assertEqual(order["Planned Quantity"], 10)
+        self.assertEqual(order["Execution Status"], "READY")
+        self.assertEqual(order["Residual Trade Value"], -1500)
+
     def test_optimizer_handoff_builds_exact_target_frame(self):
         from portfolio_rebalancing import build_optimizer_rebalance_input
         frame = build_optimizer_rebalance_input(

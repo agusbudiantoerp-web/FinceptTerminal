@@ -145,6 +145,102 @@ def build_optimizer_rebalance_input(target_weights: dict, current_values: dict) 
         raise ValueError("Current portfolio value must be positive.")
     return frame
 
+
+def build_execution_plan(trades: pd.DataFrame, execution_inputs: pd.DataFrame,
+                         cash_available: float = 0.0, allow_fractional: bool = False) -> dict:
+    """Convert rebalance values into lot-aware, cash- and holdings-constrained paper quantities."""
+    if not isinstance(trades, pd.DataFrame) or not {"Ticker", "Trade Value", "Estimated Cost"}.issubset(trades.columns):
+        raise ValueError("Trades must include Ticker, Trade Value and Estimated Cost.")
+    if not isinstance(execution_inputs, pd.DataFrame) or execution_inputs.columns.has_duplicates:
+        raise ValueError("Execution inputs must be a DataFrame with unique columns.")
+    required = {"Ticker", "Market Price", "Current Quantity"}
+    if not required.issubset(execution_inputs.columns):
+        raise ValueError("Execution inputs require Ticker, Market Price and Current Quantity.")
+    if trades["Ticker"].astype(str).str.strip().str.upper().duplicated().any():
+        raise ValueError("Trade tickers must be unique.")
+    inputs = execution_inputs.copy()
+    inputs["Ticker"] = inputs["Ticker"].astype(str).str.strip().str.upper()
+    if inputs["Ticker"].eq("").any() or inputs["Ticker"].duplicated().any():
+        raise ValueError("Execution input tickers must be non-empty and unique.")
+    if set(inputs["Ticker"]) != set(trades["Ticker"].astype(str).str.strip().str.upper()):
+        raise ValueError("Execution input symbols must match rebalance trade symbols exactly.")
+    for col in ("Market Price", "Current Quantity"):
+        if inputs[col].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{col} cannot contain boolean values.")
+        inputs[col] = pd.to_numeric(inputs[col], errors="coerce")
+    if inputs[["Market Price", "Current Quantity"]].isna().any().any():
+        raise ValueError("Market prices and current quantities must be numeric.")
+    if not np.isfinite(inputs[["Market Price", "Current Quantity"]].to_numpy(dtype=float)).all():
+        raise ValueError("Market prices and current quantities must be finite.")
+    if (inputs["Market Price"] <= 0).any() or (inputs["Current Quantity"] < 0).any():
+        raise ValueError("Market prices must be positive and quantities non-negative.")
+    if "Lot Size" not in inputs:
+        inputs["Lot Size"] = 1.0
+    if inputs["Lot Size"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Lot sizes cannot be boolean.")
+    inputs["Lot Size"] = pd.to_numeric(inputs["Lot Size"], errors="coerce")
+    if inputs["Lot Size"].isna().any() or not np.isfinite(inputs["Lot Size"].to_numpy(dtype=float)).all() or (inputs["Lot Size"] <= 0).any():
+        raise ValueError("Lot sizes must be finite and positive.")
+    if isinstance(cash_available, (bool, np.bool_)):
+        raise ValueError("Available cash cannot be boolean.")
+    try:
+        cash_available = float(cash_available)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Available cash must be numeric.") from exc
+    if not np.isfinite(cash_available) or cash_available < 0:
+        raise ValueError("Available cash must be finite and non-negative.")
+    if not isinstance(allow_fractional, (bool, np.bool_)):
+        raise ValueError("Fractional-share setting must be boolean.")
+
+    plan = trades.copy()
+    plan["Ticker"] = plan["Ticker"].astype(str).str.strip().str.upper()
+    plan = plan.merge(inputs, on="Ticker", how="left", validate="one_to_one")
+    plan["Planned Quantity"] = 0.0
+    plan["Signed Quantity"] = 0.0
+    plan["Executable Trade Value"] = 0.0
+    plan["Residual Trade Value"] = pd.to_numeric(plan["Trade Value"], errors="coerce")
+    plan["Execution Status"] = "HOLD"
+    # Sells are sized first; their net proceeds can fund subsequent buys.
+    def units_for(value, price, lot):
+        raw = abs(float(value)) / float(price)
+        if allow_fractional:
+            return raw
+        return np.floor((raw + 1e-12) / float(lot)) * float(lot)
+
+    cash = cash_available
+    for idx, row in plan[plan["Trade Value"] < -0.005].iterrows():
+        desired = units_for(row["Trade Value"], row["Market Price"], row["Lot Size"])
+        qty = min(desired, float(row["Current Quantity"]))
+        if not allow_fractional:
+            qty = np.floor((qty + 1e-12) / float(row["Lot Size"])) * float(row["Lot Size"])
+        value = qty * float(row["Market Price"])
+        cost_rate = float(row["Estimated Cost"]) / abs(float(row["Trade Value"])) if abs(float(row["Trade Value"])) > 0 else 0.0
+        fee = value * cost_rate
+        cash += value - fee
+        plan.loc[idx, ["Planned Quantity", "Signed Quantity", "Executable Trade Value", "Residual Trade Value", "Execution Status"]] = [qty, -qty, -value, float(row["Trade Value"]) + value, "READY" if qty > 0 else "NO EXECUTABLE LOT"]
+    for idx, row in plan[plan["Trade Value"] > 0.005].iterrows():
+        cost_rate = float(row["Estimated Cost"]) / abs(float(row["Trade Value"])) if abs(float(row["Trade Value"])) > 0 else 0.0
+        unit_cost = float(row["Market Price"]) * (1.0 + cost_rate)
+        affordable = cash / unit_cost if unit_cost > 0 else 0.0
+        desired = units_for(row["Trade Value"], row["Market Price"], row["Lot Size"])
+        qty = min(desired, affordable / float(row["Lot Size"]) * float(row["Lot Size"]) if not allow_fractional else affordable)
+        if not allow_fractional:
+            qty = np.floor((qty + 1e-12) / float(row["Lot Size"])) * float(row["Lot Size"])
+        value = qty * float(row["Market Price"])
+        fee = value * cost_rate
+        cash -= value + fee
+        plan.loc[idx, ["Planned Quantity", "Signed Quantity", "Executable Trade Value", "Residual Trade Value", "Execution Status"]] = [qty, qty, value, float(row["Trade Value"]) - value, "READY" if qty > 0 else "CASH / LOT CONSTRAINT"]
+    if not np.isfinite(plan[["Planned Quantity", "Signed Quantity", "Executable Trade Value", "Residual Trade Value"]].to_numpy(dtype=float)).all() or not np.isfinite(cash):
+        raise ValueError("Execution sizing produced non-finite values.")
+    return {"orders": plan.sort_values("Trade Value", key=lambda s: s.abs(), ascending=False).reset_index(drop=True),
+            "summary": {"starting_cash": cash_available, "ending_cash": cash,
+                        "buy_value": float(plan.loc[plan["Signed Quantity"] > 0, "Executable Trade Value"].sum()),
+                        "sell_value": float(-plan.loc[plan["Signed Quantity"] < 0, "Executable Trade Value"].sum()),
+                        "unfilled_trade_value": float(plan["Residual Trade Value"].abs().sum()),
+                        "ready_orders": int((plan["Execution Status"] == "READY").sum()),
+                        "total_orders": int(len(plan)), "fractional_shares": bool(allow_fractional)}}
+
+
 def portfolio_rebalancing_page():
     st.title("PORTFOLIO REBALANCING ENGINE")
     st.caption("Target-weight rebalancing, trade sizing, turnover, estimated transaction costs and explicit cash reserve. Long-only planning model; no broker execution.")
@@ -224,4 +320,35 @@ def portfolio_rebalancing_page():
                                title="Current and target weights", labels={"Weight":"Portfolio weight"}), use_container_width=True)
         st.download_button("EXPORT REBALANCING ORDERS CSV", table.to_csv(index=False).encode(),
                            "ulil_rebalancing_orders.csv", "text/csv")
+
+        st.subheader("Lot-aware paper execution sizing")
+        st.caption("Upload current market prices and held quantities to size units, enforce lot sizes and constrain buys to available cash. This creates a paper execution plan only.")
+        exec_upload = st.file_uploader("Execution inputs CSV", type=["csv"], key="ulil_rebalance_execution_csv")
+        if exec_upload is not None:
+            try:
+                exec_inputs = pd.read_csv(exec_upload)
+                with st.form("ulil_rebalance_execution_form"):
+                    available_cash = st.number_input("Additional available cash", min_value=0.0, value=0.0, step=100000.0)
+                    fractional = st.checkbox("Allow fractional units", value=False)
+                    size_submitted = st.form_submit_button("BUILD PAPER EXECUTION PLAN", type="primary")
+                if size_submitted:
+                    try:
+                        sized = build_execution_plan(table, exec_inputs, available_cash, fractional)
+                        st.session_state["ulil_rebalance_execution_plan"] = sized
+                    except (ValueError, TypeError) as exc:
+                        st.error(str(exc))
+                sized = st.session_state.get("ulil_rebalance_execution_plan")
+                if sized:
+                    summary = sized["summary"]
+                    k = st.columns(4)
+                    k[0].metric("READY ORDERS", f'{summary["ready_orders"]}/{summary["total_orders"]}')
+                    k[1].metric("UNFILLED VALUE", f'{summary["unfilled_trade_value"]:,.2f}')
+                    k[2].metric("ENDING CASH", f'{summary["ending_cash"]:,.2f}')
+                    k[3].metric("FRACTIONAL", "YES" if summary["fractional_shares"] else "NO")
+                    st.dataframe(sized["orders"], use_container_width=True, hide_index=True)
+                    st.download_button("EXPORT PAPER EXECUTION PLAN CSV", sized["orders"].to_csv(index=False).encode("utf-8"),
+                                       "ulil_paper_execution_plan.csv", "text/csv")
+            except Exception as exc:
+                st.error(f"Could not read execution inputs: {exc}")
+
         st.caption("Trade values are target minus current market values before estimated costs. Cash reserve is carved out of total current portfolio value before distributing target weights across listed assets. Minimum trade/drift filters can leave the final portfolio away from target. Costs are a flat user assumption; no taxes, market impact, FX, fractional-share constraints, cash reserve, settlement, lot sizes or broker routing are modeled. This does not place orders.")

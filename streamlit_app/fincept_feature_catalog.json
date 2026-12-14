@@ -341,7 +341,7 @@
     {
       "name": "Portfolio Rebalancing Engine",
       "category": "Portfolio Management",
-      "scope": "Optimizer-session handoff from Institutional Portfolio Optimization with exact symbol/weight matching and user-entered current market values; target-weight trade sizing, current versus target allocation, one-way turnover, minimum trade/drift filters, estimated transaction costs and configurable cash reserve; regression-tested long-only planning; CSV override/export; no broker routing; hands validated BUY/SELL trade values to Execution Intelligence as a read-only parent-order preview; no broker routing.",
+      "scope": "Optimizer-session handoff from Institutional Portfolio Optimization with exact symbol/weight matching and user-entered current market values; target-weight trade sizing, current versus target allocation, one-way turnover, minimum trade/drift filters, estimated transaction costs and configurable cash reserve; regression-tested long-only planning; CSV override/export; no broker routing; hands validated BUY/SELL trade values to Execution Intelligence as a read-only parent-order preview; no broker routing. Lot-aware paper execution sizing from user-supplied market prices, current quantities and lot sizes; sell quantity caps, sell-first proceeds funding, cash- and fee-constrained buy sizing, fractional-unit option, residual unfilled value diagnostics and downloadable paper order plan; no broker routing.",
       "status": "partial"
     },
     {
