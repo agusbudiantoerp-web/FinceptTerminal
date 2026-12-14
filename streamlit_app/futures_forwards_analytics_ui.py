@@ -5,7 +5,7 @@ import streamlit as st
 
 from futures_forwards_analytics import (fair_futures_price,futures_basis_metrics,
     futures_position_pnl,margin_status,calendar_spread_metrics,
-    futures_portfolio_risk,futures_scenario_grid)
+    futures_portfolio_risk,futures_scenario_grid,summarize_futures_term_structure)
 
 SAMPLE_POSITIONS=pd.DataFrame([
  {"contract":"IDX_NEAR","side":"LONG","quantity":2,"multiplier":100000,"entry_price":7200,"mark_price":7250},
@@ -16,7 +16,7 @@ SAMPLE_POSITIONS=pd.DataFrame([
 def futures_forwards_analytics_page():
     st.title("INSTITUTIONAL FUTURES, FORWARDS & COMMODITY DERIVATIVES")
     st.caption("Cost-of-carry fair value, basis/contango diagnostics, calendar spreads, futures P&L, margin monitoring and portfolio scenario analysis.")
-    tabs=st.tabs(["FAIR VALUE & BASIS","POSITION & MARGIN","CALENDAR SPREAD","PORTFOLIO RISK"])
+    tabs=st.tabs(["FAIR VALUE & BASIS","POSITION & MARGIN","CALENDAR SPREAD","TERM STRUCTURE","PORTFOLIO RISK"])
     with tabs[0]:
         c1,c2,c3=st.columns(3)
         with c1:
@@ -81,7 +81,33 @@ def futures_forwards_analytics_page():
         if st.button("CALCULATE CALENDAR SPREAD",key="ff_calendar"):
             try: st.json(calendar_spread_metrics(near,far,near_t,far_t))
             except Exception as exc: st.error(f"Spread calculation failed: {exc}")
+
     with tabs[3]:
+        st.caption("Observed futures curve diagnostics. Missing tenors are not interpolated; implied carry is a log-price slope between adjacent supplied contracts.")
+        template = pd.DataFrame([
+            {"contract": "NEAR", "maturity_years": 0.25, "futures_price": 101.0},
+            {"contract": "MID", "maturity_years": 0.50, "futures_price": 103.0},
+            {"contract": "FAR", "maturity_years": 1.00, "futures_price": 106.5},
+        ])
+        st.download_button("DOWNLOAD CURVE TEMPLATE", template.to_csv(index=False).encode(),
+                           "ulil_futures_curve_template.csv", "text/csv")
+        curve_upload = st.file_uploader("Upload observed futures curve CSV", type=["csv"], key="ff_curve")
+        try:
+            curve_input = pd.read_csv(curve_upload) if curve_upload is not None else template
+            curve, curve_summary = summarize_futures_term_structure(curve_input)
+            metric_cols = st.columns(4)
+            metric_cols[0].metric("Curve state", curve_summary["curve_state"])
+            metric_cols[1].metric("Front-to-back spread", f"{curve_summary['front_to_back_spread']:+,.4f}")
+            metric_cols[2].metric("Front-to-back %", f"{curve_summary['front_to_back_spread_pct']:+.3f}%")
+            metric_cols[3].metric("Average implied carry", f"{curve_summary['average_implied_annualized_carry_pct']:+.3f}%")
+            st.line_chart(curve.set_index("maturity_years")[["futures_price"]])
+            st.dataframe(curve, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT TERM STRUCTURE", curve.to_csv(index=False).encode(),
+                               "ulil_futures_term_structure.csv", "text/csv")
+        except Exception as exc:
+            st.error(f"Futures curve validation: {exc}")
+
+    with tabs[4]:
         st.download_button("DOWNLOAD POSITIONS TEMPLATE",SAMPLE_POSITIONS.to_csv(index=False).encode(),"ulil_futures_positions_template.csv","text/csv")
         upload=st.file_uploader("Upload futures positions CSV",type=["csv"],key="ff_positions")
         try:
