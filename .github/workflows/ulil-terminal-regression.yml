@@ -65,6 +65,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_agent_workflow.py
+      - name: Test read-only agent tool orchestration and audit
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_agent_tools.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
