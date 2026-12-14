@@ -62,6 +62,63 @@ def summarize_portfolio_ledger_activity(oms: dict) -> dict:
     return totals
 
 
+
+def build_institutional_nav_bridge(
+    cash_source: str,
+    oms_cash: float,
+    fx_cash_market_value: float,
+    securities_market_value: float,
+    base_currency: str,
+    cash_reconciliation: str = "NOT_CHECKED",
+) -> dict:
+    """Build a NAV bridge using exactly one explicit cash source to prevent double counting."""
+    import math
+
+    source = str(cash_source or "").strip().upper()
+    currency = str(base_currency or "").strip().upper()
+    if source not in {"OMS_LEDGER", "FX_CASH_LEDGER"}:
+        raise ValueError("Cash source must be OMS_LEDGER or FX_CASH_LEDGER.")
+    if not currency:
+        raise ValueError("Base currency is required.")
+    values = {
+        "OMS cash": oms_cash,
+        "FX cash market value": fx_cash_market_value,
+        "Securities market value": securities_market_value,
+    }
+    normalized = {}
+    for label, value in values.items():
+        if isinstance(value, bool):
+            raise ValueError(f"{label} must be a finite number.")
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"{label} must be a finite number.") from exc
+        if not math.isfinite(number):
+            raise ValueError(f"{label} must be a finite number.")
+        normalized[label] = number
+    if normalized["Securities market value"] < 0 or normalized["FX cash market value"] < 0:
+        raise ValueError("Market values cannot be negative.")
+    selected_cash = normalized["OMS cash"] if source == "OMS_LEDGER" else normalized["FX cash market value"]
+    omitted_cash = normalized["FX cash market value"] if source == "OMS_LEDGER" else normalized["OMS cash"]
+    nav = selected_cash + normalized["Securities market value"]
+    if not math.isfinite(nav):
+        raise ValueError("NAV aggregation overflowed.")
+    components = pd.DataFrame([
+        {"Component": "Cash", "Source": source, "Value": selected_cash, "Currency": currency,
+         "NAV Weight (%)": selected_cash / nav * 100.0 if nav else None},
+        {"Component": "Securities", "Source": "OMS_POSITIONS", "Value": normalized["Securities market value"],
+         "Currency": currency, "NAV Weight (%)": normalized["Securities market value"] / nav * 100.0 if nav else None},
+        {"Component": "Total NAV", "Source": "Explicit single-cash-source bridge", "Value": nav,
+         "Currency": currency, "NAV Weight (%)": 100.0 if nav else None},
+    ])
+    return {
+        "base_currency": currency, "cash_source": source, "selected_cash": selected_cash,
+        "omitted_alternative_cash": omitted_cash, "securities_market_value": normalized["Securities market value"],
+        "nav": nav, "cash_reconciliation": str(cash_reconciliation),
+        "double_counting_prevented": True, "components": components,
+    }
+
+
 def build_unified_multicurrency_view(oms: dict, fx: dict, fx_rates: pd.DataFrame,
                                      as_of: date, max_age_days: int = 3,
                                      tolerance: float = 0.01) -> dict:
@@ -263,6 +320,36 @@ def unified_multicurrency_portfolio_page():
                 st.download_button("EXPORT SECURITIES FX VALUATION",
                     security_result["positions"].to_csv(index=False).encode("utf-8"),
                     "ulil_unified_multicurrency_securities_valuation.csv", "text/csv")
+                st.subheader("Institutional NAV consolidation bridge")
+                st.caption("Pilih satu sumber kas secara eksplisit. OMS cash dan FX cash tidak pernah dijumlahkan bersamaan; sumber kas alternatif ditampilkan sebagai nilai yang dikecualikan.")
+                cash_source_label = st.radio(
+                    "NAV cash source",
+                    ["OMS ledger cash", "Full FX cash ledger"],
+                    horizontal=True,
+                    key="ulil_institutional_nav_cash_source",
+                )
+                cash_source = "OMS_LEDGER" if cash_source_label == "OMS ledger cash" else "FX_CASH_LEDGER"
+                nav_bridge = build_institutional_nav_bridge(
+                    cash_source, result["oms_cash"], result["fx_cash_market_value"],
+                    security_result["market_value_base"], result["base_currency"],
+                    result["cash_reconciliation"],
+                )
+                nav_metrics = st.columns(3)
+                nav_metrics[0].metric("INSTITUTIONAL NAV", f'{nav_bridge["nav"]:,.2f} {result["base_currency"]}')
+                nav_metrics[1].metric("SELECTED CASH", f'{nav_bridge["selected_cash"]:,.2f} {result["base_currency"]}')
+                nav_metrics[2].metric("SECURITIES", f'{nav_bridge["securities_market_value"]:,.2f} {result["base_currency"]}')
+                st.dataframe(nav_bridge["components"], use_container_width=True, hide_index=True)
+                st.caption(
+                    f'Cash source: {nav_bridge["cash_source"]} · excluded alternative cash: '
+                    f'{nav_bridge["omitted_alternative_cash"]:,.2f} {result["base_currency"]} · '
+                    f'cash reconciliation: {nav_bridge["cash_reconciliation"]}. '
+                    "NAV ini adalah bridge kontrol, bukan NAV kustodian/audited."
+                )
+                st.download_button(
+                    "EXPORT INSTITUTIONAL NAV BRIDGE",
+                    nav_bridge["components"].to_csv(index=False).encode("utf-8"),
+                    "ulil_institutional_nav_bridge.csv", "text/csv",
+                )
             except (ValueError, KeyError, TypeError) as exc:
                 st.error(f"Security valuation failed: {exc}")
         else:
