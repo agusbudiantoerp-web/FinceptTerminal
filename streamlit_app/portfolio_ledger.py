@@ -96,7 +96,7 @@ def create_account(account_id: str, account_name: str, initial_cash: float,
     if currency not in {"IDR", "USD", "SGD", "AUD", "EUR", "GBP"}:
         raise ValueError("Mata uang akun tidak didukung.")
     if isinstance(initial_cash, bool):
-        raise ValueError("Initial cash harus berupa angka finite dan non-negatif.")
+        raise ValueError("Initial cash boolean tidak valid; harus berupa angka finite dan non-negatif.")
     try:
         initial_cash = float(initial_cash)
     except (TypeError, ValueError, OverflowError) as exc:
