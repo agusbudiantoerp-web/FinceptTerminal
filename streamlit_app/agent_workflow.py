@@ -3,6 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 
@@ -45,6 +50,8 @@ def create_agent_run(fingerprint: str, roles: list[str]) -> dict[str, Any]:
         "outputs": [],
         "status": "ready",
         "last_error": "",
+        "run_id": str(uuid.uuid4()),
+        "created_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -149,3 +156,89 @@ def validate_agent_run(run: dict[str, Any]) -> None:
         raise ValueError("Agent checkpoint status is invalid.")
     if not isinstance(run.get("last_error", ""), str) or len(run.get("last_error", "")) > 2000:
         raise ValueError("Agent checkpoint error field is invalid.")
+
+
+def _agent_db_path(db_path: str | Path | None = None) -> str:
+    """Resolve the local run registry path; set ULIL_AGENT_DB_PATH for durable mounted storage."""
+    if db_path is not None:
+        return str(db_path)
+    configured = os.environ.get("ULIL_AGENT_DB_PATH", "").strip()
+    return configured or str(Path(__file__).resolve().parent / ".ulil_agent_runs.sqlite3")
+
+
+def _connect_agent_db(db_path: str | Path | None = None):
+    path = _agent_db_path(db_path)
+    if path != ":memory:":
+        Path(path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=15)
+    connection.execute("PRAGMA busy_timeout=15000")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS agent_runs (
+            run_id TEXT PRIMARY KEY,
+            fingerprint TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            payload TEXT NOT NULL
+        )
+    """)
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_updated ON agent_runs(updated_at DESC)")
+    return connection
+
+
+def save_agent_run(run: dict[str, Any], db_path: str | Path | None = None) -> dict[str, str]:
+    """Persist a validated checkpoint in the local SQLite run registry."""
+    validate_agent_run(run)
+    run_id = run.get("run_id")
+    if not isinstance(run_id, str) or not run_id or len(run_id) > 100:
+        raise ValueError("Agent run ID is invalid.")
+    now = datetime.now(timezone.utc).isoformat()
+    payload = json.dumps(run, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    created_at = str(run.get("created_at") or now)
+    with _connect_agent_db(db_path) as connection:
+        existing = connection.execute("SELECT created_at FROM agent_runs WHERE run_id = ?", (run_id,)).fetchone()
+        if existing:
+            created_at = existing[0]
+        connection.execute("""
+            INSERT INTO agent_runs(run_id, fingerprint, status, created_at, updated_at, payload)
+            VALUES(?, ?, ?, ?, ?, ?)
+            ON CONFLICT(run_id) DO UPDATE SET
+                fingerprint=excluded.fingerprint, status=excluded.status,
+                updated_at=excluded.updated_at, payload=excluded.payload
+        """, (run_id, run["fingerprint"], run["status"], created_at, now, payload))
+    return {"run_id": run_id, "created_at": created_at, "updated_at": now}
+
+
+def list_agent_runs(limit: int = 25, db_path: str | Path | None = None) -> list[dict[str, str]]:
+    if not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("Agent run history limit must be between 1 and 100.")
+    with _connect_agent_db(db_path) as connection:
+        rows = connection.execute("""
+            SELECT run_id, fingerprint, status, created_at, updated_at
+            FROM agent_runs ORDER BY updated_at DESC LIMIT ?
+        """, (limit,)).fetchall()
+    return [{"run_id": row[0], "fingerprint": row[1], "status": row[2],
+             "created_at": row[3], "updated_at": row[4]} for row in rows]
+
+
+def load_agent_run(run_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
+    if not isinstance(run_id, str) or not run_id or len(run_id) > 100:
+        raise ValueError("Agent run ID is invalid.")
+    with _connect_agent_db(db_path) as connection:
+        row = connection.execute("SELECT payload FROM agent_runs WHERE run_id = ?", (run_id,)).fetchone()
+    if row is None:
+        raise ValueError("Agent run was not found in the local history.")
+    try:
+        run = json.loads(row[0], parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise ValueError("Stored agent run contains invalid JSON.") from exc
+    validate_agent_run(run)
+    return run
+
+
+def delete_agent_run(run_id: str, db_path: str | Path | None = None) -> bool:
+    if not isinstance(run_id, str) or not run_id or len(run_id) > 100:
+        raise ValueError("Agent run ID is invalid.")
+    with _connect_agent_db(db_path) as connection:
+        cursor = connection.execute("DELETE FROM agent_runs WHERE run_id = ?", (run_id,))
+        return cursor.rowcount > 0
