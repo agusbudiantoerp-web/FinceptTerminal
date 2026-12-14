@@ -184,15 +184,17 @@ def normalize_uploaded_history(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
     data["Date"] = pd.to_datetime(data["date"], errors="coerce", utc=True).dt.tz_convert(None)
     data["Symbol"] = data["symbol"].astype("string").str.strip().str.upper()
     data["Symbol"] = data["Symbol"].replace({"": pd.NA, "NAN": pd.NA, "NONE": pd.NA, "<NA>": pd.NA})
+    boolean_numeric = pd.Series(False, index=data.index)
     for column in ["open", "high", "low", "close", "adj_close", "volume"]:
         if column in data.columns:
+            boolean_numeric |= data[column].map(lambda value: isinstance(value, (bool, np.bool_)))
             data[column] = pd.to_numeric(data[column], errors="coerce")
     for column in ["Open", "High", "Low", "Close"]:
         data[column] = data[column.lower()]
     ohlc = data[["Open", "High", "Low", "Close"]]
     invalid = (
         data["Date"].isna() | data["Symbol"].isna() | data["Symbol"].eq("") |
-        ohlc.isna().any(axis=1) |
+        boolean_numeric | ohlc.isna().any(axis=1) |
         ~np.isfinite(ohlc.to_numpy(dtype=float)).all(axis=1) |
         (ohlc <= 0).any(axis=1) |
         (data["High"] < data[["Open", "Low", "Close"]].max(axis=1)) |

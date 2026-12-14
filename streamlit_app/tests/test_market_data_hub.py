@@ -128,6 +128,18 @@ class UploadedMarketHistoryTests(unittest.TestCase):
         self.assertIn("rejected invalid rows: 2", diagnostics.iloc[0]["Message"])
         self.assertEqual(diagnostics.iloc[0]["Status"], "PARTIAL")
 
+    def test_rejects_boolean_values_in_uploaded_numeric_columns(self):
+        source = pd.DataFrame([
+            {"date": "2026-01-02", "symbol": "GOOD", "open": 100, "high": 110, "low": 95, "close": 105, "volume": 10},
+            {"date": "2026-01-03", "symbol": "BAD_OHLC", "open": True, "high": 110, "low": 95, "close": 105, "volume": 10},
+            {"date": "2026-01-04", "symbol": "BAD_VOLUME", "open": 100, "high": 110, "low": 95, "close": 105, "volume": True},
+            {"date": "2026-01-05", "symbol": "BAD_ADJ", "open": 100, "high": 110, "low": 95, "close": 105, "adj_close": False},
+        ])
+        bars, diagnostics = normalize_uploaded_history(source)
+        self.assertEqual(bars["Symbol"].tolist(), ["GOOD"])
+        self.assertIn("rejected invalid rows: 3", diagnostics.iloc[0]["Message"])
+        self.assertEqual(diagnostics.iloc[0]["Status"], "PARTIAL")
+
     def test_invalid_adjusted_close_is_included_in_rejected_row_count(self):
         source = pd.DataFrame([
             {"date": "2026-01-02", "symbol": "GOOD", "open": 100, "high": 110, "low": 95, "close": 105, "adj_close": 104},
