@@ -9,7 +9,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from execution_intelligence import parse_fills, summarize_fills, build_execution_schedule, build_rebalance_execution_preview
+from execution_intelligence import parse_fills, summarize_fills, build_execution_schedule, execution_summary, build_rebalance_execution_preview
 
 
 class ExecutionTcaTests(unittest.TestCase):
@@ -61,6 +61,31 @@ class ExecutionTcaTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Fees cannot be negative"):
             parse_fills(raw)
+
+
+    def test_execution_summary_decomposes_spread_impact_and_window_vwap(self):
+        bars = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=2, freq="D"),
+            "Close": [100.0, 110.0],
+            "Volume": [100.0, 300.0],
+        })
+        schedule = build_execution_schedule(
+            bars, "BUY", 20.0, "TWAP", half_spread_bps=2.0, impact_bps=5.0
+        )
+        summary = execution_summary(schedule)
+        expected_proxy = (100.0 * 100.0 + 110.0 * 300.0) / 400.0
+        self.assertAlmostEqual(summary["Execution-Window Close-Volume VWAP Proxy"], expected_proxy)
+        self.assertAlmostEqual(
+            summary["Slippage vs Close-Volume VWAP Proxy (bps)"],
+            (summary["Average Fill Price"] / expected_proxy - 1) * 10000,
+        )
+        self.assertGreater(summary["Estimated Spread Cost"], 0)
+        self.assertGreater(summary["Estimated Market Impact Cost"], 0)
+        self.assertAlmostEqual(
+            summary["Estimated Spread Cost"],
+            (100.0 * 10.0 + 110.0 * 10.0) * 2.0 / 10000,
+        )
+        self.assertAlmostEqual(summary["Fill Rate (%)"], 100.0)
 
     def test_vwap_schedule_fully_allocates_parent_order(self):
         bars = pd.DataFrame({
