@@ -112,5 +112,40 @@ class GlobalBondIntelligenceTests(unittest.TestCase):
             parse_sovereign_debt(raw)
 
 
+    def test_sovereign_spreads_use_exact_shared_dates_without_forward_fill(self):
+        from streamlit_app.global_bond_intelligence import sovereign_spread_history, sovereign_spread_matrix
+        frame = pd.DataFrame([
+            {"Date": "2026-01-01", "Country": "Benchmark", "Tenor": "10Y", "Yield (%)": 4.0},
+            {"Date": "2026-01-01", "Country": "Indonesia", "Tenor": "10Y", "Yield (%)": 6.0},
+            {"Date": "2026-01-02", "Country": "Benchmark", "Tenor": "10Y", "Yield (%)": 4.1},
+            {"Date": "2026-01-03", "Country": "Indonesia", "Tenor": "10Y", "Yield (%)": 6.3},
+        ])
+        history = sovereign_spread_history(frame, "Benchmark", "10Y")
+        self.assertAlmostEqual(history.loc[pd.Timestamp("2026-01-01"), "Indonesia"], 200.0)
+        self.assertTrue(pd.isna(history.loc[pd.Timestamp("2026-01-02"), "Indonesia"]))
+        matrix = sovereign_spread_matrix(frame, "Benchmark", "10Y")
+        indonesia = matrix.loc[matrix["Country"] == "Indonesia"].iloc[0]
+        self.assertEqual(indonesia["Date"], pd.Timestamp("2026-01-01"))
+        self.assertAlmostEqual(indonesia["Spread (bps)"], 200.0)
+
+    def test_sovereign_spread_history_rejects_missing_benchmark(self):
+        from streamlit_app.global_bond_intelligence import sovereign_spread_history
+        frame = pd.DataFrame([
+            {"Date": "2026-01-01", "Country": "Indonesia", "Tenor": "10Y", "Yield (%)": 6.0},
+        ])
+        with self.assertRaisesRegex(ValueError, "Benchmark country"):
+            sovereign_spread_history(frame, "United States", "10Y")
+
+    def test_sovereign_spread_history_rejects_duplicate_date_country(self):
+        from streamlit_app.global_bond_intelligence import sovereign_spread_history
+        frame = pd.DataFrame([
+            {"Date": "2026-01-01", "Country": "Benchmark", "Tenor": "10Y", "Yield (%)": 4.0},
+            {"Date": "2026-01-01", "Country": "Benchmark", "Tenor": "10Y", "Yield (%)": 4.1},
+            {"Date": "2026-01-01", "Country": "Indonesia", "Tenor": "10Y", "Yield (%)": 6.0},
+        ])
+        with self.assertRaisesRegex(ValueError, "duplicate Date/Country"):
+            sovereign_spread_history(frame, "Benchmark", "10Y")
+
+
 if __name__ == "__main__":
     unittest.main()
