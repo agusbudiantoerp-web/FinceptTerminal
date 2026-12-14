@@ -209,7 +209,7 @@
     {
       "name": "Relationship Map",
       "category": "Geopolitics",
-      "scope": "Interactive entity and corporate relationship graph from imported, source-attributed records with CSV export",
+      "scope": "Interactive entity and corporate relationship graph from imported, source-attributed records with CSV export; Directed in-degree/out-degree and total-degree diagnostics; unique-counterparty degree centrality normalized by network size; per-entity relationship-type diversity and attributed-evidence counts; node hover diagnostics and downloadable entity metrics; HTTP(S)-only evidence URL validation; metrics are descriptive and do not infer ownership, influence or control.",
       "status": "partial"
     },
     {
