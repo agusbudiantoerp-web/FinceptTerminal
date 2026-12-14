@@ -194,6 +194,17 @@ def rolling_tail_risk_analytics(frame: pd.DataFrame, window: int = 63,
         lambda x: float((np.cumprod(1.0 + x) / np.maximum.accumulate(np.cumprod(1.0 + x)) - 1.0).min()),
         raw=True,
     )
+    def drawdown_tail_metrics(window_returns: np.ndarray) -> tuple[float, float]:
+        wealth = np.cumprod(1.0 + window_returns)
+        drawdowns = wealth / np.maximum.accumulate(wealth) - 1.0
+        drawdown_losses = -drawdowns
+        threshold = float(np.quantile(drawdown_losses, confidence, method="linear"))
+        tail = drawdown_losses[drawdown_losses >= threshold]
+        expected_shortfall = float(tail.mean()) if len(tail) else threshold
+        return threshold, expected_shortfall
+
+    out["Rolling Drawdown-at-Risk"] = roll.apply(lambda x: drawdown_tail_metrics(x)[0], raw=True)
+    out["Rolling Conditional Drawdown-at-Risk"] = roll.apply(lambda x: drawdown_tail_metrics(x)[1], raw=True)
     return out.replace([np.inf, -np.inf], np.nan)
 
 
@@ -348,6 +359,8 @@ def institutional_portfolio_risk_cockpit_page() -> None:
                                                   int(periods[1]), float(tail_confidence))
         st.line_chart(tail_frame[["Rolling Annualized Volatility", "Rolling Downside Deviation"]].dropna(how="all"))
         st.line_chart(tail_frame[["Rolling Historical VaR", "Rolling Historical Expected Shortfall"]].dropna(how="all"))
+        st.subheader("Rolling drawdown tail severity (DaR / CDaR)")
+        st.line_chart(tail_frame[["Rolling Drawdown-at-Risk", "Rolling Conditional Drawdown-at-Risk"]].dropna(how="all"))
         horizons = st.multiselect("Historical compounded stress horizons (observations)",
                                   [1, 5, 10, 20, 42, 63], default=[5, 10, 20],
                                   key="ulil_risk_cockpit_stress_horizons")
