@@ -75,8 +75,8 @@ def brinson_fachler_attribution(frame: pd.DataFrame, weight_tolerance: float=0.0
         Interaction_Effect=("Interaction Effect","sum"),
         Total_Active_Contribution=("Active Contribution","sum"))
     sector=sector.sort_values("Total_Active_Contribution",ascending=False).reset_index(drop=True)
-    portfolio_cumulative=float(period["Portfolio_Wealth"].iloc[-1]-1)
-    benchmark_cumulative=float(period["Benchmark_Wealth"].iloc[-1]-1)
+    portfolio_cumulative=float(period["Portfolio Wealth"].iloc[-1]-1)
+    benchmark_cumulative=float(period["Benchmark Wealth"].iloc[-1]-1)
     active_cumulative=float((1+portfolio_cumulative)/(1+benchmark_cumulative)-1) if benchmark_cumulative>-1 else np.nan
     arithmetic_effects={k:float(period[k].sum()) for k in ["Allocation_Effect","Selection_Effect","Interaction_Effect"]}
     arithmetic_total=sum(arithmetic_effects.values())
@@ -91,8 +91,8 @@ def brinson_fachler_attribution(frame: pd.DataFrame, weight_tolerance: float=0.0
         "Arithmetic Interaction Effect":arithmetic_effects["Interaction_Effect"],
         "Arithmetic Attribution Total":arithmetic_total,
         "Geometric vs Arithmetic Linking Residual":active_cumulative-arithmetic_total,
-        "Max Portfolio Drawdown":float(period["Portfolio_Drawdown"].min()),
-        "Max Benchmark Drawdown":float(period["Benchmark_Drawdown"].min()),
+        "Max Portfolio Drawdown":float(period["Portfolio Drawdown"].min()),
+        "Max Benchmark Drawdown":float(period["Benchmark Drawdown"].min()),
         "Max Period Reconciliation Error":float(period["Reconciliation Difference"].abs().max()),
     }
     return {"detail":detail,"period":period,"sector":sector,"summary":summary}
