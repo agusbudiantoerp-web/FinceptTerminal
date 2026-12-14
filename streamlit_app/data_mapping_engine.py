@@ -150,11 +150,22 @@ def apply_mapping(
         raise ValueError("Target field names must be unique.")
     if duplicate_policy not in {"keep", "flag", "drop"}:
         raise ValueError("duplicate_policy must be keep, flag, or drop.")
+    if decimal not in {"auto", "dot", "comma"}:
+        raise ValueError("decimal mode must be auto, dot, or comma")
 
     field_types, defaults = field_types or {}, defaults or {}
     date_formats, transforms, scales = date_formats or {}, transforms or {}, scales or {}
     required = set(required_fields)
-    keys = list(key_fields)
+    keys = list(dict.fromkeys(key_fields))
+    if not required.issubset(mapping):
+        raise ValueError("Required fields must be present in the target mapping.")
+    for target, scale in scales.items():
+        try:
+            numeric_scale = float(scale)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"Scale for {target} must be a finite number.") from exc
+        if not math.isfinite(numeric_scale):
+            raise ValueError(f"Scale for {target} must be a finite number.")
     if not set(keys).issubset(mapping):
         raise ValueError("Duplicate key fields must be mapped target fields.")
 
@@ -199,6 +210,10 @@ def apply_mapping(
     duplicate_mask = pd.Series(False, index=source.index)
     if keys:
         duplicate_mask = output.duplicated(subset=keys, keep="first")
+        for idx in output.index[duplicate_mask]:
+            diagnostics.append({"source_row": idx, "field": ",".join(keys), "source_column": "",
+                                "source_value": "", "issue": "duplicate key"})
+    if duplicate_policy == "flag" and keys:
         for idx in output.index[duplicate_mask]:
             diagnostics.append({"source_row": idx, "field": ",".join(keys), "source_column": "",
                                 "source_value": "", "issue": "duplicate key"})
