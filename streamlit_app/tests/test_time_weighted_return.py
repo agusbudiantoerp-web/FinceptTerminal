@@ -45,10 +45,11 @@ class TimeWeightedReturnTests(unittest.TestCase):
 
     def test_rejects_bad_dates_and_first_period_flow(self):
         base = [{"Date": "2025-01-01", "Portfolio Value": 100.0, "External Flow": 1.0},
-                {"Date": "2025-01-01", "Portfolio Value": 110.0, "External Flow": 0.0}]
+                {"Date": "2025-02-01", "Portfolio Value": 110.0, "External Flow": 0.0}]
         with self.assertRaisesRegex(ValueError, "zero external flow"):
             calculate_time_weighted_return(pd.DataFrame(base))
         base[0]["External Flow"] = 0.0
+        base[1]["Date"] = "2025-01-01"
         with self.assertRaisesRegex(ValueError, "unique"):
             calculate_time_weighted_return(pd.DataFrame(base))
 
