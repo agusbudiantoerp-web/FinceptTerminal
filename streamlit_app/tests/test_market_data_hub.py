@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from market_data_hub import (normalize_history, normalize_uploaded_history, build_close_matrix, normalize_performance, calculate_cross_asset_risk, annualization_for_interval)
+from market_data_hub import (normalize_history, normalize_uploaded_history, build_close_matrix, normalize_performance, calculate_cross_asset_risk, annualization_for_interval, summarize_market_data_health)
 
 
 
@@ -237,6 +237,36 @@ class CrossAssetRiskTests(unittest.TestCase):
         close = pd.DataFrame({"AAA": [1e-300, 1e300, 1e-300, 1e300]})
         with self.assertRaisesRegex(ValueError, "overflowed"):
             calculate_cross_asset_risk(close)
+
+
+
+class MarketDataHealthSummaryTests(unittest.TestCase):
+    def test_reports_coverage_stale_and_failed_symbols(self):
+        bars = pd.DataFrame([
+            {"Date": "2026-01-01", "Symbol": "AAA", "Close": 100},
+            {"Date": "2026-01-02", "Symbol": "AAA", "Close": 101},
+            {"Date": "2026-01-01", "Symbol": "BBB", "Close": 50},
+        ])
+        diagnostics = pd.DataFrame([
+            {"Symbol": "AAA", "Status": "OK"},
+            {"Symbol": "BBB", "Status": "STALE"},
+            {"Symbol": "CCC", "Status": "ERROR"},
+            {"Symbol": "DDD", "Status": "NO DATA"},
+        ])
+        result = summarize_market_data_health(bars, diagnostics)
+        self.assertEqual(result["requested_instruments"], 4)
+        self.assertEqual(result["loaded_instruments"], 2)
+        self.assertEqual(result["failed_instruments"], 2)
+        self.assertEqual(result["stale_instruments"], 1)
+        self.assertEqual(result["coverage_percent"], 50.0)
+        self.assertEqual(result["validated_bars"], 3)
+        self.assertEqual(result["date_range"], "2026-01-01 → 2026-01-02")
+
+    def test_handles_empty_inputs_without_division_errors(self):
+        result = summarize_market_data_health(pd.DataFrame(), pd.DataFrame())
+        self.assertEqual(result["coverage_percent"], 0.0)
+        self.assertEqual(result["loaded_instruments"], 0)
+        self.assertEqual(result["date_range"], "Unavailable")
 
 
 if __name__ == "__main__":
