@@ -71,6 +71,18 @@ class NewsAlertStoreTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result.iloc[0]["URL"], "https://example.com/1")
 
+    def test_rule_list_exposes_persisted_match_mode(self):
+        add_news_alert_rule("central bank", self.db, match_mode="whole_word")
+        rules = list_news_alert_rules(self.db)
+        self.assertIn("Match Mode", rules.columns)
+        self.assertEqual(rules.iloc[0]["Match Mode"], "whole_word")
+
+    def test_match_mode_rejects_non_string_values(self):
+        for invalid in (None, [], {}, True):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    add_news_alert_rule("central bank", self.db, match_mode=invalid)
+
     def test_match_mode_validation(self):
         with self.assertRaises(ValueError):
             add_news_alert_rule("central bank", self.db, match_mode="regex")

@@ -52,6 +52,15 @@ class EconomicCalendarTests(unittest.TestCase):
         self.assertEqual(len(frame), 2)
         self.assertEqual(frame.iloc[0]["Event"], "CPI")
 
+    def test_normalize_calendar_csv_sorts_by_impact_priority(self):
+        frame = normalize_calendar_csv(
+            b"date,event,impact\n2026-12-15,Low event,LOW\n2026-12-15,Unknown event,UNKNOWN\n2026-12-15,Medium event,MEDIUM\n2026-12-15,High event,HIGH"
+        )
+        self.assertEqual(
+            frame["Impact"].tolist(),
+            ["HIGH", "MEDIUM", "LOW", "UNKNOWN"],
+        )
+
     def test_filter_calendar_applies_date_impact_and_country(self):
         frame = normalize_calendar_csv(
             b"date,event,country,impact\n2026-12-15,CPI,US,HIGH\n2026-12-16,PPI,US,LOW\n2026-12-17,BI,Indonesia,HIGH"

@@ -95,7 +95,7 @@ def add_news_alert_rule(keyword, db_path, match_mode="phrase"):
     keyword = re.sub(r"\s+", " ", _text(keyword, 1000))
     if not 2 <= len(keyword) <= 100 or any(ord(c) < 32 for c in keyword):
         raise ValueError("Keyword must contain 2-100 printable characters.")
-    if match_mode not in {"phrase", "whole_word"}:
+    if not isinstance(match_mode, str) or match_mode not in {"phrase", "whole_word"}:
         raise ValueError("Match mode must be 'phrase' or 'whole_word'.")
     with _connect(db_path) as con:
         cur = con.execute(
@@ -118,7 +118,7 @@ def list_news_alert_rules(db_path):
         ).fetchall()
     return pd.DataFrame(
         [dict(row) for row in rows],
-        columns=["Rule ID", "Keyword", "Enabled", "Created At"],
+        columns=["Rule ID", "Keyword", "Match Mode", "Enabled", "Created At"],
     )
 
 

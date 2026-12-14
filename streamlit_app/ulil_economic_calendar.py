@@ -85,9 +85,11 @@ def normalize_calendar_csv(content: bytes, max_rows: int = MAX_CALENDAR_ROWS) ->
     if invalid_impact.any():
         raise ValueError("Impact hanya boleh HIGH, MEDIUM, LOW, atau UNKNOWN.")
     raw["Source"] = raw["Source"].replace("", "User import")
+    impact_rank = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "UNKNOWN": 3}
+    raw["_impact_rank"] = raw["Impact"].map(impact_rank)
     return raw.drop_duplicates(subset=["Date", "Event", "Country", "Currency"]).sort_values(
-        ["Date", "Impact", "Event"], ascending=[True, True, True], kind="stable"
-    ).reset_index(drop=True)
+        ["Date", "_impact_rank", "Event"], ascending=[True, True, True], kind="stable"
+    ).drop(columns=["_impact_rank"]).reset_index(drop=True)
 
 
 def filter_calendar(frame: pd.DataFrame, start: date, end: date, impacts=None, countries=None) -> pd.DataFrame:
