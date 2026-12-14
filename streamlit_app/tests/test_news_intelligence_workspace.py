@@ -53,6 +53,30 @@ class NewsIntelligenceWorkspaceTests(unittest.TestCase):
         result = news._safe_return_pct(pd.Series([1e-308, 1e308]), 1)
         self.assertTrue(result is None or abs(result) != float("inf"))
 
+    def test_news_event_impact_calculates_benchmark_relative_window_return(self):
+        dates = pd.bdate_range("2026-01-01", periods=40, tz="UTC")
+        ticker_prices = pd.Series([100.0 + i for i in range(40)], index=dates)
+        benchmark = pd.Series([100.0] * 40, index=dates)
+        event = pd.DataFrame([{"Headline": "Issuer reports strong results", "Published": dates[20].isoformat(), "Matched ticker": "TEST"}])
+        result = news.build_news_event_impact(event, {"TEST": ticker_prices}, benchmark, 5)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]["Ticker"], "TEST")
+        self.assertAlmostEqual(result.iloc[0]["Ticker return %"], (125.0 / 119.0 - 1.0) * 100.0)
+        self.assertAlmostEqual(result.iloc[0]["Benchmark return %"], 0.0)
+        self.assertAlmostEqual(result.iloc[0]["Active return (pp)"], result.iloc[0]["Ticker return %"])
+
+    def test_news_event_impact_skips_events_without_complete_window(self):
+        dates = pd.bdate_range("2026-01-01", periods=10, tz="UTC")
+        prices = pd.Series([100.0 + i for i in range(10)], index=dates)
+        event = pd.DataFrame([{"Headline": "Late event", "Published": dates[-1].isoformat(), "Matched ticker": "TEST"}])
+        result = news.build_news_event_impact(event, {"TEST": prices}, prices, 5)
+        self.assertTrue(result.empty)
+
+    def test_news_event_impact_validates_window_and_schema(self):
+        with self.assertRaises(ValueError):
+            news.build_news_event_impact(pd.DataFrame(), {}, pd.Series(dtype=float), 0)
+        with self.assertRaises(ValueError):
+            news.build_news_event_impact(pd.DataFrame(), {}, pd.Series(dtype=float), 5)
 
 if __name__ == "__main__":
     unittest.main()
