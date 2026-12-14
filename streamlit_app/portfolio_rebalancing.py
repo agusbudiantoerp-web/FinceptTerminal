@@ -149,8 +149,24 @@ def build_optimizer_rebalance_input(target_weights: dict, current_values: dict) 
 def build_execution_plan(trades: pd.DataFrame, execution_inputs: pd.DataFrame,
                          cash_available: float = 0.0, allow_fractional: bool = False) -> dict:
     """Convert rebalance values into lot-aware, cash- and holdings-constrained paper quantities."""
-    if not isinstance(trades, pd.DataFrame) or not {"Ticker", "Trade Value", "Estimated Cost"}.issubset(trades.columns):
-        raise ValueError("Trades must include Ticker, Trade Value and Estimated Cost.")
+    if (not isinstance(trades, pd.DataFrame) or trades.columns.has_duplicates
+            or not {"Ticker", "Trade Value", "Estimated Cost"}.issubset(trades.columns)):
+        raise ValueError("Trades must include unique Ticker, Trade Value and Estimated Cost columns.")
+    if trades.empty or trades["Ticker"].isna().any():
+        raise ValueError("Trades must contain non-empty, valid ticker rows.")
+    trades = trades.copy()
+    trades["Ticker"] = trades["Ticker"].astype(str).str.strip().str.upper()
+    if trades["Ticker"].eq("").any() or trades["Ticker"].duplicated().any():
+        raise ValueError("Trade tickers must be non-empty and unique.")
+    for column in ("Trade Value", "Estimated Cost"):
+        if trades[column].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{column} cannot contain boolean values.")
+        trades[column] = pd.to_numeric(trades[column], errors="coerce")
+    trade_values = trades[["Trade Value", "Estimated Cost"]].to_numpy(dtype=float)
+    if not np.isfinite(trade_values).all() or (trades["Estimated Cost"] < 0).any():
+        raise ValueError("Trade values and estimated costs must be finite; costs cannot be negative.")
+    if (trades["Estimated Cost"] - trades["Trade Value"].abs() > 1e-8).any():
+        raise ValueError("Estimated transaction costs cannot exceed the absolute trade value.")
     if not isinstance(execution_inputs, pd.DataFrame) or execution_inputs.columns.has_duplicates:
         raise ValueError("Execution inputs must be a DataFrame with unique columns.")
     required = {"Ticker", "Market Price", "Current Quantity"}
@@ -159,6 +175,8 @@ def build_execution_plan(trades: pd.DataFrame, execution_inputs: pd.DataFrame,
     if trades["Ticker"].astype(str).str.strip().str.upper().duplicated().any():
         raise ValueError("Trade tickers must be unique.")
     inputs = execution_inputs.copy()
+    if inputs["Ticker"].isna().any():
+        raise ValueError("Execution input tickers must be non-empty and unique.")
     inputs["Ticker"] = inputs["Ticker"].astype(str).str.strip().str.upper()
     if inputs["Ticker"].eq("").any() or inputs["Ticker"].duplicated().any():
         raise ValueError("Execution input tickers must be non-empty and unique.")
@@ -193,7 +211,6 @@ def build_execution_plan(trades: pd.DataFrame, execution_inputs: pd.DataFrame,
         raise ValueError("Fractional-share setting must be boolean.")
 
     plan = trades.copy()
-    plan["Ticker"] = plan["Ticker"].astype(str).str.strip().str.upper()
     plan = plan.merge(inputs, on="Ticker", how="left", validate="one_to_one")
     plan["Planned Quantity"] = 0.0
     plan["Signed Quantity"] = 0.0

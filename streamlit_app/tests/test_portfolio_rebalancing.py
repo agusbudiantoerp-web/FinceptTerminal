@@ -144,5 +144,37 @@ class PortfolioRebalancingValidationTests(unittest.TestCase):
             build_optimizer_rebalance_input({"AAA": 1.0}, {"AAA": 0})
 
 
+    def test_execution_plan_rejects_duplicate_and_null_trade_tickers(self):
+        from portfolio_rebalancing import build_execution_plan
+        inputs = pd.DataFrame([{"Ticker": "AAA", "Market Price": 10, "Current Quantity": 10}])
+        trade = {"Ticker": "AAA", "Trade Value": 100, "Estimated Cost": 1}
+        with self.assertRaisesRegex(ValueError, "unique"):
+            build_execution_plan(pd.DataFrame([trade, trade]), inputs)
+        bad = pd.DataFrame([{"Ticker": None, "Trade Value": 100, "Estimated Cost": 1}])
+        with self.assertRaisesRegex(ValueError, "valid ticker"):
+            build_execution_plan(bad, inputs)
+
+    def test_execution_plan_rejects_invalid_trade_values_and_costs(self):
+        from portfolio_rebalancing import build_execution_plan
+        inputs = pd.DataFrame([{"Ticker": "AAA", "Market Price": 10, "Current Quantity": 10}])
+        for invalid in (float("inf"), True, "not-a-number"):
+            trades = pd.DataFrame([{"Ticker": "AAA", "Trade Value": invalid, "Estimated Cost": 1}])
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                build_execution_plan(trades, inputs)
+        negative_cost = pd.DataFrame([{"Ticker": "AAA", "Trade Value": 100, "Estimated Cost": -1}])
+        with self.assertRaisesRegex(ValueError, "cannot be negative"):
+            build_execution_plan(negative_cost, inputs)
+        excessive_cost = pd.DataFrame([{"Ticker": "AAA", "Trade Value": 100, "Estimated Cost": 101}])
+        with self.assertRaisesRegex(ValueError, "cannot exceed"):
+            build_execution_plan(excessive_cost, inputs)
+
+    def test_execution_plan_rejects_null_execution_ticker(self):
+        from portfolio_rebalancing import build_execution_plan
+        trades = pd.DataFrame([{"Ticker": "AAA", "Trade Value": 100, "Estimated Cost": 1}])
+        inputs = pd.DataFrame([{"Ticker": None, "Market Price": 10, "Current Quantity": 0}])
+        with self.assertRaisesRegex(ValueError, "non-empty and unique"):
+            build_execution_plan(trades, inputs)
+
+
 if __name__ == "__main__":
     unittest.main()
