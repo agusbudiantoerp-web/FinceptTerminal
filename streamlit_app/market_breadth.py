@@ -118,6 +118,15 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
     ad_line = net_advances.fillna(0).cumsum()
     ema19 = net_advances.ewm(span=19, adjust=False, min_periods=1).mean()
     ema39 = net_advances.ewm(span=39, adjust=False, min_periods=1).mean()
+    mcclellan_oscillator = ema19 - ema39
+    # The Summation Index is the cumulative McClellan Oscillator; it is
+    # anchored to this downloaded sample and is not a provider's official index.
+    mcclellan_summation_index = mcclellan_oscillator.fillna(0.0).cumsum()
+    directional_total = advances + declines
+    advancers_10d = advances.rolling(10, min_periods=10).sum()
+    directional_10d = directional_total.rolling(10, min_periods=10).sum()
+    breadth_thrust_10d = (advancers_10d / directional_10d.replace(0, np.nan)) * 100.0
+    breadth_thrust_10d = breadth_thrust_10d.where(return_coverage.rolling(10, min_periods=10).min() >= min_coverage)
     above50 = (prices > prices.rolling(50, min_periods=50).mean()).sum(axis=1)
     eligible50 = prices.rolling(50, min_periods=50).mean().notna().sum(axis=1)
     above200 = (prices > prices.rolling(200, min_periods=200).mean()).sum(axis=1)
@@ -154,7 +163,9 @@ def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_cove
         "% Unchanged": pct_unchanged,
         "Net Advances": net_advances,
         "Advance-Decline Line": ad_line,
-        "McClellan Oscillator": ema19 - ema39,
+        "McClellan Oscillator": mcclellan_oscillator,
+        "McClellan Summation Index": mcclellan_summation_index,
+        "10D Breadth Thrust %": breadth_thrust_10d,
         "% Above MA50": (above50 / eligible50.replace(0, np.nan) * 100),
         "% Above MA200": (above200 / eligible200.replace(0, np.nan) * 100),
         "New 52W Highs": highs,
@@ -275,6 +286,8 @@ def market_breadth_page(history_fn):
         st.line_chart(breadth_history[["Advance-Decline Ratio"]], use_container_width=True)
         st.line_chart(breadth_history[["Advance-Decline Line"]], use_container_width=True)
         st.line_chart(breadth_history[["McClellan Oscillator"]], use_container_width=True)
+        st.line_chart(breadth_history[["McClellan Summation Index"]], use_container_width=True)
+        st.line_chart(breadth_history[["10D Breadth Thrust %"]], use_container_width=True)
         st.line_chart(breadth_history[["% Above MA50", "% Above MA200"]], use_container_width=True)
         st.line_chart(breadth_history[["New 52W Highs", "New 52W Lows"]], use_container_width=True)
         st.line_chart(breadth_history[["New High-Low Differential", "10D Avg High-Low Differential"]], use_container_width=True)
