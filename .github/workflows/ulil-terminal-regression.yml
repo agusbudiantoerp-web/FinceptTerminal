@@ -97,6 +97,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_maritime_intelligence.py
+      - name: Test persistent SQLite data mapping revisions
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_data_mapping_store.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
