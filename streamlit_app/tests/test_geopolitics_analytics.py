@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from streamlit_app.geopolitics_analytics import build_geopolitical_attention, normalize_gdelt_articles
+from streamlit_app.geopolitics_analytics import build_geopolitical_attention, normalize_gdelt_articles, summarize_media_attention_trends
 
 
 class GeopoliticsAnalyticsTests(unittest.TestCase):
@@ -48,6 +48,42 @@ class GeopoliticsAnalyticsTests(unittest.TestCase):
     def test_non_dataframe_input_is_rejected(self):
         with self.assertRaises(TypeError):
             normalize_gdelt_articles([{"Title": "x"}])
+
+
+    def test_attention_trend_compares_equal_calendar_windows(self):
+        frame = pd.DataFrame([
+            {"Title": "Oil tanker shipping", "Source": "a.example", "Published": "2026-12-01T10:00:00Z", "URL": "https://a.example/1"},
+            {"Title": "Trade sanctions", "Source": "b.example", "Published": "2026-12-07T10:00:00Z", "URL": "https://b.example/2"},
+            {"Title": "Shipping vessel port", "Source": "c.example", "Published": "2026-12-08T10:00:00Z", "URL": "https://c.example/3"},
+            {"Title": "Shipping vessel route", "Source": "c.example", "Published": "2026-12-09T10:00:00Z", "URL": "https://c.example/4"},
+            {"Title": "Oil energy supply", "Source": "d.example", "Published": "2026-12-14T10:00:00Z", "URL": "https://d.example/5"},
+        ])
+        result = summarize_media_attention_trends(frame, window_days=7)
+        self.assertEqual(result["recent_articles"], 3)
+        self.assertEqual(result["prior_articles"], 2)
+        self.assertAlmostEqual(result["change_pct"], 50.0)
+        self.assertEqual(result["recent_sources"], 2)
+        self.assertEqual(result["prior_sources"], 2)
+        self.assertEqual(int(result["topic_trend"]["Recent Articles"].sum()), 3)
+        self.assertEqual(int(result["topic_trend"]["Prior Articles"].sum()), 2)
+        self.assertIn("Rolling Average", result["daily"].columns)
+
+    def test_attention_trend_does_not_invent_growth_without_prior_baseline(self):
+        frame = pd.DataFrame([
+            {"Title": "Oil market update", "Published": "2026-12-14", "URL": "https://example.com/1"}
+        ])
+        result = summarize_media_attention_trends(frame, 7)
+        self.assertEqual(result["recent_articles"], 1)
+        self.assertEqual(result["prior_articles"], 0)
+        self.assertIsNone(result["change_pct"])
+
+    def test_attention_trend_empty_and_invalid_window(self):
+        result = summarize_media_attention_trends(pd.DataFrame(), 7)
+        self.assertEqual(result["dated_articles"], 0)
+        self.assertIsNone(result["change_pct"])
+        for window in [True, 1, 31, 7.5]:
+            with self.subTest(window=window), self.assertRaises(ValueError):
+                summarize_media_attention_trends(pd.DataFrame(), window)
 
 
 if __name__ == "__main__":
