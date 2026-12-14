@@ -186,9 +186,44 @@ def ledger_external_flows(snapshot: dict) -> pd.DataFrame:
         raise ValueError("Ledger belum memiliki external cash adjustment; BUY/SELL dan dividend tidak dihitung sebagai external flow.")
     return prepare_external_flows(pd.DataFrame(rows))
 
+
+def _time_weighted_return_panel() -> None:
+    st.subheader("Institutional time-weighted return (geometrically linked)")
+    st.caption("Upload dated portfolio valuations. External flow is assumed to occur at period-end and is excluded from that subperiod's investment return.")
+    try:
+        try:
+            from .time_weighted_return import calculate_time_weighted_return
+        except ImportError:
+            from time_weighted_return import calculate_time_weighted_return
+        template = pd.DataFrame([
+            {"Date": "2025-01-01", "Portfolio Value": 100000000.0, "External Flow": 0.0},
+            {"Date": "2025-02-01", "Portfolio Value": 112000000.0, "External Flow": 10000000.0},
+        ])
+        st.download_button("DOWNLOAD TWR VALUATION TEMPLATE", template.to_csv(index=False).encode(),
+                           "ulil_time_weighted_return_template.csv", "text/csv")
+        upload = st.file_uploader("Upload periodic portfolio valuations CSV", type=["csv"],
+                                  key="ulil_twr_valuation_upload")
+        if upload is None:
+            return
+        detail, summary = calculate_time_weighted_return(pd.read_csv(upload))
+        a, b, c = st.columns(3)
+        a.metric("CHAIN-LINKED TWR", f"{summary['time_weighted_return']:.2%}")
+        b.metric("SUBPERIODS", f"{summary['subperiod_count']:,}")
+        c.metric("NET EXTERNAL FLOWS", f"{summary['net_external_flows']:,.2f}")
+        st.dataframe(detail, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT TWR AUDIT CSV", detail.to_csv(index=False).encode(),
+                           "ulil_time_weighted_return_audit.csv", "text/csv")
+        st.download_button("EXPORT TWR SUMMARY CSV", pd.DataFrame([summary]).to_csv(index=False).encode(),
+                           "ulil_time_weighted_return_summary.csv", "text/csv")
+    except Exception as exc:
+        st.error(f"Time-weighted return calculation failed: {type(exc).__name__}: {exc}")
+
+
 def cashflow_analytics_page() -> None:
     st.title("PORTFOLIO CASH FLOW & MONEY-WEIGHTED RETURN")
-    st.caption("External contributions/withdrawals · XIRR · Modified Dietz · dated cash-flow audit.")
+    st.caption("External contributions/withdrawals · XIRR · Modified Dietz · geometrically linked time-weighted return.")
+    with st.expander("TIME-WEIGHTED RETURN ANALYSIS", expanded=False):
+        _time_weighted_return_panel()
     st.info("Masukkan External Flow dari perspektif portofolio: kontribusi/deposit positif, withdrawal negatif. Angka awal dan akhir adalah nilai portofolio, bukan arus kas eksternal.")
     source = st.radio("Cash-flow source", ["Portfolio ledger", "CSV upload"], horizontal=True,
                       key="ulil_cashflow_source")
