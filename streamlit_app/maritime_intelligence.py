@@ -41,7 +41,7 @@ def normalize_wikidata_ports(payload: Any, limit: int = 50) -> pd.DataFrame:
             node = item.get(name, {})
             return str(node.get("value", "")).strip() if isinstance(node, dict) else ""
         name, coord = field("portLabel"), field("coord")
-        match = re.fullmatch(r"Point\\(\\s*([-+0-9.eE]+)\\s+([-+0-9.eE]+)\\s*\\)", coord)
+        match = re.fullmatch(r"Point\(\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s*\)", coord)
         if not name or not match:
             continue
         try:
