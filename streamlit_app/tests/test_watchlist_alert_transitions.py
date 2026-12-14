@@ -6,10 +6,13 @@ from pathlib import Path
 
 from streamlit_app.watchlist_center import (
     add_price_alert,
+    get_price_alerts as get_price_alerts_for_test,
     add_symbol,
     evaluate_price_alerts,
     get_alert_history,
     set_price_alert_enabled,
+    update_symbol_metadata,
+    get_watchlist,
 )
 
 
@@ -47,6 +50,21 @@ class WatchlistAlertTransitionTests(unittest.TestCase):
         third_after_rearm = evaluate_price_alerts({"BBCA.JK": 1010}, db_path=self.db)
         self.assertTrue(second_after_rearm.empty)
         self.assertEqual(len(third_after_rearm), 1)
+
+    def test_symbol_metadata_can_be_edited_without_losing_alerts(self):
+        self.assertTrue(update_symbol_metadata(
+            "BBCA.JK", "Banking", "Core holding", db_path=self.db
+        ))
+        row = get_watchlist(self.db).iloc[0]
+        self.assertEqual(row["Group"], "Banking")
+        self.assertEqual(row["Notes"], "Core holding")
+        self.assertEqual(len(get_price_alerts_for_test(self.db)), 1)
+
+    def test_symbol_metadata_rejects_oversized_and_invalid_values(self):
+        with self.assertRaises(ValueError):
+            update_symbol_metadata("BBCA.JK", "x" * 61, "", db_path=self.db)
+        with self.assertRaises(ValueError):
+            update_symbol_metadata("BBCA.JK", "Default", "x" * 501, db_path=self.db)
 
     def test_invalid_quote_does_not_change_alert_state(self):
         evaluate_price_alerts({"BBCA.JK": 990}, db_path=self.db)

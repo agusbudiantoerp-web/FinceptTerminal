@@ -75,6 +75,28 @@ def remove_symbol(symbol: str, db_path: str | Path | None = None) -> bool:
         return cur.rowcount == 1
 
 
+def update_symbol_metadata(
+    symbol: str,
+    group_name: str,
+    notes: str = "",
+    db_path: str | Path | None = None,
+) -> bool:
+    """Update a tracked symbol's group and notes without replacing its alert history."""
+    symbol = str(symbol).strip().upper()
+    group_name = str(group_name).strip() or "Default"
+    notes = str(notes).strip()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9.^=_-]{0,39}", symbol):
+        raise ValueError("Symbol must use 1-40 ticker-safe characters.")
+    if len(group_name) > 60 or len(notes) > 500:
+        raise ValueError("Group name or notes exceed the allowed length.")
+    with _connect(db_path) as con:
+        cur = con.execute(
+            "UPDATE watchlist SET group_name=?,notes=? WHERE symbol=?",
+            (group_name, notes, symbol),
+        )
+        return cur.rowcount == 1
+
+
 def get_watchlist(db_path: str | Path | None = None) -> pd.DataFrame:
     with _connect(db_path) as con:
         rows = con.execute('SELECT symbol AS Symbol, group_name AS "Group", notes AS Notes, created_at AS Added FROM watchlist ORDER BY group_name,symbol').fetchall()
@@ -385,6 +407,22 @@ def watchlist_page() -> None:
     shown=items if chosen_group=="All groups" else items[items["Group"]==chosen_group]
     st.subheader(f"Tracked instruments · {len(shown)} shown / {len(items)} total")
     st.dataframe(shown,use_container_width=True,hide_index=True)
+    with st.expander("Edit symbol group and notes", expanded=False):
+        with st.form("ulil_watchlist_metadata_form"):
+            edit_symbol = st.selectbox("Symbol to edit", items["Symbol"].tolist(), key="ulil_watchlist_edit_symbol")
+            current_row = items.loc[items["Symbol"] == edit_symbol].iloc[0]
+            edit_group = st.text_input("Group name", value=str(current_row["Group"]), max_chars=60)
+            edit_notes = st.text_area("Notes", value=str(current_row["Notes"]), max_chars=500)
+            save_metadata = st.form_submit_button("SAVE SYMBOL DETAILS")
+        if save_metadata:
+            try:
+                if update_symbol_metadata(edit_symbol, edit_group, edit_notes):
+                    st.success(f"{edit_symbol} details updated. Existing price alerts and event history are preserved.")
+                    st.rerun()
+                else:
+                    st.warning("Symbol was not found in the watchlist.")
+            except ValueError as exc:
+                st.error(str(exc))
     with st.form("ulil_watchlist_remove_form"):
         a,b=st.columns([2,1])
         selected_remove=a.selectbox("Remove symbol",items["Symbol"].tolist())
