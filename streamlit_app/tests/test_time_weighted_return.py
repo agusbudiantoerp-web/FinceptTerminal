@@ -30,7 +30,7 @@ class TimeWeightedReturnTests(unittest.TestCase):
     def test_rejects_boolean_nonfinite_and_negative_values(self):
         base = [{"Date": "2025-01-01", "Portfolio Value": 100.0, "External Flow": 0.0},
                 {"Date": "2025-02-01", "Portfolio Value": 110.0, "External Flow": 0.0}]
-        bad = pd.DataFrame(base)
+        bad = pd.DataFrame(base).astype({"External Flow": "object"})
         bad.loc[1, "External Flow"] = True
         with self.assertRaisesRegex(ValueError, "boolean"):
             calculate_time_weighted_return(bad)
