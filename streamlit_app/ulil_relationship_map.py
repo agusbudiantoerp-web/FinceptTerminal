@@ -21,9 +21,52 @@ def _clean_edges(frame: pd.DataFrame) -> pd.DataFrame:
     out = out[(out["Source"] != "") & (out["Target"] != "") & (out["Relationship"] != "")]
     if "Source URL" not in out:
         out["Source URL"] = ""
-    out["Source URL"] = out["Source URL"].fillna("").astype(str)
+    out["Source URL"] = out["Source URL"].fillna("").astype(str).str.strip()
+    invalid_urls = []
+    for value in out["Source URL"]:
+        if not value:
+            continue
+        parsed = urlparse(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            invalid_urls.append(value)
+    if invalid_urls:
+        raise ValueError("Evidence URLs must use http:// or https:// and include a host.")
     out = out[out["Source"] != out["Target"]].drop_duplicates(subset=REQUIRED + ["Source URL"])
     return out.reset_index(drop=True)
+
+
+def build_entity_metrics(edges: pd.DataFrame) -> pd.DataFrame:
+    """Return directed degree and evidence coverage without inferring relationships."""
+    clean = _clean_edges(edges)
+    if clean.empty:
+        return pd.DataFrame(columns=[
+            "Entity", "In-Degree", "Out-Degree", "Total Degree",
+            "Unique Counterparties", "Attributed Relationships", "Relationship Types",
+            "Degree Centrality",
+        ])
+    entities = sorted(set(clean["Source"]).union(clean["Target"]))
+    rows = []
+    denominator = max(len(entities) - 1, 1)
+    for entity in entities:
+        outgoing = clean[clean["Source"] == entity]
+        incoming = clean[clean["Target"] == entity]
+        counterparties = set(outgoing["Target"]).union(incoming["Source"])
+        total_degree = len(outgoing) + len(incoming)
+        rows.append({
+            "Entity": entity,
+            "In-Degree": len(incoming),
+            "Out-Degree": len(outgoing),
+            "Total Degree": total_degree,
+            "Unique Counterparties": len(counterparties),
+            "Attributed Relationships": int((pd.concat([outgoing, incoming])["Source URL"].astype(bool)).sum()),
+            "Relationship Types": int(clean.loc[
+                (clean["Source"] == entity) | (clean["Target"] == entity), "Relationship"
+            ].nunique()),
+            "Degree Centrality": len(counterparties) / denominator,
+        })
+    return pd.DataFrame(rows).sort_values(
+        ["Degree Centrality", "Total Degree", "Entity"], ascending=[False, False, True]
+    ).reset_index(drop=True)
 
 
 def _graph_positions(nodes: list[str]) -> dict[str, tuple[float, float]]:
@@ -81,6 +124,8 @@ def relationship_map_page() -> None:
         return
 
     nodes = sorted(set(edges["Source"]).union(edges["Target"]))
+    entity_metrics = build_entity_metrics(edges)
+    metric_lookup = entity_metrics.set_index("Entity").to_dict("index")
     positions = _graph_positions(nodes)
     degree = {node: 0 for node in nodes}
     for _, edge in edges.iterrows():
@@ -103,8 +148,12 @@ def relationship_map_page() -> None:
         marker=dict(size=[18 + min(degree[n], 8)*3 for n in nodes],
                     color=[degree[n] for n in nodes], colorscale="Viridis",
                     showscale=True, colorbar=dict(title="Links"), line=dict(width=1, color="#d6e0ea")),
-        customdata=[[degree[n]] for n in nodes],
-        hovertemplate="<b>%{text}</b><br>Connections: %{customdata[0]}<extra></extra>",
+        customdata=[[degree[n], metric_lookup[n]["In-Degree"],
+                     metric_lookup[n]["Out-Degree"], metric_lookup[n]["Degree Centrality"]]
+                    for n in nodes],
+        hovertemplate=("<b>%{text}</b><br>Total links: %{customdata[0]}"
+                       "<br>Incoming: %{customdata[1]}<br>Outgoing: %{customdata[2]}"
+                       "<br>Degree centrality: %{customdata[3]:.3f}<extra></extra>"),
         showlegend=False
     ))
     fig.update_layout(template="plotly_dark", height=620, margin=dict(l=10,r=10,t=20,b=10),
@@ -118,6 +167,11 @@ def relationship_map_page() -> None:
         st.metric("RELATIONSHIPS", len(edges))
     with c:
         st.metric("ATTRIBUTED SOURCES", int(edges["Source URL"].astype(bool).sum()))
+    st.subheader("Entity network diagnostics")
+    st.caption("Directed degree metrics count the supplied edge records; degree centrality uses unique counterparties divided by the maximum possible counterparties. These are descriptive graph metrics, not proof of influence or control.")
+    st.dataframe(entity_metrics, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT ENTITY METRICS CSV", entity_metrics.to_csv(index=False).encode("utf-8"),
+                       "ulil_relationship_entity_metrics.csv", "text/csv")
     selected = st.selectbox("Inspect entity", nodes)
     related = edges[(edges["Source"] == selected) | (edges["Target"] == selected)].copy()
     st.subheader(f"Connections · {selected}")
