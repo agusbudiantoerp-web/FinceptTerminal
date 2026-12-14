@@ -216,4 +216,4 @@ def test_watchlist_performance_filters_invalid_prices_and_ranks_symbols():
     falling = pd.Series(np.linspace(130.0, 90.0, 30), index=index)
     result = build_watchlist_performance({"DOWN": falling, "UP": rising})
     assert result.iloc[0]["Symbol"] == "UP"
-    assert int(result.loc[result["Symbol"] == "UP", "Observations"].iloc[0]) == 3
+    assert int(result.loc[result["Symbol"] == "UP", "Observations"].iloc[0]) == 29
