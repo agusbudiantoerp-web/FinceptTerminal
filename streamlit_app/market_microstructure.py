@@ -204,23 +204,36 @@ def liquidity_stress(book: pd.DataFrame | None, bars: pd.DataFrame, order_notion
             or not np.isfinite(assumptions).all()
             or order_notional < 0 or spread_shock < 0 or impact_coefficient < 0):
         raise ValueError("Liquidity stress assumptions must be finite numeric values and non-negative.")
-    if not isinstance(bars, pd.DataFrame) or bars.empty or not {"Close", "Volume"}.issubset(bars.columns):
-        raise ValueError("Liquidity stress requires non-empty OHLCV bars with Close and Volume.")
-    avg_dv = float((bars["Close"] * bars["Volume"]).replace(0, np.nan).mean())
-    if not np.isfinite(avg_dv) and not np.isnan(avg_dv):
+    if (not isinstance(bars, pd.DataFrame) or bars.empty or bars.columns.has_duplicates
+            or not {"Close", "Volume"}.issubset(bars.columns)):
+        raise ValueError("Liquidity stress requires non-empty OHLCV bars with unique columns and Close/Volume.")
+    if any(pd.api.types.is_bool_dtype(bars[col]) for col in ("Close", "Volume")):
+        raise ValueError("Liquidity stress Close and Volume fields cannot be boolean.")
+    close_volume = bars[["Close", "Volume"]].apply(pd.to_numeric, errors="coerce")
+    cv = close_volume.to_numpy(dtype=float)
+    if (close_volume.isna().any().any() or not np.isfinite(cv).all()
+            or (close_volume["Close"] <= 0).any() or (close_volume["Volume"] < 0).any()):
+        raise ValueError("Liquidity stress Close must be positive and Volume non-negative finite numeric data.")
+    with np.errstate(over="ignore", invalid="ignore"):
+        dollar_values = close_volume["Close"] * close_volume["Volume"]
+    if not np.isfinite(dollar_values.to_numpy(dtype=float)).all():
         raise ValueError("Average daily dollar volume overflowed.")
-    if avg_dv < 0:
-        raise ValueError("Average daily dollar volume cannot be negative.")
+    avg_dv = float(dollar_values.replace(0, np.nan).mean())
     if book is not None and not book.empty:
-        required_book = {"Spread (bps)", "Top Depth", "Depth Notional"}
-        if not isinstance(book, pd.DataFrame) or not required_book.issubset(book.columns):
-            raise ValueError("Order-book stress input is missing validated spread/depth fields.")
-        book_values = book[["Spread (bps)", "Top Depth", "Depth Notional"]].to_numpy(dtype=float)
-        if not np.isfinite(book_values).all() or (book[["Spread (bps)", "Top Depth", "Depth Notional"]] < 0).any().any():
-            raise ValueError("Order-book stress inputs must be finite and non-negative.")
-        spread_bps = float(book["Spread (bps)"].median())
-        depth = float(book["Top Depth"].median())
-        depth_notional = float(book["Depth Notional"].median())
+        required_book = ["Spread (bps)", "Top Depth", "Depth Notional"]
+        if (not isinstance(book, pd.DataFrame) or book.columns.has_duplicates
+                or not set(required_book).issubset(book.columns)):
+            raise ValueError("Order-book stress input is missing unique validated spread/depth fields.")
+        if any(pd.api.types.is_bool_dtype(book[col]) for col in required_book):
+            raise ValueError("Order-book stress fields cannot be boolean.")
+        book_numeric = book[required_book].apply(pd.to_numeric, errors="coerce")
+        book_values = book_numeric.to_numpy(dtype=float)
+        if (book_numeric.isna().any().any() or not np.isfinite(book_values).all()
+                or (book_numeric < 0).any().any()):
+            raise ValueError("Order-book stress inputs must be finite numeric and non-negative.")
+        spread_bps = float(book_numeric["Spread (bps)"].median())
+        depth = float(book_numeric["Top Depth"].median())
+        depth_notional = float(book_numeric["Depth Notional"].median())
     else:
         spread_bps, depth, depth_notional = np.nan, np.nan, np.nan
     participation = order_notional / avg_dv if avg_dv > 0 else np.nan

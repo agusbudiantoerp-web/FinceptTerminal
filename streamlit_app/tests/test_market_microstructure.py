@@ -163,6 +163,28 @@ class MarketMicrostructureInputTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite numeric"):
             liquidity_stress(None, bars, True, 1.0, 8.0)
 
+    def test_liquidity_stress_rejects_invalid_bar_inputs(self):
+        cases = [
+            pd.DataFrame([{"Close": True, "Volume": 10}]),
+            pd.DataFrame([{"Close": 100.0, "Volume": -1.0}]),
+            pd.DataFrame([{"Close": float("inf"), "Volume": 10.0}]),
+            pd.DataFrame([{"Close": 1e200, "Volume": 1e200}]),
+        ]
+        for bars in cases:
+            with self.subTest(bars=bars.to_dict()):
+                with self.assertRaisesRegex(ValueError, "Liquidity stress|Average daily"):
+                    liquidity_stress(None, bars, 1000.0, 1.0, 8.0)
+
+    def test_liquidity_stress_rejects_invalid_orderbook_numeric_fields(self):
+        bars = pd.DataFrame([{"Close": 100.0, "Volume": 1000.0}])
+        for value in (True, float("inf"), -1.0):
+            book = pd.DataFrame([{
+                "Spread (bps)": value, "Top Depth": 100.0, "Depth Notional": 10000.0,
+            }])
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "Order-book stress"):
+                    liquidity_stress(book, bars, 1000.0, 1.0, 8.0)
+
     def test_liquidity_stress_uses_validated_depth_notional(self):
         bars = pd.DataFrame([
             {"Close": 100.0, "Volume": 1000.0},
