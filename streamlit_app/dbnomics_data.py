@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 from urllib.parse import quote
 
 import pandas as pd
@@ -35,7 +36,7 @@ def normalize_dbnomics_series(periods, values) -> pd.DataFrame:
     frame["Value"] = pd.to_numeric(frame["Value"], errors="coerce")
     valid_period = frame["Period"].notna() & frame["Period"].ne("")
     valid_value = frame["Value"].notna() & frame["Value"].map(
-        lambda value: pd.notna(value) and abs(float(value)) != float("inf")
+        lambda value: math.isfinite(float(value))
     )
     frame = frame.loc[valid_period & valid_value].copy()
     if frame.empty:
