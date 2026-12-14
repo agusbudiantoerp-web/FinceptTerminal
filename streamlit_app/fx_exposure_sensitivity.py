@@ -7,6 +7,8 @@ import pandas as pd
 def calculate_fx_exposure_sensitivity(
     positions: pd.DataFrame,
     shocks_pct: dict[str, float],
+    *,
+    base_currency: str,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     """Translate spot FX shocks into deterministic base-currency position impacts.
 
@@ -22,6 +24,9 @@ def calculate_fx_exposure_sensitivity(
         raise ValueError("Positions missing columns: " + ", ".join(sorted(missing)))
     if not isinstance(shocks_pct, dict) or not shocks_pct:
         raise ValueError("At least one currency shock is required.")
+    base = str(base_currency or "").strip().upper()
+    if len(base) != 3 or not base.isalpha():
+        raise ValueError("Base currency must be a three-letter code.")
 
     data = positions[list(required)].copy()
     data["Symbol"] = data["Symbol"].astype(str).str.strip().str.upper()
@@ -52,9 +57,12 @@ def calculate_fx_exposure_sensitivity(
             raise ValueError(f"FX shock for {code} must be finite and between -100% and 100%.")
         if code not in set(data["Currency"]):
             raise ValueError(f"No position exposure found for currency {code}.")
+        if code == base and shock != 0.0:
+            raise ValueError("Base-currency positions cannot receive an FX shock.")
         normalized[code] = shock
 
     data["FX Shock %"] = data["Currency"].map(normalized).fillna(0.0)
+    data.loc[data["Currency"].eq(base), "FX Shock %"] = 0.0
     data["FX P&L Impact (Base)"] = data["Market Value (Base)"] * data["FX Shock %"] / 100.0
     data["Stressed Market Value (Base)"] = data["Market Value (Base)"] + data["FX P&L Impact (Base)"]
     detail = data.sort_values("FX P&L Impact (Base)").reset_index(drop=True)
