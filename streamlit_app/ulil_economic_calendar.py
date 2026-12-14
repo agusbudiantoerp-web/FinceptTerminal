@@ -281,8 +281,10 @@ def economic_calendar_page() -> None:
             completed_surprises = surprise_frame[surprise_frame["Surprise status"] != "PENDING / UNAVAILABLE"]
             s1, s2, s3 = st.columns(3)
             s1.metric("REPORTED EVENTS", f"{len(completed_surprises):,}")
-            s2.metric("ABOVE CONSENSUS", f"{int(completed_surprises[\"Surprise status\"].eq(\"ABOVE CONSENSUS\").sum()):,}")
-            s3.metric("BELOW CONSENSUS", f"{int(completed_surprises[\"Surprise status\"].eq(\"BELOW CONSENSUS\").sum()):,}")
+            above_count = int(completed_surprises["Surprise status"].eq("ABOVE CONSENSUS").sum())
+            below_count = int(completed_surprises["Surprise status"].eq("BELOW CONSENSUS").sum())
+            s2.metric("ABOVE CONSENSUS", f"{above_count:,}")
+            s3.metric("BELOW CONSENSUS", f"{below_count:,}")
             st.dataframe(surprise_frame, use_container_width=True, hide_index=True)
             st.download_button("EXPORT SURPRISE ANALYSIS CSV", surprise_frame.to_csv(index=False).encode("utf-8"), "ulil_economic_surprise_analysis.csv", "text/csv")
             st.caption("Surprise = Actual minus Forecast in provider-reported units. A positive surprise is not automatically economically favorable; interpretation depends on the indicator and market regime.")
