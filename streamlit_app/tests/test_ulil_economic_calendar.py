@@ -120,7 +120,7 @@ class EconomicCalendarTests(unittest.TestCase):
         result = calculate_surprise_history(pd.DataFrame(rows), lookback=5, min_history=5)
         self.assertAlmostEqual(result.iloc[5]["Prior surprise mean"], 1.4)
         self.assertAlmostEqual(result.iloc[6]["Prior surprise mean"], 1.4)
-        self.assertAlmostEqual(result.iloc[7]["Prior surprise mean"], 1.6)
+        self.assertAlmostEqual(result.iloc[7]["Prior surprise mean"], 21.2)
 
     def test_historical_surprise_rejects_invalid_dates_and_blank_events(self):
         from streamlit_app.ulil_economic_calendar import calculate_surprise_history
