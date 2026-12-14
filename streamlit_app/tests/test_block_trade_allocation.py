@@ -202,3 +202,44 @@ def test_account_execution_quality_uses_instrument_fill_vwap_benchmark():
     assert accounts.loc["B", "execution_price_deviation_bps"] == pytest.approx((9600 / 9500 - 1) * 10000)
     assert accounts["allocated_notional_share_pct"].sum() == pytest.approx(100.0)
     assert (accounts["commission_bps"] > 0).all()
+
+
+
+def test_execution_cost_is_direction_normalized_for_buy_and_sell():
+    fills, instructions = sample()
+    fills.loc[0, "Average Price"] = 110
+    fills.loc[0, "Side"] = "BUY"
+    buy = allocate_block_fills(fills, instructions)["account_summary"].iloc[0]
+    assert buy["instrument_vwap"] == pytest.approx(110)
+    assert buy["execution_cost_bps"] == pytest.approx(0)
+    assert buy["execution_cost_notional"] == pytest.approx(0)
+    assert buy["execution_quality"] == "AT VWAP"
+
+    fills.loc[0, "Average Price"] = 90
+    fills.loc[0, "Side"] = "SELL"
+    sell = allocate_block_fills(fills, instructions)["account_summary"].iloc[0]
+    assert sell["execution_cost_bps"] == pytest.approx(0)
+    assert sell["execution_quality"] == "AT VWAP"
+
+
+def test_adverse_execution_cost_has_positive_sign_for_buy_and_sell():
+    fills, instructions = sample()
+    second_fill = fills.iloc[0].copy()
+    second_fill["Trade Ref"] = "T2"
+    second_fill["Average Price"] = 100
+    second_fill["Side"] = "BUY"
+    second_instructions = instructions.copy()
+    second_instructions["Trade Ref"] = "T2"
+    combined_fills = pd.concat([fills, second_fill.to_frame().T], ignore_index=True)
+    combined_instructions = pd.concat([instructions, second_instructions], ignore_index=True)
+    result = allocate_block_fills(combined_fills, combined_instructions)
+    buy = result["account_summary"].query("Side == 'BUY'").iloc[0]
+    assert buy["execution_cost_bps"] > 0
+    assert buy["execution_quality"] == "ADVERSE"
+
+    sell_fills = combined_fills.copy()
+    sell_fills["Side"] = "SELL"
+    sell_result = allocate_block_fills(sell_fills, combined_instructions)
+    sell = sell_result["account_summary"].query("Side == 'SELL'").iloc[0]
+    assert sell["execution_cost_bps"] < 0
+    assert sell["execution_quality"] == "FAVORABLE"
