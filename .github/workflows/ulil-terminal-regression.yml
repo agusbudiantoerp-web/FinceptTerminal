@@ -81,6 +81,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_advanced_factor_screener.py
+      - name: Test relationship map graph analytics and evidence validation
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_relationship_map_analytics.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
