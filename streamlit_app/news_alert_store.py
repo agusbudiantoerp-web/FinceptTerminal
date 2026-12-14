@@ -132,6 +132,17 @@ def set_news_alert_enabled(rule_id, enabled, db_path):
         ).rowcount == 1
 
 
+def set_news_alert_match_mode(rule_id, match_mode, db_path):
+    rule_id = _rule_id(rule_id)
+    if not isinstance(match_mode, str) or match_mode not in {"phrase", "whole_word"}:
+        raise ValueError("Match mode must be 'phrase' or 'whole_word'.")
+    with _connect(db_path) as con:
+        return con.execute(
+            "UPDATE news_alert_rules SET match_mode=? WHERE rule_id=?",
+            (match_mode, rule_id),
+        ).rowcount == 1
+
+
 def remove_news_alert_rule(rule_id, db_path):
     rule_id = _rule_id(rule_id)
     with _connect(db_path) as con:

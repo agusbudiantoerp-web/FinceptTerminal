@@ -7,6 +7,7 @@ import pandas as pd
 from streamlit_app.news_alert_store import (
     add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events,
     list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled,
+    set_news_alert_match_mode,
 )
 
 
@@ -76,6 +77,27 @@ class NewsAlertStoreTests(unittest.TestCase):
         rules = list_news_alert_rules(self.db)
         self.assertIn("Match Mode", rules.columns)
         self.assertEqual(rules.iloc[0]["Match Mode"], "whole_word")
+
+    def test_rule_match_mode_can_be_updated_and_controls_evaluation(self):
+        rule_id = add_news_alert_rule("bank", self.db, match_mode="phrase")
+        self.assertTrue(set_news_alert_match_mode(rule_id, "whole_word", self.db))
+        rules = list_news_alert_rules(self.db)
+        self.assertEqual(rules.iloc[0]["Match Mode"], "whole_word")
+        frame = pd.DataFrame([
+            {"Headline": "Bank shares advance", "URL": "https://example.com/bank"},
+            {"Headline": "Banking shares advance", "URL": "https://example.com/banking"},
+        ])
+        result = evaluate_news_alert_rules(frame, self.db)
+        self.assertEqual(result["URL"].tolist(), ["https://example.com/bank"])
+
+    def test_rule_match_mode_update_validates_inputs_and_missing_rule(self):
+        for invalid in (None, [], {}, True, "regex"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    set_news_alert_match_mode(1, invalid, self.db)
+        with self.assertRaises(ValueError):
+            set_news_alert_match_mode(True, "phrase", self.db)
+        self.assertFalse(set_news_alert_match_mode(999, "phrase", self.db))
 
     def test_match_mode_rejects_non_string_values(self):
         for invalid in (None, [], {}, True):

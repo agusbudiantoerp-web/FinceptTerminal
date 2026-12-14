@@ -8,7 +8,7 @@ import plotly.express as px
 import streamlit as st
 
 try:
-    from .news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled
+    from .news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled, set_news_alert_match_mode
 except ImportError:
     from news_alert_store import add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events, list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled
 
@@ -275,11 +275,21 @@ def news_workspace_page(history, close_series, fmt):
                 selected_rule = st.selectbox("Rule ID", rules["Rule ID"].tolist())
                 selected_row = rules.loc[rules["Rule ID"] == selected_rule].iloc[0]
                 enabled = st.checkbox("Rule enabled", value=bool(selected_row["Enabled"]))
+                current_mode = str(selected_row["Match Mode"])
+                mode_label = st.selectbox(
+                    "Matching mode",
+                    ["Phrase contains", "Whole word / phrase"],
+                    index=0 if current_mode == "phrase" else 1,
+                    key="niw_edit_alert_match_mode",
+                )
+                updated_mode = "phrase" if mode_label == "Phrase contains" else "whole_word"
                 col1, col2 = st.columns(2)
-                save_rule = col1.form_submit_button("SAVE RULE STATE")
+                save_rule = col1.form_submit_button("SAVE RULE SETTINGS")
                 delete_rule = col2.form_submit_button("DELETE RULE")
             if save_rule:
                 set_news_alert_enabled(int(selected_rule), bool(enabled), alert_db)
+                set_news_alert_match_mode(int(selected_rule), updated_mode, alert_db)
+                st.success("Alert rule settings updated.")
                 st.rerun()
             if delete_rule:
                 remove_news_alert_rule(int(selected_rule), alert_db)
