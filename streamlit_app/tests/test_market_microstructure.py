@@ -257,11 +257,11 @@ class MarketMicrostructureInputTests(unittest.TestCase):
     def test_multi_level_depth_ladder_validates_and_builds_snapshot_summary(self):
         from market_microstructure import parse_orderbook_ladder
         csv = io.StringIO(
-            "Timestamp,Symbol,Side,Level,Price,Size\\n"
-            "2026-01-01T09:00:00,AAA,BID,1,100,10\\n"
-            "2026-01-01T09:00:00,AAA,BID,2,99,20\\n"
-            "2026-01-01T09:00:00,AAA,ASK,1,101,5\\n"
-            "2026-01-01T09:00:00,AAA,ASK,2,102,15\\n"
+            "Timestamp,Symbol,Side,Level,Price,Size\n"
+            "2026-01-01T09:00:00,AAA,BID,1,100,10\n"
+            "2026-01-01T09:00:00,AAA,BID,2,99,20\n"
+            "2026-01-01T09:00:00,AAA,ASK,1,101,5\n"
+            "2026-01-01T09:00:00,AAA,ASK,2,102,15\n"
         )
         ladder, summary = parse_orderbook_ladder(csv)
         self.assertEqual(len(ladder), 4)
@@ -275,38 +275,38 @@ class MarketMicrostructureInputTests(unittest.TestCase):
 
     def test_multi_level_depth_ladder_rejects_crossed_duplicate_and_nonmonotonic_levels(self):
         from market_microstructure import parse_orderbook_ladder
-        header = "Timestamp,Symbol,Side,Level,Price,Size\\n"
+        header = "Timestamp,Symbol,Side,Level,Price,Size\n"
         crossed = io.StringIO(header +
-            "2026-01-01T09:00:00,AAA,BID,1,102,10\\n"
-            "2026-01-01T09:00:00,AAA,ASK,1,101,10\\n")
+            "2026-01-01T09:00:00,AAA,BID,1,102,10\n"
+            "2026-01-01T09:00:00,AAA,ASK,1,101,10\n")
         with self.assertRaisesRegex(ValueError, "Crossed"):
             parse_orderbook_ladder(crossed)
         duplicate = io.StringIO(header +
-            "2026-01-01T09:00:00,AAA,BID,1,100,10\\n"
-            "2026-01-01T09:00:00,AAA,BID,1,99,20\\n"
-            "2026-01-01T09:00:00,AAA,ASK,1,101,10\\n")
+            "2026-01-01T09:00:00,AAA,BID,1,100,10\n"
+            "2026-01-01T09:00:00,AAA,BID,1,99,20\n"
+            "2026-01-01T09:00:00,AAA,ASK,1,101,10\n")
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             parse_orderbook_ladder(duplicate)
         unordered = io.StringIO(header +
-            "2026-01-01T09:00:00,AAA,BID,1,99,10\\n"
-            "2026-01-01T09:00:00,AAA,BID,2,100,20\\n"
-            "2026-01-01T09:00:00,AAA,ASK,1,101,10\\n")
+            "2026-01-01T09:00:00,AAA,BID,1,99,10\n"
+            "2026-01-01T09:00:00,AAA,BID,2,100,20\n"
+            "2026-01-01T09:00:00,AAA,ASK,1,101,10\n")
         with self.assertRaisesRegex(ValueError, "descend"):
             parse_orderbook_ladder(unordered)
 
     def test_multi_level_depth_ladder_requires_both_sides_and_contiguous_levels(self):
         from market_microstructure import parse_orderbook_ladder
         one_side = io.StringIO(
-            "Timestamp,Symbol,Side,Level,Price,Size\\n"
-            "2026-01-01T09:00:00,AAA,BID,1,100,10\\n"
+            "Timestamp,Symbol,Side,Level,Price,Size\n"
+            "2026-01-01T09:00:00,AAA,BID,1,100,10\n"
         )
         with self.assertRaisesRegex(ValueError, "both BID and ASK"):
             parse_orderbook_ladder(one_side)
         gap = io.StringIO(
-            "Timestamp,Symbol,Side,Level,Price,Size\\n"
-            "2026-01-01T09:00:00,AAA,BID,1,100,10\\n"
-            "2026-01-01T09:00:00,AAA,BID,3,99,20\\n"
-            "2026-01-01T09:00:00,AAA,ASK,1,101,10\\n"
+            "Timestamp,Symbol,Side,Level,Price,Size\n"
+            "2026-01-01T09:00:00,AAA,BID,1,100,10\n"
+            "2026-01-01T09:00:00,AAA,BID,3,99,20\n"
+            "2026-01-01T09:00:00,AAA,ASK,1,101,10\n"
         )
         with self.assertRaisesRegex(ValueError, "contiguous"):
             parse_orderbook_ladder(gap)
