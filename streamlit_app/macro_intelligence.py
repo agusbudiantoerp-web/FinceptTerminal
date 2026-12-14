@@ -170,6 +170,70 @@ def build_macro_regime_summary(panel: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def build_growth_inflation_regimes(panel: pd.DataFrame, threshold: float = 0.2) -> pd.DataFrame:
+    """Classify descriptive growth/inflation momentum from latest available annual data.
+
+    GDP and inflation series are matched by country, not forced to the same year.
+    Momentum uses latest minus immediately prior available observation. The
+    classification is a descriptive quadrant, not a forecast or policy signal.
+    """
+    required = {"Country", "Indicator", "Year", "Value"}
+    if not isinstance(panel, pd.DataFrame) or not required.issubset(panel.columns):
+        raise ValueError("Macro panel must include Country, Indicator, Year and Value.")
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not math.isfinite(float(threshold)) or threshold < 0:
+        raise ValueError("Momentum threshold must be a finite non-negative number.")
+    rows = []
+    for country, group in panel.groupby("Country", sort=True):
+        def series_momentum(indicator):
+            data = group[group["Indicator"].eq(indicator)].copy()
+            data["Year"] = pd.to_numeric(data["Year"], errors="coerce")
+            data["Value"] = pd.to_numeric(data["Value"], errors="coerce")
+            data = data.dropna(subset=["Year", "Value"]).sort_values("Year")
+            if data.empty:
+                return None
+            latest = data.iloc[-1]
+            prior = data.iloc[-2] if len(data) > 1 else None
+            change = float(latest["Value"] - prior["Value"]) if prior is not None else np.nan
+            if not np.isfinite(change):
+                momentum = "INSUFFICIENT HISTORY"
+            elif change > threshold:
+                momentum = "ACCELERATING"
+            elif change < -threshold:
+                momentum = "DECELERATING"
+            else:
+                momentum = "STABLE"
+            return {"year": int(latest["Year"]), "value": float(latest["Value"]), "change": change, "momentum": momentum}
+        growth = series_momentum("GDP growth (%)")
+        inflation = series_momentum("Inflation (%)")
+        g = growth["momentum"] if growth else "MISSING"
+        i = inflation["momentum"] if inflation else "MISSING"
+        if g == "MISSING" or i == "MISSING":
+            regime = "INSUFFICIENT INDICATOR COVERAGE"
+        elif "INSUFFICIENT HISTORY" in {g, i}:
+            regime = "INSUFFICIENT HISTORY"
+        elif g == "ACCELERATING" and i == "DECELERATING":
+            regime = "GOLDILOCKS-LIKE MOMENTUM"
+        elif g == "DECELERATING" and i == "ACCELERATING":
+            regime = "STAGFLATIONARY PRESSURE"
+        elif g == "ACCELERATING" and i == "ACCELERATING":
+            regime = "REFLATIONARY EXPANSION"
+        elif g == "DECELERATING" and i == "DECELERATING":
+            regime = "DISINFLATIONARY SLOWDOWN"
+        else:
+            regime = "MIXED / STABLE MOMENTUM"
+        rows.append({
+            "Country": country,
+            "GDP latest year": growth["year"] if growth else np.nan,
+            "GDP growth (%)": growth["value"] if growth else np.nan,
+            "GDP change (pp)": growth["change"] if growth else np.nan,
+            "Growth momentum": g,
+            "Inflation latest year": inflation["year"] if inflation else np.nan,
+            "Inflation (%)": inflation["value"] if inflation else np.nan,
+            "Inflation change (pp)": inflation["change"] if inflation else np.nan,
+            "Inflation momentum": i,
+            "Descriptive regime": regime,
+        })
+    return pd.DataFrame(rows)
 def macro_intelligence_page():
     st.title("GLOBAL MACRO INTELLIGENCE")
     st.caption("Cross-country macro regime monitor · World Bank Open Data · Annual observations, not live market quotes")
@@ -204,7 +268,12 @@ def macro_intelligence_page():
     regime = build_macro_regime_summary(filtered)
     st.caption("Annual change compares the latest and immediately preceding available observations. Trailing z-score uses up to six latest annual observations; it is descriptive, not a forecast or a standardized risk signal.")
     st.dataframe(regime.sort_values(["Indicator", "Country"]), use_container_width=True, hide_index=True)
-    st.subheader("Cross-country comparison")
+    st.subheader("Growth / inflation regime matrix")
+    regime_matrix = build_growth_inflation_regimes(filtered)
+    st.caption("Momentum compares each indicator with its immediately preceding available annual observation. GDP and inflation may refer to different latest years. Regime labels are descriptive quadrants, not forecasts.")
+    st.dataframe(regime_matrix, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT MACRO REGIME MATRIX CSV", regime_matrix.to_csv(index=False).encode("utf-8"), "ulil_macro_regime_matrix.csv", "text/csv")
+        st.subheader("Cross-country comparison")
     chosen = st.selectbox("Indicator to compare", indicators, key="macro_compare_indicator")
     compare = filtered[filtered["Indicator"] == chosen]
     if not compare.empty:
