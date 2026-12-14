@@ -33,6 +33,24 @@ class BacktestPerformanceMetricTests(unittest.TestCase):
         result.loc[1:, "NAV"] = 90000 * np.cumprod(1 + result.loc[1:, "Portfolio Return"].to_numpy())
         metrics = calculate_backtest_performance_metrics(result, 100000)
         self.assertLessEqual(metrics["max_drawdown"], -0.10)
+    def test_reports_drawdown_duration_and_recovery_state(self):
+        returns = np.array([-0.10, 0.05, 0.06, 0.02, 0.03, 0.01])
+        nav = 100000 * np.cumprod(1 + returns)
+        frame = pd.DataFrame({
+            "Date": pd.date_range("2026-02-01", periods=len(returns), freq="B"),
+            "Portfolio Return": returns, "NAV": nav,
+        })
+        metrics = calculate_backtest_performance_metrics(frame, 100000)
+        self.assertEqual(metrics["max_underwater_periods"], 3)
+        self.assertEqual(metrics["current_underwater_periods"], 0)
+        self.assertEqual(metrics["drawdown_recovery_status"], "AT / ABOVE PRIOR PEAK")
+        self.assertAlmostEqual(metrics["current_drawdown"], 0.0, places=10)
+        frame.loc[len(frame)-1, "Portfolio Return"] = -0.10
+        frame.loc[len(frame)-1, "NAV"] = frame.loc[len(frame)-2, "NAV"] * 0.90
+        metrics = calculate_backtest_performance_metrics(frame, 100000)
+        self.assertEqual(metrics["drawdown_recovery_status"], "UNDERWATER")
+        self.assertGreater(metrics["current_underwater_periods"], 0)
+
     def test_rejects_inconsistent_nav(self):
         result = self.make_result()
         result.loc[len(result)-1, "NAV"] *= 1.1

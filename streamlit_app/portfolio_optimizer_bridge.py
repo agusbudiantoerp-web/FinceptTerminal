@@ -177,6 +177,19 @@ def calculate_backtest_performance_metrics(
     drawdown = wealth / np.maximum.accumulate(wealth) - 1.0
     max_drawdown = float(drawdown.min())
     ulcer_index = float(np.sqrt(np.mean(np.square(drawdown[1:] * 100.0))))
+    underwater = drawdown[1:] < -1e-12
+    episode_lengths = []
+    active_length = 0
+    for is_underwater in underwater:
+        if is_underwater:
+            active_length += 1
+        elif active_length:
+            episode_lengths.append(active_length)
+            active_length = 0
+    if active_length:
+        episode_lengths.append(active_length)
+    current_underwater_periods = active_length
+    current_drawdown = float(drawdown[-1])
     years = len(returns) / periods_per_year
     cagr = float((nav.iloc[-1] / capital) ** (1.0 / years) - 1.0) if years > 0 else np.nan
     positive = excess.to_numpy()[excess.to_numpy() > 0]
@@ -189,6 +202,11 @@ def calculate_backtest_performance_metrics(
         "sortino": float(excess.mean() * periods_per_year / downside_deviation) if downside_deviation > 0 else np.nan,
         "max_drawdown": max_drawdown, "calmar": float(cagr / abs(max_drawdown)) if max_drawdown < 0 else np.nan,
         "ulcer_index_pct": ulcer_index, "omega": omega,
+        "max_underwater_periods": int(max(episode_lengths, default=0)),
+        "average_underwater_periods": float(np.mean(episode_lengths)) if episode_lengths else 0.0,
+        "current_drawdown": current_drawdown,
+        "current_underwater_periods": int(current_underwater_periods),
+        "drawdown_recovery_status": "UNDERWATER" if current_underwater_periods else "AT / ABOVE PRIOR PEAK",
         "win_rate": float((returns > 0).mean()), "best_period": float(returns.max()),
         "worst_period": float(returns.min()), "skewness": float(returns.skew()),
         "excess_kurtosis": float(returns.kurt()),
