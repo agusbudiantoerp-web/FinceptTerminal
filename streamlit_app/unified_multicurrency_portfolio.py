@@ -103,6 +103,8 @@ def build_institutional_nav_bridge(
     nav = selected_cash + normalized["Securities market value"]
     if not math.isfinite(nav):
         raise ValueError("NAV aggregation overflowed.")
+    reconciliation = str(cash_reconciliation or "NOT_CHECKED").strip().upper()
+    control_status = "CONTROLLED" if reconciliation == "MATCHED" else "REVIEW_REQUIRED"
     components = pd.DataFrame([
         {"Component": "Cash", "Source": source, "Value": selected_cash, "Currency": currency,
          "NAV Weight (%)": selected_cash / nav * 100.0 if nav else None},
@@ -114,7 +116,9 @@ def build_institutional_nav_bridge(
     return {
         "base_currency": currency, "cash_source": source, "selected_cash": selected_cash,
         "omitted_alternative_cash": omitted_cash, "securities_market_value": normalized["Securities market value"],
-        "nav": nav, "cash_reconciliation": str(cash_reconciliation),
+        "nav": nav, "cash_reconciliation": reconciliation,
+        "nav_control_status": control_status,
+        "cash_reconciliation_difference": normalized["OMS cash"] - normalized["FX cash market value"],
         "double_counting_prevented": True, "components": components,
     }
 
@@ -340,10 +344,10 @@ def unified_multicurrency_portfolio_page():
                 nav_metrics[2].metric("SECURITIES", f'{nav_bridge["securities_market_value"]:,.2f} {result["base_currency"]}')
                 st.dataframe(nav_bridge["components"], use_container_width=True, hide_index=True)
                 st.caption(
-                    f'Cash source: {nav_bridge["cash_source"]} · excluded alternative cash: '
-                    f'{nav_bridge["omitted_alternative_cash"]:,.2f} {result["base_currency"]} · '
+                    f'Control: {nav_bridge["nav_control_status"]} · cash source: {nav_bridge["cash_source"]} · '
+                    f'excluded alternative cash: {nav_bridge["omitted_alternative_cash"]:,.2f} {result["base_currency"]} · '
                     f'cash reconciliation: {nav_bridge["cash_reconciliation"]}. '
-                    "NAV ini adalah bridge kontrol, bukan NAV kustodian/audited."
+                    "NAV ini adalah bridge kontrol berbasis mark yang diunggah, bukan NAV kustodian/audited."
                 )
                 st.download_button(
                     "EXPORT INSTITUTIONAL NAV BRIDGE",
@@ -360,4 +364,4 @@ def unified_multicurrency_portfolio_page():
     st.download_button("EXPORT FX RATE AUDIT",
         result["fx_rates"].to_csv(index=False).encode("utf-8"),
         "ulil_unified_multicurrency_fx_rates.csv", "text/csv")
-    st.warning("NAV gabungan belum dihitung otomatis: pastikan dulu apakah OMS cash sudah direpresentasikan di FX cash ledger. Modul ini sengaja memisahkan kedua saldo untuk mencegah double counting.")
+    st.info("NAV bridge dihitung setelah tersedia price marks untuk posisi terbuka. Gunakan satu sumber kas secara eksplisit; status REVIEW_REQUIRED berarti rekonsiliasi kas belum MATCHED dan perlu ditinjau sebelum angka dipakai sebagai laporan.")
