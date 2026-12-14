@@ -60,6 +60,62 @@ def calculate_breadth_row(close: pd.Series, symbol: str) -> dict | None:
     return result
 
 
+
+def calculate_breadth_timeseries(price_histories: dict[str, pd.Series], min_coverage: int = 2) -> pd.DataFrame:
+    """Calculate daily cross-sectional breadth and classic market-internals indicators."""
+    if not isinstance(price_histories, dict) or not price_histories:
+        raise ValueError("At least one ticker price series is required.")
+    if isinstance(min_coverage, bool) or not isinstance(min_coverage, (int, np.integer)) or min_coverage < 1:
+        raise ValueError("min_coverage must be a positive whole number.")
+    normalized = {}
+    for symbol, series in price_histories.items():
+        if not isinstance(series, pd.Series):
+            continue
+        values = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan)
+        values = values[values > 0]
+        if values.empty:
+            continue
+        values = values[~values.index.duplicated(keep="last")].sort_index()
+        normalized[str(symbol).strip().upper()] = values
+    if not normalized:
+        raise ValueError("No valid positive price histories were supplied.")
+    prices = pd.concat(normalized, axis=1).sort_index()
+    returns = prices.pct_change(fill_method=None)
+    coverage = prices.notna().sum(axis=1)
+    advances = (returns > 0).sum(axis=1).where(coverage >= min_coverage)
+    declines = (returns < 0).sum(axis=1).where(coverage >= min_coverage)
+    unchanged = (returns == 0).sum(axis=1).where(coverage >= min_coverage)
+    net_advances = (advances - declines).astype(float)
+    net_advances = net_advances.where(coverage >= min_coverage)
+    ad_line = net_advances.fillna(0).cumsum()
+    ema19 = net_advances.ewm(span=19, adjust=False, min_periods=1).mean()
+    ema39 = net_advances.ewm(span=39, adjust=False, min_periods=1).mean()
+    above50 = (prices > prices.rolling(50, min_periods=50).mean()).sum(axis=1)
+    eligible50 = prices.rolling(50, min_periods=50).mean().notna().sum(axis=1)
+    above200 = (prices > prices.rolling(200, min_periods=200).mean()).sum(axis=1)
+    eligible200 = prices.rolling(200, min_periods=200).mean().notna().sum(axis=1)
+    highs = pd.Series(0, index=prices.index, dtype=float)
+    lows = pd.Series(0, index=prices.index, dtype=float)
+    high_eligible = prices.rolling(252, min_periods=252).count() >= 252
+    rolling_high = prices.rolling(252, min_periods=252).max()
+    rolling_low = prices.rolling(252, min_periods=252).min()
+    highs = ((prices >= rolling_high) & high_eligible).sum(axis=1).where(coverage >= min_coverage)
+    lows = ((prices <= rolling_low) & high_eligible).sum(axis=1).where(coverage >= min_coverage)
+    result = pd.DataFrame({
+        "Coverage": coverage,
+        "Advancers": advances,
+        "Decliners": declines,
+        "Unchanged": unchanged,
+        "Net Advances": net_advances,
+        "Advance-Decline Line": ad_line,
+        "McClellan Oscillator": ema19 - ema39,
+        "% Above MA50": (above50 / eligible50.replace(0, np.nan) * 100),
+        "% Above MA200": (above200 / eligible200.replace(0, np.nan) * 100),
+        "New 52W Highs": highs,
+        "New 52W Lows": lows,
+    })
+    return result.loc[coverage >= min_coverage].copy()
+
 def market_breadth_page(history_fn):
     st.title("MARKET BREADTH & RELATIVE STRENGTH")
     st.caption("Cross-sectional market internals from provider-supplied daily prices. Results depend on ticker coverage and are not official exchange breadth statistics.")
