@@ -272,5 +272,10 @@ class ConcentrationLimitMonitorTests(unittest.TestCase):
 
     def test_historical_limit_monitor_rejects_empty_limits(self):
         from streamlit_app.portfolio_concentration import evaluate_concentration_history_limits
+        frame = pd.DataFrame({
+            "Date": ["2026-01-01", "2026-01-01"],
+            "Symbol": ["A", "B"],
+            "Market Value": [60, 40],
+        })
         with self.assertRaises(ValueError):
-            evaluate_concentration_history_limits(self.holdings, {})
+            evaluate_concentration_history_limits(frame, {})
