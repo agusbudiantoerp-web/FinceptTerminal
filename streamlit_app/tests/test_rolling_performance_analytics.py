@@ -38,6 +38,17 @@ class RollingPerformanceAnalyticsTests(unittest.TestCase):
         self.assertTrue(result.iloc[:2][["Rolling Treynor Ratio", "Rolling Modigliani M2"]].isna().all().all())
         self.assertTrue(np.isfinite(result[["Rolling Treynor Ratio", "Rolling Modigliani M2"]].dropna().to_numpy()).all())
 
+    def test_ulcer_index_uses_full_trailing_window_and_is_nonnegative(self):
+        data = self.make_nav(rows=8)
+        data["Portfolio Return"] = [0.02, -0.08, 0.03, 0.01, -0.04, 0.02, 0.01, -0.01]
+        result = rolling_performance_analytics(data, window=4)
+        self.assertIn("Rolling Ulcer Index", result.columns)
+        self.assertTrue(result["Rolling Ulcer Index"].iloc[:3].isna().all())
+        valid = result["Rolling Ulcer Index"].dropna()
+        self.assertEqual(len(valid), 5)
+        self.assertTrue(np.isfinite(valid.to_numpy()).all())
+        self.assertTrue((valid >= 0).all())
+
     def test_treynor_is_missing_when_rolling_beta_is_zero(self):
         data = self.make_nav(rows=6)
         data["Portfolio Return"] = [0.01, 0.02, 0.01, 0.02, 0.01, 0.02]
