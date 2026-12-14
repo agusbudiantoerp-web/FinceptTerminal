@@ -223,7 +223,7 @@ def save_agent_run(run: dict[str, Any], db_path: str | Path | None = None) -> di
 def list_agent_runs(limit: int = 25, db_path: str | Path | None = None) -> list[dict[str, str]]:
     if not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("Agent run history limit must be between 1 and 100.")
-    with _connect_agent_db(db_path) as connection:
+    with _agent_db(db_path) as connection:
         rows = connection.execute("""
             SELECT run_id, fingerprint, status, created_at, updated_at
             FROM agent_runs ORDER BY updated_at DESC LIMIT ?
@@ -235,7 +235,7 @@ def list_agent_runs(limit: int = 25, db_path: str | Path | None = None) -> list[
 def load_agent_run(run_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
     if not isinstance(run_id, str) or not run_id or len(run_id) > 100:
         raise ValueError("Agent run ID is invalid.")
-    with _connect_agent_db(db_path) as connection:
+    with _agent_db(db_path) as connection:
         row = connection.execute("SELECT payload FROM agent_runs WHERE run_id = ?", (run_id,)).fetchone()
     if row is None:
         raise ValueError("Agent run was not found in the local history.")
@@ -250,6 +250,6 @@ def load_agent_run(run_id: str, db_path: str | Path | None = None) -> dict[str, 
 def delete_agent_run(run_id: str, db_path: str | Path | None = None) -> bool:
     if not isinstance(run_id, str) or not run_id or len(run_id) > 100:
         raise ValueError("Agent run ID is invalid.")
-    with _connect_agent_db(db_path) as connection:
+    with _agent_db(db_path) as connection:
         cursor = connection.execute("DELETE FROM agent_runs WHERE run_id = ?", (run_id,))
         return cursor.rowcount > 0
