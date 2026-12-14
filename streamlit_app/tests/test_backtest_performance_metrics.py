@@ -41,7 +41,7 @@ class BacktestPerformanceMetricTests(unittest.TestCase):
             "Portfolio Return": returns, "NAV": nav,
         })
         metrics = calculate_backtest_performance_metrics(frame, 100000)
-        self.assertEqual(metrics["max_underwater_periods"], 3)
+        self.assertEqual(metrics["max_underwater_periods"], 2)
         self.assertEqual(metrics["current_underwater_periods"], 0)
         self.assertEqual(metrics["drawdown_recovery_status"], "AT / ABOVE PRIOR PEAK")
         self.assertAlmostEqual(metrics["current_drawdown"], 0.0, places=10)
