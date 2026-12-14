@@ -1,0 +1,25 @@
+name: ULIL Multi-Period Brinson Attribution Tests
+
+on:
+  push:
+    paths:
+      - "streamlit_app/multi_period_brinson.py"
+      - "streamlit_app/tests/test_multi_period_brinson.py"
+      - ".github/workflows/ulil-multi-period-brinson-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/multi_period_brinson.py"
+      - "streamlit_app/tests/test_multi_period_brinson.py"
+      - ".github/workflows/ulil-multi-period-brinson-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install numpy pandas
+      - run: PYTHONPATH=. python -m unittest streamlit_app.tests.test_multi_period_brinson -v
