@@ -18,7 +18,7 @@ from derivatives_quant import derivatives_quant_page
 from data_sources import data_sources_page
 from advanced_workbench import calendars_page, algo_paper_page, notes_settings_page
 from quantlib_suite import quantlib_suite_page
-from intelligence_expansion import crypto_center_page, geopolitics_maritime_page, portfolio_optimizer_page
+from intelligence_expansion import crypto_center_page, portfolio_optimizer_page, gdelt_search
 from geopolitics_analytics import geopolitics_analytics_page
 from private_markets import private_markets_page
 from data_studio import data_mapping_page, report_builder_page
