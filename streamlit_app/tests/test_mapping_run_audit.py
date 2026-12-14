@@ -80,6 +80,15 @@ class MappingRunAuditTests(unittest.TestCase):
             with self.subTest(limit=limit), self.assertRaises(ValueError):
                 self.store.list_runs(limit=limit)
 
+    def test_rejects_mapping_run_counts_that_exceed_input_rows(self):
+        for overrides in (
+            {"rows_in": 2, "rows_out": 3},
+            {"rows_in": 2, "invalid_rows": 3},
+            {"rows_in": 2, "duplicate_rows": 3},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                self.append(**overrides)
+
     def test_source_fingerprint_is_stable_and_sensitive_to_content(self):
         first = pd.DataFrame({"Symbol": ["AAA", "BBB"], "Close": [10.0, 11.0]})
         same = first.copy()
