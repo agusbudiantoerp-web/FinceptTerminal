@@ -137,8 +137,8 @@
     {
       "name": "Agent Config",
       "category": "AI",
-      "scope": "Configurable LLM agent frameworks and personas",
-      "status": "partial"
+      "scope": "Validated reusable specialist persona library with editable names and mandates, bounded input lengths, unique-name checks, custom persona creation/removal, JSON import/export and integration with Agent Workbench; persona changes participate in run fingerprints; session-scoped configuration unless exported by the user; no arbitrary code execution, broker credentials or live trading permissions",
+      "status": "implemented"
     },
     {
       "name": "Agent Workbench",
