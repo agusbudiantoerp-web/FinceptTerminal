@@ -74,6 +74,8 @@ def cross_asset_regime_page() -> None:
         st.session_state["cross_asset_snapshot"] = build_cross_asset_snapshot(macro, fx, rates)
         st.session_state["cross_asset_diagnostics"] = {"World Bank": macro_errors, "FRED": rate_errors}
         st.session_state["cross_asset_sources"] = {"Macro observations": len(macro), "FX observations": len(fx), "Rates observations": len(rates)}
+        st.session_state["cross_asset_fx_raw"] = fx.copy()
+        st.session_state["cross_asset_rates_raw"] = rates.copy()
     snapshot = st.session_state.get("cross_asset_snapshot", pd.DataFrame())
     if snapshot.empty:
         st.info("Pilih sumber data, lalu refresh untuk membangun snapshot lintas aset.")
@@ -84,6 +86,20 @@ def cross_asset_regime_page() -> None:
         col.metric(label.upper(), f'{counts.get(label, 0):,}')
     st.subheader("Cross-asset source matrix")
     st.dataframe(snapshot, use_container_width=True, hide_index=True)
+    fx_raw = st.session_state.get("cross_asset_fx_raw", pd.DataFrame())
+    rates_raw = st.session_state.get("cross_asset_rates_raw", pd.DataFrame())
+    transmission = build_cross_asset_transmission_matrix(fx_raw, rates_raw, min_observations=20)
+    st.subheader("FX–Rates Transmission Correlation")
+    st.caption("Pairwise historical correlation of FX percentage returns and daily Treasury-yield changes. This is descriptive co-movement, not causal transmission or a forecast; observations are timestamp-aligned without forward-fill.")
+    if not transmission.empty:
+        st.dataframe(transmission.round(3), use_container_width=True)
+        fig_corr = px.imshow(transmission, zmin=-1, zmax=1, color_continuous_scale="RdBu",
+                             aspect="auto", text_auto=".2f", template="plotly_dark")
+        fig_corr.update_layout(height=max(360, 65 * len(transmission)))
+        st.plotly_chart(fig_corr, use_container_width=True)
+    else:
+        st.info("Belum cukup observasi historis yang selaras untuk menghitung korelasi FX–rates (minimum 20 perubahan valid).")
+
     st.subheader("Observed changes by asset class")
     changes = snapshot.dropna(subset=["Change"]).copy()
     if not changes.empty:
@@ -98,3 +114,35 @@ def cross_asset_regime_page() -> None:
         with st.expander("Provider diagnostics"):
             st.json(diagnostics)
     st.caption("This monitor does not infer causality, generate forecasts, normalize unlike quote conventions, or produce trade signals. Macro data is annual, FX data is a Yahoo Finance reference series, and Treasury yields are daily FRED observations.")
+
+
+def build_cross_asset_transmission_matrix(fx: pd.DataFrame, rates: pd.DataFrame,
+                                         min_observations: int = 20) -> pd.DataFrame:
+    """Estimate pairwise Pearson correlation between FX returns and Treasury yield changes.
+
+    FX series are converted to percentage returns; yield series remain in basis-point
+    changes. Correlation is unitless, but source frequencies are aligned by timestamp
+    and missing observations are never forward-filled.
+    """
+    if isinstance(min_observations, bool) or not isinstance(min_observations, (int, np.integer)) or min_observations < 3:
+        raise ValueError("min_observations must be an integer of at least 3.")
+    if not isinstance(fx, pd.DataFrame) or not isinstance(rates, pd.DataFrame):
+        raise ValueError("FX and rates inputs must be DataFrames.")
+    series: dict[str, pd.Series] = {}
+    if not fx.empty:
+        for name in fx.columns:
+            values = pd.to_numeric(fx[name], errors="coerce").replace([np.inf, -np.inf], np.nan)
+            returns = values.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan) * 100.0
+            if returns.notna().sum() >= min_observations:
+                series[f"FX: {name} return (%)"] = returns
+    if not rates.empty:
+        for name in rates.columns:
+            values = pd.to_numeric(rates[name], errors="coerce").replace([np.inf, -np.inf], np.nan)
+            changes = values.diff().replace([np.inf, -np.inf], np.nan) * 100.0
+            if changes.notna().sum() >= min_observations:
+                series[f"Rates: {name} change (bps)"] = changes
+    if len(series) < 2:
+        return pd.DataFrame()
+    aligned = pd.concat(series, axis=1).sort_index()
+    correlation = aligned.corr(min_periods=min_observations)
+    return correlation.where(np.isfinite(correlation))
