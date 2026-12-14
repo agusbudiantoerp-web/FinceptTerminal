@@ -17,7 +17,7 @@
     {
       "name": "Watchlist",
       "category": "Core",
-      "scope": "Persistent SQLite symbol lists with groups and notes; bulk CSV import and export; reference quotes and change monitoring; threshold price alerts with enable/disable, transition event history and CSV export; alerts evaluated on manual refresh, no push or websocket streaming",
+      "scope": "Persistent SQLite symbol lists with groups and notes; bulk CSV import and export; reference quotes and change monitoring; threshold price alerts with enable/disable, transition event history and CSV export; alerts evaluated on manual refresh, no push or websocket streaming; on-demand two-year daily history analysis for up to 40 watchlist symbols with 1M/3M/6M/1Y returns, annualized volatility, maximum drawdown, RSI-14, MA20/MA50 trend, 52-week high distance, aligned benchmark-relative return and CSV export; no background polling or push alerts",
       "status": "partial"
     },
     {
