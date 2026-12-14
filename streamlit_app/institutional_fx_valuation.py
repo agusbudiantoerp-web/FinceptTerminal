@@ -196,7 +196,7 @@ def institutional_fx_valuation_page() -> None:
     st.subheader("Currency exposure & FX sensitivity")
     st.caption("Deterministic spot-FX shock applied to security market values by currency. Base-currency cash is excluded; this is a sensitivity, not an FX forecast or VaR.")
     if not result["positions"].empty:
-        fx_currencies = sorted(result["positions"]["Currency"].dropna().astype(str).str.upper().unique())
+        fx_currencies = sorted(currency for currency in result["positions"]["Currency"].dropna().astype(str).str.upper().unique() if currency != result["base_currency"])
         with st.expander("Configure currency shocks", expanded=False):
             shock_cols = st.columns(min(4, max(1, len(fx_currencies))))
             fx_shocks = {}
@@ -207,7 +207,7 @@ def institutional_fx_valuation_page() -> None:
             selected_fx_shocks = {key: value for key, value in fx_shocks.items() if value != 0.0}
             if selected_fx_shocks:
                 fx_detail, fx_currency_detail, fx_summary = calculate_fx_exposure_sensitivity(
-                    result["positions"], selected_fx_shocks)
+                    result["positions"], selected_fx_shocks, base_currency=result["base_currency"])
                 fx_cols = st.columns(4)
                 fx_cols[0].metric("SECURITY FX EXPOSURE", f'{fx_summary["base_exposure"]:,.2f} {result["base_currency"]}')
                 fx_cols[1].metric("FX SCENARIO P&L", f'{fx_summary["fx_pnl_impact"]:+,.2f} {result["base_currency"]}')
