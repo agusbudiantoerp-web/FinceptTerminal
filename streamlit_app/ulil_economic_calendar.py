@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import math
 import os
 from datetime import date, timedelta
 
@@ -172,6 +173,42 @@ def fetch_fred_release_dates(api_key: str, realtime_start: str, realtime_end: st
     return normalize_release_dates(payload)
 
 
+def calculate_calendar_surprises(frame: pd.DataFrame) -> pd.DataFrame:
+    """Calculate actual-versus-consensus surprises for numeric event observations.
+
+    Surprise is Actual minus Forecast in the provider's reported units. Percentage
+    surprise is omitted when consensus is zero or either value is unavailable.
+    The sign is not interpreted as economically positive or negative.
+    """
+    required = {"Date", "Event", "Forecast", "Actual"}
+    if not isinstance(frame, pd.DataFrame) or not required.issubset(frame.columns):
+        raise ValueError("Calendar must include Date, Event, Forecast and Actual columns.")
+    result = frame.copy()
+    def parse_numeric(value):
+        if value is None or pd.isna(value):
+            return float("nan")
+        raw = str(value).strip().replace(",", "")
+        if not raw or raw.casefold() in {"n/a", "na", "--", "null"}:
+            return float("nan")
+        if raw.endswith("%"):
+            raw = raw[:-1].strip()
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            return float("nan")
+        return number if math.isfinite(number) else float("nan")
+    forecast = result["Forecast"].map(parse_numeric)
+    actual = result["Actual"].map(parse_numeric)
+    result["Forecast numeric"] = forecast
+    result["Actual numeric"] = actual
+    result["Surprise"] = actual - forecast
+    result["Surprise % of consensus"] = ((actual - forecast) / forecast.abs() * 100.0).where(forecast.ne(0))
+    result["Surprise status"] = "PENDING / UNAVAILABLE"
+    valid = actual.notna() & forecast.notna()
+    result.loc[valid, "Surprise status"] = "IN LINE"
+    result.loc[valid & result["Surprise"].gt(0), "Surprise status"] = "ABOVE CONSENSUS"
+    result.loc[valid & result["Surprise"].lt(0), "Surprise status"] = "BELOW CONSENSUS"
+    return result
 def economic_calendar_page() -> None:
     st.title("GLOBAL ECONOMIC RELEASE CALENDAR")
     st.caption("Official FRED release-date feed plus validated user-imported events. Dates are provider-supplied; this page does not forecast release times or market impact.")
