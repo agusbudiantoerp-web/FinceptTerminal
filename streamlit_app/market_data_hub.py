@@ -253,6 +253,40 @@ def archive_market_history_to_warehouse(
             "bars_validated": int(len(normalized)), "rows_inserted_or_updated": int(inserted)}
 
 
+
+def prepare_mapped_ohlcv_for_warehouse(frame: pd.DataFrame) -> pd.DataFrame:
+    """Convert a validated OHLCV target-schema frame into warehouse input without lossy coercion."""
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("Mapped OHLCV data is empty.")
+    required = {"symbol", "timestamp", "open", "high", "low", "close", "volume"}
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError("Mapped OHLCV data is missing required fields: " + ", ".join(sorted(missing)))
+    data = frame[list(required)].copy()
+    data = data.rename(columns={
+        "timestamp": "Date", "symbol": "Symbol", "open": "Open", "high": "High",
+        "low": "Low", "close": "Close", "volume": "Volume",
+    })
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True).dt.tz_convert(None)
+    data["Symbol"] = data["Symbol"].astype("string").str.strip().str.upper()
+    data["Symbol"] = data["Symbol"].replace({"": pd.NA, "NAN": pd.NA, "NONE": pd.NA, "<NA>": pd.NA})
+    for column in ("Open", "High", "Low", "Close", "Volume"):
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    numeric = data[["Open", "High", "Low", "Close", "Volume"]].to_numpy(dtype=float)
+    invalid = (
+        data["Date"].isna() | data["Symbol"].isna()
+        | ~np.isfinite(numeric).all(axis=1)
+        | (data[["Open", "High", "Low", "Close"]] <= 0).any(axis=1)
+        | (data["High"] < data[["Open", "Low", "Close"]].max(axis=1))
+        | (data["Low"] > data[["Open", "High", "Close"]].min(axis=1))
+        | (data["Volume"] < 0)
+    )
+    if invalid.any():
+        raise ValueError(f"Mapped OHLCV contains {int(invalid.sum())} invalid row(s); fix diagnostics before archiving.")
+    if data.duplicated(["Symbol", "Date"]).any():
+        raise ValueError("Mapped OHLCV contains duplicate symbol/timestamp keys; resolve duplicates before archiving.")
+    return data.sort_values(["Symbol", "Date"]).reset_index(drop=True)
+
 def _symbols(raw: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(part.strip().upper() for part in str(raw).replace("\n", ",").split(",") if part.strip()))[:30]
 

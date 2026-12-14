@@ -46,6 +46,40 @@ class MarketHistoryWarehouseBridgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no market bars"):
                 archive_market_history_to_warehouse(pd.DataFrame(), "1d", path=db)
 
+
+class MappedOHLCVWarehouseHandoffTests(unittest.TestCase):
+    def test_converts_target_schema_to_warehouse_columns(self):
+        from market_data_hub import prepare_mapped_ohlcv_for_warehouse
+        mapped = pd.DataFrame([{
+            "symbol": "bbca.jk", "timestamp": "2026-01-02", "open": 100,
+            "high": 110, "low": 95, "close": 105, "volume": 1000,
+            "__ulil_target_schema": "OHLCV",
+        }])
+        result = prepare_mapped_ohlcv_for_warehouse(mapped)
+        self.assertEqual(result.columns.tolist(), ["Date", "Symbol", "Open", "High", "Low", "Close", "Volume"])
+        self.assertEqual(result.loc[0, "Symbol"], "BBCA.JK")
+        self.assertEqual(result.loc[0, "Close"], 105)
+
+    def test_blocks_invalid_ohlcv_and_duplicate_keys(self):
+        from market_data_hub import prepare_mapped_ohlcv_for_warehouse
+        invalid = pd.DataFrame([{
+            "symbol": "AAA", "timestamp": "2026-01-02", "open": 100,
+            "high": 90, "low": 95, "close": 105, "volume": 100,
+        }])
+        with self.assertRaisesRegex(ValueError, "invalid row"):
+            prepare_mapped_ohlcv_for_warehouse(invalid)
+        duplicate = pd.DataFrame([{
+            "symbol": "AAA", "timestamp": "2026-01-02", "open": 100,
+            "high": 110, "low": 95, "close": 105, "volume": 100,
+        }] * 2)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            prepare_mapped_ohlcv_for_warehouse(duplicate)
+
+    def test_rejects_missing_required_fields(self):
+        from market_data_hub import prepare_mapped_ohlcv_for_warehouse
+        with self.assertRaisesRegex(ValueError, "missing required fields"):
+            prepare_mapped_ohlcv_for_warehouse(pd.DataFrame([{"symbol": "AAA"}]))
+
 class UploadedMarketHistoryTests(unittest.TestCase):
     def test_normalizes_valid_multi_symbol_rows(self):
         source = pd.DataFrame([

@@ -275,6 +275,28 @@ def data_mapping_page():
         "EXPORT MAPPED CSV", mapped.to_csv(index=False).encode("utf-8"),
         "ulil_mapped_dataset.csv", "text/csv", disabled=mapped.empty,
     )
+    if target_schema_name == "OHLCV":
+        st.subheader("Market Data Warehouse handoff")
+        st.caption("Publish only schema-clean OHLCV rows into the shared historical warehouse. Invalid rows and duplicate symbol/timestamp keys are blocked; this does not trigger trades.")
+        if st.button(
+            "ARCHIVE MAPPED OHLCV TO MARKET DATA WAREHOUSE",
+            type="primary",
+            key="mapping_archive_ohlcv",
+            disabled=mapped.empty or not schema_issues.empty,
+        ):
+            try:
+                from market_data_hub import prepare_mapped_ohlcv_for_warehouse, archive_market_history_to_warehouse
+                warehouse_frame = prepare_mapped_ohlcv_for_warehouse(mapped)
+                archived = archive_market_history_to_warehouse(
+                    warehouse_frame, interval="1d", provider="ULIL Data Mapping"
+                )
+                st.success(
+                    f"Archived {archived['bars_validated']:,} validated bars across "
+                    f"{archived['instruments']} instruments; "
+                    f"{archived['rows_inserted_or_updated']:,} rows inserted or updated."
+                )
+            except Exception as exc:
+                st.error(f"Warehouse handoff blocked: {type(exc).__name__}: {exc}")
     st.subheader("Save reusable mapping specification")
     spec_name = st.text_input(
         "Mapping specification name",
