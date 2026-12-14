@@ -297,6 +297,54 @@ def build_option_strategy_payoff(
     }
     return curve, summary
 
+def _option_strategy_payoff_panel(spot: float):
+with tabs[4]:
+    st.markdown("Build a multi-leg option strategy and inspect expiry P&L. Premiums are entered per underlying unit; all results include the contract multiplier.")
+    default_legs = pd.DataFrame([
+        {"OptionType": "Call", "Side": "Long", "Strike": float(spot), "Quantity": 1.0, "Premium": 5.0},
+        {"OptionType": "Put", "Side": "Long", "Strike": float(spot), "Quantity": 1.0, "Premium": 5.0},
+    ])
+    legs = st.data_editor(
+        default_legs, num_rows="dynamic", use_container_width=True, hide_index=True,
+        column_config={
+            "OptionType": st.column_config.SelectboxColumn("OptionType", options=["Call", "Put"], required=True),
+            "Side": st.column_config.SelectboxColumn("Side", options=["Long", "Short"], required=True),
+            "Strike": st.column_config.NumberColumn("Strike", min_value=0.000001, format="%.4f"),
+            "Quantity": st.column_config.NumberColumn("Quantity", min_value=0.000001, format="%.4f"),
+            "Premium": st.column_config.NumberColumn("Premium / unit", min_value=0.0, format="%.4f"),
+        },
+        key="derivatives_strategy_legs",
+    )
+    payoff_cols = st.columns(3)
+    with payoff_cols[0]:
+        contract_multiplier = st.number_input("Contract multiplier", min_value=1.0, max_value=1000000.0, value=100.0, step=1.0, key="deriv_contract_multiplier")
+    with payoff_cols[1]:
+        price_range_pct = st.slider("Underlying price range (± %)", 5, 100, 30, key="deriv_payoff_range")
+    with payoff_cols[2]:
+        payoff_points = st.select_slider("Curve resolution", options=[51, 101, 241, 501, 1001], value=241, key="deriv_payoff_points")
+    try:
+        payoff_curve, payoff_summary = build_option_strategy_payoff(
+            legs, float(spot), float(price_range_pct), int(payoff_points), float(contract_multiplier)
+        )
+        metrics = st.columns(4)
+        metrics[0].metric("NET PREMIUM CASHFLOW", f"{payoff_summary['net_premium_cashflow']:,.2f}", help="Positive = net credit; negative = net debit.")
+        metrics[1].metric("MAX PROFIT IN RANGE", f"{payoff_summary['max_profit_in_range']:,.2f}")
+        metrics[2].metric("MAX LOSS IN RANGE", f"{payoff_summary['max_loss_in_range']:,.2f}")
+        metrics[3].metric("BREAKEVENS IN RANGE", str(len(payoff_summary["breakevens_in_range"])))
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=payoff_curve["Underlying at Expiry"], y=payoff_curve["Strategy P&L"], mode="lines", name="Expiry P&L"))
+        fig.add_hline(y=0, line_dash="dash", line_color="gray")
+        fig.add_vline(x=float(spot), line_dash="dot", line_color="gray", annotation_text="Current spot")
+        fig.update_layout(template="plotly_dark", title="Option Strategy Expiry Payoff", xaxis_title="Underlying at expiry", yaxis_title="P&L", height=480)
+        st.plotly_chart(fig, use_container_width=True)
+        st.write("**Breakeven prices in modeled range:** " + (", ".join(f"{value:,.4f}" for value in payoff_summary["breakevens_in_range"]) if payoff_summary["breakevens_in_range"] else "None detected"))
+        st.caption(f"Modeled underlying range: {payoff_summary['range_low']:,.4f} to {payoff_summary['range_high']:,.4f}. Max profit/loss are bounded to this range and are not theoretical global limits.")
+        st.dataframe(payoff_curve, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT STRATEGY PAYOFF", payoff_curve.to_csv(index=False).encode(), "ulil_option_strategy_payoff.csv", "text/csv")
+    except (ValueError, TypeError, OverflowError) as exc:
+        st.error(str(exc))
+
+
 def derivatives_intelligence_page():
     st.title("GLOBAL DERIVATIVES & VOLATILITY INTELLIGENCE")
     st.caption("Option-chain analytics from user-supplied data: implied volatility, volatility surface, term structure, skew, Greeks, open interest and call/put parity checks. Not a live exchange feed.")
@@ -308,7 +356,9 @@ def derivatives_intelligence_page():
     uploaded = st.file_uploader("Upload option-chain CSV", type=["csv"], key="derivatives_chain_upload")
     st.markdown("**Required columns:** Expiry, DTE, OptionType, Strike. Optional: IV, Bid, Ask, OpenInterest, Volume. OptionType must be Call or Put. IV is entered in percent (25 = 25%); when IV is blank, valid bid/ask mids are used to solve model IV.")
     if uploaded is None:
-        st.info("Upload a verified option chain to build the surface and calculate market Greeks. No sample market data is fabricated.")
+        st.info("Upload a verified option chain for market Greeks and volatility analytics. The strategy payoff builder below works independently and does not require an uploaded chain.")
+        st.subheader("OPTION STRATEGY PAYOFF BUILDER")
+        _option_strategy_payoff_panel(float(spot))
         return
     max_spread_pct = st.slider(
         "Maximum relative spread for TIGHT quote classification (%)",
@@ -379,49 +429,5 @@ def derivatives_intelligence_page():
         st.download_button("EXPORT OI SUMMARY", oi.to_csv(index=False).encode(), "ulil_derivatives_open_interest.csv", "text/csv")
 
     with tabs[4]:
-        st.markdown("Build a multi-leg option strategy and inspect expiry P&L. Premiums are entered per underlying unit; all results include the contract multiplier.")
-        default_legs = pd.DataFrame([
-            {"OptionType": "Call", "Side": "Long", "Strike": float(spot), "Quantity": 1.0, "Premium": 5.0},
-            {"OptionType": "Put", "Side": "Long", "Strike": float(spot), "Quantity": 1.0, "Premium": 5.0},
-        ])
-        legs = st.data_editor(
-            default_legs, num_rows="dynamic", use_container_width=True, hide_index=True,
-            column_config={
-                "OptionType": st.column_config.SelectboxColumn("OptionType", options=["Call", "Put"], required=True),
-                "Side": st.column_config.SelectboxColumn("Side", options=["Long", "Short"], required=True),
-                "Strike": st.column_config.NumberColumn("Strike", min_value=0.000001, format="%.4f"),
-                "Quantity": st.column_config.NumberColumn("Quantity", min_value=0.000001, format="%.4f"),
-                "Premium": st.column_config.NumberColumn("Premium / unit", min_value=0.0, format="%.4f"),
-            },
-            key="derivatives_strategy_legs",
-        )
-        payoff_cols = st.columns(3)
-        with payoff_cols[0]:
-            contract_multiplier = st.number_input("Contract multiplier", min_value=1.0, max_value=1000000.0, value=100.0, step=1.0, key="deriv_contract_multiplier")
-        with payoff_cols[1]:
-            price_range_pct = st.slider("Underlying price range (± %)", 5, 100, 30, key="deriv_payoff_range")
-        with payoff_cols[2]:
-            payoff_points = st.select_slider("Curve resolution", options=[51, 101, 241, 501, 1001], value=241, key="deriv_payoff_points")
-        try:
-            payoff_curve, payoff_summary = build_option_strategy_payoff(
-                legs, float(spot), float(price_range_pct), int(payoff_points), float(contract_multiplier)
-            )
-            metrics = st.columns(4)
-            metrics[0].metric("NET PREMIUM CASHFLOW", f"{payoff_summary['net_premium_cashflow']:,.2f}", help="Positive = net credit; negative = net debit.")
-            metrics[1].metric("MAX PROFIT IN RANGE", f"{payoff_summary['max_profit_in_range']:,.2f}")
-            metrics[2].metric("MAX LOSS IN RANGE", f"{payoff_summary['max_loss_in_range']:,.2f}")
-            metrics[3].metric("BREAKEVENS IN RANGE", str(len(payoff_summary["breakevens_in_range"])))
-            fig = go.Figure()
-            fig.add_trace(go.Scatter(x=payoff_curve["Underlying at Expiry"], y=payoff_curve["Strategy P&L"], mode="lines", name="Expiry P&L"))
-            fig.add_hline(y=0, line_dash="dash", line_color="gray")
-            fig.add_vline(x=float(spot), line_dash="dot", line_color="gray", annotation_text="Current spot")
-            fig.update_layout(template="plotly_dark", title="Option Strategy Expiry Payoff", xaxis_title="Underlying at expiry", yaxis_title="P&L", height=480)
-            st.plotly_chart(fig, use_container_width=True)
-            st.write("**Breakeven prices in modeled range:** " + (", ".join(f"{value:,.4f}" for value in payoff_summary["breakevens_in_range"]) if payoff_summary["breakevens_in_range"] else "None detected"))
-            st.caption(f"Modeled underlying range: {payoff_summary['range_low']:,.4f} to {payoff_summary['range_high']:,.4f}. Max profit/loss are bounded to this range and are not theoretical global limits.")
-            st.dataframe(payoff_curve, use_container_width=True, hide_index=True)
-            st.download_button("EXPORT STRATEGY PAYOFF", payoff_curve.to_csv(index=False).encode(), "ulil_option_strategy_payoff.csv", "text/csv")
-        except (ValueError, TypeError, OverflowError) as exc:
-            st.error(str(exc))
-
+        _option_strategy_payoff_panel(float(spot))
     st.caption("Black–Scholes European model with zero dividend yield. Greeks are theoretical and based on supplied or mid-implied IV. American exercise, dividends, borrow, settlement, stale quotes, bid/ask liquidity, contract multipliers and market microstructure can materially change results. No execution or broker connectivity.")
