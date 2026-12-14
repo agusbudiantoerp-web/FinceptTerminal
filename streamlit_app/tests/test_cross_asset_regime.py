@@ -51,3 +51,24 @@ def test_nonfinite_fx_values_do_not_leak():
                       index=pd.date_range("2026-01-01", periods=3))
     result = build_cross_asset_snapshot(pd.DataFrame(), fx, pd.DataFrame())
     assert np.isfinite(result["Latest"]).all()
+
+
+def test_fx_rates_transmission_matrix_aligns_without_forward_fill():
+    from cross_asset_regime import build_cross_asset_transmission_matrix
+    index = pd.date_range("2026-01-01", periods=30)
+    fx = pd.DataFrame({"USD/IDR": np.linspace(15000, 15300, 30),
+                       "EUR/USD": np.linspace(1.1, 1.2, 30)}, index=index)
+    rates = pd.DataFrame({"10Y": np.linspace(4.0, 4.3, 30)}, index=index)
+    result = build_cross_asset_transmission_matrix(fx, rates, min_observations=20)
+    assert result.shape == (3, 3)
+    assert result.loc["FX: USD/IDR return (%)", "Rates: 10Y change (bps)"] > 0.9
+
+
+def test_fx_rates_transmission_requires_sufficient_aligned_history():
+    from cross_asset_regime import build_cross_asset_transmission_matrix
+    index = pd.date_range("2026-01-01", periods=10)
+    fx = pd.DataFrame({"USD/IDR": np.linspace(15000, 15100, 10)}, index=index)
+    rates = pd.DataFrame({"10Y": np.linspace(4.0, 4.1, 10)}, index=index)
+    assert build_cross_asset_transmission_matrix(fx, rates, min_observations=20).empty
+    with pytest.raises(ValueError, match="min_observations"):
+        build_cross_asset_transmission_matrix(fx, rates, min_observations=2)
