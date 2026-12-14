@@ -51,6 +51,22 @@ class BacktestPerformanceMetricTests(unittest.TestCase):
         self.assertEqual(metrics["drawdown_recovery_status"], "UNDERWATER")
         self.assertGreater(metrics["current_underwater_periods"], 0)
 
+    def test_tail_risk_gain_to_pain_and_streak_metrics(self):
+        returns = np.array([0.02, -0.03, -0.01, 0.04, 0.01, -0.05, 0.03, 0.02])
+        nav = 100000 * np.cumprod(1 + returns)
+        frame = pd.DataFrame({
+            "Date": pd.date_range("2026-03-01", periods=len(returns), freq="B"),
+            "Portfolio Return": returns, "NAV": nav,
+        })
+        metrics = calculate_backtest_performance_metrics(frame, 100000)
+        self.assertAlmostEqual(metrics["historical_var_95"], -0.05)
+        self.assertAlmostEqual(metrics["historical_expected_shortfall_95"], -0.05)
+        self.assertLessEqual(metrics["historical_expected_shortfall_99"], metrics["historical_var_99"])
+        self.assertGreater(metrics["gain_to_pain"], 0)
+        self.assertEqual(metrics["max_consecutive_wins"], 2)
+        self.assertEqual(metrics["max_consecutive_losses"], 2)
+        self.assertGreaterEqual(metrics["recovery_factor"], 0)
+
     def test_rejects_inconsistent_nav(self):
         result = self.make_result()
         result.loc[len(result)-1, "NAV"] *= 1.1

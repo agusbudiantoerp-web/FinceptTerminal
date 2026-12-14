@@ -194,6 +194,24 @@ def calculate_backtest_performance_metrics(
     cagr = float((nav.iloc[-1] / capital) ** (1.0 / years) - 1.0) if years > 0 else np.nan
     positive = excess.to_numpy()[excess.to_numpy() > 0]
     negative = excess.to_numpy()[excess.to_numpy() < 0]
+    raw_returns = returns.to_numpy(dtype=float)
+    loss_quantile_95 = float(np.quantile(raw_returns, 0.05))
+    loss_quantile_99 = float(np.quantile(raw_returns, 0.01))
+    tail_95 = raw_returns[raw_returns <= loss_quantile_95]
+    tail_99 = raw_returns[raw_returns <= loss_quantile_99]
+    gain_to_pain = float(raw_returns[raw_returns > 0].sum() / abs(raw_returns[raw_returns < 0].sum())) if (raw_returns < 0).any() else (float("inf") if (raw_returns > 0).any() else np.nan)
+    positive_streak = negative_streak = max_positive_streak = max_negative_streak = 0
+    for observed_return in raw_returns:
+        if observed_return > 0:
+            positive_streak += 1
+            negative_streak = 0
+        elif observed_return < 0:
+            negative_streak += 1
+            positive_streak = 0
+        else:
+            positive_streak = negative_streak = 0
+        max_positive_streak = max(max_positive_streak, positive_streak)
+        max_negative_streak = max(max_negative_streak, negative_streak)
     omega = float(positive.sum() / abs(negative.sum())) if len(negative) else (float("inf") if len(positive) else np.nan)
     metrics = {
         "observations": int(len(returns)), "total_return": float(nav.iloc[-1] / capital - 1.0),
@@ -202,6 +220,14 @@ def calculate_backtest_performance_metrics(
         "sortino": float(excess.mean() * periods_per_year / downside_deviation) if downside_deviation > 0 else np.nan,
         "max_drawdown": max_drawdown, "calmar": float(cagr / abs(max_drawdown)) if max_drawdown < 0 else np.nan,
         "ulcer_index_pct": ulcer_index, "omega": omega,
+        "historical_var_95": loss_quantile_95,
+        "historical_expected_shortfall_95": float(tail_95.mean()),
+        "historical_var_99": loss_quantile_99,
+        "historical_expected_shortfall_99": float(tail_99.mean()),
+        "gain_to_pain": gain_to_pain,
+        "recovery_factor": float(metrics_total := (nav.iloc[-1] / capital - 1.0) / abs(max_drawdown)) if max_drawdown < 0 else np.nan,
+        "max_consecutive_wins": int(max_positive_streak),
+        "max_consecutive_losses": int(max_negative_streak),
         "max_underwater_periods": int(max(episode_lengths, default=0)),
         "average_underwater_periods": float(np.mean(episode_lengths)) if episode_lengths else 0.0,
         "current_drawdown": current_drawdown,
