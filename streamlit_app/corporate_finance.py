@@ -111,26 +111,32 @@ def corporate_finance_page() -> None:
             debt_rate = st.number_input("New debt interest (%)", value=7.0, step=0.25) / 100
             tax_rate = st.number_input("Tax rate (%)", value=25.0, min_value=0.0, max_value=60.0, step=1.0) / 100
             acq_shares = st.number_input("Acquirer diluted shares", value=100.0, min_value=0.0001, step=10.0)
+        with st.expander("Advanced transaction assumptions", expanded=False):
+            debt_pct = st.slider("Debt-funded portion (%)", 0, 100, 30, key="ma_debt_pct") / 100
+            debt_rate = st.number_input("Debt interest rate (%)", value=7.0, min_value=0.0, step=0.25, key="ma_debt_rate") / 100
+            cash_yield = st.number_input("Cash yield / foregone return (%)", value=3.0, min_value=0.0, step=0.25, key="ma_cash_yield") / 100
+            synergy_realization = st.slider("Year-one synergy realization (%)", 0, 100, 70, key="ma_synergy_realization") / 100
+            incremental_da = st.number_input("Incremental purchase-accounting D&A", value=0.0, min_value=0.0, step=5.0, key="ma_incremental_da")
+            integration_costs = st.number_input("Year-one integration costs", value=0.0, min_value=0.0, step=5.0, key="ma_integration_costs")
         if st.button("RUN ACCRETION / DILUTION", key="run_ma", type="primary"):
-            if acq_ni <= 0 or acq_shares <= 0 or acq_share_price <= 0 or purchase_price < 0:
-                st.error("Periksa net income, harga saham, purchase price dan jumlah saham.")
-            else:
-                stock_value = purchase_price * stock_pct
-                debt_value = purchase_price - stock_value
-                new_shares = stock_value / acq_share_price
-                after_tax_synergy = synergy * (1 - tax_rate)
-                after_tax_interest = debt_value * debt_rate * (1 - tax_rate)
-                pro_forma_ni = acq_ni + tgt_ni + after_tax_synergy - after_tax_interest
-                pro_forma_shares = acq_shares + new_shares
-                standalone_eps = acq_ni / acq_shares
-                pro_forma_eps = pro_forma_ni / pro_forma_shares
-                accretion = pro_forma_eps / standalone_eps - 1
+            try:
+                result = calculate_merger_accretion_dilution(
+                    acquirer_net_income=acq_ni, target_net_income=tgt_ni,
+                    acquirer_shares=acq_shares, acquirer_share_price=acq_share_price,
+                    purchase_price=purchase_price, stock_funding_pct=stock_pct,
+                    debt_funding_pct=debt_pct, debt_interest_rate=debt_rate,
+                    cash_yield=cash_yield, tax_rate=tax_rate, pretax_synergies=synergy,
+                    synergy_realization_pct=synergy_realization,
+                    incremental_d_and_a=incremental_da, integration_costs=integration_costs,
+                )
                 d, e, f = st.columns(3)
-                d.metric("PRO FORMA EPS", f"{pro_forma_eps:.4f}")
-                e.metric("EPS ACCRETION / (DILUTION)", f"{accretion:+.2%}")
-                f.metric("NEW SHARES ISSUED", f"{new_shares:,.3f}")
-                st.write(f"Stock consideration: {_money(stock_value)} · New debt: {_money(debt_value)} · After-tax synergy: {_money(after_tax_synergy)} · After-tax interest: {_money(after_tax_interest)}")
-                st.caption("Simplified annual run-rate model. Excludes purchase-accounting amortisation, fees, refinancing, tax attributes, integration timing and financing constraints.")
+                d.metric("YEAR-ONE PRO FORMA EPS", f"{result['year_one_pro_forma_eps']:.4f}")
+                e.metric("YEAR-ONE EPS ACCRETION / (DILUTION)", f"{result['year_one_accretion_pct']:+.2f}%")
+                f.metric("RUN-RATE EPS ACCRETION / (DILUTION)", f"{result['run_rate_accretion_pct']:+.2f}%")
+                st.dataframe(pd.DataFrame([{"Metric": k.replace("_", " ").title(), "Value": v} for k, v in result.items()]), hide_index=True, use_container_width=True)
+                st.caption("Year-one model includes partial synergy realization, financing cost, foregone cash yield, incremental purchase-accounting D&A and integration costs. Excludes detailed purchase-price allocation, refinancing schedules, NOLs, fees, share-price feedback and multi-year synergy ramp.")
+            except ValueError as exc:
+                st.error(str(exc))
 
     with tabs[3]:
         st.subheader("Leveraged buyout return model")
@@ -166,3 +172,80 @@ def corporate_finance_page() -> None:
                 z.metric("GROSS IRR", f"{irr:.2%}" if np.isfinite(irr) else "—")
                 st.write(f"Entry EV: {_money(entry_ev)} · Exit EBITDA: {_money(exit_ebitda)} · Exit EV: {_money(exit_ev)} · Exit debt: {_money(exit_debt)} · Exit equity: {_money(exit_equity)}")
                 st.caption("Simplified single-entry/single-exit LBO. Debt paydown is user-entered cumulative paydown; interest, cash sweeps, interim distributions, fees at exit and tax leakage are not modeled.")
+
+
+def calculate_merger_accretion_dilution(
+    acquirer_net_income: float,
+    target_net_income: float,
+    acquirer_shares: float,
+    acquirer_share_price: float,
+    purchase_price: float,
+    stock_funding_pct: float,
+    debt_funding_pct: float,
+    debt_interest_rate: float,
+    cash_yield: float,
+    tax_rate: float,
+    pretax_synergies: float = 0.0,
+    synergy_realization_pct: float = 100.0,
+    incremental_d_and_a: float = 0.0,
+    integration_costs: float = 0.0,
+) -> dict:
+    """Transparent year-one and run-rate merger EPS bridge; rates and percentages are decimals."""
+    values = {
+        "acquirer_net_income": acquirer_net_income, "target_net_income": target_net_income,
+        "acquirer_shares": acquirer_shares, "acquirer_share_price": acquirer_share_price,
+        "purchase_price": purchase_price, "stock_funding_pct": stock_funding_pct,
+        "debt_funding_pct": debt_funding_pct, "debt_interest_rate": debt_interest_rate,
+        "cash_yield": cash_yield, "tax_rate": tax_rate, "pretax_synergies": pretax_synergies,
+        "synergy_realization_pct": synergy_realization_pct, "incremental_d_and_a": incremental_d_and_a,
+        "integration_costs": integration_costs,
+    }
+    for name, value in values.items():
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be numeric.") from None
+        if not np.isfinite(number):
+            raise ValueError(f"{name} must be finite.")
+    if acquirer_net_income <= 0 or acquirer_shares <= 0 or acquirer_share_price <= 0:
+        raise ValueError("Acquirer net income, shares and share price must be positive.")
+    if target_net_income < 0 or purchase_price < 0 or pretax_synergies < 0 or incremental_d_and_a < 0 or integration_costs < 0:
+        raise ValueError("Target income, purchase price, synergies, D&A and integration costs cannot be negative.")
+    for name, value in (("stock_funding_pct", stock_funding_pct), ("debt_funding_pct", debt_funding_pct),
+                        ("tax_rate", tax_rate), ("synergy_realization_pct", synergy_realization_pct)):
+        if not 0 <= value <= 1:
+            raise ValueError(f"{name} must be between 0 and 1.")
+    if stock_funding_pct + debt_funding_pct > 1 + 1e-12:
+        raise ValueError("Stock and debt funding percentages cannot exceed 100% combined.")
+    if debt_interest_rate < 0 or cash_yield < 0:
+        raise ValueError("Debt interest and cash yield cannot be negative.")
+    stock_value = purchase_price * stock_funding_pct
+    debt_value = purchase_price * debt_funding_pct
+    cash_value = purchase_price - stock_value - debt_value
+    new_shares = stock_value / acquirer_share_price
+    interest_expense = debt_value * debt_interest_rate
+    foregone_cash_income = cash_value * cash_yield
+    after_tax_financing = (interest_expense + foregone_cash_income) * (1 - tax_rate)
+    realized_synergy = pretax_synergies * synergy_realization_pct
+    after_tax_synergy = realized_synergy * (1 - tax_rate)
+    after_tax_amortization = incremental_d_and_a * (1 - tax_rate)
+    after_tax_integration = integration_costs * (1 - tax_rate)
+    standalone_eps = acquirer_net_income / acquirer_shares
+    pro_forma_shares = acquirer_shares + new_shares
+    base_earnings = acquirer_net_income + target_net_income
+    run_rate_ni = base_earnings + after_tax_synergy - after_tax_financing - after_tax_amortization
+    year_one_ni = run_rate_ni - after_tax_integration
+    run_rate_eps = run_rate_ni / pro_forma_shares
+    year_one_eps = year_one_ni / pro_forma_shares
+    return {
+        "standalone_eps": standalone_eps, "year_one_pro_forma_eps": year_one_eps,
+        "run_rate_pro_forma_eps": run_rate_eps,
+        "year_one_accretion_pct": (year_one_eps / standalone_eps - 1) * 100,
+        "run_rate_accretion_pct": (run_rate_eps / standalone_eps - 1) * 100,
+        "pro_forma_net_income_year_one": year_one_ni, "pro_forma_net_income_run_rate": run_rate_ni,
+        "pro_forma_shares": pro_forma_shares, "new_shares_issued": new_shares,
+        "stock_consideration": stock_value, "debt_funding": debt_value, "cash_funding": cash_value,
+        "pretax_interest_expense": interest_expense, "after_tax_foregone_cash_income": foregone_cash_income * (1-tax_rate),
+        "after_tax_synergies": after_tax_synergy, "after_tax_incremental_d_and_a": after_tax_amortization,
+        "after_tax_integration_costs": after_tax_integration,
+    }
