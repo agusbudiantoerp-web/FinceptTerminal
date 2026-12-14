@@ -334,6 +334,32 @@ def institutional_portfolio_risk_cockpit_page() -> None:
     st.subheader("Drawdown")
     st.area_chart(result["series"].set_index("Date")["Drawdown"])
     st.caption(f'{result["observations"]} return observations · best period {result["best_period"]:.2%} · worst period {result["worst_period"]:.2%}')
+    st.divider()
+    st.subheader("Rolling tail-risk & historical crisis replay")
+    risk_cols = st.columns(2)
+    with risk_cols[0]:
+        tail_window = st.selectbox("Rolling tail-risk window", [21, 63, 126, 252], index=1,
+                                   key="ulil_risk_cockpit_tail_window")
+    with risk_cols[1]:
+        tail_confidence = st.selectbox("Tail confidence", [0.90, 0.95, 0.99], index=1,
+                                       format_func=lambda x: f"{x:.0%}", key="ulil_risk_cockpit_tail_confidence")
+    try:
+        tail_frame = rolling_tail_risk_analytics(result["history"], int(tail_window),
+                                                  int(periods[1]), float(tail_confidence))
+        st.line_chart(tail_frame[["Rolling Annualized Volatility", "Rolling Downside Deviation"]].dropna(how="all"))
+        st.line_chart(tail_frame[["Rolling Historical VaR", "Rolling Historical Expected Shortfall"]].dropna(how="all"))
+        horizons = st.multiselect("Historical compounded stress horizons (observations)",
+                                  [1, 5, 10, 20, 42, 63], default=[5, 10, 20],
+                                  key="ulil_risk_cockpit_stress_horizons")
+        stress = historical_horizon_stress(result["history"], tuple(horizons)) if horizons else pd.DataFrame()
+        if not stress.empty:
+            st.dataframe(stress, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT HISTORICAL STRESS REPLAY CSV", stress.to_csv(index=False).encode(),
+                               "ulil_historical_horizon_stress.csv", "text/csv")
+        st.download_button("EXPORT ROLLING TAIL-RISK CSV", tail_frame.to_csv().encode(),
+                           "ulil_rolling_tail_risk.csv", "text/csv")
+    except (ValueError, KeyError, TypeError) as exc:
+        st.warning(f"Rolling tail-risk analytics: {exc}")
     if "benchmark_beta" in result:
         st.subheader("Benchmark-relative risk")
         x = st.columns(4)
