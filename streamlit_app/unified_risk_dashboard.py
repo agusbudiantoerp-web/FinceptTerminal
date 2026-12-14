@@ -180,6 +180,8 @@ def calculate_var_cvar(returns: pd.Series, confidence: float = 0.95) -> dict[str
     annual_volatility = sigma * math.sqrt(252.0)
     return {
         "Observations": int(len(values)), "Confidence": confidence,
+        "Historical VaR": var_hist, "Historical CVaR": cvar_hist,
+        "Parametric VaR": float(parametric_var), "Parametric CVaR": float(parametric_cvar),
         "Historical VaR (1D)": var_hist, "Historical CVaR (1D)": cvar_hist,
         "Parametric VaR (1D)": float(parametric_var),
         "Parametric CVaR (1D)": float(parametric_cvar),
