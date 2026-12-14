@@ -240,3 +240,37 @@ class ConcentrationLimitMonitorTests(unittest.TestCase):
         broken["sector"] = pd.DataFrame()
         with self.assertRaisesRegex(ValueError, "Missing concentration group"):
             evaluate_concentration_limits(broken, {"sector": 30})
+
+
+    def test_historical_limit_monitor_tests_each_snapshot_independently(self):
+        from streamlit_app.portfolio_concentration import evaluate_concentration_history_limits
+        frame = pd.DataFrame({
+            "Date": ["2026-01-01"] * 3 + ["2026-01-02"] * 3,
+            "Symbol": ["A", "B", "C"] * 2,
+            "Market Value": [34, 33, 33, 70, 20, 10],
+            "Sector": ["Tech", "Finance", "Energy"] * 2,
+            "Issuer": ["A", "B", "C"] * 2,
+        })
+        report = evaluate_concentration_history_limits(frame, {"top1_weight": 50, "sector": 60})
+        self.assertEqual(report["Snapshot Date"].nunique(), 2)
+        self.assertEqual(len(report), 4)
+        first = report.loc[report["Snapshot Date"].eq(pd.Timestamp("2026-01-01", tz="UTC"))]
+        second = report.loc[report["Snapshot Date"].eq(pd.Timestamp("2026-01-02", tz="UTC"))]
+        self.assertTrue(first["Status"].eq("WITHIN LIMIT").all())
+        self.assertTrue(second["Status"].eq("BREACH").any())
+
+    def test_historical_limit_monitor_allows_currency_change_between_snapshots(self):
+        from streamlit_app.portfolio_concentration import evaluate_concentration_history_limits
+        frame = pd.DataFrame({
+            "Date": ["2026-01-01"] * 2 + ["2026-01-02"] * 2,
+            "Symbol": ["A", "B"] * 2,
+            "Market Value": [60, 40, 55, 45],
+            "Currency": ["IDR", "IDR", "USD", "USD"],
+        })
+        report = evaluate_concentration_history_limits(frame, {"top1_weight": 70})
+        self.assertEqual(report.groupby("Snapshot Date")["Currency"].first().tolist(), ["IDR", "USD"])
+
+    def test_historical_limit_monitor_rejects_empty_limits(self):
+        from streamlit_app.portfolio_concentration import evaluate_concentration_history_limits
+        with self.assertRaises(ValueError):
+            evaluate_concentration_history_limits(self.holdings, {})
