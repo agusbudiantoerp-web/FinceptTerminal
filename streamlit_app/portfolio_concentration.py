@@ -9,6 +9,11 @@ try:
 except ImportError:  # Streamlit direct-script execution
     from concentration_hhi_limits import evaluate_hhi_limits
 
+try:
+    from .concentration_stress import calculate_concentration_stress
+except ImportError:  # Streamlit direct-script execution
+    from concentration_stress import calculate_concentration_stress
+
 
 def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
     required = {"Date", "Symbol", "Market Value"}
@@ -341,6 +346,45 @@ def portfolio_concentration_page() -> None:
     st.download_button("EXPORT HISTORICAL LIMIT SURVEILLANCE CSV",
                        historical_limit_report.to_csv(index=False).encode(),
                        "ulil_historical_concentration_limit_surveillance.csv", "text/csv")
+
+    st.subheader("Concentration-driven portfolio stress scenarios")
+    st.caption("Apply signed shocks by sector, industry, issuer and/or account. Multiple dimensions are added at position level and capped at a total -100% shock; dimension-level rows are isolated sensitivities and can overlap.")
+    with st.expander("Configure deterministic stress shocks", expanded=False):
+        stress_cols = st.columns(4)
+        stress_dimensions = [
+            ("sector", "Sector shock (%)"),
+            ("industry", "Industry shock (%)"),
+            ("issuer", "Issuer shock (%)"),
+            ("account", "Account shock (%)"),
+        ]
+        stress_shocks = {}
+        for index, (dimension, label) in enumerate(stress_dimensions):
+            stress_shocks[dimension] = stress_cols[index].number_input(
+                label, min_value=-100.0, max_value=100.0, value=0.0, step=5.0,
+                key=f"ulil_concentration_stress_{dimension}")
+        selected_shocks = {key: value for key, value in stress_shocks.items() if value != 0.0}
+        if not selected_shocks:
+            st.info("Set at least one non-zero group shock to run the scenario.")
+        else:
+            stress_positions, stress_summary = calculate_concentration_stress(
+                result["holdings"], selected_shocks,
+                total_market_value=result["total_market_value"])
+            stress_a, stress_b, stress_c, stress_d = st.columns(4)
+            stress_a.metric("SCENARIO P&L", f'{stress_summary["scenario_pnl"]:,.2f} {result["currency"]}')
+            stress_b.metric("SCENARIO RETURN", f'{stress_summary["scenario_return_pct"]:+.2f}%')
+            stress_c.metric("SCENARIO VALUE", f'{stress_summary["scenario_value"]:,.2f} {result["currency"]}')
+            stress_d.metric("LOSS AMOUNT", f'{stress_summary["loss_amount"]:,.2f} {result["currency"]}')
+            st.caption("Position-level impact is the additive portfolio bridge. Dimension-level impact rows are isolated views and must not be summed when dimensions overlap.")
+            st.dataframe(stress_positions, use_container_width=True, hide_index=True)
+            st.download_button(
+                "EXPORT POSITION STRESS IMPACT CSV",
+                stress_positions.to_csv(index=False).encode(),
+                "ulil_concentration_stress_position_impact.csv", "text/csv")
+            st.dataframe(stress_summary["dimension_detail"], use_container_width=True, hide_index=True)
+            st.download_button(
+                "EXPORT DIMENSION STRESS SENSITIVITY CSV",
+                stress_summary["dimension_detail"].to_csv(index=False).encode(),
+                "ulil_concentration_stress_dimension_sensitivity.csv", "text/csv")
 
     st.subheader("Position-level HHI contribution attribution")
     st.caption("Additive decomposition of portfolio HHI: each holding contributes weight² × 10,000. Contributions reconcile exactly to total HHI; this is concentration attribution, not standalone volatility or loss risk.")
