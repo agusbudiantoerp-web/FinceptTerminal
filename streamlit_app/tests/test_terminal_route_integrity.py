@@ -53,9 +53,17 @@ class TerminalRouteIntegrityTests(unittest.TestCase):
         )
 
     def test_menu_workspace_labels_are_unique(self):
-        modules = load_web_menu_modules()
-        self.assertTrue(modules, "No menu workspaces were discovered in app.py.")
-        self.assertEqual(len(modules), len(set(modules)))
+        app_path = APP_DIR / "app.py"
+        tree = ast.parse(app_path.read_text(encoding="utf-8"), filename=str(app_path))
+        assignment = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "modules" for target in node.targets)
+        )
+        labels = ast.literal_eval(assignment.value)
+        self.assertIsInstance(labels, list)
+        self.assertTrue(labels, "No menu workspaces were declared in app.py.")
+        self.assertEqual(len(labels), len(set(labels)), "Duplicate workspace labels were found.")
 
 
 if __name__ == "__main__":
