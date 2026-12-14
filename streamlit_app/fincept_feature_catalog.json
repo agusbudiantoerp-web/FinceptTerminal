@@ -185,7 +185,7 @@
     {
       "name": "Geopolitics",
       "category": "Geopolitics",
-      "scope": "GDELT public-media discovery with normalized HTTP(S) evidence, UTC dates, deduplication, deterministic topic classification, daily media-attention volume, source-country and media-source diagnostics, descriptive source concentration HHI and CSV export; public Wikidata maritime port directory with name search, country, coordinates, UN/LOCODE when available, map and CSV export. Media metrics are not verified incidents or threat scores; port directory is not live AIS, throughput or congestion. Native authenticated vessel positions, history, HDX conflict datasets, Marine Regions fallback, Overpass bbox discovery and live port activity remain unported.",
+      "scope": "GDELT public-media discovery with normalized HTTP(S) evidence, UTC dates, deduplication, deterministic topic classification, daily media-attention volume, configurable 2–30 calendar-day rolling averages, equal-window recent-versus-prior headline-volume and source-count comparisons, topic-level attention changes, explicit unavailable baseline when the prior window is empty, source-country and media-source diagnostics, descriptive source concentration HHI and CSV export; public Wikidata maritime port directory with name search, country, coordinates, UN/LOCODE when available, map and CSV export. Media metrics are not verified incidents or threat scores; port directory is not live AIS, throughput or congestion. Native authenticated vessel positions, history, HDX conflict datasets, Marine Regions fallback, Overpass bbox discovery and live port activity remain unported.",
       "status": "partial"
     },
     {
