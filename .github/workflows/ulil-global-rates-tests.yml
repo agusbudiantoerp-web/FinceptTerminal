@@ -1,0 +1,26 @@
+name: ULIL Global Rates Curve Analytics Tests
+
+on:
+  push:
+    branches: [streamlit-web-terminal]
+    paths:
+      - "streamlit_app/global_rates_intelligence.py"
+      - "streamlit_app/tests/test_global_rates_curve_analytics.py"
+      - ".github/workflows/ulil-global-rates-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/global_rates_intelligence.py"
+      - "streamlit_app/tests/test_global_rates_curve_analytics.py"
+      - ".github/workflows/ulil-global-rates-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install numpy pandas plotly streamlit
+      - run: PYTHONPATH=streamlit_app python -m pytest -q streamlit_app/tests/test_global_rates_curve_analytics.py
