@@ -123,8 +123,25 @@ def native_active_management_page(history_fn):
     if result.get("error"):
         st.error(result["error"])
         return
+    try:
+        diagnostics = calculate_active_return_diagnostics(p, b, fee_bps)
+    except ValueError as exc:
+        st.error(f"Active-return diagnostics: {exc}")
+        return
     st.success("Original Fincept active-management engine completed.")
-    st.json(result, expanded=True)
+    st.subheader("Active Return & Manager Skill Diagnostics")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Net Active Return (annualized)", diagnostics["annualized_net_active_return"], format="percent")
+    m2.metric("Net Information Ratio", diagnostics["net_information_ratio"])
+    m3.metric("Tracking Error (annualized)", diagnostics["annualized_tracking_error"], format="percent")
+    m4.metric("Net Active Hit Rate", diagnostics["net_active_hit_rate"], format="percent")
+    d1, d2, d3 = st.columns(3)
+    d1.metric("Maximum Relative Drawdown", diagnostics["maximum_relative_drawdown"], format="percent")
+    d2.metric("Worst Net Active Day", diagnostics["worst_net_active_day"], format="percent")
+    d3.metric("Aligned Observations", diagnostics["observations"])
+    st.caption("Net relative returns deduct a simple daily allocation of the annual management fee. Annualized mean active return and information ratio are descriptive estimates, not forecasts; proxy tickers and benchmark selection affect interpretation.")
+    with st.expander("Full Fincept engine response and diagnostic inputs"):
+        st.json({"active_return_diagnostics": diagnostics, "fincept_engine": result}, expanded=True)
     st.download_button(
         "EXPORT ACTIVE MANAGEMENT JSON",
         json.dumps({"inputs": {"portfolio_symbol": portfolio_symbol, "benchmark_symbol": benchmark_symbol, "period": period, "fee_bps": fee_bps}, "analysis": result}, indent=2, ensure_ascii=False, default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x)).encode(),
