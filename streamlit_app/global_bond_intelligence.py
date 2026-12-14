@@ -97,19 +97,76 @@ def parse_sovereign_yields(upload) -> pd.DataFrame:
     return frame.sort_values(["Date", "Country", "Tenor"])
 
 
-def sovereign_spread_matrix(frame: pd.DataFrame, benchmark: str, tenor: str) -> pd.DataFrame:
-    selected = frame[frame["Tenor"].str.upper() == tenor.upper()].copy()
+def sovereign_spread_history(frame: pd.DataFrame, benchmark: str, tenor: str) -> pd.DataFrame:
+    """Build exact-date sovereign yield spreads in bps; never forward-fill stale quotes."""
+    required = {"Date", "Country", "Tenor", "Yield (%)"}
+    missing = required.difference(frame.columns) if isinstance(frame, pd.DataFrame) else required
+    if missing:
+        raise ValueError("Missing columns: " + ", ".join(sorted(missing)))
+    selected = frame.loc[frame["Tenor"].astype(str).str.upper() == tenor.upper(),
+                         ["Date", "Country", "Yield (%)"]].copy()
     if selected.empty:
         raise ValueError(f"No observations for tenor {tenor}.")
-    latest = selected.sort_values("Date").groupby("Country", as_index=False).tail(1)
-    benchmark_rows = latest[latest["Country"] == benchmark]
+    selected["Date"] = pd.to_datetime(selected["Date"], errors="coerce")
+    selected["Yield (%)"] = pd.to_numeric(selected["Yield (%)"], errors="coerce")
+    selected = selected.dropna(subset=["Date", "Country", "Yield (%)"])
+    if selected.duplicated(["Date", "Country"]).any():
+        raise ValueError("Sovereign yield data contains duplicate Date/Country observations.")
+    wide = selected.pivot(index="Date", columns="Country", values="Yield (%)").sort_index()
+    if benchmark not in wide.columns:
+        raise ValueError(f"Benchmark country {benchmark} has no observation at {tenor}.")
+    benchmark_yield = wide[benchmark]
+    spreads = wide.subtract(benchmark_yield, axis=0).mul(100.0)
+    spreads = spreads.drop(columns=[benchmark])
+    spreads = spreads.dropna(how="all")
+    if spreads.empty:
+        raise ValueError("No same-date sovereign yield comparisons are available.")
+    spreads.index.name = "Date"
+    spreads.columns.name = "Country"
+    return spreads
+
+
+def sovereign_spread_matrix(frame: pd.DataFrame, benchmark: str, tenor: str) -> pd.DataFrame:
+    """Latest per-country spread using each country's latest date shared with benchmark."""
+    history = sovereign_spread_history(frame, benchmark, tenor)
+    rows = []
+    benchmark_rows = frame.loc[
+        (frame["Country"] == benchmark) &
+        (frame["Tenor"].astype(str).str.upper() == tenor.upper())
+    ]
+    for country in history.columns:
+        observations = history[country].dropna()
+        if observations.empty:
+            continue
+        date = observations.index[-1]
+        country_yield = frame.loc[
+            (frame["Country"] == country) &
+            (frame["Tenor"].astype(str).str.upper() == tenor.upper()) &
+            (pd.to_datetime(frame["Date"], errors="coerce") == date),
+            "Yield (%)"
+        ]
+        benchmark_yield = benchmark_rows.loc[
+            pd.to_datetime(benchmark_rows["Date"], errors="coerce") == date, "Yield (%)"
+        ]
+        rows.append({
+            "Date": date, "Country": country, "Tenor": tenor.upper(),
+            "Yield (%)": float(country_yield.iloc[-1]),
+            "Benchmark": benchmark,
+            "Benchmark Yield (%)": float(benchmark_yield.iloc[-1]),
+            "Spread (bps)": float(observations.iloc[-1]),
+        })
     if benchmark_rows.empty:
         raise ValueError(f"Benchmark country {benchmark} has no observation at {tenor}.")
-    benchmark_yield = float(benchmark_rows["Yield (%)"].iloc[0])
-    latest["Benchmark"] = benchmark
-    latest["Benchmark Yield (%)"] = benchmark_yield
-    latest["Spread (bps)"] = (latest["Yield (%)"] - benchmark_yield) * 100
-    return latest.sort_values("Spread (bps)", ascending=False).reset_index(drop=True)
+    benchmark_date = pd.to_datetime(benchmark_rows["Date"], errors="coerce").max()
+    rows.append({
+        "Date": benchmark_date, "Country": benchmark, "Tenor": tenor.upper(),
+        "Yield (%)": float(benchmark_rows.loc[pd.to_datetime(benchmark_rows["Date"], errors="coerce") == benchmark_date, "Yield (%)"].iloc[-1]),
+        "Benchmark": benchmark, "Benchmark Yield (%)": float(benchmark_rows["Yield (%)"].iloc[-1]),
+        "Spread (bps)": 0.0,
+    })
+    if not rows:
+        raise ValueError("No same-date sovereign yield comparisons are available.")
+    return pd.DataFrame(rows).sort_values("Spread (bps)", ascending=False).reset_index(drop=True)
 
 
 def parse_sovereign_debt(upload) -> pd.DataFrame:
@@ -199,9 +256,22 @@ def global_bond_market_page() -> None:
                 with c2:
                     tenor = st.selectbox("Comparable tenor", sorted(frame["Tenor"].unique()), key="bond_tenor")
                 matrix = sovereign_spread_matrix(frame, benchmark, tenor)
-                fig = px.bar(matrix, x="Country", y="Spread (bps)", color="Spread (bps)", title=f"{tenor} yield spread vs {benchmark}", template="plotly_dark")
+                fig = px.bar(matrix, x="Country", y="Spread (bps)", color="Spread (bps)", title=f"{tenor} yield spread vs {benchmark} (matched observation dates)", template="plotly_dark")
                 st.plotly_chart(fig, use_container_width=True)
                 st.dataframe(matrix, use_container_width=True, hide_index=True)
+                history = sovereign_spread_history(frame, benchmark, tenor)
+                history_long = history.rename_axis("Date").reset_index().melt(
+                    id_vars=["Date"], var_name="Country", value_name="Spread (bps)"
+                ).dropna(subset=["Spread (bps)"])
+                if not history_long.empty:
+                    history_fig = px.line(history_long, x="Date", y="Spread (bps)", color="Country",
+                                          title=f"Historical {tenor} sovereign spread vs {benchmark}",
+                                          template="plotly_dark")
+                    history_fig.add_hline(y=0, line_dash="dot", line_color="#9aa7b5")
+                    st.plotly_chart(history_fig, use_container_width=True)
+                    st.download_button("EXPORT HISTORICAL SOVEREIGN SPREADS",
+                        history.rename_axis("Date").reset_index().to_csv(index=False).encode(),
+                        "ulil_historical_sovereign_spreads.csv", "text/csv")
                 st.download_button("EXPORT SOVEREIGN SPREAD MATRIX", matrix.to_csv(index=False).encode(), "ulil_sovereign_spread_matrix.csv", "text/csv")
             except ValueError as exc:
                 st.error(str(exc))
@@ -226,7 +296,7 @@ def global_bond_market_page() -> None:
         st.markdown("""
 **Source and methodology**
 - Credit spreads: Federal Reserve Bank of St. Louis FRED public graph CSV series.
-- Sovereign yield comparisons: user-provided observations; benchmark spreads use the latest available country observation at the selected tenor. Match observation dates before interpreting differences.
+- Sovereign yield comparisons: user-provided observations; spreads are calculated only on exact shared observation dates, with no forward-fill. The latest matrix uses each country's latest date shared with the benchmark; historical spread charts retain missing dates.
 - Sovereign debt: user-provided Government Debt (% GDP) observations with country and year.
 - Spreads are arithmetic yield differences in basis points; positive values indicate the issuer yield is above the selected benchmark.
 - No sovereign credit ratings, default probabilities, live bond quotes, liquidity estimates, CDS execution or order routing are supplied.
