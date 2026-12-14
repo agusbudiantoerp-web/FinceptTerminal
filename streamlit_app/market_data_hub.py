@@ -90,10 +90,13 @@ def summarize_market_data_health(
     bars = bars.copy() if isinstance(bars, pd.DataFrame) else pd.DataFrame()
     requested = int(diagnostics["Symbol"].nunique()) if "Symbol" in diagnostics else 0
     loaded = int(bars["Symbol"].astype(str).str.strip().str.upper().nunique()) if "Symbol" in bars else 0
+    # Uploaded CSV diagnostics are aggregate-level (ALL UPLOADED), not per-symbol.
+    if "Symbol" in diagnostics and diagnostics["Symbol"].astype(str).str.upper().eq("ALL UPLOADED").any():
+        requested = loaded
     statuses = diagnostics.get("Status", pd.Series(dtype=str)).astype(str).str.upper()
     stale = int(statuses.eq("STALE").sum())
     errors = int(statuses.isin(["ERROR", "NO DATA"]).sum())
-    coverage = float(loaded / requested * 100.0) if requested else (100.0 if loaded else 0.0)
+    coverage = min(100.0, float(loaded / requested * 100.0)) if requested else (100.0 if loaded else 0.0)
     if "Date" in bars and not bars.empty:
         dates = pd.to_datetime(bars["Date"], errors="coerce").dropna()
         date_range = (
