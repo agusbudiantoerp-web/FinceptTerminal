@@ -18,6 +18,7 @@ from agent_workflow import (create_agent_run, record_agent_result, run_fingerpri
                             export_agent_run, restore_agent_run, save_agent_run, list_agent_runs, load_agent_run)
 from agent_config import (DEFAULT_AGENT_PROFILES, validate_agent_profiles,
                           export_agent_profiles, import_agent_profiles)
+from agent_tools import available_tools, execute_tool, append_tool_audit, verify_tool_audit
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -275,6 +276,18 @@ def ai_agents_page():
         ).strip()
         if not role_instructions[role]:
             role_instructions[role] = roles[role]
+    st.markdown("#### Read-only agent tool orchestration")
+    st.caption("Tools operate only on context already loaded into this run. No arbitrary code, external MCP calls, broker credentials or order execution.")
+    tool_catalog = available_tools()
+    tool_labels = {item["label"]: item["name"] for item in tool_catalog}
+    selected_tool_labels = st.multiselect(
+        "Allow agents to use context tools",
+        list(tool_labels),
+        default=["Market snapshot", "Risk summary", "News digest"],
+        key="agent_context_tools",
+    )
+    selected_tool_names = [tool_labels[label] for label in selected_tool_labels]
+    st.caption("Permissions: read_context only · each invocation is logged in a session audit chain.")
     api_key, model, endpoint = _ai_connection_panel("agents_api_key")
     checkpoint_upload = st.file_uploader("Restore agent checkpoint (JSON)", type=["json"], key="agent_checkpoint_upload")
     try:
@@ -321,6 +334,17 @@ def ai_agents_page():
                 "recent_news_headlines": news_records,
                 "agent_instructions": role_instructions,
             }
+            tool_outputs = {}
+            audit_events = st.session_state.get("agent_tool_audit", [])
+            for tool_name in selected_tool_names:
+                try:
+                    tool_result = execute_tool(tool_name, {}, context)
+                    tool_outputs[tool_name] = tool_result
+                    audit_events = append_tool_audit(audit_events, tool_name, tool_result)
+                except ValueError as tool_error:
+                    st.warning(f"Tool {tool_name} skipped: {tool_error}")
+            st.session_state["agent_tool_audit"] = audit_events
+            context["agent_tool_outputs"] = tool_outputs
             fingerprint = run_fingerprint(symbol, task, selected_roles, context, model)
             run = st.session_state.get("ai_agent_run")
             if checkpoint_upload is not None:
@@ -407,7 +431,18 @@ def ai_agents_page():
                 "ulil_agent_checkpoint.json", "application/json")
         except ValueError as exc:
             st.warning(f"Checkpoint JSON belum dapat diekspor: {exc}")
-    st.caption("Agents execute sequentially through the configured Groq-compatible endpoint. Checkpoints are stored in local SQLite and can be restored from run history; set ULIL_AGENT_DB_PATH to a persistent mounted volume to retain history across service restarts. Without persistent storage, hosting restarts may erase local history. No autonomous trade execution.")
+    audit_events = st.session_state.get("agent_tool_audit", [])
+    if audit_events:
+        with st.expander("READ-ONLY TOOL AUDIT TRAIL", expanded=False):
+            st.caption(f"{len(audit_events)} tool invocations · SHA-256 linked · tamper check: {'VALID' if verify_tool_audit(audit_events) else 'FAILED'}")
+            st.dataframe(pd.DataFrame([{
+                "Timestamp": item["timestamp"], "Actor": item["actor"],
+                "Tool": item["tool"], "Permission": item["permission"],
+                "Result SHA-256": item["result_sha256"], "Event hash": item["event_hash"],
+            } for item in audit_events]), use_container_width=True, hide_index=True)
+            st.download_button("EXPORT TOOL AUDIT (JSON)", json.dumps(audit_events, indent=2),
+                "ulil_agent_tool_audit.json", "application/json")
+    st.caption("Agents execute sequentially through the configured Groq-compatible endpoint. Checkpoints are stored in local SQLite and can be restored from run history; set ULIL_AGENT_DB_PATH to a persistent mounted volume to retain history across service restarts. Tool orchestration is local and read-only; no remote MCP transport, arbitrary code execution or autonomous trade execution.")
 
 
 
