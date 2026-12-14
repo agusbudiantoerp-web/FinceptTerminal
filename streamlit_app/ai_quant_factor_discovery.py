@@ -69,6 +69,68 @@ def _model_metrics(actual: np.ndarray, predicted: np.ndarray) -> dict:
     }
 
 
+
+def evaluate_long_flat_signal(
+    actual_returns: np.ndarray,
+    predicted_returns: np.ndarray,
+    cost_bps: float = 10.0,
+    periods_per_year: int = 252,
+) -> dict:
+    """Evaluate a close-time forecast as a next-session long/flat paper signal.
+
+    Position at row t is based only on the forecast made before the corresponding
+    next-session return. Turnover is charged on entry, exit and reversals.
+    """
+    try:
+        actual = np.asarray(actual_returns, dtype=float).reshape(-1)
+        predicted = np.asarray(predicted_returns, dtype=float).reshape(-1)
+        cost_bps = float(cost_bps)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Returns and transaction cost must be finite numeric values.") from None
+    if actual.size == 0 or actual.shape != predicted.shape:
+        raise ValueError("Actual and predicted return arrays must have equal non-zero length.")
+    if not np.isfinite(actual).all() or not np.isfinite(predicted).all():
+        raise ValueError("Actual and predicted returns must be finite.")
+    if not np.isfinite(cost_bps) or not 0 <= cost_bps <= 500:
+        raise ValueError("Transaction cost must be between 0 and 500 basis points.")
+    if isinstance(periods_per_year, bool) or not isinstance(periods_per_year, int) or not 1 <= periods_per_year <= 366:
+        raise ValueError("Periods per year must be an integer from 1 to 366.")
+    position = (predicted > 0).astype(float)
+    turnover = np.abs(np.diff(np.r_[0.0, position]))
+    gross = position * actual
+    costs = turnover * cost_bps / 10000.0
+    net = gross - costs
+    equity = np.cumprod(1.0 + net)
+    if not np.isfinite(equity).all() or (1.0 + net <= 0).any():
+        raise ValueError("Signal equity became non-positive or non-finite; inspect extreme returns or costs.")
+    running_peak = np.maximum.accumulate(np.r_[1.0, equity])[1:]
+    drawdown = equity / running_peak - 1.0
+    annualized_return = float(equity[-1] ** (periods_per_year / len(net)) - 1.0) if equity[-1] > 0 else -1.0
+    volatility = float(np.std(net, ddof=1) * np.sqrt(periods_per_year)) if len(net) > 1 else 0.0
+    sharpe = float(np.mean(net) / np.std(net, ddof=1) * np.sqrt(periods_per_year)) if len(net) > 1 and np.std(net, ddof=1) > 0 else None
+    return {
+        "observations": int(len(net)),
+        "total_return": float(equity[-1] - 1.0),
+        "annualized_return": annualized_return,
+        "annualized_volatility": volatility,
+        "sharpe": sharpe,
+        "max_drawdown": float(np.min(drawdown)),
+        "market_exposure_pct": float(position.mean() * 100),
+        "turnover_units": float(turnover.sum()),
+        "gross_return": float(np.prod(1.0 + gross) - 1.0),
+        "transaction_cost_drag": float(np.sum(costs)),
+        "net_return": float(equity[-1] - 1.0),
+        "hit_rate_when_in_market": float(np.mean(actual[position > 0] > 0)) if position.any() else None,
+        "equity_curve": pd.DataFrame({
+            "actual_next_return": actual, "predicted_next_return": predicted,
+            "position_long_flat": position, "turnover": turnover,
+            "gross_strategy_return": gross, "transaction_cost": costs,
+            "net_strategy_return": net, "equity": equity,
+            "drawdown": drawdown,
+        }),
+        "methodology": "Long/flat signal: forecast > 0 holds one unit for the next session; otherwise cash. One-way cost is charged per unit turnover. No leverage, shorting, financing, borrow, taxes, market impact or capacity model.",
+    }
+
 def run_walk_forward_factor_discovery(
     data: pd.DataFrame,
     train_fraction: float = 0.7,
@@ -85,6 +147,8 @@ def run_walk_forward_factor_discovery(
         raise ValueError("Minimum training size must be from 100 to 2,000.")
     if not isinstance(random_seed, int) or random_seed < 0:
         raise ValueError("Random seed must be a non-negative integer.")
+    if isinstance(transaction_cost_bps, bool) or not np.isfinite(transaction_cost_bps) or not 0 <= transaction_cost_bps <= 500:
+        raise ValueError("Transaction cost must be between 0 and 500 basis points.")
     dataset = build_factor_dataset(data)
     split = max(min_train_size, int(len(dataset) * train_fraction))
     if split >= len(dataset) or len(dataset) - split < 20:
@@ -126,6 +190,11 @@ def run_walk_forward_factor_discovery(
     baseline = np.zeros_like(actual)
     metrics["Zero-return baseline"] = _model_metrics(actual, baseline)
     rows.append({"model": "Zero-return baseline", **metrics["Zero-return baseline"]})
+    signal_results = {}
+    for name, all_preds in predictions.items():
+        signal_results[name] = evaluate_long_flat_signal(
+            actual, all_preds[split:], cost_bps=transaction_cost_bps
+        )
     return {
         "observations": len(dataset),
         "train_observations": split,
@@ -133,6 +202,9 @@ def run_walk_forward_factor_discovery(
         "refit_every": refit_every,
         "metrics": rows,
         "predictions": prediction_frame,
+        "signal_metrics": {name: {key: value for key, value in result.items() if key != "equity_curve"} for name, result in signal_results.items()},
+        "signal_curves": {name: result["equity_curve"] for name, result in signal_results.items()},
+        "transaction_cost_bps": float(transaction_cost_bps),
         "feature_importance": pd.DataFrame(
             [{"feature": key, "importance": value} for key, value in
              sorted(importances.items(), key=lambda item: item[1], reverse=True)]
