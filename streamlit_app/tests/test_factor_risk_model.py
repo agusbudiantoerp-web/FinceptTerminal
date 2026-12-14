@@ -129,6 +129,28 @@ class FactorRiskModelTests(unittest.TestCase):
         result = calculate_factor_decomposition(shuffled, self.factors)
         self.assertTrue(result["aligned_returns"].index.is_monotonic_increasing)
 
+    def test_weighted_portfolio_factor_exposure_reconciles_and_applies_shocks(self):
+        from streamlit_app.factor_risk_model import calculate_weighted_portfolio_factor_exposure
+        result = calculate_factor_decomposition(self.assets, self.factors)
+        weights = pd.Series({"FUND_A": 60.0, "FUND_B": 40.0})
+        shocks = pd.Series({"MARKET": -2.0, "VALUE": 1.0, "MOMENTUM": 0.5})
+        portfolio = calculate_weighted_portfolio_factor_exposure(result["betas"], result["factor_covariance"], weights, shocks)
+        self.assertAlmostEqual(portfolio["summary"].iloc[0]["Weight total (%)"], 100.0)
+        self.assertAlmostEqual(portfolio["exposures"]["Systematic variance contribution %"].sum(), 100.0, places=7)
+        expected_beta = (result["betas"].pivot(index="Asset", columns="Factor", values="Beta").loc["FUND_A"] * 0.6 + result["betas"].pivot(index="Asset", columns="Factor", values="Beta").loc["FUND_B"] * 0.4)
+        actual_beta = portfolio["exposures"].set_index("Factor")["Portfolio beta"]
+        pd.testing.assert_series_equal(actual_beta.sort_index(), expected_beta.sort_index(), check_names=False)
+        expected_impact = expected_beta * shocks
+        actual_impact = portfolio["scenario"].set_index("Factor")["Estimated portfolio impact (%)"]
+        pd.testing.assert_series_equal(actual_impact.sort_index(), expected_impact.sort_index(), check_names=False)
+
+    def test_weighted_portfolio_factor_exposure_rejects_invalid_weights_and_shocks(self):
+        from streamlit_app.factor_risk_model import calculate_weighted_portfolio_factor_exposure
+        result = calculate_factor_decomposition(self.assets, self.factors)
+        with self.assertRaisesRegex(ValueError, "non-negative"):
+            calculate_weighted_portfolio_factor_exposure(result["betas"], result["factor_covariance"], pd.Series({"FUND_A": 1.0, "FUND_B": -0.1}))
+        with self.assertRaisesRegex(ValueError, "exactly one shock"):
+            calculate_weighted_portfolio_factor_exposure(result["betas"], result["factor_covariance"], pd.Series({"FUND_A": 1.0, "FUND_B": 1.0}), pd.Series({"MARKET": 1.0}))
 
 if __name__ == "__main__":
     unittest.main()
