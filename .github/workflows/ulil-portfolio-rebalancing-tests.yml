@@ -4,12 +4,12 @@ on:
   push:
     paths:
       - "streamlit_app/portfolio_rebalancing.py"
-      - "tests/test_portfolio_rebalancing.py"
+      - "streamlit_app/tests/test_portfolio_rebalancing.py"
       - ".github/workflows/ulil-portfolio-rebalancing-tests.yml"
   pull_request:
     paths:
       - "streamlit_app/portfolio_rebalancing.py"
-      - "tests/test_portfolio_rebalancing.py"
+      - "streamlit_app/tests/test_portfolio_rebalancing.py"
       - ".github/workflows/ulil-portfolio-rebalancing-tests.yml"
 
 jobs:
