@@ -230,16 +230,21 @@ def test_adverse_execution_cost_has_positive_sign_for_buy_and_sell():
     second_fill["Side"] = "BUY"
     second_instructions = instructions.copy()
     second_instructions["Trade Ref"] = "T2"
+    second_instructions["Allocation %"] = [40, 60]
     combined_fills = pd.concat([fills, second_fill.to_frame().T], ignore_index=True)
     combined_instructions = pd.concat([instructions, second_instructions], ignore_index=True)
     result = allocate_block_fills(combined_fills, combined_instructions)
-    buy = result["account_summary"].query("Side == 'BUY'").iloc[0]
-    assert buy["execution_cost_bps"] > 0
-    assert buy["execution_quality"] == "ADVERSE"
+    buy = result["account_summary"].query("Side == 'BUY'").set_index("Account")
+    assert buy.loc["A", "execution_cost_bps"] > 0
+    assert buy.loc["A", "execution_quality"] == "ADVERSE"
+    assert buy.loc["B", "execution_cost_bps"] < 0
+    assert buy.loc["B", "execution_quality"] == "FAVORABLE"
 
     sell_fills = combined_fills.copy()
     sell_fills["Side"] = "SELL"
     sell_result = allocate_block_fills(sell_fills, combined_instructions)
-    sell = sell_result["account_summary"].query("Side == 'SELL'").iloc[0]
-    assert sell["execution_cost_bps"] < 0
-    assert sell["execution_quality"] == "FAVORABLE"
+    sell = sell_result["account_summary"].query("Side == 'SELL'").set_index("Account")
+    assert sell.loc["A", "execution_cost_bps"] < 0
+    assert sell.loc["A", "execution_quality"] == "FAVORABLE"
+    assert sell.loc["B", "execution_cost_bps"] > 0
+    assert sell.loc["B", "execution_quality"] == "ADVERSE"
