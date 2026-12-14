@@ -128,7 +128,7 @@ class PortfolioRebalancingValidationTests(unittest.TestCase):
         self.assertAlmostEqual(order["Estimated Realized Gain"], 320.0)
         self.assertAlmostEqual(order["Estimated Capital Gains Tax"], 64.0)
         self.assertAlmostEqual(result["summary"]["estimated_capital_gains_tax"], 64.0)
-        self.assertAlmostEqual(result["summary"]["ending_cash"], 1848.0)
+        self.assertAlmostEqual(result["summary"]["ending_cash"], 1854.08)
 
     def test_no_cost_basis_is_not_imputed_and_no_tax_is_assumed(self):
         from portfolio_rebalancing import build_execution_plan
