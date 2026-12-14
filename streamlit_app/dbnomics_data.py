@@ -61,7 +61,7 @@ def enrich_dbnomics_series(frame: pd.DataFrame, frequency: str = "Unknown", roll
     if result["Period"].astype(str).duplicated().any():
         raise ValueError("Series periods must be unique before enrichment.")
     frequency_key = str(frequency).strip().lower()
-    seasonal_lag = {"monthly": 12, "month": 12, "quarterly": 4, "quarter": 4, "annual": 1, "yearly": 1}.get(frequency_key)
+    seasonal_lag = {"monthly": 12, "month": 12, "m": 12, "quarterly": 4, "quarter": 4, "q": 4, "annual": 1, "yearly": 1, "year": 1, "a": 1, "annualy": 1}.get(frequency_key)
     previous = result["Value"].shift(1)
     result["Change"] = result["Value"] - previous
     result["Change %"] = result["Value"].div(previous.where(previous.ne(0))).sub(1.0) * 100.0
