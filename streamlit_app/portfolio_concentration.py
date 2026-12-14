@@ -4,6 +4,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from concentration_hhi_limits import evaluate_hhi_limits
+
 
 def normalize_holdings(frame: pd.DataFrame) -> pd.DataFrame:
     required = {"Date", "Symbol", "Market Value"}
@@ -298,6 +300,21 @@ def portfolio_concentration_page() -> None:
                 label, min_value=0.0, max_value=100.0, value=default, step=1.0,
                 key=f"ulil_concentration_limit_{key}")
     limit_report = evaluate_concentration_limits(result, configured_limits)
+    st.subheader("HHI concentration risk thresholds")
+    st.caption("Separate HHI limits use the 0–10,000 scale; these thresholds complement, not replace, percentage-weight limits.")
+    hhi_cols = st.columns(5)
+    hhi_groups = [("portfolio", "Portfolio", 1800.0), ("sector", "Sector", 2500.0), ("industry", "Industry", 3000.0), ("issuer", "Issuer", 2000.0), ("account", "Account", 5000.0)]
+    hhi_limits = {}
+    for index, (group, label, default) in enumerate(hhi_groups):
+        hhi_limits[group] = hhi_cols[index].number_input(
+            f"Maximum {label} HHI", min_value=0.0, max_value=10000.0,
+            value=default, step=50.0, key=f"ulil_hhi_limit_{group}")
+    hhi_report = evaluate_hhi_limits(result, hhi_limits)
+    hhi_breaches = int(hhi_report["Status"].eq("BREACH").sum())
+    st.metric("HHI LIMIT MONITOR", "BREACH" if hhi_breaches else "WITHIN LIMIT", f"{hhi_breaches} breaches")
+    st.dataframe(hhi_report, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT HHI LIMIT AUDIT", hhi_report.to_csv(index=False).encode(),
+                       "ulil_hhi_concentration_limit_audit.csv", "text/csv")
     breach_count = int(limit_report["Status"].eq("BREACH").sum())
     status_col, breach_col = st.columns(2)
     status_col.metric("LIMIT MONITOR", "BREACH" if breach_count else "WITHIN LIMIT")
