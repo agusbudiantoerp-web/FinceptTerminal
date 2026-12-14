@@ -87,7 +87,9 @@ def calculate_factor_scores(
     data["Factor Score Range"] = factor_matrix.max(axis=1) - factor_matrix.min(axis=1)
     data["Strongest Factor"] = factor_matrix.idxmax(axis=1).str.replace(" Score", "", regex=False)
     data["Weakest Factor"] = factor_matrix.idxmin(axis=1).str.replace(" Score", "", regex=False)
-    data.loc[data["Available Factors"] == 0, ["Strongest Factor", "Weakest Factor"]] = None
+    insufficient_coverage = data["Available Factors"] < min_factors
+    data.loc[insufficient_coverage, ["Factor Score Dispersion", "Factor Score Range",
+                                     "Strongest Factor", "Weakest Factor"]] = np.nan
     data["Factor Balance Score"] = (
         data["Composite Factor Score"] - 0.5 * data["Factor Score Dispersion"]
     ).clip(lower=0, upper=100)
