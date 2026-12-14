@@ -438,6 +438,10 @@ def risk_budgeting_page():
                                            half_life=result["half_life"], annualization_periods=int(annualization_periods))
                 st.metric("OPTIMIZED ANNUALIZED VOLATILITY", f'{report["portfolio_volatility"]*100:.2f}%')
                 st.caption(f'{report["observations"]} aligned observations · {result["covariance_method"]} covariance · optimizer status: {result["message"]}')
+                d1, d2, d3 = st.columns(3)
+                d1.metric("DIVERSIFICATION RATIO", f'{report["diversification_ratio"]:.3f}x')
+                d2.metric("WEIGHTED STANDALONE VOL.", f'{report["weighted_standalone_volatility"]*100:.2f}%')
+                d3.metric("DIVERSIFICATION BENEFIT", f'{report["diversification_benefit"]*100:.2f} pp')
             st.metric("MAXIMUM RISK-BUDGET DEVIATION", f'{result["max_budget_deviation"]*100:.2f} pp', f'RMSE {result["budget_rmse"]*100:.2f} pp')
             contribution_label = "Target CVaR Risk Budget %" if result.get("budget_method") == "Historical CVaR" else "Target Volatility Risk Budget %"
             achieved_label = "Achieved CVaR Risk Budget %" if result.get("budget_method") == "Historical CVaR" else "Achieved Volatility Risk Budget %"
