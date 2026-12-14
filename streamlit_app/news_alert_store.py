@@ -14,7 +14,7 @@ def _connect(db_path):
     return con
 
 def add_news_alert_rule(keyword,db_path):
-    keyword=re.sub(r"\\s+"," ",str(keyword or "").strip())
+    keyword=re.sub(r"\s+"," ",str(keyword or "").strip())
     if not 2<=len(keyword)<=100 or any(ord(c)<32 for c in keyword): raise ValueError("Keyword must contain 2-100 printable characters.")
     with _connect(db_path) as con:
         cur=con.execute("INSERT OR IGNORE INTO news_alert_rules(keyword) VALUES(?)",(keyword,))
@@ -49,7 +49,7 @@ def evaluate_news_alert_rules(news,db_path):
             headline=str(article.get("Headline","") or "").strip()
             if not headline:continue
             url=str(article.get("URL","") or "").strip(); published=str(article.get("Published","") or "").strip()
-            digest=hashlib.sha256((url+"\\n"+headline+"\\n"+published).encode("utf-8")).hexdigest()
+            digest=hashlib.sha256((url+"\n"+headline+"\n"+published).encode("utf-8")).hexdigest()
             for rule in rules:
                 if rule["keyword"].casefold() not in headline.casefold():continue
                 cur=con.execute("INSERT OR IGNORE INTO news_alert_events(rule_id,article_hash,headline,url,published) VALUES(?,?,?,?,?)",(rule["rule_id"],digest,headline[:2000],url[:2000],published[:100]))
