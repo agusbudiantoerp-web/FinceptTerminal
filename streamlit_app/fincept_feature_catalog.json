@@ -71,7 +71,7 @@
     {
       "name": "Equity Research",
       "category": "Research",
-      "scope": "Fundamentals, technicals, peers and sentiment",
+      "scope": "Fundamentals, technicals, peers and sentiment; multi-period income statement, balance-sheet and cash-flow panel; profitability, leverage, liquidity, working-capital and cash-conversion ratios; net debt and net debt/EBITDA; prior-period revenue, net-income and free-cash-flow growth; gross, operating, net and FCF margin changes in percentage points; CSV export; provider-dependent coverage with missing values preserved, no audited data normalization or universal issuer coverage.",
       "status": "partial"
     },
     {
