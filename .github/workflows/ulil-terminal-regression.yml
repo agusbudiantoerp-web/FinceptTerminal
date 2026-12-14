@@ -77,6 +77,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_portfolio_concentration.py
+      - name: Test global factor screener contribution reconciliation
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_advanced_factor_screener.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
