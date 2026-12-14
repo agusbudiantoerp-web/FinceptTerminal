@@ -81,6 +81,38 @@ def fetch_market_history(symbols: tuple[str, ...], period: str = "1y", interval:
 
 
 
+
+def summarize_market_data_health(
+    bars: pd.DataFrame, diagnostics: pd.DataFrame
+) -> dict[str, int | float | str]:
+    """Summarize requested-versus-loaded instrument coverage and validated bar quality."""
+    diagnostics = diagnostics.copy() if isinstance(diagnostics, pd.DataFrame) else pd.DataFrame()
+    bars = bars.copy() if isinstance(bars, pd.DataFrame) else pd.DataFrame()
+    requested = int(diagnostics["Symbol"].nunique()) if "Symbol" in diagnostics else 0
+    loaded = int(bars["Symbol"].astype(str).str.strip().str.upper().nunique()) if "Symbol" in bars else 0
+    statuses = diagnostics.get("Status", pd.Series(dtype=str)).astype(str).str.upper()
+    stale = int(statuses.eq("STALE").sum())
+    errors = int(statuses.isin(["ERROR", "NO DATA"]).sum())
+    coverage = float(loaded / requested * 100.0) if requested else (100.0 if loaded else 0.0)
+    if "Date" in bars and not bars.empty:
+        dates = pd.to_datetime(bars["Date"], errors="coerce").dropna()
+        date_range = (
+            f"{dates.min().strftime('%Y-%m-%d')} → {dates.max().strftime('%Y-%m-%d')}"
+            if not dates.empty else "Unavailable"
+        )
+    else:
+        date_range = "Unavailable"
+    return {
+        "requested_instruments": requested,
+        "loaded_instruments": loaded,
+        "failed_instruments": errors,
+        "stale_instruments": stale,
+        "coverage_percent": round(coverage, 2),
+        "validated_bars": int(len(bars)),
+        "date_range": date_range,
+    }
+
+
 def build_close_matrix(bars: pd.DataFrame) -> pd.DataFrame:
     """Build a date-indexed close matrix without inventing prices for pre-listing dates."""
     if bars is None or bars.empty:
@@ -342,6 +374,14 @@ def market_data_hub_page() -> None:
     c.metric("POSITIVE", int((valid_changes > 0).sum()))
     d.metric("NEGATIVE", int((valid_changes < 0).sum()))
     st.subheader("Provider & data-quality diagnostics")
+    health = summarize_market_data_health(bars, diagnostics)
+    h1, h2, h3, h4, h5 = st.columns(5)
+    h1.metric("INSTRUMENT COVERAGE", f"{health['coverage_percent']:.1f}%")
+    h2.metric("LOADED / REQUESTED", f"{health['loaded_instruments']} / {health['requested_instruments']}")
+    h3.metric("STALE", health["stale_instruments"])
+    h4.metric("FAILED / NO DATA", health["failed_instruments"])
+    h5.metric("VALIDATED BARS", f"{health['validated_bars']:,}")
+    st.caption(f"Validated history window: {health['date_range']}")
     st.dataframe(diagnostics, use_container_width=True, hide_index=True)
     st.caption(f"Retrieved {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · STALE means the latest bar is more than seven calendar days old; exchange holidays may explain some gaps.")
     st.subheader("Cross-asset quote matrix")
