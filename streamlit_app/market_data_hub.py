@@ -262,7 +262,7 @@ def prepare_mapped_ohlcv_for_warehouse(frame: pd.DataFrame) -> pd.DataFrame:
     missing = required - set(frame.columns)
     if missing:
         raise ValueError("Mapped OHLCV data is missing required fields: " + ", ".join(sorted(missing)))
-    data = frame[["symbol", "timestamp", "open", "high", "low", "close", "volume"]].copy()
+    data = frame[["timestamp", "symbol", "open", "high", "low", "close", "volume"]].copy()
     data = data.rename(columns={
         "timestamp": "Date", "symbol": "Symbol", "open": "Open", "high": "High",
         "low": "Low", "close": "Close", "volume": "Volume",
