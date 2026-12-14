@@ -31,6 +31,22 @@ class FactorRiskModelTests(unittest.TestCase):
         self.assertTrue((result["summary"]["R-squared %"] > 0).all())
 
 
+    def test_alpha_inference_and_model_fit_diagnostics_are_reported(self):
+        result = calculate_factor_decomposition(self.assets, self.factors, hac_lags=5)
+        summary = result["summary"]
+        required = {
+            "Alpha (annualized arithmetic %)", "Alpha Std Error (daily %)",
+            "Alpha t-stat", "Alpha 95% CI Lower (daily %)",
+            "Alpha 95% CI Upper (daily %)", "Adjusted R-squared %",
+            "Model F-stat", "Model F-test p-value",
+        }
+        self.assertTrue(required.issubset(summary.columns))
+        self.assertTrue(np.isfinite(summary[list(required)].to_numpy(dtype=float)).all())
+        self.assertTrue((summary["Alpha 95% CI Lower (daily %)"] <= summary["Alpha (daily %)"]).all())
+        self.assertTrue((summary["Alpha 95% CI Upper (daily %)"] >= summary["Alpha (daily %)"]).all())
+        self.assertTrue((summary["Adjusted R-squared %"] <= summary["R-squared %"] + 1e-10).all())
+        self.assertTrue(((summary["Model F-test p-value"] >= 0) & (summary["Model F-test p-value"] <= 1)).all())
+
     def test_newey_west_hac_standard_errors_are_finite(self):
         result = calculate_factor_decomposition(self.assets, self.factors, hac_lags=5)
         self.assertTrue(np.isfinite(result["betas"]["Beta Std Error"]).all())
