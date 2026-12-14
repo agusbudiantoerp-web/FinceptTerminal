@@ -88,6 +88,17 @@ class WatchlistPerformanceTests(unittest.TestCase):
         self.assertEqual(int(result.loc[result["Symbol"] == "UP", "Observations"].iloc[0]), 29)
 
 
+    def test_rejects_symbol_collisions_after_normalization(self):
+        prices = pd.Series(np.linspace(100.0, 120.0, 30), index=self.index[:30])
+        with self.assertRaisesRegex(ValueError, "Duplicate symbol after normalization"):
+            build_watchlist_performance({"abc": prices, " ABC ": prices})
+
+    def test_rejects_non_series_benchmark_prices(self):
+        prices = pd.Series(np.linspace(100.0, 120.0, 30), index=self.index[:30])
+        with self.assertRaisesRegex(ValueError, "Benchmark prices must be supplied as a pandas Series"):
+            build_watchlist_performance({"ASSET": prices}, [100.0, 101.0])
+
+
 if __name__ == "__main__":
     unittest.main()
 
