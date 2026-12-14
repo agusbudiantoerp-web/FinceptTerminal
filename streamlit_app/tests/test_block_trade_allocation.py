@@ -177,3 +177,28 @@ def test_rejects_overflowed_allocation_percentage_total():
     instructions["Allocation %"] = [1e308, 1e308]
     with pytest.raises(ValueError, match="percentage total must be finite"):
         allocate_block_fills(fills, instructions)
+
+def test_account_execution_quality_uses_instrument_fill_vwap_benchmark():
+    fills, instructions = sample()
+    fills.loc[0, "Average Price"] = 9000
+    second_fill = fills.iloc[0].copy()
+    second_fill["Trade Ref"] = "T2"
+    second_fill["Average Price"] = 10000
+    second_fill["Commission"] = 20000
+    second_instructions = pd.DataFrame([
+        {"Trade Ref": "T2", "Account": "A", "Allocation %": 40, "Priority": 1, "Lot Size": 100},
+        {"Trade Ref": "T2", "Account": "B", "Allocation %": 60, "Priority": 2, "Lot Size": 100},
+    ])
+    result = allocate_block_fills(
+        pd.concat([fills, second_fill.to_frame().T], ignore_index=True),
+        pd.concat([instructions, second_instructions], ignore_index=True),
+    )
+    accounts = result["account_summary"].set_index("Account")
+    assert accounts.loc["A", "instrument_vwap"] == pytest.approx(9500)
+    assert accounts.loc["B", "instrument_vwap"] == pytest.approx(9500)
+    assert accounts.loc["A", "weighted_average_price"] == pytest.approx(9400)
+    assert accounts.loc["B", "weighted_average_price"] == pytest.approx(9600)
+    assert accounts.loc["A", "execution_price_deviation_bps"] == pytest.approx(-10000 / 9500)
+    assert accounts.loc["B", "execution_price_deviation_bps"] == pytest.approx(10000 / 9500)
+    assert accounts["allocated_notional_share_pct"].sum() == pytest.approx(100.0)
+    assert (accounts["commission_bps"] > 0).all()
