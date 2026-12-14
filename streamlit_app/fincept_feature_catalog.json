@@ -59,7 +59,7 @@
     {
       "name": "Trade Viz",
       "category": "Trading",
-      "scope": "Order and position visualisation on price charts",
+      "scope": "Historical strategy signal chart with next-bar entry/exit markers; optional CSV executed-trade blotter overlay; strict Date/Side/Quantity/Price validation; long-only FIFO realized P&L, open-lot cost basis and mark-to-market unrealized P&L, transaction fees, net P&L and downloadable ledger; rejects oversells; analytical/paper-only, no broker order routing.",
       "status": "partial"
     },
     {
