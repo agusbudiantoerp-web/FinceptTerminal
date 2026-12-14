@@ -437,7 +437,7 @@
     {
       "name": "Market Microstructure & Liquidity Intelligence",
       "category": "Markets & Trading",
-      "scope": "Uploaded OHLCV volume profile and point of control, Amihud illiquidity, realized volatility and intraday range, volume spikes and VWAP deviation; optional timestamped top-of-book bid/ask spread, depth, microprice and order-book imbalance; scenario-based liquidity stress and square-root impact sensitivity; CSV exports; no fabricated depth, signed trade flow, live order book or execution; strict finite-value, positive-price, OHLC high/low consistency and duplicate-bar validation; strict non-crossed top-of-book validation with finite non-negative depth, duplicate snapshot rejection and regression tests",
+      "scope": "Uploaded OHLCV volume profile and point of control, Amihud illiquidity, realized volatility and intraday range, volume spikes and VWAP deviation; optional timestamped top-of-book bid/ask spread, depth, microprice and order-book imbalance; scenario-based liquidity stress and square-root impact sensitivity; CSV exports; optional user-uploaded executed trade prints with BUY/SELL aggressor labels, signed volume/notional imbalance, rolling imbalance, cumulative volume delta, trade VWAP and CSV export; no inferred aggressor side, fabricated depth, live order book or execution; strict finite-value, positive-price, OHLC high/low consistency and duplicate-bar validation; strict non-crossed top-of-book validation with finite non-negative depth, duplicate snapshot rejection and regression tests",
       "status": "partial"
     },
     {
