@@ -109,6 +109,8 @@ def test_institutional_nav_uses_one_explicit_cash_source_without_double_counting
     assert nav["omitted_alternative_cash"] == pytest.approx(1000.0)
     assert nav["nav"] == pytest.approx(401000.0)
     assert nav["double_counting_prevented"] is True
+    assert nav["nav_control_status"] == "CONTROLLED"
+    assert nav["cash_reconciliation_difference"] == pytest.approx(-150000.0)
     assert nav["components"].iloc[-1]["NAV Weight (%)"] == pytest.approx(100.0)
 
 
@@ -122,3 +124,15 @@ def test_institutional_nav_can_select_oms_cash_and_reject_invalid_inputs():
         build_institutional_nav_bridge("OMS_LEDGER", float("inf"), 151000.0, 250000.0, "IDR")
     with pytest.raises(ValueError, match="cannot be negative"):
         build_institutional_nav_bridge("OMS_LEDGER", 1000.0, 151000.0, -1.0, "IDR")
+
+
+def test_institutional_nav_requires_review_when_cash_ledgers_do_not_match():
+    nav = build_institutional_nav_bridge("OMS_LEDGER", 1200.0, 1000.0, 250000.0, "IDR", "CASH_MISMATCH")
+    assert nav["nav_control_status"] == "REVIEW_REQUIRED"
+    assert nav["cash_reconciliation_difference"] == pytest.approx(200.0)
+
+
+def test_institutional_nav_marks_unchecked_reconciliation_for_review():
+    nav = build_institutional_nav_bridge("FX_CASH_LEDGER", 1000.0, 1000.0, 250000.0, "IDR")
+    assert nav["cash_reconciliation"] == "NOT_CHECKED"
+    assert nav["nav_control_status"] == "REVIEW_REQUIRED"
