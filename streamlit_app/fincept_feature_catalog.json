@@ -161,7 +161,7 @@
     {
       "name": "Economics",
       "category": "Economics",
-      "scope": "Macro dashboards and central-bank/economic data",
+      "scope": "Macro dashboards and central-bank/economic data; cross-country growth/inflation momentum regime matrix using latest and immediately prior available annual observations, configurable pp threshold, four descriptive quadrants, explicit missing-history/coverage states and CSV export; GDP and inflation latest years remain separately identified, no forecasts or interpolated values",
       "status": "partial"
     },
     {
