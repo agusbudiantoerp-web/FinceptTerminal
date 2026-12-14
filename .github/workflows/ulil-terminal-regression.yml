@@ -101,6 +101,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_data_mapping_store.py
+      - name: Test portable data mapping specification JSON
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_mapping_spec_io.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'

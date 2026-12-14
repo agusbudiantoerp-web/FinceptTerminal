@@ -57,6 +57,28 @@ def data_mapping_page():
     st.dataframe(source.head(30), use_container_width=True, hide_index=True)
     from target_schema_engine import get_schema, schema_names, suggest_columns, validate_schema_output
 
+    st.subheader("Import / export mapping specification")
+    mapping_spec_upload = st.file_uploader(
+        "Import a reusable mapping specification (JSON)",
+        type=["json"],
+        key="mapping_spec_json_upload",
+    )
+    if st.button(
+        "IMPORT MAPPING SPECIFICATION",
+        key="import_mapping_spec_json",
+        disabled=mapping_spec_upload is None,
+    ):
+        try:
+            from mapping_spec_io import parse_mapping_spec_json
+            imported_spec = parse_mapping_spec_json(mapping_spec_upload.getvalue())
+            st.session_state["_mapping_spec_load_pending"] = {
+                "mapping_id": None, "revision": None, "spec": imported_spec
+            }
+            st.success(f"Imported specification: {imported_spec['name']}. Review the mapping before applying.")
+            st.rerun()
+        except (ValueError, TypeError, UnicodeError) as exc:
+            st.error(f"Mapping specification import rejected: {exc}")
+
     pending_spec = st.session_state.pop("_mapping_spec_load_pending", None)
     if pending_spec:
         pending_saved = pending_spec.get("spec", {})
@@ -304,25 +326,42 @@ def data_mapping_page():
         key="mapping_spec_name",
         max_chars=120,
     )
+    spec_payload = {
+        "version": 1,
+        "name": spec_name,
+        "target_schema": target_schema_name,
+        "mapping": mapping,
+        "field_types": field_types,
+        "defaults": defaults,
+        "date_formats": date_formats,
+        "transforms": transforms,
+        "scales": scales,
+        "options": {
+            "decimal": decimal_mode,
+            "required_fields": required_fields,
+            "key_fields": key_fields,
+            "duplicate_policy": duplicate_policy,
+            "drop_invalid_rows": drop_invalid,
+        },
+    }
+    try:
+        from mapping_spec_io import serialize_mapping_spec_json
+        spec_json = serialize_mapping_spec_json(spec_payload)
+        spec_export_error = ""
+    except (ValueError, TypeError) as exc:
+        spec_json = ""
+        spec_export_error = str(exc)
+    st.download_button(
+        "EXPORT MAPPING SPECIFICATION JSON",
+        spec_json.encode("utf-8") if spec_json else b"",
+        "ulil_mapping_specification.json",
+        "application/json",
+        disabled=not bool(spec_json),
+        key="export_mapping_spec_json",
+    )
+    if spec_export_error:
+        st.caption(f"JSON export unavailable until the specification is valid: {spec_export_error}")
     if st.button("SAVE MAPPING SPECIFICATION + NEW REVISION", key="save_mapping_spec", disabled=not bool(mapping)):
-        spec_payload = {
-            "version": 1,
-            "name": spec_name,
-            "target_schema": target_schema_name,
-            "mapping": mapping,
-            "field_types": field_types,
-            "defaults": defaults,
-            "date_formats": date_formats,
-            "transforms": transforms,
-            "scales": scales,
-            "options": {
-                "decimal": decimal_mode,
-                "required_fields": required_fields,
-                "key_fields": key_fields,
-                "duplicate_policy": duplicate_policy,
-                "drop_invalid_rows": drop_invalid,
-            },
-        }
         try:
             saved = spec_store.save(
                 spec_payload, mapping_id=st.session_state.get("mapping_spec_id")
