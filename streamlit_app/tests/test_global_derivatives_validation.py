@@ -9,6 +9,8 @@ from streamlit_app.global_derivatives import (
     bs_greeks,
     bs_price,
     parse_derivatives_chain,
+    add_quote_quality_diagnostics,
+    enrich_chain,
 )
 
 
@@ -68,6 +70,41 @@ class GlobalDerivativesValidationTests(unittest.TestCase):
         self.assertEqual(len(frame), 1)
         self.assertAlmostEqual(float(frame.iloc[0]["Mid"]), 5.0)
         self.assertTrue(np.isfinite(float(frame.iloc[0]["Moneyness"])))
+
+
+    def test_quote_quality_classifies_tight_wide_locked_crossed_and_missing(self):
+        import pandas as pd
+        frame = pd.DataFrame({
+            "Bid": [9.9, 8.0, 10.0, 11.0, float("nan"), 0.0],
+            "Ask": [10.1, 12.0, 10.0, 10.0, float("nan"), 2.0],
+        })
+        result = add_quote_quality_diagnostics(frame, max_spread_pct=20)
+        self.assertEqual(
+            result["Quote Quality"].tolist(),
+            ["TIGHT", "WIDE", "LOCKED", "CROSSED", "MISSING", "ZERO_BID"],
+        )
+        self.assertTrue(result.loc[0, "Quote Usable for Mid Analysis"])
+        self.assertFalse(result.loc[3, "Quote Usable for Mid Analysis"])
+        self.assertTrue(np.isnan(result.loc[3, "Quote Spread %"]))
+
+    def test_quote_quality_rejects_invalid_spread_threshold_and_quotes(self):
+        import pandas as pd
+        frame = pd.DataFrame({"Bid": [1.0], "Ask": [1.1]})
+        for threshold in [0, -1, 501, float("nan"), float("inf")]:
+            with self.subTest(threshold=threshold), self.assertRaises(ValueError):
+                add_quote_quality_diagnostics(frame, threshold)
+        with self.assertRaisesRegex(ValueError, "finite, non-negative"):
+            add_quote_quality_diagnostics(pd.DataFrame({"Bid": [-1], "Ask": [2]}))
+
+    def test_enriched_chain_includes_quote_quality_and_spread(self):
+        csv = StringIO(
+            "Expiry,DTE,OptionType,Strike,IV,Bid,Ask,OpenInterest,Volume\\n"
+            "2027-01-15,30,Call,100,25,4.9,5.1,100,20\\n"
+        )
+        frame = parse_derivatives_chain(csv, 100, 0.04)
+        enriched = enrich_chain(frame, 100, 0.04)
+        self.assertEqual(enriched.iloc[0]["Quote Quality"], "TIGHT")
+        self.assertAlmostEqual(float(enriched.iloc[0]["Quote Spread %"]), 4.0, places=6)
 
 
 if __name__ == "__main__":
