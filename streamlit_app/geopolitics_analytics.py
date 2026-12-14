@@ -6,6 +6,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from maritime_intelligence import maritime_port_catalog_page
+
 
 REQUIRED_COLUMNS = ["Title", "Source", "Published", "Language", "Country", "URL"]
 TOPIC_RULES = {
@@ -168,3 +170,6 @@ def geopolitics_analytics_page(search_fn) -> None:
         st.download_button("EXPORT NORMALIZED EVIDENCE CSV", articles.to_csv(index=False).encode("utf-8"),
                            "ulil_geopolitics_evidence.csv", "text/csv", key="geo_analytics_export")
     st.warning("Interpretation guardrail: article counts measure retrieved media attention, not incident counts, probability, severity, causality or operational risk. Country tags describe publisher metadata, not necessarily the location of an event. Review original sources before making decisions.")
+
+    st.divider()
+    maritime_port_catalog_page()
