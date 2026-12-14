@@ -344,6 +344,81 @@ def _option_strategy_payoff_panel(spot: float):
         st.error(str(exc))
 
 
+
+def put_call_parity_diagnostics(
+    frame: pd.DataFrame,
+    spot: float,
+    rate: float,
+    dividend_yield: float = 0.0,
+) -> pd.DataFrame:
+    """Compare matched call/put mids with European put-call parity and quote-width tolerance."""
+    try:
+        spot, rate, dividend_yield = float(spot), float(rate), float(dividend_yield)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Spot, rate and dividend yield must be finite numeric values.") from None
+    if not all(math.isfinite(value) for value in (spot, rate, dividend_yield)) or spot <= 0:
+        raise ValueError("Spot must be positive and all parity inputs must be finite.")
+    required = {"Expiry", "DTE", "Strike", "OptionType", "Mid"}
+    if not isinstance(frame, pd.DataFrame) or not required.issubset(frame.columns):
+        raise ValueError("Parity diagnostics require Expiry, DTE, Strike, OptionType and Mid.")
+    data = frame.copy()
+    data["Expiry"] = pd.to_datetime(data["Expiry"], errors="coerce")
+    for column in ("DTE", "Strike", "Mid"):
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data["OptionType"] = data["OptionType"].astype(str).str.strip().str.title()
+    valid = (
+        data["Expiry"].notna()
+        & np.isfinite(data["DTE"]) & (data["DTE"] > 0)
+        & np.isfinite(data["Strike"]) & (data["Strike"] > 0)
+        & np.isfinite(data["Mid"]) & (data["Mid"] >= 0)
+        & data["OptionType"].isin(["Call", "Put"])
+    )
+    data = data.loc[valid].copy()
+    if data.empty:
+        return pd.DataFrame(columns=[
+            "Expiry", "DTE", "Strike", "Call Mid", "Put Mid",
+            "Observed C-P", "Parity C-P", "Parity Residual",
+            "Quote Width Tolerance", "Within Quote Width",
+        ])
+    for column in ("Bid", "Ask"):
+        if column not in data:
+            data[column] = np.nan
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    if not np.isfinite(data[["Bid", "Ask"]].to_numpy(dtype=float)[np.isfinite(data[["Bid", "Ask"]].to_numpy(dtype=float))]).all():
+        raise ValueError("Parity bid/ask quotes must be finite when supplied.")
+    data["Quote Width"] = np.where(
+        data["Bid"].notna() & data["Ask"].notna() & (data["Bid"] >= 0)
+        & (data["Ask"] >= data["Bid"]),
+        data["Ask"] - data["Bid"], np.nan,
+    )
+    keys = ["Expiry", "DTE", "Strike"]
+    calls = data[data["OptionType"].eq("Call")].groupby(keys, as_index=False).agg(
+        **{"Call Mid": ("Mid", "mean"), "Call Quote Width": ("Quote Width", "mean")}
+    )
+    puts = data[data["OptionType"].eq("Put")].groupby(keys, as_index=False).agg(
+        **{"Put Mid": ("Mid", "mean"), "Put Quote Width": ("Quote Width", "mean")}
+    )
+    result = calls.merge(puts, on=keys, how="inner", validate="one_to_one")
+    if result.empty:
+        return pd.DataFrame(columns=[
+            *keys, "Call Mid", "Put Mid", "Observed C-P", "Parity C-P",
+            "Parity Residual", "Quote Width Tolerance", "Within Quote Width",
+        ])
+    years = result["DTE"].to_numpy(dtype=float) / 365.0
+    with np.errstate(over="ignore", invalid="ignore"):
+        parity = spot * np.exp(-dividend_yield * years) - result["Strike"].to_numpy(dtype=float) * np.exp(-rate * years)
+    observed = result["Call Mid"].to_numpy(dtype=float) - result["Put Mid"].to_numpy(dtype=float)
+    residual = observed - parity
+    tolerance = result["Call Quote Width"].to_numpy(dtype=float) + result["Put Quote Width"].to_numpy(dtype=float)
+    if not np.isfinite(np.column_stack([parity, observed, residual])[np.isfinite(np.column_stack([parity, observed, residual]))]).all():
+        raise ValueError("Put-call parity calculations produced non-finite values.")
+    result["Observed C-P"] = observed
+    result["Parity C-P"] = parity
+    result["Parity Residual"] = residual
+    result["Quote Width Tolerance"] = tolerance
+    result["Within Quote Width"] = np.where(np.isfinite(tolerance), np.abs(residual) <= tolerance, pd.NA)
+    return result.sort_values(["Expiry", "Strike"]).reset_index(drop=True)
+
 def derivatives_intelligence_page():
     st.title("GLOBAL DERIVATIVES & VOLATILITY INTELLIGENCE")
     st.caption("Option-chain analytics from user-supplied data: implied volatility, volatility surface, term structure, skew, Greeks, open interest and call/put parity checks. Not a live exchange feed.")
@@ -417,12 +492,11 @@ def derivatives_intelligence_page():
         oi = frame.groupby(["Strike", "OptionType"], as_index=False).agg(OpenInterest=("OpenInterest", "sum"), Volume=("Volume", "sum"))
         st.plotly_chart(px.bar(oi, x="Strike", y="OpenInterest", color="OptionType", barmode="group", title="Open Interest by Strike", template="plotly_dark"), use_container_width=True)
         st.dataframe(oi, use_container_width=True, hide_index=True)
-        parity = frame.pivot_table(index=["Expiry", "DTE", "Strike"], columns="OptionType", values="Mid", aggfunc="mean").reset_index()
-        if "Call" in parity and "Put" in parity:
-            parity["Synthetic Forward (C-P+K*df)"] = parity["Call"] - parity["Put"] + parity["Strike"] * np.exp(-float(rate_pct) / 100 * parity["DTE"] / 365)
-            parity["Put-Call Mid Spread"] = parity["Call"] - parity["Put"]
-            st.caption("Put-call parity proxy assumes European options, matching strikes/expiry, continuous compounding and no dividends. Compare only synchronized, liquid bid/ask mid quotes.")
+        parity = put_call_parity_diagnostics(frame, float(spot), float(rate_pct) / 100)
+        if not parity.empty:
+            st.caption("European put-call parity: C − P = S·e^(−qT) − K·e^(−rT). Residual is observed minus model parity; quote-width tolerance is a diagnostic band, not an arbitrage guarantee.")
             st.dataframe(parity, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT PUT-CALL PARITY DIAGNOSTICS", parity.to_csv(index=False).encode(), "ulil_put_call_parity.csv", "text/csv")
         else:
             st.info("Matching call and put quotes by expiry and strike are required for parity diagnostics.")
         st.download_button("EXPORT OI SUMMARY", oi.to_csv(index=False).encode(), "ulil_derivatives_open_interest.csv", "text/csv")
