@@ -155,7 +155,7 @@
     {
       "name": "AI Chat",
       "category": "AI",
-      "scope": "Market-aware assistant with tool use and conversation memory",
+      "scope": "Market-aware assistant with tool use and conversation memory; dedicated Groq-compatible conversational workspace with optional Yahoo Finance ticker context (company, sector, currency, last available close/date, valuation multiples, market cap, historical volatility and period return); bounded session-only 40-message history, role/length validation, prompt-injection-resistant system framing, Markdown transcript export and explicit session clear; no persistent database memory, autonomous browsing, MCP execution or trade routing",
       "status": "partial"
     },
     {
