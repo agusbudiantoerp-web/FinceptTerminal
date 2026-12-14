@@ -1,0 +1,28 @@
+name: Ulil FX Cash Valuation Tests
+
+on:
+  push:
+    paths:
+      - "streamlit_app/fx_cash_valuation.py"
+      - "streamlit_app/fx_cash_ledger.py"
+      - "streamlit_app/tests/test_fx_cash_valuation.py"
+      - ".github/workflows/ulil-fx-cash-valuation-tests.yml"
+  pull_request:
+    paths:
+      - "streamlit_app/fx_cash_valuation.py"
+      - "streamlit_app/fx_cash_ledger.py"
+      - "streamlit_app/tests/test_fx_cash_valuation.py"
+      - ".github/workflows/ulil-fx-cash-valuation-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install pandas pytest streamlit
+      - run: python -m pytest -q streamlit_app/tests/test_fx_cash_valuation.py
+      - run: python -m py_compile streamlit_app/fx_cash_valuation.py streamlit_app/fx_cash_ledger.py
