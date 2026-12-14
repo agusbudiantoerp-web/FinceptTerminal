@@ -31,7 +31,7 @@ class RollingPerformanceAnalyticsTests(unittest.TestCase):
             rolling_performance_analytics(nav, 21)
 
     def test_treynor_and_modigliani_m2_are_annualized_and_full_window_only(self):
-        data = self.nav.copy()
+        data = self.make_nav(rows=6)
         result = rolling_performance_analytics(data, window=3, periods_per_year=252, risk_free_rate=0.02)
         self.assertIn("Rolling Treynor Ratio", result.columns)
         self.assertIn("Rolling Modigliani M2", result.columns)
@@ -39,7 +39,7 @@ class RollingPerformanceAnalyticsTests(unittest.TestCase):
         self.assertTrue(np.isfinite(result[["Rolling Treynor Ratio", "Rolling Modigliani M2"]].dropna().to_numpy()).all())
 
     def test_treynor_is_missing_when_rolling_beta_is_zero(self):
-        data = self.nav.copy()
+        data = self.make_nav(rows=6)
         data["Portfolio Return"] = [0.01, 0.02, 0.01, 0.02, 0.01, 0.02]
         data["Benchmark Return"] = [0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
         result = rolling_performance_analytics(data, window=3)
