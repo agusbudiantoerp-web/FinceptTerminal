@@ -18,7 +18,8 @@ from agent_workflow import (create_agent_run, record_agent_result, run_fingerpri
                             export_agent_run, restore_agent_run, save_agent_run, list_agent_runs, load_agent_run)
 from agent_config import (DEFAULT_AGENT_PROFILES, validate_agent_profiles,
                           export_agent_profiles, import_agent_profiles)
-from agent_tools import (available_tools, execute_tool, append_tool_audit, verify_tool_audit,\n                         load_tool_audit, save_tool_audit)
+from agent_tools import (available_tools, execute_tool, append_tool_audit, verify_tool_audit,
+                         load_tool_audit, save_tool_audit)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
