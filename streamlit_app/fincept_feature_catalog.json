@@ -131,7 +131,7 @@
     {
       "name": "Alpha Arena",
       "category": "AI",
-      "scope": "Multi-symbol strategy tournament with Buy & Hold, trend-following, momentum and mean-reversion contestants; configurable training/out-of-sample split, OOS leaderboard ranking, transaction-cost-aware returns, same-symbol Buy & Hold active return, tracking error, information ratio, OOS CAGR/Sharpe/drawdown, equity curves and CSV exports; Yahoo Finance historical data, no live competition or execution",
+      "scope": "Multi-symbol strategy tournament with Buy & Hold, trend-following, momentum and mean-reversion contestants; configurable training/out-of-sample split, OOS leaderboard ranking, transaction-cost-aware returns, same-symbol Buy & Hold active return, tracking error, information ratio, OOS CAGR/Sharpe/drawdown, equity curves and CSV exports; Yahoo Finance historical data, no live competition or execution; cross-symbol out-of-sample consistency ranking with symbol/return coverage, positive/negative/flat symbol counts, positive OOS rate, median/worst OOS return, median OOS CAGR, median OOS Sharpe and median OOS drawdown; missing metric values remain excluded from metric-specific denominators and downloadable CSV",
       "status": "partial"
     },
     {
