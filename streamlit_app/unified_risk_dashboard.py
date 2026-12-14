@@ -137,6 +137,103 @@ def calculate_var_cvar(returns: pd.Series, confidence: float = 0.95) -> dict[str
     }
 
 
+
+def backtest_historical_var(
+    returns: pd.Series,
+    confidence: float = 0.95,
+    window: int = 250,
+) -> tuple[pd.DataFrame, dict[str, float | int]]:
+    """Expanding-free rolling historical VaR backtest using only prior observations."""
+    values = pd.to_numeric(returns, errors="coerce").replace(
+        [np.inf, -np.inf], np.nan
+    ).dropna().astype(float)
+    if not 0.90 <= float(confidence) <= 0.99:
+        raise ValueError("Confidence must be between 90% and 99%.")
+    if isinstance(window, bool) or int(window) != window or int(window) < 30:
+        raise ValueError("Rolling window must be an integer of at least 30 observations.")
+    window = int(window)
+    if len(values) <= window:
+        raise ValueError(f"Need more than {window} valid returns for an out-of-sample VaR backtest.")
+    if (values <= -1.0).any():
+        raise ValueError("Daily portfolio returns must be greater than -100%.")
+
+    losses = -values.to_numpy(dtype=float)
+    dates = values.index
+    rows = []
+    for i in range(window, len(losses)):
+        forecast = float(np.quantile(losses[i-window:i], confidence, method="linear"))
+        realized = float(losses[i])
+        rows.append({
+            "Date": dates[i], "VaR Forecast": forecast,
+            "Realized Loss": realized, "Exception": bool(realized > forecast),
+            "Excess Loss": max(0.0, realized - forecast),
+        })
+    result = pd.DataFrame(rows)
+    exceptions = result["Exception"].to_numpy(dtype=bool)
+    n = int(len(exceptions))
+    x = int(exceptions.sum())
+    expected = 1.0 - float(confidence)
+
+    def bernoulli_log_likelihood(successes: int, total: int, probability: float) -> float:
+        p = min(max(float(probability), 1e-12), 1.0 - 1e-12)
+        failures = total - successes
+        return successes * math.log(p) + failures * math.log1p(-p)
+
+    observed = x / n
+    lr_pof = max(0.0, 2.0 * (
+        bernoulli_log_likelihood(x, n, observed)
+        - bernoulli_log_likelihood(x, n, expected)
+    ))
+    pof_p = math.erfc(math.sqrt(lr_pof / 2.0))
+
+    n00 = n01 = n10 = n11 = 0
+    for previous, current in zip(exceptions[:-1], exceptions[1:]):
+        if not previous and not current:
+            n00 += 1
+        elif not previous and current:
+            n01 += 1
+        elif previous and not current:
+            n10 += 1
+        else:
+            n11 += 1
+    transitions = n00 + n01 + n10 + n11
+    independence_p = np.nan
+    lr_ind = np.nan
+    if transitions > 0 and (n01 + n11) > 0 and (n00 + n10) > 0:
+        pi = (n01 + n11) / transitions
+        pi0 = n01 / (n00 + n01) if (n00 + n01) else pi
+        pi1 = n11 / (n10 + n11) if (n10 + n11) else pi
+        ll_unconditional = bernoulli_log_likelihood(n01 + n11, transitions, pi)
+        ll_conditional = (
+            bernoulli_log_likelihood(n01, n00 + n01, pi0)
+            + bernoulli_log_likelihood(n11, n10 + n11, pi1)
+        )
+        lr_ind = max(0.0, 2.0 * (ll_conditional - ll_unconditional))
+        independence_p = math.erfc(math.sqrt(lr_ind / 2.0))
+    lr_cc = lr_pof + lr_ind if np.isfinite(lr_ind) else np.nan
+    conditional_p = math.erfc(math.sqrt(lr_cc / 2.0)) if np.isfinite(lr_cc) else np.nan
+    summary: dict[str, float | int] = {
+        "Backtest Observations": n,
+        "Rolling Window": window,
+        "Confidence": float(confidence),
+        "Expected Exception Rate %": expected * 100.0,
+        "Observed Exceptions": x,
+        "Observed Exception Rate %": observed * 100.0,
+        "Average VaR Forecast %": float(result["VaR Forecast"].mean() * 100.0),
+        "Average Realized Loss %": float(result["Realized Loss"].mean() * 100.0),
+        "Average Excess Loss on Exceptions %": (
+            float(result.loc[result["Exception"], "Excess Loss"].mean() * 100.0)
+            if x else 0.0
+        ),
+        "Kupiec POF LR": lr_pof,
+        "Kupiec POF p-value": pof_p,
+        "Christoffersen Independence LR": float(lr_ind) if np.isfinite(lr_ind) else np.nan,
+        "Christoffersen Independence p-value": float(independence_p) if np.isfinite(independence_p) else np.nan,
+        "Conditional Coverage LR": float(lr_cc) if np.isfinite(lr_cc) else np.nan,
+        "Conditional Coverage p-value": float(conditional_p) if np.isfinite(conditional_p) else np.nan,
+    }
+    return result, summary
+
 def unified_risk_dashboard_page() -> None:
     st.title("UNIFIED PORTFOLIO RISK DASHBOARD")
     st.caption("Multi-account paper portfolio exposure · concentration · scenario stress · return-series VaR/CVaR.")
@@ -208,4 +305,30 @@ def unified_risk_dashboard_page() -> None:
             st.caption("VaR/CVaR are loss fractions of portfolio NAV. 10-day figures use square-root-of-time scaling (approximation only); annualized volatility uses 252 trading days. Maximum drawdown is computed from compounded uploaded returns. Historical estimates are sample-dependent; parametric estimates assume normal returns.")
         except Exception as exc:
             st.error(f"VaR/CVaR tidak dihitung: {exc}")
+    st.subheader("Rolling historical VaR backtesting")
+    st.caption("Upload a daily portfolio return series with more observations than the selected rolling window. Each VaR forecast uses only the preceding window; exceptions and coverage tests are out-of-sample diagnostics, not a guarantee of future risk.")
+    backtest_window = st.number_input("VaR estimation window (trading days)", min_value=30, max_value=2000, value=250, step=10, key="unified_risk_backtest_window")
+    backtest_upload = st.file_uploader("Upload daily portfolio returns for VaR backtesting", type=["csv"], key="unified_risk_backtest_returns")
+    if backtest_upload is not None:
+        try:
+            backtest_frame = pd.read_csv(backtest_upload)
+            if "Portfolio Return" not in backtest_frame.columns:
+                raise ValueError("CSV must contain a 'Portfolio Return' column.")
+            if "Date" in backtest_frame.columns:
+                backtest_frame["Date"] = pd.to_datetime(backtest_frame["Date"], errors="coerce")
+                if backtest_frame["Date"].isna().any():
+                    raise ValueError("Date column contains invalid or missing dates.")
+                backtest_frame = backtest_frame.sort_values("Date").set_index("Date")
+                if backtest_frame.index.has_duplicates:
+                    raise ValueError("Date column must not contain duplicate observations.")
+            backtest, backtest_summary = backtest_historical_var(
+                backtest_frame["Portfolio Return"], confidence, int(backtest_window)
+            )
+            st.dataframe(pd.DataFrame([backtest_summary]), use_container_width=True, hide_index=True)
+            st.dataframe(backtest, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT VaR BACKTEST CSV", backtest.to_csv(index=False).encode(),
+                               "ulil_historical_var_backtest.csv", "text/csv")
+            st.caption("Kupiec POF and Christoffersen independence/conditional-coverage p-values use asymptotic chi-square(1) approximations. Small exception samples can make these tests low-powered; a p-value below 5% indicates rejection of the tested coverage hypothesis, not proof of a particular cause.")
+        except Exception as exc:
+            st.error(f"VaR backtest tidak dapat dihitung: {exc}")
     st.caption("Risk dashboard is an analytical overlay on paper ledger data, not a regulated risk engine or investment advice. FX translation, derivatives Greeks/margin, issuer look-through and historical NAV tracking are not inferred.")
