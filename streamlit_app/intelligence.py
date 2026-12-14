@@ -18,7 +18,7 @@ from agent_workflow import (create_agent_run, record_agent_result, run_fingerpri
                             export_agent_run, restore_agent_run, save_agent_run, list_agent_runs, load_agent_run)
 from agent_config import (DEFAULT_AGENT_PROFILES, validate_agent_profiles,
                           export_agent_profiles, import_agent_profiles)
-from agent_tools import available_tools, execute_tool, append_tool_audit, verify_tool_audit
+from agent_tools import (available_tools, execute_tool, append_tool_audit, verify_tool_audit,\n                         load_tool_audit, save_tool_audit)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -206,6 +206,12 @@ def ai_research_desk_page():
 def ai_agents_page():
     st.title("AI AGENTS WORKSPACE")
     st.caption("Role-based research agents · Sequential execution · Checkpointed runs · Human review required")
+    if "agent_tool_audit" not in st.session_state:
+        try:
+            st.session_state["agent_tool_audit"] = load_tool_audit()
+        except Exception as audit_error:
+            st.session_state["agent_tool_audit"] = []
+            st.warning(f"Stored tool audit could not be restored: {audit_error}")
     if "ai_agent_profiles" not in st.session_state:
         st.session_state["ai_agent_profiles"] = [dict(item) for item in DEFAULT_AGENT_PROFILES]
     try:
@@ -344,6 +350,10 @@ def ai_agents_page():
                 except ValueError as tool_error:
                     st.warning(f"Tool {tool_name} skipped: {tool_error}")
             st.session_state["agent_tool_audit"] = audit_events
+            try:
+                save_tool_audit(audit_events)
+            except Exception as audit_error:
+                st.warning(f"Tool audit remains in this session but SQLite persistence failed: {audit_error}")
             context["agent_tool_outputs"] = tool_outputs
             fingerprint = run_fingerprint(symbol, task, selected_roles, context, model)
             run = st.session_state.get("ai_agent_run")
