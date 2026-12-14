@@ -356,3 +356,72 @@ def build_xva_stress_scenarios(exposure_profile):
                                    if base_summary["CVA"] > 0 else np.nan),
         })
     return pd.DataFrame(rows)
+
+
+
+def summarize_wrong_way_stress_attribution(stress_profile):
+    """Aggregate base/stressed CVA and incremental wrong-way loss by counterparty and netting set."""
+    frame = pd.DataFrame(stress_profile).copy()
+    required = {
+        "counterparty", "netting_set", "year", "base_cva", "stressed_cva",
+        "stressed_ee", "stressed_marginal_pd", "stressed_lgd",
+    }
+    if frame.columns.has_duplicates:
+        raise ValueError("Wrong-way stress columns must be unique.")
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError("Wrong-way stress profile missing: " + ", ".join(sorted(missing)))
+    if frame.empty:
+        raise ValueError("Wrong-way stress profile cannot be empty.")
+    for column in ("counterparty", "netting_set"):
+        frame[column] = frame[column].astype(str).str.strip()
+        if frame[column].eq("").any():
+            raise ValueError(f"{column} cannot be empty.")
+    numeric = ["year", "base_cva", "stressed_cva", "stressed_ee",
+               "stressed_marginal_pd", "stressed_lgd"]
+    frame = _numeric(frame, numeric, "Wrong-way stress")
+    if (frame.year <= 0).any() or not np.equal(
+        frame.year.to_numpy(dtype=float), np.floor(frame.year.to_numpy(dtype=float))
+    ).all():
+        raise ValueError("Wrong-way stress year must be a positive whole number.")
+    if (frame[["base_cva", "stressed_cva", "stressed_ee"]] < 0).any().any():
+        raise ValueError("CVA and stressed EE values must be non-negative.")
+    if ((frame[["stressed_marginal_pd", "stressed_lgd"]] < 0) |
+            (frame[["stressed_marginal_pd", "stressed_lgd"]] > 1)).any().any():
+        raise ValueError("Stressed PD and LGD must be between 0 and 1.")
+    if frame.duplicated(["counterparty", "netting_set", "year"]).any():
+        raise ValueError("Wrong-way stress rows must be unique by counterparty/netting_set/year.")
+    frame["incremental_cva"] = frame.stressed_cva - frame.base_cva
+    grouped = (
+        frame.groupby(["counterparty", "netting_set"], as_index=False, sort=True)
+        .agg(profile_periods=("year", "nunique"),
+             base_cva=("base_cva", "sum"),
+             stressed_cva=("stressed_cva", "sum"),
+             incremental_cva=("incremental_cva", "sum"),
+             peak_stressed_ee=("stressed_ee", "max"),
+             average_stressed_pd=("stressed_marginal_pd", "mean"),
+             average_stressed_lgd=("stressed_lgd", "mean"))
+    )
+    total_base = float(grouped.base_cva.sum())
+    total_stressed = float(grouped.stressed_cva.sum())
+    total_incremental = float(grouped.incremental_cva.sum())
+    if not np.isfinite([total_base, total_stressed, total_incremental]).all():
+        raise ValueError("Wrong-way stress attribution aggregation overflowed.")
+    grouped["incremental_cva_share_pct"] = (
+        grouped.incremental_cva / total_incremental * 100
+        if total_incremental > 0 else 0.0
+    )
+    grouped["stressed_cva_share_pct"] = (
+        grouped.stressed_cva / total_stressed * 100
+        if total_stressed > 0 else 0.0
+    )
+    grouped = grouped.sort_values(
+        ["incremental_cva", "stressed_cva"], ascending=False
+    ).reset_index(drop=True)
+    if not np.isfinite(grouped.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Wrong-way stress attribution output is not finite.")
+    if not np.isclose(grouped.base_cva.sum(), frame.base_cva.sum(), rtol=1e-10, atol=1e-8):
+        raise ValueError("Base CVA attribution does not reconcile.")
+    if not np.isclose(grouped.stressed_cva.sum(), frame.stressed_cva.sum(), rtol=1e-10, atol=1e-8):
+        raise ValueError("Stressed CVA attribution does not reconcile.")
+    return grouped
