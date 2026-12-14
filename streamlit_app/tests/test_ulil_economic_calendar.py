@@ -73,6 +73,26 @@ class EconomicCalendarTests(unittest.TestCase):
         self.assertTrue((frame["Impact"] == "UNKNOWN").all())
         self.assertTrue((frame["Source"] == "FRED").all())
 
+    def test_calendar_surprise_calculates_actual_minus_consensus(self):
+        from streamlit_app.ulil_economic_calendar import calculate_calendar_surprises
+        frame = pd.DataFrame([
+            {"Date": "2026-12-15", "Event": "CPI", "Forecast": "2.8%", "Actual": "3.0%"},
+            {"Date": "2026-12-16", "Event": "PPI", "Forecast": "100", "Actual": "98"},
+            {"Date": "2026-12-17", "Event": "Retail Sales", "Forecast": "0", "Actual": "1"},
+            {"Date": "2026-12-18", "Event": "Jobs", "Forecast": "--", "Actual": "50"},
+        ])
+        result = calculate_calendar_surprises(frame)
+        self.assertAlmostEqual(result.iloc[0]["Surprise"], 0.2)
+        self.assertAlmostEqual(result.iloc[0]["Surprise % of consensus"], (0.2 / 2.8) * 100)
+        self.assertEqual(result.iloc[0]["Surprise status"], "ABOVE CONSENSUS")
+        self.assertEqual(result.iloc[1]["Surprise status"], "BELOW CONSENSUS")
+        self.assertTrue(pd.isna(result.iloc[2]["Surprise % of consensus"]))
+        self.assertEqual(result.iloc[3]["Surprise status"], "PENDING / UNAVAILABLE")
+
+    def test_calendar_surprise_requires_expected_columns(self):
+        from streamlit_app.ulil_economic_calendar import calculate_calendar_surprises
+        with self.assertRaisesRegex(ValueError, "Forecast and Actual"):
+            calculate_calendar_surprises(pd.DataFrame({"Date": [], "Event": []}))
 
 if __name__ == "__main__":
     unittest.main()
