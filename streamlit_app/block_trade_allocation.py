@@ -45,7 +45,9 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
         raise ValueError("Instructions require: " + ", ".join(INSTRUCTION_FIELDS))
     if fills.empty or instructions.empty:
         raise ValueError("Fills and allocation instructions cannot be empty.")
-    if isinstance(allocation_tolerance, (bool, np.bool_)) or not np.isfinite(allocation_tolerance) or allocation_tolerance < 0:
+    if (isinstance(allocation_tolerance, (bool, np.bool_))
+            or not isinstance(allocation_tolerance, (int, float, np.integer, np.floating))
+            or not np.isfinite(allocation_tolerance) or allocation_tolerance < 0):
         raise ValueError("Allocation tolerance must be a finite non-negative number.")
     f = fills.copy()
     i = instructions.copy()
@@ -63,6 +65,8 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
     i = _numeric(i, ["Allocation %"], "Instructions")
     if (f[["Filled Quantity", "Average Price"]] <= 0).any().any():
         raise ValueError("Filled Quantity and Average Price must be positive.")
+    if (f["Filled Quantity"] % 1 != 0).any():
+        raise ValueError("Filled Quantity must be a whole number of shares/contracts.")
     if ((i["Allocation %"] <= 0) | (i["Allocation %"] > 100)).any():
         raise ValueError("Allocation % must be greater than 0 and at most 100.")
     if "Commission" not in f: f["Commission"] = 0.0
@@ -74,8 +78,9 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
     if "Priority" not in i: i["Priority"] = 999
     if "Lot Size" not in i: i["Lot Size"] = 1
     i = _numeric(i, ["Priority", "Lot Size"], "Instructions")
-    if (i["Lot Size"] < 1).any() or (i["Lot Size"] % 1 != 0).any() or (i["Priority"] < 0).any():
-        raise ValueError("Priority must be non-negative and Lot Size a positive integer.")
+    if ((i["Lot Size"] < 1).any() or (i["Lot Size"] % 1 != 0).any()
+            or (i["Priority"] < 0).any() or (i["Priority"] % 1 != 0).any()):
+        raise ValueError("Priority must be a non-negative integer and Lot Size a positive integer.")
     i["Lot Size"] = i["Lot Size"].astype(int)
     if f["Trade Ref"].duplicated().any():
         raise ValueError("Each fill Trade Ref must be unique in this batch.")
@@ -88,6 +93,8 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
     for _, fill in f.sort_values("Trade Ref").iterrows():
         alloc = i[i["Trade Ref"].eq(fill["Trade Ref"])].copy()
         total_pct = float(alloc["Allocation %"].sum())
+        if not np.isfinite(total_pct) or total_pct <= 0:
+            raise ValueError(f"{fill['Trade Ref']}: allocation percentage total must be finite and positive.")
         if abs(total_pct - 100.0) > allocation_tolerance:
             raise ValueError(f"{fill['Trade Ref']}: allocation percentages total {total_pct:.6f}%, expected 100%.")
         weights = alloc["Allocation %"].to_numpy(dtype=float) / total_pct

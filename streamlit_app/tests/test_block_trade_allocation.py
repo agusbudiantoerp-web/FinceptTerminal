@@ -148,3 +148,30 @@ def test_account_weighted_average_price_never_blends_different_instruments():
     accounts = result["account_summary"].set_index(["Account", "Symbol", "Side", "Currency"])
     assert accounts.loc[("A", "BBCA.JK", "BUY", "IDR"), "weighted_average_price"] == pytest.approx(9000)
     assert accounts.loc[("A", "BBRI.JK", "BUY", "IDR"), "weighted_average_price"] == pytest.approx(5000)
+
+
+def test_rejects_fractional_filled_quantity_before_lot_rounding():
+    fills, instructions = sample()
+    fills.loc[0, "Filled Quantity"] = 1000.5
+    with pytest.raises(ValueError, match="whole number"):
+        allocate_block_fills(fills, instructions)
+
+
+def test_rejects_fractional_priority_instead_of_silently_truncating():
+    fills, instructions = sample()
+    instructions.loc[0, "Priority"] = 1.5
+    with pytest.raises(ValueError, match="Priority must be a non-negative integer"):
+        allocate_block_fills(fills, instructions)
+
+
+def test_rejects_string_allocation_tolerance_as_invalid_type():
+    fills, instructions = sample()
+    with pytest.raises(ValueError, match="finite non-negative"):
+        allocate_block_fills(fills, instructions, "0.01")
+
+
+def test_rejects_overflowed_allocation_percentage_total():
+    fills, instructions = sample()
+    instructions["Allocation %"] = [1e308, 1e308]
+    with pytest.raises(ValueError, match="percentage total must be finite"):
+        allocate_block_fills(fills, instructions)
