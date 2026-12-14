@@ -44,6 +44,27 @@ class WatchlistPerformanceTests(unittest.TestCase):
         result = build_watchlist_performance({"ASSET": asset}, benchmark)
         self.assertGreater(result.iloc[0]["Relative Return vs Benchmark %"], 0)
 
+    def test_risk_adjusted_and_benchmark_metrics_are_available(self):
+        rng = np.random.default_rng(42)
+        asset_returns = rng.normal(0.0008, 0.012, 280)
+        benchmark_returns = rng.normal(0.0004, 0.008, 280)
+        asset = pd.Series(100 * np.cumprod(1 + asset_returns), index=self.index)
+        benchmark = pd.Series(100 * np.cumprod(1 + benchmark_returns), index=self.index)
+        result = build_watchlist_performance({"ASSET": asset}, benchmark)
+        row = result.iloc[0]
+        for field in (
+            "Sharpe Ratio (Rf=0)", "Sortino Ratio (Rf=0)", "Calmar Ratio",
+            "Beta vs Benchmark", "Annualized Alpha vs Benchmark %",
+            "Tracking Error %", "Information Ratio", "Return Correlation vs Benchmark",
+        ):
+            self.assertIn(field, result.columns)
+        self.assertTrue(np.isfinite(row["Sharpe Ratio (Rf=0)"]))
+        self.assertTrue(np.isfinite(row["Sortino Ratio (Rf=0)"]))
+        self.assertTrue(np.isfinite(row["Beta vs Benchmark"]))
+        self.assertTrue(np.isfinite(row["Tracking Error %"]))
+        self.assertTrue(np.isfinite(row["Return Correlation vs Benchmark"]))
+        self.assertGreaterEqual(row["Tracking Error %"], 0)
+
     def test_invalid_or_empty_histories_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "at least one"):
             build_watchlist_performance({})

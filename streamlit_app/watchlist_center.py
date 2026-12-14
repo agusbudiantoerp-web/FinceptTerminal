@@ -264,11 +264,36 @@ def build_watchlist_performance(
             return (last / base - 1.0) * 100.0 if base > 0 else np.nan
 
         relative_1m = np.nan
+        beta = annualized_alpha = tracking_error = information_ratio = benchmark_corr = np.nan
         if benchmark is not None:
             aligned = pd.concat([close.rename("asset"), benchmark.rename("benchmark")], axis=1).dropna()
             if len(aligned) >= 2:
                 relative_1m = ((aligned["asset"].iloc[-1] / aligned["asset"].iloc[max(0, len(aligned)-22)] - 1)
                                - (aligned["benchmark"].iloc[-1] / aligned["benchmark"].iloc[max(0, len(aligned)-22)] - 1)) * 100
+            aligned_returns = aligned.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+            if len(aligned_returns) >= 2:
+                asset_returns = aligned_returns["asset"]
+                benchmark_returns = aligned_returns["benchmark"]
+                benchmark_variance = float(benchmark_returns.var(ddof=1))
+                if np.isfinite(benchmark_variance) and benchmark_variance > 0:
+                    beta = float(asset_returns.cov(benchmark_returns) / benchmark_variance)
+                    annualized_alpha = float((asset_returns.mean() - beta * benchmark_returns.mean()) * 252 * 100)
+                active_returns = asset_returns - benchmark_returns
+                active_volatility = float(active_returns.std(ddof=1) * np.sqrt(252))
+                if np.isfinite(active_volatility) and active_volatility > 0:
+                    tracking_error = active_volatility * 100
+                    information_ratio = float(active_returns.mean() / active_returns.std(ddof=1) * np.sqrt(252))
+                if asset_returns.std(ddof=1) > 0 and benchmark_returns.std(ddof=1) > 0:
+                    benchmark_corr = float(asset_returns.corr(benchmark_returns))
+        downside_returns = returns.clip(upper=0)
+        downside_deviation = float(np.sqrt((downside_returns.pow(2)).mean()) * np.sqrt(252))
+        sharpe = (float(returns.mean() / returns.std(ddof=1) * np.sqrt(252))
+                  if len(returns) > 1 and returns.std(ddof=1) > 0 else np.nan)
+        sortino = (float(returns.mean() * 252 / downside_deviation)
+                   if downside_deviation > 0 else np.nan)
+        annualized_volatility = float(returns.std(ddof=1) * np.sqrt(252) * 100) if len(returns) > 1 else np.nan
+        calmar = (float((returns.mean() * 252) / abs(float(drawdown.min())))
+                  if float(drawdown.min()) < 0 else np.nan)
         rows.append({
             "Symbol": symbol,
             "Last Close": last,
@@ -276,8 +301,16 @@ def build_watchlist_performance(
             "3M Return %": trailing_return(66),
             "6M Return %": trailing_return(132),
             "1Y Return %": trailing_return(252),
-            "Annualized Volatility %": float(returns.std(ddof=1) * np.sqrt(252) * 100) if len(returns) > 1 else np.nan,
+            "Annualized Volatility %": annualized_volatility,
+            "Sharpe Ratio (Rf=0)": sharpe,
+            "Sortino Ratio (Rf=0)": sortino,
+            "Calmar Ratio": calmar,
             "Maximum Drawdown %": float(drawdown.min() * 100),
+            "Beta vs Benchmark": float(beta) if pd.notna(beta) else np.nan,
+            "Annualized Alpha vs Benchmark %": float(annualized_alpha) if pd.notna(annualized_alpha) else np.nan,
+            "Tracking Error %": float(tracking_error) if pd.notna(tracking_error) else np.nan,
+            "Information Ratio": float(information_ratio) if pd.notna(information_ratio) else np.nan,
+            "Return Correlation vs Benchmark": float(benchmark_corr) if pd.notna(benchmark_corr) else np.nan,
             "RSI 14": rsi_value,
             "Above MA20": bool(last > close.tail(20).mean()) if len(close) >= 20 else None,
             "Above MA50": bool(last > close.tail(50).mean()) if len(close) >= 50 else None,
