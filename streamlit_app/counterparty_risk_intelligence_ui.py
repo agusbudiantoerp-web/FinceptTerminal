@@ -10,6 +10,7 @@ from counterparty_risk_intelligence import (
     summarize_counterparty_exposure,
     build_xva_stress_scenarios,
     evaluate_counterparty_concentration_limits,
+    xva_sensitivity_analysis,
 )
 
 
@@ -74,16 +75,17 @@ def counterparty_risk_intelligence_page():
             wrong_way = wrong_way_risk_stress(profile, ee_multiplier, pd_multiplier, lgd_uplift)
             counterparty_summary = summarize_counterparty_exposure(netting)
             stress_scenarios = build_xva_stress_scenarios(profile)
+            sensitivity = xva_sensitivity_analysis(profile)
             st.session_state["ulil_cpty_results"] = (
                 netting, xva_profile, xva_summary, wrong_way,
-                counterparty_summary, stress_scenarios
+                counterparty_summary, stress_scenarios, sensitivity
             )
             st.success("Counterparty and XVA analysis completed.")
         except Exception as exc:
             st.error(f"Analysis failed: {type(exc).__name__}: {exc}")
 
     if "ulil_cpty_results" in st.session_state:
-        netting, xva_profile, summary, wrong_way, counterparty_summary, stress_scenarios = st.session_state["ulil_cpty_results"]
+        netting, xva_profile, summary, wrong_way, counterparty_summary, stress_scenarios, sensitivity = st.session_state["ulil_cpty_results"]
         st.subheader("Counterparty exposure dashboard")
         cols = st.columns(4)
         cols[0].metric("Current exposure", f"{netting.current_exposure.sum():,.0f}")
@@ -124,6 +126,16 @@ def counterparty_risk_intelligence_page():
         st.download_button("EXPORT XVA SCENARIO LADDER CSV",
                            stress_scenarios.to_csv(index=False).encode(),
                            "ulil_xva_stress_scenarios.csv", "text/csv")
+        st.subheader("One-factor XVA sensitivity analysis")
+        sensitivity_metric = st.selectbox("Sensitivity output", ["Net XVA", "CVA", "DVA", "FVA"],
+                                          key="ulil_xva_sensitivity_metric")
+        sensitivity_chart = sensitivity.pivot(index="Multiplier", columns="Factor", values=sensitivity_metric)
+        st.line_chart(sensitivity_chart)
+        st.dataframe(sensitivity, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT XVA SENSITIVITY CSV",
+                           sensitivity.to_csv(index=False).encode(),
+                           "ulil_xva_sensitivity.csv", "text/csv")
+        st.caption("One-factor shocks are applied independently to supplied exposure, default probability, LGD and funding-spread inputs. Probability and LGD shocks are capped at 100%; this is a sensitivity grid, not a calibrated joint scenario.")
         st.subheader("Configured wrong-way risk stress")
         base_cva = float(wrong_way.base_cva.sum())
         stressed_cva = float(wrong_way.stressed_cva.sum())
