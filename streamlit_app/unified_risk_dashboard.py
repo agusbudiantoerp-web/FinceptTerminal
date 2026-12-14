@@ -141,11 +141,11 @@ def stress_test_by_position(
     grid["P&L Impact"] = grid["Market Value"] * grid["Shock %"] / 100.0
     grid["Stressed Market Value"] = grid["Market Value"] + grid["P&L Impact"]
     detail = grid[["Scenario", "Currency", "Symbol", "Market Value", "Shock %", "P&L Impact", "Stressed Market Value"]]
-    summary = detail.groupby(["Scenario", "Currency"], as_index=False).agg(
-        Base Market Value=("Market Value", "sum"),
-        P&L Impact=("P&L Impact", "sum"),
-        Stressed Market Value=("Stressed Market Value", "sum"),
-    )
+    summary = detail.groupby(["Scenario", "Currency"], as_index=False).agg({
+        "Market Value": "sum",
+        "P&L Impact": "sum",
+        "Stressed Market Value": "sum",
+    }).rename(columns={"Market Value": "Base Market Value"})
     summary["Return %"] = np.where(
         summary["Base Market Value"] > 0,
         summary["P&L Impact"] / summary["Base Market Value"] * 100.0,
