@@ -66,6 +66,44 @@ def portfolio_volatility_attribution(weights, covariance, assets):
         "Risk Contribution (%)": component / volatility * 100.0})
 
 
+
+def portfolio_historical_cvar_attribution(weights, asset_returns, confidence=0.95, assets=None):
+    """Allocate empirical portfolio CVaR to assets using common portfolio-tail observations.
+
+    Signed component contributions sum to portfolio CVaR; negative values identify
+    positions that hedge the realized portfolio tail in the supplied sample.
+    """
+    w = np.asarray(weights, dtype=float)
+    returns = np.asarray(asset_returns, dtype=float)
+    names = list(assets) if assets is not None else [f"Asset {i + 1}" for i in range(len(w))]
+    if w.ndim != 1 or returns.ndim != 2 or returns.shape[1] != len(w) or len(names) != len(w):
+        raise ValueError("Weights, return matrix and asset labels must have matching dimensions.")
+    if len(returns) < 2 or not np.isfinite(w).all() or not np.isfinite(returns).all():
+        raise ValueError("CVaR attribution requires at least two finite return observations.")
+    if (w < 0).any() or not np.isclose(w.sum(), 1.0, rtol=1e-8, atol=1e-8):
+        raise ValueError("CVaR attribution weights must be non-negative and sum to one.")
+    if (returns <= -1).any():
+        raise ValueError("Asset returns must be greater than -100%.")
+    if not np.isfinite(confidence) or not 0 < confidence < 1:
+        raise ValueError("CVaR confidence must be strictly between zero and one.")
+    portfolio_losses = -(returns @ w)
+    threshold = float(np.quantile(portfolio_losses, confidence, method="linear"))
+    tail = portfolio_losses >= threshold
+    if not tail.any():
+        raise ValueError("No portfolio-tail observations are available for CVaR attribution.")
+    component = -w * returns[tail].mean(axis=0)
+    cvar = float(portfolio_losses[tail].mean())
+    if not np.isfinite(component).all() or not np.isfinite(cvar):
+        raise ValueError("CVaR attribution produced non-finite values.")
+    return pd.DataFrame({
+        "Asset": names,
+        "Weight": w,
+        "Component CVaR": component,
+        "Tail Risk Contribution (%)": component / cvar * 100.0 if cvar != 0 else np.nan,
+        "Tail Observations": int(tail.sum()),
+    })
+
+
 def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: int=252,
         risk_free_rate: float=0.03, min_weight: float=0.0, max_weight: float=0.35,
         shrinkage: float=0.10, frontier_points: int=15, candidates: int=4000,
@@ -203,6 +241,10 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
         portfolio_volatility_attribution(w, cov, assets).assign(Strategy=name)
         for name, w in strategies.items()
     ], ignore_index=True)[["Strategy", "Asset", "Weight", "Component Volatility", "Risk Contribution (%)"]]
+    cvar_attribution = pd.concat([
+        portfolio_historical_cvar_attribution(w, r.to_numpy(dtype=float), cvar_confidence, assets).assign(Strategy=name)
+        for name, w in strategies.items()
+    ], ignore_index=True)[["Strategy", "Asset", "Weight", "Component CVaR", "Tail Risk Contribution (%)", "Tail Observations"]]
     current=None
     if aligned_current is not None:
         cw=aligned_current
@@ -217,7 +259,7 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
                  "post_trade_weights":target}
     frontier_frame=pd.DataFrame(frontier)
     return {"assets":assets,"observations":len(data),"annualized_expected_returns":pd.DataFrame({"Asset":assets,"Expected Return":mu}),
-       "covariance":pd.DataFrame(cov,index=assets,columns=assets),"allocations":allocations,"risk_attribution":risk_attribution,
+       "covariance":pd.DataFrame(cov,index=assets,columns=assets),"allocations":allocations,"risk_attribution":risk_attribution,"cvar_attribution":cvar_attribution,
        "frontier":frontier_frame,"min_vol_weights":min_w,"max_sharpe_weights":maxs_w,"risk_parity_weights":rp.x,
        "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage,
        "cvar":cvar_result}
@@ -366,6 +408,14 @@ def institutional_portfolio_optimization_page():
             st.metric("Reconciled component volatility", f'{risk_view["Component Volatility"].sum():.2%}')
             st.caption("Euler component volatility sums to portfolio volatility; contribution shares can be negative for hedging positions.")
             st.download_button("EXPORT EULER RISK ATTRIBUTION", result["risk_attribution"].to_csv(index=False).encode(), "ulil_portfolio_euler_risk_attribution.csv", "text/csv")
+            st.subheader("Historical CVaR contribution by strategy")
+            cvar_strategy = st.selectbox("CVaR attribution strategy", list(result["cvar_attribution"]["Strategy"].drop_duplicates()), key="ulil_optimizer_cvar_attribution_strategy")
+            cvar_view = result["cvar_attribution"].loc[result["cvar_attribution"]["Strategy"] == cvar_strategy].drop(columns=["Strategy"])
+            st.dataframe(cvar_view, use_container_width=True, hide_index=True)
+            cvar_total = float(cvar_view["Component CVaR"].sum())
+            st.metric("Reconciled historical CVaR", f"{cvar_total:.3%} per observation")
+            st.caption("Asset components use the same portfolio-tail observations and reconcile additively to empirical CVaR. Negative components identify sample hedges; this is an ex-post historical decomposition, not a forecast.")
+            st.download_button("EXPORT HISTORICAL CVaR ATTRIBUTION", result["cvar_attribution"].to_csv(index=False).encode(), "ulil_portfolio_historical_cvar_attribution.csv", "text/csv")
             st.subheader("Portfolio handoff — Risk Cockpit & Backtesting")
             strategy_name = st.selectbox("Allocation to hand off", list(result["allocations"]["Strategy"]), key="ulil_optimizer_handoff_strategy")
             selected = result["allocations"].set_index("Strategy").loc[strategy_name, assets].to_dict()
