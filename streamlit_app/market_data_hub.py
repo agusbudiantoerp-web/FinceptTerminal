@@ -189,29 +189,31 @@ def normalize_uploaded_history(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
             data[column] = pd.to_numeric(data[column], errors="coerce")
     for column in ["Open", "High", "Low", "Close"]:
         data[column] = data[column.lower()]
+    ohlc = data[["Open", "High", "Low", "Close"]]
     invalid = (
         data["Date"].isna() | data["Symbol"].isna() | data["Symbol"].eq("") |
-        data[["Open", "High", "Low", "Close"]].isna().any(axis=1) |
-        (data[["Open", "High", "Low", "Close"]] <= 0).any(axis=1) |
+        ohlc.isna().any(axis=1) |
+        ~np.isfinite(ohlc.to_numpy(dtype=float)).all(axis=1) |
+        (ohlc <= 0).any(axis=1) |
         (data["High"] < data[["Open", "Low", "Close"]].max(axis=1)) |
         (data["Low"] > data[["Open", "High", "Close"]].min(axis=1))
     )
     if "volume" in data.columns:
-        invalid |= data["volume"].notna() & (data["volume"] < 0)
+        volume = data["volume"]
+        invalid |= volume.notna() & (
+            ~np.isfinite(volume.fillna(0).to_numpy(dtype=float)) | (volume < 0)
+        )
+    if "adj_close" in data.columns:
+        adjusted = data["adj_close"]
+        invalid |= adjusted.notna() & (
+            ~np.isfinite(adjusted.fillna(0).to_numpy(dtype=float)) | (adjusted <= 0)
+        )
     rejected = int(invalid.sum())
     data = data.loc[~invalid].copy()
     if data.empty:
         raise ValueError("No valid OHLCV rows remain after date, price and OHLC checks.")
     data["Volume"] = data["volume"] if "volume" in data.columns else np.nan
-    if "adj_close" in data.columns:
-        invalid_adj = data["adj_close"].notna() & ((data["adj_close"] <= 0) | ~np.isfinite(data["adj_close"]))
-        if invalid_adj.any():
-            data = data.loc[~invalid_adj].copy()
-        data["Adj Close"] = data["adj_close"]
-    else:
-        data["Adj Close"] = data["Close"]
-    if data.empty:
-        raise ValueError("No valid OHLCV rows remain after adjusted-close checks.")
+    data["Adj Close"] = data["adj_close"] if "adj_close" in data.columns else data["Close"]
     data = data[["Date", "Symbol", "Open", "High", "Low", "Close", "Adj Close", "Volume"]]
     duplicates = int(data.duplicated(["Date", "Symbol"], keep="last").sum())
     data = data.drop_duplicates(["Date", "Symbol"], keep="last").sort_values(["Date", "Symbol"])

@@ -117,6 +117,27 @@ class UploadedMarketHistoryTests(unittest.TestCase):
         self.assertEqual(bars["Symbol"].tolist(), ["GOOD"])
         self.assertIn("rejected invalid rows: 1", diagnostics.iloc[0]["Message"])
 
+    def test_rejects_nonfinite_ohlc_and_volume_with_accurate_diagnostics(self):
+        source = pd.DataFrame([
+            {"date": "2026-01-02", "symbol": "GOOD", "open": 100, "high": 110, "low": 95, "close": 105, "volume": 10},
+            {"date": "2026-01-03", "symbol": "BAD_PRICE", "open": 100, "high": float("inf"), "low": 95, "close": 105, "volume": 10},
+            {"date": "2026-01-04", "symbol": "BAD_VOLUME", "open": 100, "high": 110, "low": 95, "close": 105, "volume": float("inf")},
+        ])
+        bars, diagnostics = normalize_uploaded_history(source)
+        self.assertEqual(bars["Symbol"].tolist(), ["GOOD"])
+        self.assertIn("rejected invalid rows: 2", diagnostics.iloc[0]["Message"])
+        self.assertEqual(diagnostics.iloc[0]["Status"], "PARTIAL")
+
+    def test_invalid_adjusted_close_is_included_in_rejected_row_count(self):
+        source = pd.DataFrame([
+            {"date": "2026-01-02", "symbol": "GOOD", "open": 100, "high": 110, "low": 95, "close": 105, "adj_close": 104},
+            {"date": "2026-01-03", "symbol": "BAD_ADJ", "open": 100, "high": 110, "low": 95, "close": 105, "adj_close": float("inf")},
+        ])
+        bars, diagnostics = normalize_uploaded_history(source)
+        self.assertEqual(bars["Symbol"].tolist(), ["GOOD"])
+        self.assertIn("rejected invalid rows: 1", diagnostics.iloc[0]["Message"])
+        self.assertEqual(diagnostics.iloc[0]["Status"], "PARTIAL")
+
     def test_requires_ohlc_columns(self):
         with self.assertRaisesRegex(ValueError, "missing required columns"):
             normalize_uploaded_history(pd.DataFrame([{"date": "2026-01-02", "close": 100}]))
