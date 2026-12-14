@@ -294,6 +294,17 @@ def rolling_performance_analytics(nav: pd.DataFrame, window: int = 63,
         active = p - b
         te = active.rolling(window, min_periods=window).std(ddof=1) * np.sqrt(periods_per_year)
         out["Rolling Beta"] = p.rolling(window, min_periods=window).cov(b) / b.rolling(window, min_periods=window).var(ddof=1).replace(0, np.nan)
+        rolling_covariance = p.rolling(window, min_periods=window).cov(b)
+        benchmark_variance = b.rolling(window, min_periods=window).var(ddof=1)
+        portfolio_variance = p.rolling(window, min_periods=window).var(ddof=1)
+        rolling_beta = rolling_covariance / benchmark_variance.replace(0, np.nan)
+        portfolio_excess = p.rolling(window, min_periods=window).mean() - rf
+        benchmark_excess = b.rolling(window, min_periods=window).mean() - rf
+        rolling_alpha_period = portfolio_excess - rolling_beta * benchmark_excess
+        out["Rolling Jensen Alpha"] = rolling_alpha_period * periods_per_year
+        residual_variance = (portfolio_variance - rolling_covariance.pow(2) / benchmark_variance.replace(0, np.nan)).clip(lower=0)
+        residual_volatility = np.sqrt(residual_variance) * np.sqrt(periods_per_year)
+        out["Rolling Appraisal Ratio"] = out["Rolling Jensen Alpha"] / residual_volatility.replace(0, np.nan)
         out["Rolling Tracking Error"] = te
         out["Rolling Information Ratio"] = active.rolling(window, min_periods=window).mean() * periods_per_year / te.replace(0, np.nan)
         pg = (1 + p).rolling(window, min_periods=window).apply(lambda x: float(np.prod(x)), raw=True)
