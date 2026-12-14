@@ -298,7 +298,6 @@ def build_option_strategy_payoff(
     return curve, summary
 
 def _option_strategy_payoff_panel(spot: float):
-with tabs[4]:
     st.markdown("Build a multi-leg option strategy and inspect expiry P&L. Premiums are entered per underlying unit; all results include the contract multiplier.")
     default_legs = pd.DataFrame([
         {"OptionType": "Call", "Side": "Long", "Strike": float(spot), "Quantity": 1.0, "Premium": 5.0},
