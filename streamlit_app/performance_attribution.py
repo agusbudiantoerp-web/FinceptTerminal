@@ -305,6 +305,11 @@ def rolling_performance_analytics(nav: pd.DataFrame, window: int = 63,
         residual_variance = (portfolio_variance - rolling_covariance.pow(2) / benchmark_variance.replace(0, np.nan)).clip(lower=0)
         residual_volatility = np.sqrt(residual_variance) * np.sqrt(periods_per_year)
         out["Rolling Appraisal Ratio"] = out["Rolling Jensen Alpha"] / residual_volatility.replace(0, np.nan)
+
+        out["Rolling Treynor Ratio"] = (portfolio_excess * periods_per_year) / rolling_beta.replace(0, np.nan)
+        benchmark_volatility = b.rolling(window, min_periods=window).std(ddof=1) * np.sqrt(periods_per_year)
+        rolling_sharpe = (portfolio_excess / p.rolling(window, min_periods=window).std(ddof=1).replace(0, np.nan)) * np.sqrt(periods_per_year)
+        out["Rolling Modigliani M2"] = risk_free_rate + rolling_sharpe * benchmark_volatility
         out["Rolling Tracking Error"] = te
         out["Rolling Information Ratio"] = active.rolling(window, min_periods=window).mean() * periods_per_year / te.replace(0, np.nan)
         pg = (1 + p).rolling(window, min_periods=window).apply(lambda x: float(np.prod(x)), raw=True)
