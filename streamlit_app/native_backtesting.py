@@ -280,6 +280,17 @@ def summarize_walk_forward_windows(rows: list[dict]) -> tuple[pd.DataFrame, dict
             }
         output.append({"Metric": label, **stats})
     returns = pd.to_numeric(frame.get("Test return", pd.Series(dtype=float)), errors="coerce").dropna()
+    sharpe_values = pd.to_numeric(frame.get("Test Sharpe", pd.Series(dtype=float)), errors="coerce").dropna()
+    drawdowns = pd.to_numeric(frame.get("Test max drawdown", pd.Series(dtype=float)), errors="coerce").dropna()
+    median_return = float(returns.median()) if len(returns) else None
+    lower_quartile_mean = (
+        float(returns.nsmallest(max(1, int(math.ceil(len(returns) * 0.25)))).mean())
+        if len(returns) else None
+    )
+    return_iqr = float(returns.quantile(0.75) - returns.quantile(0.25)) if len(returns) else None
+    median_abs_deviation = (
+        float((returns - median_return).abs().median()) if len(returns) else None
+    )
     summary = {
         "windows": int(len(frame)),
         "return_observations": int(len(returns)),
@@ -287,10 +298,22 @@ def summarize_walk_forward_windows(rows: list[dict]) -> tuple[pd.DataFrame, dict
         "negative_return_windows": int((returns < 0).sum()),
         "flat_return_windows": int((returns == 0).sum()),
         "positive_window_rate": float((returns > 0).mean()) if len(returns) else None,
-        "median_test_return": float(returns.median()) if len(returns) else None,
+        "median_test_return": median_return,
         "worst_test_return": float(returns.min()) if len(returns) else None,
         "best_test_return": float(returns.max()) if len(returns) else None,
+        "worst_quartile_mean_return": lower_quartile_mean,
+        "test_return_iqr": return_iqr,
+        "test_return_median_abs_deviation": median_abs_deviation,
+        "positive_sharpe_windows": int((sharpe_values > 0).sum()),
+        "positive_sharpe_window_rate": float((sharpe_values > 0).mean()) if len(sharpe_values) else None,
+        "median_test_sharpe": float(sharpe_values.median()) if len(sharpe_values) else None,
+        "worst_test_drawdown": float(drawdowns.min()) if len(drawdowns) else None,
+        "median_test_drawdown": float(drawdowns.median()) if len(drawdowns) else None,
     }
+    numeric_summary = [value for value in summary.values()
+                       if isinstance(value, (int, float)) and not isinstance(value, bool)]
+    if not all(math.isfinite(float(value)) for value in numeric_summary):
+        raise ValueError("Walk-forward consistency diagnostics contain non-finite values.")
     return pd.DataFrame(output), summary
 
 def _native_backtest_call(command: str, payload: dict, timeout: int = 600):
