@@ -118,6 +118,59 @@ def native_mna_structuring_page():
             st.json(result, expanded=True)
             st.caption("Probability-weighted discounted contingent consideration. Actual earnout definitions, accounting treatment, tax, disputes and enforceability require transaction-specific review.")
 
+    with tab2:
+        st.divider()
+        st.subheader("Tiered earnout — multiple performance outcomes")
+        st.caption("Model mutually exclusive performance tiers. Probabilities must sum to 100%; payments are discounted to present value.")
+        with st.form("native_mna_tiered_earnout_form"):
+            e1, e2, e3 = st.columns(3)
+            with e1:
+                tier1_threshold = st.number_input("Tier 1 metric threshold", min_value=0.0, value=50000000.0, step=1000000.0)
+                tier1_payment = st.number_input("Tier 1 payment", min_value=0.0, value=5000000.0, step=500000.0)
+                tier1_probability = st.number_input("Tier 1 probability (%)", min_value=0.0, max_value=100.0, value=25.0, step=1.0)
+            with e2:
+                tier2_threshold = st.number_input("Tier 2 metric threshold", min_value=0.0, value=75000000.0, step=1000000.0)
+                tier2_payment = st.number_input("Tier 2 payment", min_value=0.0, value=12000000.0, step=500000.0)
+                tier2_probability = st.number_input("Tier 2 probability (%)", min_value=0.0, max_value=100.0, value=45.0, step=1.0)
+            with e3:
+                tier3_threshold = st.number_input("Tier 3 metric threshold", min_value=0.0, value=100000000.0, step=1000000.0)
+                tier3_payment = st.number_input("Tier 3 payment", min_value=0.0, value=20000000.0, step=500000.0)
+                tier3_probability = st.number_input("Tier 3 probability (%)", min_value=0.0, max_value=100.0, value=30.0, step=1.0)
+            tier_metric = st.selectbox("Tiered earnout metric", ["revenue", "ebitda", "net_income", "users", "custom"], key="tiered_earnout_metric")
+            tier_base_price = st.number_input("Base consideration", min_value=0.0, value=100000000.0, step=1000000.0)
+            tier_discount = st.number_input("Tiered earnout discount rate (%)", min_value=0.0, max_value=100.0, value=10.0, step=0.5)
+            tier_years = st.number_input("Payment year", min_value=1, max_value=20, value=2)
+            run_tiered = st.form_submit_button("VALUE THREE-TIER EARNOUT", type="primary", use_container_width=True)
+        if run_tiered:
+            probabilities = [tier1_probability, tier2_probability, tier3_probability]
+            if abs(sum(probabilities) - 100.0) > 0.01:
+                st.error("Tier probabilities must sum to 100%.")
+            elif not (tier1_threshold <= tier2_threshold <= tier3_threshold):
+                st.error("Metric thresholds must be in ascending order.")
+            else:
+                try:
+                    engine = EarnoutCalculator(discount_rate=tier_discount / 100.0)
+                    tiers = [{"threshold": tier1_threshold, "payment": tier1_payment}, {"threshold": tier2_threshold, "payment": tier2_payment}, {"threshold": tier3_threshold, "payment": tier3_payment}]
+                    result = engine.tiered_earnout(tier_base_price, tier_metric, tiers, [p / 100.0 for p in probabilities])
+                    discounted = []
+                    expected_pv = 0.0
+                    for tier, probability in zip(tiers, probabilities):
+                        pv = tier["payment"] / ((1 + tier_discount / 100.0) ** tier_years)
+                        expected = pv * probability / 100.0
+                        expected_pv += expected
+                        discounted.append({"Metric threshold": tier["threshold"], "Payment": tier["payment"], "Probability (%)": probability, "Present value": pv, "Probability-weighted PV": expected, "Payment year": tier_years})
+                    result["discounted_tier_analysis"] = discounted
+                    result["expected_earnout_present_value"] = expected_pv
+                    result["total_expected_consideration_pv"] = tier_base_price + expected_pv
+                    a, b, d = st.columns(3)
+                    a.metric("EXPECTED EARNOUT PV", f"{expected_pv:,.2f}")
+                    b.metric("EXPECTED TOTAL CONSIDERATION", f"{tier_base_price + expected_pv:,.2f}")
+                    d.metric("MAXIMUM CONTINGENT PAYMENT", f"{max(t["payment"] for t in tiers):,.2f}")
+                    st.dataframe(pd.DataFrame(discounted), use_container_width=True, hide_index=True)
+                    st.download_button("DOWNLOAD TIERED EARNOUT CSV", pd.DataFrame(discounted).to_csv(index=False).encode("utf-8"), file_name="mna_tiered_earnout.csv", mime="text/csv", use_container_width=True)
+                    st.caption("Tier probabilities are mutually exclusive outcomes. Validate contractual definitions and correlation before transaction use.")
+                except Exception as exc:
+                    st.error(f"Tiered earnout engine: {type(exc).__name__}: {exc}")
     with tab3:
         with st.form("native_mna_payment_form"):
             c1, c2 = st.columns(2)
