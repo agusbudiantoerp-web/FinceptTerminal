@@ -779,7 +779,7 @@
     {
       "name": "Institutional Futures, Forwards & Commodity Derivatives Intelligence",
       "category": "Derivatives & Commodity Markets",
-      "scope": "Cost-of-carry fair futures valuation with risk-free rate, storage cost, convenience yield and income yield; market basis, fair-value premium/discount, contango/backwardation classification; futures long/short P&L and notional exposure; initial/maintenance margin and margin-call diagnostics; calendar spread and tenor analysis; portfolio P&L aggregation; futures price shock scenarios; CSV templates and exports; simplified deterministic carry and margin assumptions, no live exchange feeds, delivery/quality/location basis, SPAN offsets, clearing or execution",
+      "scope": "Cost-of-carry fair futures valuation with risk-free rate, storage cost, convenience yield and income yield; market basis, fair-value premium/discount, contango/backwardation classification; futures long/short P&L and notional exposure; initial/maintenance margin and margin-call diagnostics; calendar spread and tenor analysis; portfolio P&L aggregation; futures price shock scenarios; CSV templates and exports; simplified deterministic carry and margin assumptions, no live exchange feeds, delivery/quality/location basis, SPAN offsets, clearing or execution; uploaded multi-contract futures term-structure diagnostics with maturity sorting, adjacent calendar spreads, tenor-normalized log implied carry, carry-slope changes, front-to-back curve state, validation and CSV exports; missing tenors are not interpolated",
       "status": "implemented"
     },
     {
