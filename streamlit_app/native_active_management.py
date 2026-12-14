@@ -48,6 +48,51 @@ def _fetch_aligned(history_fn, portfolio_symbol: str, benchmark_symbol: str, per
     return returns["portfolio"].astype(float).tolist(), returns["benchmark"].astype(float).tolist(), None
 
 
+def calculate_active_return_diagnostics(portfolio_returns, benchmark_returns, annual_fee_bps=0.0, annualization=252):
+    """Calculate net and gross relative-return diagnostics from aligned daily returns."""
+    if isinstance(annualization, (bool, np.bool_)) or annualization not in (250, 252, 365):
+        raise ValueError("Annualization must be 250, 252 or 365.")
+    if isinstance(annual_fee_bps, (bool, np.bool_)):
+        raise ValueError("Annual fee must be numeric, finite and non-negative.")
+    try:
+        fee_bps = float(annual_fee_bps)
+        portfolio = np.asarray(portfolio_returns, dtype=float)
+        benchmark = np.asarray(benchmark_returns, dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Returns and annual fee must be numeric.") from exc
+    if not np.isfinite(fee_bps) or fee_bps < 0:
+        raise ValueError("Annual fee must be finite and non-negative.")
+    if portfolio.ndim != 1 or benchmark.ndim != 1 or len(portfolio) != len(benchmark):
+        raise ValueError("Portfolio and benchmark returns must be one-dimensional and equally sized.")
+    if len(portfolio) < 30:
+        raise ValueError("At least 30 aligned daily return observations are required.")
+    if not np.isfinite(portfolio).all() or not np.isfinite(benchmark).all():
+        raise ValueError("Returns must contain only finite values.")
+    if (portfolio <= -1).any() or (benchmark <= -1).any():
+        raise ValueError("Simple returns must be greater than -100%.")
+    gross = (1.0 + portfolio) / (1.0 + benchmark) - 1.0
+    net = (1.0 + portfolio - fee_bps / 10000.0 / annualization) / (1.0 + benchmark) - 1.0
+    gross_te = float(np.std(gross, ddof=1) * np.sqrt(annualization))
+    net_te = float(np.std(net, ddof=1) * np.sqrt(annualization))
+    net_mean = float(np.mean(net) * annualization)
+    wealth = np.cumprod(1.0 + net)
+    peaks = np.maximum.accumulate(np.concatenate(([1.0], wealth)))[1:]
+    drawdown = wealth / peaks - 1.0
+    return {
+        "observations": int(len(portfolio)),
+        "annualized_gross_active_return": float(np.mean(gross) * annualization),
+        "annualized_net_active_return": net_mean,
+        "annualized_tracking_error": gross_te,
+        "net_annualized_tracking_error": net_te,
+        "gross_information_ratio": float(np.mean(gross) * annualization / gross_te) if gross_te > 1e-15 else np.nan,
+        "net_information_ratio": float(net_mean / net_te) if net_te > 1e-15 else np.nan,
+        "net_active_hit_rate": float(np.mean(net > 0)),
+        "worst_net_active_day": float(np.min(net)),
+        "maximum_relative_drawdown": float(np.min(drawdown)),
+        "annual_management_fee_bps": fee_bps,
+        "annualization": annualization,
+    }
+
 def native_active_management_page(history_fn):
     st.title("NATIVE FINCEPT ACTIVE MANAGEMENT")
     st.caption("Native Fincept engine for active return, information ratio, tracking risk, value-added measurement and manager-selection analytics. No orders are routed.")
