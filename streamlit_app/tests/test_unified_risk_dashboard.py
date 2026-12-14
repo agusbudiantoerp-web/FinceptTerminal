@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from streamlit_app.unified_risk_dashboard import calculate_var_cvar, backtest_historical_var
+from streamlit_app.unified_risk_dashboard import calculate_var_cvar, backtest_historical_var, stress_test_by_position
 import unittest
 
 
@@ -72,3 +72,47 @@ class TestRollingHistoricalVaRBacktest(unittest.TestCase):
         frame, summary = backtest_historical_var(returns, window=60)
         self.assertEqual(len(frame), len(returns) - 60)
         self.assertEqual(summary["Backtest Observations"], len(frame))
+
+
+def _sample_positions():
+    return pd.DataFrame([
+        {"Currency": "USD", "Symbol": "AAA", "Market Value": 600.0},
+        {"Currency": "USD", "Symbol": "BBB", "Market Value": 400.0},
+        {"Currency": "IDR", "Symbol": "CCC", "Market Value": 1000.0},
+    ])
+
+
+def test_symbol_specific_stress_reconciles_by_currency():
+    shocks = pd.DataFrame([
+        {"Scenario": "Risk off", "Symbol": "AAA", "Shock %": -20.0},
+        {"Scenario": "Risk off", "Symbol": "BBB", "Shock %": -10.0},
+        {"Scenario": "Risk off", "Symbol": "CCC", "Shock %": 5.0},
+    ])
+    detail, summary = stress_test_by_position(_sample_positions(), shocks)
+    usd = summary.query("Scenario == 'Risk off' and Currency == 'USD'").iloc[0]
+    idr = summary.query("Scenario == 'Risk off' and Currency == 'IDR'").iloc[0]
+    assert usd["Base Market Value"] == pytest.approx(1000.0)
+    assert usd["P&L Impact"] == pytest.approx(-160.0)
+    assert usd["Stressed Market Value"] == pytest.approx(840.0)
+    assert idr["P&L Impact"] == pytest.approx(50.0)
+    assert len(detail) == 3
+
+
+def test_missing_symbol_shock_defaults_to_zero():
+    shocks = pd.DataFrame([{"Scenario": "Selective", "Symbol": "AAA", "Shock %": -10.0}])
+    detail, summary = stress_test_by_position(_sample_positions(), shocks)
+    bbb = detail.query("Symbol == 'BBB'").iloc[0]
+    assert bbb["Shock %"] == 0.0
+    assert bbb["P&L Impact"] == 0.0
+    assert summary["Base Market Value"].sum() == pytest.approx(2000.0)
+
+
+@pytest.mark.parametrize("shocks, message", [
+    (pd.DataFrame([{"Scenario": "X", "Symbol": "AAA", "Shock %": -101.0}]), "below -100%"),
+    (pd.DataFrame([{"Scenario": "X", "Symbol": "UNKNOWN", "Shock %": -10.0}]), "absent from valued positions"),
+    (pd.DataFrame([{"Scenario": "X", "Symbol": "AAA", "Shock %": -10.0},
+                   {"Scenario": "X", "Symbol": "AAA", "Shock %": -5.0}]), "only one shock"),
+])
+def test_invalid_stress_matrix_rejected(shocks, message):
+    with pytest.raises(ValueError, match=message):
+        stress_test_by_position(_sample_positions(), shocks)
