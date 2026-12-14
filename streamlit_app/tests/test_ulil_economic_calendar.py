@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock, patch
 from datetime import date
 
 import pandas as pd
@@ -136,6 +137,44 @@ class EconomicCalendarTests(unittest.TestCase):
         self.assertEqual(len(visible), 1)
         self.assertTrue(pd.notna(visible.iloc[0]["Historical surprise z-score"]))
         self.assertGreater(visible.iloc[0]["Historical surprise z-score"], 1.0)
+
+
+    @patch("streamlit_app.ulil_economic_calendar.requests.get")
+    def test_fred_release_dates_fetches_multiple_pages(self, mocked_get):
+        first_records = [
+            {"date": f"2026-01-{(i % 28) + 1:02d}", "release_name": f"Release {i}", "release_id": i}
+            for i in range(1000)
+        ]
+        second_records = [
+            {"date": "2026-02-01", "release_name": "Final release", "release_id": 1001}
+        ]
+        first = Mock(status_code=200)
+        first.json.return_value = {"release_dates": first_records}
+        second = Mock(status_code=200)
+        second.json.return_value = {"release_dates": second_records}
+        mocked_get.side_effect = [first, second]
+        from streamlit_app.ulil_economic_calendar import fetch_fred_release_dates
+        fetch_fred_release_dates.clear()
+        result = fetch_fred_release_dates("test-key", "2026-01-01", "2026-12-31")
+        self.assertEqual(len(result), 1001)
+        self.assertEqual(mocked_get.call_count, 2)
+        self.assertEqual(mocked_get.call_args_list[0].kwargs["params"]["offset"], 0)
+        self.assertEqual(mocked_get.call_args_list[1].kwargs["params"]["offset"], 1000)
+        fetch_fred_release_dates.clear()
+
+    @patch("streamlit_app.ulil_economic_calendar.requests.get")
+    def test_fred_release_dates_stops_after_short_page(self, mocked_get):
+        response = Mock(status_code=200)
+        response.json.return_value = {"release_dates": [
+            {"date": "2026-01-01", "release_name": "CPI", "release_id": 1}
+        ]}
+        mocked_get.return_value = response
+        from streamlit_app.ulil_economic_calendar import fetch_fred_release_dates
+        fetch_fred_release_dates.clear()
+        result = fetch_fred_release_dates("test-key", "2026-01-01", "2026-12-31")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(mocked_get.call_count, 1)
+        fetch_fred_release_dates.clear()
 
     def test_calendar_surprise_requires_expected_columns(self):
         from streamlit_app.ulil_economic_calendar import calculate_calendar_surprises

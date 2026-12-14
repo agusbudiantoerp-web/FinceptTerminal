@@ -152,25 +152,37 @@ def fetch_fred_release_dates(api_key: str, realtime_start: str, realtime_end: st
     """Fetch official FRED release dates for the selected real-time date window."""
     if not api_key or not api_key.strip():
         raise ValueError("FRED API key is required.")
-    response = requests.get(
-        FRED_RELEASE_DATES_URL,
-        params={
-            "api_key": api_key.strip(),
-            "file_type": "json",
-            "include_release_dates_with_no_data": "true",
-            "sort_order": "asc",
-            "limit": 1000,
-            "realtime_start": realtime_start,
-            "realtime_end": realtime_end,
-        },
-        timeout=30,
-    )
-    if response.status_code >= 400:
-        raise RuntimeError(f"FRED API returned HTTP {response.status_code}: {response.text[:300]}")
-    payload = response.json()
-    if "error_code" in payload:
-        raise RuntimeError(str(payload.get("error_message", "FRED API request failed")))
-    return normalize_release_dates(payload)
+    all_records = []
+    page_size = 1000
+    max_records = 10_000
+    for offset in range(0, max_records, page_size):
+        response = requests.get(
+            FRED_RELEASE_DATES_URL,
+            params={
+                "api_key": api_key.strip(),
+                "file_type": "json",
+                "include_release_dates_with_no_data": "true",
+                "sort_order": "asc",
+                "limit": page_size,
+                "offset": offset,
+                "realtime_start": realtime_start,
+                "realtime_end": realtime_end,
+            },
+            timeout=30,
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(f"FRED API returned HTTP {response.status_code}: {response.text[:300]}")
+        payload = response.json()
+        if not isinstance(payload, dict) or "error_code" in payload:
+            message = payload.get("error_message", "FRED API request failed") if isinstance(payload, dict) else "Invalid FRED response"
+            raise RuntimeError(str(message))
+        records = payload.get("release_dates", [])
+        if not isinstance(records, list):
+            raise RuntimeError("FRED API returned an invalid release_dates payload.")
+        all_records.extend(records)
+        if len(records) < page_size:
+            break
+    return normalize_release_dates({"release_dates": all_records})
 
 
 def calculate_calendar_surprises(frame: pd.DataFrame) -> pd.DataFrame:
