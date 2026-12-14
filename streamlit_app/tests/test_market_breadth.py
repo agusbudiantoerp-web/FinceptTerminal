@@ -92,6 +92,25 @@ class BreadthTimeSeriesTests(unittest.TestCase):
         self.assertEqual(int(result.iloc[-1]["New 52W Highs"]), 2)
         self.assertEqual(int(result.iloc[-1]["New 52W Lows"]), 0)
 
+    def test_calculates_new_high_low_differential_index_and_smoothing(self):
+        index = pd.date_range("2024-01-01", periods=262, freq="B")
+        rising = pd.Series(np.arange(100.0, 362.0), index=index)
+        falling = pd.Series(np.arange(362.0, 100.0, -1.0), index=index)
+        result = calculate_breadth_timeseries({"UP": rising, "DOWN": falling}, min_coverage=2)
+        last = result.iloc[-1]
+        self.assertEqual(float(last["New High-Low Differential"]), 0.0)
+        self.assertTrue(np.isnan(result.iloc[0]["10D Avg High-Low Differential"]))
+        self.assertTrue(np.isfinite(last["10D Avg High-Low Differential"]))
+        self.assertTrue(np.isnan(last["New High-Low Index %"]) or 0.0 <= last["New High-Low Index %"] <= 100.0)
+
+    def test_high_low_index_is_missing_when_no_full_year_is_available(self):
+        index = pd.date_range("2026-01-01", periods=40, freq="B")
+        prices = pd.Series(np.arange(100.0, 140.0), index=index)
+        result = calculate_breadth_timeseries({"A": prices, "B": prices * 1.1}, min_coverage=2)
+        self.assertTrue(result["New 52W Highs"].isna().all())
+        self.assertTrue(result["New 52W Lows"].isna().all())
+        self.assertTrue(result["New High-Low Index %"].isna().all())
+
     def test_rejects_invalid_coverage_and_empty_histories(self):
         with self.assertRaisesRegex(ValueError, "positive whole number"):
             calculate_breadth_timeseries({"A": pd.Series([1, 2])}, min_coverage=True)
