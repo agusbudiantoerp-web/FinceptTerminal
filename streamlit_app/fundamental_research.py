@@ -63,11 +63,44 @@ def build_fundamental_panel(income: pd.DataFrame | None, balance: pd.DataFrame |
             "ROA (%)": ratio(raw["Net Income"], raw["Total Assets"], 100),
             "ROE (%)": ratio(raw["Net Income"], raw["Equity"], 100),
             "Debt / Equity (x)": ratio(raw["Total Debt"], raw["Equity"]),
+            "Liabilities / Assets (%)": ratio(raw["Total Liabilities"], raw["Total Assets"], 100),
             "Current Ratio (x)": ratio(raw["Current Assets"], raw["Current Liabilities"]),
+            "Cash Ratio (x)": ratio(raw["Cash"], raw["Current Liabilities"]),
+            "Working Capital": (raw["Current Assets"] - raw["Current Liabilities"])
+                if np.isfinite(raw["Current Assets"]) and np.isfinite(raw["Current Liabilities"]) else np.nan,
+            "Net Debt": (raw["Total Debt"] - raw["Cash"])
+                if np.isfinite(raw["Total Debt"]) and np.isfinite(raw["Cash"]) else np.nan,
+            "Net Debt / EBITDA (x)": ratio(raw["Total Debt"] - raw["Cash"], raw["EBITDA"])
+                if np.isfinite(raw["Total Debt"]) and np.isfinite(raw["Cash"]) else np.nan,
+            "Operating Cash Flow / Net Income (x)": ratio(raw["Operating Cash Flow"], raw["Net Income"]),
+            "Operating Cash Flow / EBITDA (x)": ratio(raw["Operating Cash Flow"], raw["EBITDA"]),
             "FCF Margin (%)": ratio(raw["Free Cash Flow"], raw["Revenue"], 100),
         })
         rows.append({"Period": str(period), **metrics})
-    return pd.DataFrame(rows)
+    panel = pd.DataFrame(rows)
+    if panel.empty:
+        return panel
+    # Provider periods are sorted newest-first above. Compute changes against the
+    # immediately preceding available statement period, then restore that order.
+    ascending = panel.iloc[::-1].reset_index(drop=True)
+    for field, output in [
+        ("Revenue", "Revenue Growth vs Prior Period (%)"),
+        ("Net Income", "Net Income Growth vs Prior Period (%)"),
+        ("Free Cash Flow", "FCF Growth vs Prior Period (%)"),
+    ]:
+        prior = ascending[field].shift(1)
+        valid = ascending[field].notna() & prior.notna() & prior.ne(0)
+        values = pd.Series(np.nan, index=ascending.index, dtype=float)
+        values.loc[valid] = (ascending.loc[valid, field] / prior.loc[valid] - 1.0) * 100.0
+        ascending[output] = values
+    for field, output in [
+        ("Gross Margin (%)", "Gross Margin Change (pp)"),
+        ("Operating Margin (%)", "Operating Margin Change (pp)"),
+        ("Net Margin (%)", "Net Margin Change (pp)"),
+        ("FCF Margin (%)", "FCF Margin Change (pp)"),
+    ]:
+        ascending[output] = ascending[field].diff()
+    return ascending.iloc[::-1].reset_index(drop=True)
 
 
 def fundamental_research_page():
@@ -96,9 +129,15 @@ def fundamental_research_page():
         st.info("Tekan LOAD FINANCIAL STATEMENTS untuk mengambil data. Ketersediaan bergantung pada emiten dan provider.")
         return
     ratio_cols = ["Gross Margin (%)", "Operating Margin (%)", "Net Margin (%)", "ROA (%)",
-                  "ROE (%)", "Debt / Equity (x)", "Current Ratio (x)", "FCF Margin (%)"]
-    st.subheader("Financial quality ratios")
-    st.dataframe(panel[["Period"] + ratio_cols], use_container_width=True, hide_index=True)
+                  "ROE (%)", "Debt / Equity (x)", "Liabilities / Assets (%)",
+                  "Current Ratio (x)", "Cash Ratio (x)", "Net Debt / EBITDA (x)", "FCF Margin (%)"]
+    st.subheader("Financial quality & balance-sheet diagnostics")
+    st.dataframe(panel[["Period"] + [x for x in ratio_cols if x in panel]], use_container_width=True, hide_index=True)
+    trend_cols = ["Revenue Growth vs Prior Period (%)", "Net Income Growth vs Prior Period (%)",
+                  "FCF Growth vs Prior Period (%)", "Gross Margin Change (pp)",
+                  "Operating Margin Change (pp)", "Net Margin Change (pp)", "FCF Margin Change (pp)"]
+    st.subheader("Growth & margin trend")
+    st.dataframe(panel[["Period"] + [x for x in trend_cols if x in panel]], use_container_width=True, hide_index=True)
     st.subheader("Statement line items")
     line_cols = [x for x in ALIASES if x in panel.columns]
     st.dataframe(panel[["Period"] + line_cols], use_container_width=True, hide_index=True)
