@@ -68,10 +68,20 @@ class AIFactorDiscoveryTests(unittest.TestCase):
             self.assertAlmostEqual(metrics["transaction_cost_drag"], result["signal_curves"][name]["transaction_cost"].sum())
         self.assertEqual(result["transaction_cost_bps"], 12.0)
 
+
+    def test_walk_forward_rejects_invalid_transaction_costs(self):
+        for cost in [True, -1, 501, float("nan"), "invalid"]:
+            with self.subTest(cost=cost), self.assertRaises(ValueError):
+                run_walk_forward_factor_discovery(
+                    self.data, train_fraction=0.65, refit_every=20,
+                    min_train_size=200, transaction_cost_bps=cost
+                )
+
     def test_signal_evaluator_rejects_invalid_inputs(self):
         for actual, predicted, cost in [
             ([0.1], [], 10), ([float("nan")], [0.1], 10),
             ([0.1], [0.2], 501), ([0.1], [0.2], float("inf")),
+            ([0.1], [0.2], True), ([0.1], [0.2], "invalid"),
         ]:
             with self.subTest(actual=actual, predicted=predicted, cost=cost), self.assertRaises(ValueError):
                 evaluate_long_flat_signal(actual, predicted, cost)
