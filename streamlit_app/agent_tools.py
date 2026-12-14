@@ -145,3 +145,69 @@ def verify_tool_audit(events: list[dict]) -> bool:
             return False
         previous = supplied_hash
     return True
+
+
+
+def _audit_db_path(db_path=None) -> str:
+    import os
+    from pathlib import Path
+    if db_path is not None:
+        path = str(db_path)
+    else:
+        path = os.environ.get("ULIL_AGENT_DB_PATH", "").strip()
+        if not path:
+            path = str(Path(__file__).resolve().parent / ".ulil_agent_runs.sqlite3")
+    if path != ":memory:":
+        Path(path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def save_tool_audit(events: list[dict], db_path=None) -> int:
+    """Persist a verified audit chain in the local agent SQLite database."""
+    import json
+    import sqlite3
+    if not verify_tool_audit(events):
+        raise ValueError("Refusing to persist an invalid tool audit chain.")
+    payload = json.dumps(events, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    if len(payload.encode("utf-8")) > 1_000_000:
+        raise ValueError("Tool audit export exceeds the 1 MB safety limit.")
+    connection = sqlite3.connect(_audit_db_path(db_path), timeout=15)
+    try:
+        connection.execute("PRAGMA busy_timeout=15000")
+        connection.execute("""CREATE TABLE IF NOT EXISTS agent_tool_audit (
+            audit_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""")
+        connection.execute("""INSERT INTO agent_tool_audit(audit_id,payload,updated_at)
+            VALUES('default',?,?) ON CONFLICT(audit_id) DO UPDATE SET
+            payload=excluded.payload, updated_at=excluded.updated_at""",
+            (payload, datetime.now(timezone.utc).isoformat()))
+        connection.commit()
+    finally:
+        connection.close()
+    return len(events)
+
+
+def load_tool_audit(db_path=None) -> list[dict]:
+    """Load the persisted audit chain; corrupted or tampered data is rejected."""
+    import json
+    import sqlite3
+    path = _audit_db_path(db_path)
+    connection = sqlite3.connect(path, timeout=15)
+    try:
+        connection.execute("PRAGMA busy_timeout=15000")
+        connection.execute("""CREATE TABLE IF NOT EXISTS agent_tool_audit (
+            audit_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""")
+        row = connection.execute(
+            "SELECT payload FROM agent_tool_audit WHERE audit_id='default'").fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        return []
+    try:
+        events = json.loads(row[0])
+    except (TypeError, ValueError):
+        raise ValueError("Stored tool audit is not valid JSON.")
+    if not verify_tool_audit(events):
+        raise ValueError("Stored tool audit failed its SHA-256 integrity check.")
+    return events
