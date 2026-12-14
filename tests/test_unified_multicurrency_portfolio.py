@@ -103,14 +103,14 @@ def test_institutional_nav_uses_one_explicit_cash_source_without_double_counting
     result = build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date())
     nav = build_institutional_nav_bridge(
         "FX_CASH_LEDGER", result["oms_cash"], result["fx_cash_market_value"],
-        250000.0, "IDR", result["cash_reconciliation"],
+        250000.0, "IDR", result["cash_reconciliation"], result["fx_base_cash"],
     )
     assert nav["selected_cash"] == pytest.approx(151000.0)
     assert nav["omitted_alternative_cash"] == pytest.approx(1000.0)
     assert nav["nav"] == pytest.approx(401000.0)
     assert nav["double_counting_prevented"] is True
     assert nav["nav_control_status"] == "CONTROLLED"
-    assert nav["cash_reconciliation_difference"] == pytest.approx(-150000.0)
+    assert nav["cash_reconciliation_difference"] == pytest.approx(0.0)
     assert nav["components"].iloc[-1]["NAV Weight (%)"] == pytest.approx(100.0)
 
 
@@ -127,7 +127,7 @@ def test_institutional_nav_can_select_oms_cash_and_reject_invalid_inputs():
 
 
 def test_institutional_nav_requires_review_when_cash_ledgers_do_not_match():
-    nav = build_institutional_nav_bridge("OMS_LEDGER", 1200.0, 1000.0, 250000.0, "IDR", "CASH_MISMATCH")
+    nav = build_institutional_nav_bridge("OMS_LEDGER", 1200.0, 151000.0, 250000.0, "IDR", "CASH_MISMATCH", 1000.0)
     assert nav["nav_control_status"] == "REVIEW_REQUIRED"
     assert nav["cash_reconciliation_difference"] == pytest.approx(200.0)
 
@@ -136,3 +136,20 @@ def test_institutional_nav_marks_unchecked_reconciliation_for_review():
     nav = build_institutional_nav_bridge("FX_CASH_LEDGER", 1000.0, 1000.0, 250000.0, "IDR")
     assert nav["cash_reconciliation"] == "NOT_CHECKED"
     assert nav["nav_control_status"] == "REVIEW_REQUIRED"
+
+
+def test_nav_cash_difference_uses_only_base_currency_cash_not_total_fx_cash():
+    oms, fx, rates = sample()
+    result = build_unified_multicurrency_view(oms, fx, rates, pd.Timestamp("2026-12-12").date())
+    nav = build_institutional_nav_bridge(
+        "FX_CASH_LEDGER", result["oms_cash"], result["fx_cash_market_value"],
+        250000.0, "IDR", result["cash_reconciliation"], result["fx_base_cash"],
+    )
+    assert result["fx_cash_market_value"] == pytest.approx(151000.0)
+    assert result["fx_base_cash"] == pytest.approx(1000.0)
+    assert nav["cash_reconciliation_difference"] == pytest.approx(0.0)
+
+
+def test_nav_cash_difference_is_none_when_fx_base_cash_not_supplied():
+    nav = build_institutional_nav_bridge("OMS_LEDGER", 1000.0, 151000.0, 250000.0, "IDR")
+    assert nav["cash_reconciliation_difference"] is None
