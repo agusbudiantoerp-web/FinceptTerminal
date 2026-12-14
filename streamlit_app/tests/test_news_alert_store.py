@@ -1,20 +1,103 @@
-import tempfile,unittest
+import tempfile
+import unittest
 from pathlib import Path
+
 import pandas as pd
-from streamlit_app.news_alert_store import add_news_alert_rule,evaluate_news_alert_rules,list_news_alert_events,list_news_alert_rules,remove_news_alert_rule,set_news_alert_enabled
+
+from streamlit_app.news_alert_store import (
+    add_news_alert_rule, evaluate_news_alert_rules, list_news_alert_events,
+    list_news_alert_rules, remove_news_alert_rule, set_news_alert_enabled,
+)
+
+
 class NewsAlertStoreTests(unittest.TestCase):
- def setUp(self): self.tmp=tempfile.TemporaryDirectory(); self.db=Path(self.tmp.name)/"news.sqlite3"
- def tearDown(self): self.tmp.cleanup()
- def test_rules_persist_and_duplicates_are_idempotent(self):
-  a=add_news_alert_rule("central bank",self.db); b=add_news_alert_rule(" CENTRAL   BANK ",self.db); self.assertEqual(a,b); self.assertEqual(len(list_news_alert_rules(self.db)),1)
- def test_events_persist_and_deduplicate_refreshes(self):
-  add_news_alert_rule("downgrade",self.db); f=pd.DataFrame([{"Headline":"Rating downgrade announced","URL":"https://example.com/a","Published":"2026-12-13T10:00:00Z"}]); self.assertEqual(len(evaluate_news_alert_rules(f,self.db)),1); self.assertTrue(evaluate_news_alert_rules(f,self.db).empty); self.assertEqual(len(list_news_alert_events(db_path=self.db)),1)
- def test_disabled_then_reenabled_rule(self):
-  i=add_news_alert_rule("sanctions",self.db); f=pd.DataFrame([{"Headline":"New sanctions announced"}]); set_news_alert_enabled(i,False,self.db); self.assertTrue(evaluate_news_alert_rules(f,self.db).empty); set_news_alert_enabled(i,True,self.db); self.assertEqual(len(evaluate_news_alert_rules(f,self.db)),1)
- def test_delete_cascades_history(self):
-  i=add_news_alert_rule("rate hike",self.db); evaluate_news_alert_rules(pd.DataFrame([{"Headline":"Rate hike expected"}]),self.db); self.assertTrue(remove_news_alert_rule(i,self.db)); self.assertTrue(list_news_alert_events(db_path=self.db).empty)
- def test_validation(self):
-  with self.assertRaises(ValueError):add_news_alert_rule("x",self.db)
-  with self.assertRaises(ValueError):evaluate_news_alert_rules(pd.DataFrame(),self.db)
-  with self.assertRaises(ValueError):list_news_alert_events(True,self.db)
-if __name__=="__main__":unittest.main()
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Path(self.tmp.name) / "news.sqlite3"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_rules_persist_and_duplicates_are_idempotent(self):
+        a = add_news_alert_rule("central bank", self.db)
+        b = add_news_alert_rule(" CENTRAL   BANK ", self.db)
+        self.assertEqual(a, b)
+        self.assertEqual(len(list_news_alert_rules(self.db)), 1)
+
+    def test_events_persist_and_deduplicate_refreshes(self):
+        add_news_alert_rule("downgrade", self.db)
+        frame = pd.DataFrame([{
+            "Headline": "Rating downgrade announced",
+            "URL": "https://example.com/a",
+            "Published": "2026-12-13T10:00:00Z",
+        }])
+        self.assertEqual(len(evaluate_news_alert_rules(frame, self.db)), 1)
+        self.assertTrue(evaluate_news_alert_rules(frame, self.db).empty)
+        self.assertEqual(len(list_news_alert_events(db_path=self.db)), 1)
+
+    def test_canonical_url_dedupes_publication_format_changes(self):
+        add_news_alert_rule("central bank", self.db)
+        first = pd.DataFrame([{
+            "Headline": "Central bank holds rates",
+            "URL": "HTTPS://Example.COM/story?id=1#section",
+            "Published": "2026-12-13T10:00:00Z",
+        }])
+        refreshed = first.copy()
+        refreshed.loc[0, "URL"] = "https://example.com/story?id=1"
+        refreshed.loc[0, "Published"] = "2026-12-13 10:00:00+00:00"
+        self.assertEqual(len(evaluate_news_alert_rules(first, self.db)), 1)
+        self.assertTrue(evaluate_news_alert_rules(refreshed, self.db).empty)
+        self.assertEqual(len(list_news_alert_events(db_path=self.db)), 1)
+
+    def test_missing_values_do_not_crash_or_create_empty_events(self):
+        add_news_alert_rule("markets", self.db)
+        frame = pd.DataFrame([
+            {"Headline": pd.NA, "URL": pd.NA, "Published": pd.NA},
+            {"Headline": "Markets rally", "URL": pd.NA, "Published": pd.NA},
+        ])
+        result = evaluate_news_alert_rules(frame, self.db)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]["URL"], "")
+
+    def test_unsafe_urls_are_not_persisted_as_clickable_links(self):
+        add_news_alert_rule("sanctions", self.db)
+        frame = pd.DataFrame([{
+            "Headline": "Sanctions announced", "URL": "javascript:alert(1)",
+        }])
+        result = evaluate_news_alert_rules(frame, self.db)
+        self.assertEqual(result.iloc[0]["URL"], "")
+        self.assertEqual(list_news_alert_events(db_path=self.db).iloc[0]["URL"], "")
+
+    def test_disabled_then_reenabled_rule(self):
+        rule_id = add_news_alert_rule("sanctions", self.db)
+        frame = pd.DataFrame([{"Headline": "New sanctions announced"}])
+        set_news_alert_enabled(rule_id, False, self.db)
+        self.assertTrue(evaluate_news_alert_rules(frame, self.db).empty)
+        set_news_alert_enabled(rule_id, True, self.db)
+        self.assertEqual(len(evaluate_news_alert_rules(frame, self.db)), 1)
+
+    def test_delete_cascades_history(self):
+        rule_id = add_news_alert_rule("rate hike", self.db)
+        evaluate_news_alert_rules(
+            pd.DataFrame([{"Headline": "Rate hike expected"}]), self.db
+        )
+        self.assertTrue(remove_news_alert_rule(rule_id, self.db))
+        self.assertTrue(list_news_alert_events(db_path=self.db).empty)
+
+    def test_validation(self):
+        with self.assertRaises(ValueError):
+            add_news_alert_rule("x", self.db)
+        with self.assertRaises(ValueError):
+            evaluate_news_alert_rules(pd.DataFrame(), self.db)
+        with self.assertRaises(ValueError):
+            list_news_alert_events(True, self.db)
+        with self.assertRaises(ValueError):
+            list_news_alert_events(1.5, self.db)
+        with self.assertRaises(ValueError):
+            set_news_alert_enabled(1.5, True, self.db)
+        with self.assertRaises(ValueError):
+            remove_news_alert_rule(True, self.db)
+
+
+if __name__ == "__main__":
+    unittest.main()
