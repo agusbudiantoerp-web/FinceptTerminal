@@ -6,6 +6,76 @@ import plotly.graph_objects as go
 import streamlit as st
 
 
+
+
+def calculate_curve_key_rate_risk(tenors, zero_rates, cashflow_times, cashflows, shocks_bps=None, bump_bps=1.0):
+    """Reprice deterministic cash flows under single-node and user-defined curve shocks."""
+    t = np.asarray(tenors, dtype=float)
+    z = np.asarray(zero_rates, dtype=float)
+    cf_t = np.asarray(cashflow_times, dtype=float)
+    cf = np.asarray(cashflows, dtype=float)
+    if t.ndim != 1 or z.ndim != 1 or len(t) != len(z) or len(t) < 2:
+        raise ValueError("Curve tenors and rates must be matching 1-D arrays with at least two nodes.")
+    if cf_t.ndim != 1 or cf.ndim != 1 or len(cf_t) != len(cf) or len(cf_t) == 0:
+        raise ValueError("Cash-flow times and amounts must be matching non-empty arrays.")
+    if not all(np.isfinite(x).all() for x in (t, z, cf_t, cf)):
+        raise ValueError("Curve and cash-flow inputs must be finite.")
+    if np.any(t <= 0) or np.any(np.diff(t) <= 0) or np.any(cf_t <= 0) or np.any(cf < 0) or cf.sum() <= 0:
+        raise ValueError("Tenors and cash-flow times must be positive, tenors strictly increasing, and cash flows non-negative.")
+    if not np.isfinite(bump_bps) or bump_bps <= 0:
+        raise ValueError("Bump size must be positive and finite.")
+
+    def price(rates):
+        return float(np.sum(cf * np.exp(-np.interp(cf_t, t, rates) * cf_t)))
+
+    base = price(z)
+    if not np.isfinite(base) or base <= 0:
+        raise ValueError("Base curve price must be positive and finite.")
+    bump = bump_bps / 10000.0
+    rows = []
+    for i, node in enumerate(t):
+        up_rates = z.copy()
+        down_rates = z.copy()
+        up_rates[i] += bump
+        down_rates[i] -= bump
+        up, down = price(up_rates), price(down_rates)
+        rows.append({
+            "Key tenor (years)": float(node),
+            "Key rate duration": float((down - up) / (2.0 * base * bump)),
+            "Key rate DV01": float((down - up) / 2.0),
+            "Up-shock price": up,
+            "Down-shock price": down,
+        })
+    parallel_up, parallel_down = price(z + bump), price(z - bump)
+    parallel_duration = (parallel_down - parallel_up) / (2.0 * base * bump)
+    convexity = (parallel_up + parallel_down - 2.0 * base) / (base * bump * bump)
+    shocks = shocks_bps or {}
+    shock_vector = np.zeros(len(t), dtype=float)
+    for key, value in shocks.items():
+        try:
+            tenor, shock = float(key), float(value)
+        except (TypeError, ValueError):
+            raise ValueError("Shock keys must be curve tenors and values must be bps.")
+        matches = np.flatnonzero(np.isclose(t, tenor, rtol=0, atol=1e-8))
+        if len(matches) != 1:
+            raise ValueError(f"Shock tenor {tenor:g} is not an exact curve node.")
+        if not np.isfinite(shock):
+            raise ValueError("Shock values must be finite.")
+        shock_vector[matches[0]] = shock / 10000.0
+    shocked = price(z + shock_vector)
+    return {
+        "base_price": base,
+        "shocked_price": shocked,
+        "scenario_pnl": shocked - base,
+        "scenario_return_pct": (shocked / base - 1.0) * 100.0,
+        "parallel_duration": float(parallel_duration),
+        "parallel_convexity": float(convexity),
+        "key_rates": rows,
+        "shock_nodes_bps": {str(float(k)): float(v) for k, v in shocks.items()},
+        "method": "Continuous zero-rate discounting; linear interpolation; central 1 bp parallel and single-node bumps.",
+    }
+
+
 def quantlib_suite_page():
     st.title("QUANTITATIVE FINANCE & YIELD CURVE SUITE")
     st.caption("Transparent curve construction and fixed-income risk analytics. This is a lightweight analytical suite, not the QuantLib C++ library.")
@@ -78,4 +148,28 @@ def quantlib_suite_page():
     cashflow_frame = pd.DataFrame({"Time (years)":times,"Cash flow":cashflows,"Zero rate (%)":zero_at_t*100,"Discount factor":dfs,"Present value":pv})
     st.dataframe(cashflow_frame,use_container_width=True,hide_index=True)
     st.download_button("EXPORT CURVE & CASH FLOWS CSV",cashflow_frame.to_csv(index=False).encode("utf-8"),"quant_curve_cashflows.csv","text/csv")
-    st.warning("Simplified continuous-compounding zero curve, linear zero-rate interpolation, periodic coupon schedule and parallel 1 bp shock. No bootstrapping from deposits/swaps/bonds, day-count calendars, business-day adjustment, accrued interest, convexity calibration, stochastic rates, swaps, CDS, or calibration engine.")
+    st.subheader("Key-Rate Duration, Convexity & Curve Scenario Lab")
+    st.caption("Reprices bond cash flows under individual 1 bp curve-node bumps and user-defined node shocks.")
+    shock_raw = st.text_area("Curve shocks by exact tenor node · JSON · basis points", '{ "1": -25, "2": -15, "5": 10, "10": 20 }', height=90, key="ql_key_rate_shocks")
+    if st.button("CALCULATE KEY-RATE RISK & SCENARIO", type="primary", key="ql_run_key_rate"):
+        try:
+            shocks = json.loads(shock_raw)
+            if not isinstance(shocks, dict):
+                raise ValueError("Curve shocks must be a JSON object keyed by exact curve tenor.")
+            st.session_state["ql_curve_risk"] = calculate_curve_key_rate_risk(tenors, zeros, times, cashflows, shocks_bps=shocks)
+        except (json.JSONDecodeError, ValueError) as exc:
+            st.error(f"Curve risk input error: {exc}")
+    risk = st.session_state.get("ql_curve_risk")
+    if risk:
+        q1, q2, q3, q4 = st.columns(4)
+        q1.metric("BASE CURVE PV", f"{risk['base_price']:,.4f}")
+        q2.metric("SHOCKED CURVE PV", f"{risk['shocked_price']:,.4f}")
+        q3.metric("SCENARIO P&L", f"{risk['scenario_pnl']:,.4f}", f"{risk['scenario_return_pct']:.3f}%")
+        q4.metric("PARALLEL DURATION", f"{risk['parallel_duration']:.4f}")
+        st.metric("PARALLEL CONVEXITY", f"{risk['parallel_convexity']:.4f}")
+        key_frame = pd.DataFrame(risk["key_rates"])
+        st.dataframe(key_frame, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT KEY-RATE RISK CSV", key_frame.to_csv(index=False).encode("utf-8"), "ulil_key_rate_risk.csv", "text/csv")
+        st.download_button("EXPORT CURVE SCENARIO JSON", json.dumps(risk, indent=2).encode("utf-8"), "ulil_curve_scenario.json", "application/json")
+        st.caption(risk["method"])
+    st.warning("Curve inputs remain user-supplied; interpolation is linear in zero rates and flat-extrapolates beyond the nodes. Key-rate bumps are central 1 bp single-node shifts; scenario shocks apply to exact supplied tenor nodes. No market calibration, accrued interest, day-count/calendar engine, or live trading.")
