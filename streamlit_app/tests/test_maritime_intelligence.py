@@ -1,4 +1,5 @@
 import unittest
+import pandas as pd
 
 from streamlit_app.maritime_intelligence import build_port_name_query, normalize_wikidata_ports
 
@@ -43,6 +44,30 @@ class MaritimePortCatalogueTests(unittest.TestCase):
             build_port_name_query("Singapore", 101)
         with self.assertRaises(ValueError):
             normalize_wikidata_ports({}, True)
+
+    def test_geojson_uses_longitude_latitude_order_and_safe_properties(self):
+        from streamlit_app.maritime_intelligence import ports_to_geojson
+        frame = normalize_wikidata_ports({"results": {"bindings": [{
+            "port": {"value": "https://www.wikidata.org/entity/Q123"},
+            "portLabel": {"value": "Port of Singapore"},
+            "countryLabel": {"value": "Singapore"},
+            "coord": {"value": "Point(103.8 1.26)"},
+            "unlocode": {"value": "SGSIN"}
+        }]}})
+        payload = ports_to_geojson(frame)
+        self.assertEqual(payload["type"], "FeatureCollection")
+        self.assertEqual(payload["features"][0]["geometry"]["coordinates"], [103.8, 1.26])
+        self.assertEqual(payload["features"][0]["properties"]["unlocode"], "SGSIN")
+        self.assertTrue(payload["features"][0]["properties"]["source_url"].startswith("https://www.wikidata.org/"))
+
+    def test_geojson_rejects_missing_columns_and_unsafe_source_url(self):
+        from streamlit_app.maritime_intelligence import ports_to_geojson
+        with self.assertRaises(ValueError):
+            ports_to_geojson(pd.DataFrame([{"Name": "Port"}]))
+        row = {"Name": "Port", "Country": "", "UN/LOCODE": "", "Latitude": 1,
+               "Longitude": 2, "Source": "Wikidata", "Wikidata URL": "javascript:alert(1)"}
+        payload = ports_to_geojson(pd.DataFrame([row]))
+        self.assertEqual(payload["features"][0]["properties"]["source_url"], "")
 
     def test_rejects_non_entity_urls(self):
         payload = {"results": {"bindings": [
