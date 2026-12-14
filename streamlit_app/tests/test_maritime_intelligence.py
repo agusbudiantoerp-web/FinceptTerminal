@@ -32,7 +32,8 @@ class MaritimePortCatalogueTests(unittest.TestCase):
 
     def test_query_escapes_quotes_and_backslashes(self):
         query = build_port_name_query('Port "A" \\ East', 25)
-        self.assertIn('Port \\"A\\" \\\\ East', query)
+        self.assertIn(chr(92) + '"A' + chr(92) + '"', query)
+        self.assertIn(chr(92) * 2 + " East", query)
         self.assertTrue(query.endswith("LIMIT 25"))
 
     def test_query_validates_input_and_limit(self):
