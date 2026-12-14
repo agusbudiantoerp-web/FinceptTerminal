@@ -16,6 +16,8 @@ import yfinance as yf
 
 from agent_workflow import (create_agent_run, record_agent_result, run_fingerprint, next_pending_agent,
                             export_agent_run, restore_agent_run, save_agent_run, list_agent_runs, load_agent_run)
+from agent_config import (DEFAULT_AGENT_PROFILES, validate_agent_profiles,
+                          export_agent_profiles, import_agent_profiles)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -203,21 +205,66 @@ def ai_research_desk_page():
 def ai_agents_page():
     st.title("AI AGENTS WORKSPACE")
     st.caption("Role-based research agents · Sequential execution · Checkpointed runs · Human review required")
-    roles = {
-        "Equity Analyst": "Analyze business model, financial quality, valuation inputs, competitive position and equity risks.",
-        "Macro Strategist": "Assess macro regime, rates, FX, commodities and transmission channels. Do not invent current macro releases.",
-        "News Intelligence Analyst": "Cluster supplied headlines, identify entities, event types, potential market transmission and items requiring verification.",
-        "Quant Risk Analyst": "Interpret supplied price-derived statistics, factor exposures, volatility, drawdown and model limitations.",
-        "Investment Committee": "Synthesize prior analyst notes into a balanced decision memo, challenge assumptions and identify unresolved diligence."
-    }
+    if "ai_agent_profiles" not in st.session_state:
+        st.session_state["ai_agent_profiles"] = [dict(item) for item in DEFAULT_AGENT_PROFILES]
+    try:
+        profiles = validate_agent_profiles(st.session_state["ai_agent_profiles"])
+    except ValueError:
+        profiles = [dict(item) for item in DEFAULT_AGENT_PROFILES]
+        st.session_state["ai_agent_profiles"] = profiles
+    roles = {item["name"]: item["mandate"] for item in profiles}
     symbol = st.text_input("Primary ticker / theme", "BBCA.JK", key="agent_symbol").strip().upper()
     task = st.text_area("Mission / research question",
         "Prepare a balanced research assessment, identify the most material risks and list the evidence still needed.",
         height=90, key="agent_mission")
     selected_roles = st.multiselect("Agents to activate", list(roles),
-        default=["Equity Analyst", "Quant Risk Analyst", "Investment Committee"], key="agent_roles")
-    st.markdown("#### Agent configuration")
-    st.caption("Customize the mandate for each selected specialist. Instructions become part of the run fingerprint, so changing a mandate starts a distinct research run.")
+        default=[name for name in ["Equity Analyst", "Quant Risk Analyst", "Investment Committee"] if name in roles],
+        key="agent_roles")
+    st.markdown("#### Agent persona library")
+    st.caption("Create, edit and exchange specialist personas. Profiles are validated and exported as JSON; they do not grant arbitrary code or trading permissions.")
+    with st.expander("ADD CUSTOM AGENT PERSONA", expanded=False):
+        with st.form("add_agent_persona_form", clear_on_submit=True):
+            custom_name = st.text_input("Agent name", max_chars=48)
+            custom_mandate = st.text_area("Agent mandate", max_chars=2000, height=100)
+            add_profile = st.form_submit_button("ADD PERSONA")
+        if add_profile:
+            try:
+                candidate = validate_agent_profiles([*profiles, {"name": custom_name, "mandate": custom_mandate}])
+                st.session_state["ai_agent_profiles"] = candidate
+                st.success("Persona added. Select it in Agents to activate.")
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+    with st.expander("EDIT / REMOVE AGENT PERSONAS", expanded=False):
+        edited_profiles = []
+        for index, profile in enumerate(profiles):
+            col_name, col_mandate = st.columns([1, 2])
+            with col_name:
+                edited_name = st.text_input("Name", profile["name"], key=f"agent_profile_name_{index}")
+            with col_mandate:
+                edited_mandate = st.text_area("Mandate", profile["mandate"], height=90, key=f"agent_profile_mandate_{index}")
+            edited_profiles.append({"name": edited_name, "mandate": edited_mandate})
+        remove_name = st.selectbox("Remove persona (optional)", ["— Keep all —", *[x["name"] for x in profiles]], key="remove_agent_profile")
+        if st.button("SAVE PERSONA LIBRARY", key="save_agent_profiles"):
+            try:
+                if remove_name != "— Keep all —":
+                    edited_profiles = [x for x in edited_profiles if x["name"] != remove_name]
+                st.session_state["ai_agent_profiles"] = validate_agent_profiles(edited_profiles)
+                st.success("Persona library saved for this session.")
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+    profile_json = export_agent_profiles(profiles)
+    st.download_button("EXPORT AGENT PERSONAS (JSON)", profile_json, "ulil_agent_personas.json", "application/json")
+    profile_upload = st.file_uploader("IMPORT AGENT PERSONAS (JSON)", type=["json"], key="agent_profile_upload")
+    if profile_upload is not None and st.button("IMPORT PERSONA LIBRARY", key="import_agent_profiles"):
+        try:
+            st.session_state["ai_agent_profiles"] = import_agent_profiles(profile_upload.getvalue())
+            st.success("Persona library imported.")
+            st.rerun()
+        except ValueError as exc:
+            st.error(f"Import rejected: {exc}")
+    st.markdown("#### Active agent mandates")
     role_instructions = {}
     for role in selected_roles:
         role_instructions[role] = st.text_area(
