@@ -89,6 +89,9 @@ class BreadthTimeSeriesTests(unittest.TestCase):
         index = pd.date_range("2024-01-01", periods=253, freq="B")
         prices = pd.Series(np.arange(100.0, 353.0), index=index)
         result = calculate_breadth_timeseries({"A": prices, "B": prices * 2}, min_coverage=2)
+        self.assertEqual(int(result.iloc[-1]["New 52W Highs"]), 2)
+        self.assertEqual(int(result.iloc[-1]["New 52W Lows"]), 0)
+
     def test_adds_daily_participation_percentages_and_advance_decline_ratio(self):
         index = pd.date_range("2026-01-01", periods=3, freq="B")
         histories = {
@@ -104,9 +107,6 @@ class BreadthTimeSeriesTests(unittest.TestCase):
         self.assertAlmostEqual(last["% Unchanged"], 25.0)
         self.assertAlmostEqual(last["Advance-Decline Ratio"], 2.0)
         self.assertEqual(int(last["Return Coverage"]), 4)
-
-        self.assertEqual(int(result.iloc[-1]["New 52W Highs"]), 2)
-        self.assertEqual(int(result.iloc[-1]["New 52W Lows"]), 0)
 
     def test_calculates_new_high_low_differential_index_and_smoothing(self):
         index = pd.date_range("2024-01-01", periods=262, freq="B")
