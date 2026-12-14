@@ -6,6 +6,30 @@ import plotly.express as px
 import streamlit as st
 
 
+
+def _downside_risk_metrics(returns: pd.Series, daily_risk_free: float, annualization: int) -> dict:
+    """Historical downside metrics from daily simple returns; losses shown as positive magnitudes."""
+    values = returns.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("Downside risk inputs must be finite.")
+    excess = values - daily_risk_free
+    downside = np.minimum(excess, 0.0)
+    downside_deviation = float(np.sqrt(np.mean(np.square(downside))) * np.sqrt(annualization))
+    annualized_excess_return = float(np.mean(excess) * annualization)
+    sortino = annualized_excess_return / downside_deviation if downside_deviation > 1e-12 else np.nan
+    cutoff = float(np.quantile(values, 0.05))
+    tail = values[values <= cutoff]
+    var_95 = -cutoff * 100.0
+    es_95 = -float(np.mean(tail)) * 100.0
+    wealth = np.cumprod(1.0 + values)
+    peaks = np.maximum.accumulate(wealth)
+    drawdown = wealth / peaks - 1.0
+    ulcer = float(np.sqrt(np.mean(np.square(drawdown))) * 100.0)
+    return {"Downside Deviation %": downside_deviation * 100.0,
+            "Sortino Ratio": float(sortino), "Historical VaR 95% Loss %": var_95,
+            "Historical ES 95% Loss %": es_95, "Ulcer Index %": ulcer}
+
+
 def calculate_strategy_attribution(returns: pd.DataFrame, weights, benchmark: str | None = None,
                                   annualization: int = 252, risk_free_rate: float = 0.0) -> dict:
     """Performance and arithmetic contribution attribution for a fixed-weight strategy portfolio."""
@@ -82,6 +106,8 @@ def calculate_strategy_attribution(returns: pd.DataFrame, weights, benchmark: st
                         "Tracking Error %":tracking*100,
                         "Information Ratio":float(active.mean()*annualization/tracking) if tracking>1e-12 else np.nan,
                         "Beta":beta,"Annualized Alpha %":alpha*100 if np.isfinite(alpha) else np.nan})
+        row.update(_downside_risk_metrics(r, rf_daily, annualization))
+        row["Calmar Ratio"] = cagr / abs(float(dd.min())) if abs(float(dd.min())) > 1e-12 else np.nan
         rows.append(row)
     contribution_daily=strat.mul(w,axis=1)
     arithmetic_contrib=contribution_daily.sum()
@@ -101,6 +127,8 @@ def calculate_strategy_attribution(returns: pd.DataFrame, weights, benchmark: st
                "CAGR %":portfolio_cagr*100,"Annualized Volatility %":portfolio_vol*100,
                "Sharpe":portfolio_sharpe,"Max Drawdown %":float(portfolio_dd.min())*100,
                "Hit Rate %":float((port>0).mean()*100)}
+    portfolio.update(_downside_risk_metrics(port, rf_daily, annualization))
+    portfolio["Calmar Ratio"] = portfolio_cagr / abs(float(portfolio_dd.min())) if abs(float(portfolio_dd.min())) > 1e-12 else np.nan
     if benchmark_returns is not None:
         active=port-benchmark_returns
         tracking=float(active.std(ddof=1)*np.sqrt(annualization))
