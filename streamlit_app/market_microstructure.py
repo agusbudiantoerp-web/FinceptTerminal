@@ -172,8 +172,10 @@ def parse_orderbook_ladder(upload) -> tuple[pd.DataFrame, pd.DataFrame]:
             raise ValueError("Crossed depth-ladder snapshots are not allowed.")
         bid_size, ask_size = float(bid["Size"].sum()), float(ask["Size"].sum())
         bid_notional, ask_notional = float(bid["Notional"].sum()), float(ask["Notional"].sum())
+        top_bid_size, top_ask_size = float(bid.iloc[0]["Size"]), float(ask.iloc[0]["Size"])
         mid = best_bid / 2 + best_ask / 2
         total_notional = bid_notional + ask_notional
+        top_size = top_bid_size + top_ask_size
         summaries.append({
             "Symbol": symbol, "Timestamp": timestamp, "Best Bid": best_bid, "Best Ask": best_ask,
             "MidPrice": mid, "Spread": best_ask - best_bid,
@@ -183,8 +185,8 @@ def parse_orderbook_ladder(upload) -> tuple[pd.DataFrame, pd.DataFrame]:
             "Bid Notional": bid_notional, "Ask Notional": ask_notional,
             "Total Depth Notional": bid_notional + ask_notional,
             "Depth Imbalance": (bid_notional - ask_notional) / total_notional if total_notional else np.nan,
-            "Microprice": (best_ask * bid_size + best_bid * ask_size) / (bid_size + ask_size)
-                          if bid_size + ask_size else mid,
+            "Microprice": (best_ask * top_bid_size + best_bid * top_ask_size) / top_size
+                          if top_size else mid,
             "Bid Levels": len(bid), "Ask Levels": len(ask),
         })
     summary = pd.DataFrame(summaries)
