@@ -209,6 +209,61 @@ def summarize_surface(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     return surface, pd.DataFrame(term_rows).sort_values("DTE")
 
 
+
+def summarize_delta_skew(frame: pd.DataFrame, target_delta: float = 0.25) -> pd.DataFrame:
+    """Summarize ATM and 25-delta risk reversal/butterfly by expiry.
+
+    Uses supplied/model European deltas and IVs; nearest observed contracts are
+    selected without interpolation. Missing wings remain NaN rather than being
+    fabricated.
+    """
+    try:
+        target = float(target_delta)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Target delta must be finite and between 0 and 0.5.") from None
+    if not math.isfinite(target) or not 0 < target <= 0.5:
+        raise ValueError("Target delta must be finite and between 0 and 0.5.")
+    required = {"Expiry", "DTE", "OptionType", "Moneyness", "IV (%)", "Delta"}
+    if not isinstance(frame, pd.DataFrame) or not required.issubset(frame.columns):
+        raise ValueError("Delta skew requires Expiry, DTE, OptionType, Moneyness, IV (%) and Delta.")
+    data = frame.copy()
+    data["Expiry"] = pd.to_datetime(data["Expiry"], errors="coerce")
+    for column in ("DTE", "Moneyness", "IV (%)", "Delta"):
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data["OptionType"] = data["OptionType"].astype(str).str.strip().str.title()
+    valid = (
+        data["Expiry"].notna()
+        & np.isfinite(data["DTE"]) & (data["DTE"] > 0)
+        & np.isfinite(data["Moneyness"]) & (data["Moneyness"] > 0)
+        & np.isfinite(data["IV (%)"]) & (data["IV (%)"] > 0)
+        & np.isfinite(data["Delta"]) & data["OptionType"].isin(["Call", "Put"])
+    )
+    data = data.loc[valid]
+    rows = []
+    for expiry, group in data.groupby("Expiry", sort=True):
+        calls = group[group["OptionType"] == "Call"].copy()
+        puts = group[group["OptionType"] == "Put"].copy()
+        atm = group.iloc[(group["Moneyness"] - 1.0).abs().argmin()] if not group.empty else None
+        call25 = calls.iloc[(calls["Delta"] - target).abs().argmin()] if not calls.empty else None
+        put25 = puts.iloc[(puts["Delta"] + target).abs().argmin()] if not puts.empty else None
+        call_iv = float(call25["IV (%)"]) if call25 is not None else np.nan
+        put_iv = float(put25["IV (%)"]) if put25 is not None else np.nan
+        atm_iv = float(atm["IV (%)"]) if atm is not None else np.nan
+        rr = call_iv - put_iv if np.isfinite(call_iv) and np.isfinite(put_iv) else np.nan
+        bf = (call_iv + put_iv) / 2.0 - atm_iv if np.isfinite(call_iv) and np.isfinite(put_iv) and np.isfinite(atm_iv) else np.nan
+        rows.append({
+            "Expiry": expiry, "DTE": float(group["DTE"].median()),
+            "ATM IV (%)": atm_iv, "25D Call IV (%)": call_iv,
+            "25D Put IV (%)": put_iv, "25D Risk Reversal (pp)": rr,
+            "25D Butterfly (pp)": bf,
+            "Call Delta Used": float(call25["Delta"]) if call25 is not None else np.nan,
+            "Put Delta Used": float(put25["Delta"]) if put25 is not None else np.nan,
+        })
+    return pd.DataFrame(rows).sort_values("DTE").reset_index(drop=True) if rows else pd.DataFrame(
+        columns=["Expiry", "DTE", "ATM IV (%)", "25D Call IV (%)", "25D Put IV (%)",
+                 "25D Risk Reversal (pp)", "25D Butterfly (pp)", "Call Delta Used", "Put Delta Used"]
+    )
+
 def build_option_strategy_payoff(
     legs: pd.DataFrame,
     spot: float,
@@ -488,6 +543,12 @@ def derivatives_intelligence_page():
             skew["Put-Call IV Spread (pp)"] = skew["Put"] - skew["Call"]
         st.plotly_chart(px.line(expiry_frame, x="Moneyness", y="IV (%)", color="OptionType", markers=True, title="Volatility Skew by Moneyness", template="plotly_dark"), use_container_width=True)
         st.dataframe(skew, use_container_width=True, hide_index=True)
+        delta_skew = summarize_delta_skew(frame)
+        if not delta_skew.empty:
+            st.subheader("25-DELTA RISK REVERSAL & BUTTERFLY")
+            st.caption("Nearest observed contracts to +25Δ call and −25Δ put; no interpolation. Risk reversal = call IV − put IV; butterfly = wing-average IV − ATM IV. These are descriptive surface measures, not executable quotes.")
+            st.dataframe(delta_skew, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT DELTA SKEW SUMMARY", delta_skew.to_csv(index=False).encode(), "ulil_delta_skew_summary.csv", "text/csv")
     with tabs[3]:
         oi = frame.groupby(["Strike", "OptionType"], as_index=False).agg(OpenInterest=("OpenInterest", "sum"), Volume=("Volume", "sum"))
         st.plotly_chart(px.bar(oi, x="Strike", y="OpenInterest", color="OptionType", barmode="group", title="Open Interest by Strike", template="plotly_dark"), use_container_width=True)
