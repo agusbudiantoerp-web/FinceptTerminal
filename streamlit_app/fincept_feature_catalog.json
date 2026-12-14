@@ -197,7 +197,7 @@
     {
       "name": "Maritime",
       "category": "Geopolitics",
-      "scope": "Vessel tracking, port activity and shipping flows",
+      "scope": "Vessel tracking, port activity and shipping flows; validated GeoJSON FeatureCollection export with WGS84 longitude/latitude ordering and allow-listed Wikidata source links for GIS interoperability",
       "status": "partial"
     },
     {
