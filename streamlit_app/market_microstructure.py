@@ -498,8 +498,9 @@ def market_microstructure_page():
     else:
         bars_upload = st.file_uploader("Upload OHLCV bars CSV", type=["csv"], key="micro_ohlcv")
     book_upload = st.file_uploader("Upload optional top-of-book snapshots CSV", type=["csv"], key="micro_book")
+    depth_upload = st.file_uploader("Upload optional multi-level depth ladder CSV", type=["csv"], key="micro_depth")
     trades_upload = st.file_uploader("Upload optional executed trade prints CSV", type=["csv"], key="micro_trades")
-    st.caption("CSV OHLCV: Date, Symbol, Open, High, Low, Close, Volume. Snapshot order book: Timestamp, Symbol, BidPrice, BidSize, AskPrice, AskSize. Trade prints: Timestamp, Symbol, Price, Size, Side (BUY/SELL).")
+    st.caption("CSV OHLCV: Date, Symbol, Open, High, Low, Close, Volume. Top-of-book: Timestamp, Symbol, BidPrice, BidSize, AskPrice, AskSize. Multi-level depth: Timestamp, Symbol, Side (BID/ASK), Level, Price, Size. Trade prints: Timestamp, Symbol, Price, Size, Side (BUY/SELL).")
     if data_mode == "Upload CSV" and bars_upload is None:
         st.info("Unggah OHLCV CSV atau pilih Yahoo Finance untuk memulai. Tanpa snapshot bid/ask, depth dan spread aktual tidak tersedia.")
         return
@@ -519,6 +520,15 @@ def market_microstructure_page():
                 book = all_book[all_book["Symbol"] == selected].copy()
             else:
                 st.warning("Snapshot order book tidak memuat simbol terpilih; panel order book dinonaktifkan.")
+        depth_ladder = None
+        depth_summary = None
+        if depth_upload is not None:
+            all_depth, all_depth_summary = parse_orderbook_ladder(depth_upload)
+            if selected in set(all_depth["Symbol"]):
+                depth_ladder = all_depth[all_depth["Symbol"] == selected].copy()
+                depth_summary = all_depth_summary[all_depth_summary["Symbol"] == selected].copy()
+            else:
+                st.warning("Depth ladder tidak memuat simbol terpilih; panel multi-level depth dinonaktifkan.")
         trades = None
         if trades_upload is not None:
             all_trades = parse_trade_prints(trades_upload)
@@ -536,8 +546,41 @@ def market_microstructure_page():
         cols[4].metric("LATEST RANGE", f"{m['Latest Intraday Range (%)']:.2f}%")
         tabs = st.tabs(["Order Book", "Trade Flow", "Volume Profile", "Liquidity & Volatility", "Stress & Impact", "Data Export"])
         with tabs[0]:
+            if depth_ladder is not None and not depth_ladder.empty:
+                latest_depth = depth_summary.iloc[-1]
+                dcols = st.columns(5)
+                dcols[0].metric("BEST BID", f"{latest_depth['Best Bid']:,.5f}")
+                dcols[1].metric("BEST ASK", f"{latest_depth['Best Ask']:,.5f}")
+                dcols[2].metric("MULTI-LEVEL SPREAD", f"{latest_depth['Spread (bps)']:.2f} bps")
+                dcols[3].metric("TOTAL DISPLAYED DEPTH", f"{latest_depth['Total Depth']:,.2f}")
+                dcols[4].metric("DEPTH IMBALANCE", f"{latest_depth['Depth Imbalance']:.3f}" if np.isfinite(latest_depth["Depth Imbalance"]) else "—")
+                st.metric("LEVEL-1 MICROPRICE", f"{latest_depth['Microprice']:,.5f}",
+                          f"Mid {latest_depth['MidPrice']:,.5f}")
+                selected_ts = st.selectbox("Depth snapshot", depth_summary["Timestamp"].astype(str).tolist(),
+                                           index=len(depth_summary)-1, key="micro_depth_snapshot")
+                snapshot = depth_ladder[depth_ladder["Timestamp"].astype(str) == selected_ts].copy()
+                bid_side = snapshot[snapshot["Side"].eq("BID")].sort_values("Level")
+                ask_side = snapshot[snapshot["Side"].eq("ASK")].sort_values("Level")
+                depth_fig = go.Figure()
+                depth_fig.add_trace(go.Scatter(x=bid_side["Price"], y=bid_side["Cumulative Depth"],
+                                               mode="lines+markers", name="Bid cumulative depth",
+                                               fill="tozeroy"))
+                depth_fig.add_trace(go.Scatter(x=ask_side["Price"], y=ask_side["Cumulative Depth"],
+                                               mode="lines+markers", name="Ask cumulative depth",
+                                               fill="tozeroy"))
+                depth_fig.update_layout(template="plotly_dark", title="Multi-Level Order Book Depth Ladder",
+                                        xaxis_title="Price", yaxis_title="Cumulative displayed size")
+                st.plotly_chart(depth_fig, use_container_width=True)
+                st.dataframe(snapshot[["Side", "Level", "Price", "Size", "Notional",
+                                       "Cumulative Depth", "Cumulative Notional"]],
+                             use_container_width=True, hide_index=True)
+                st.download_button("EXPORT MULTI-LEVEL DEPTH CSV",
+                                   depth_ladder.to_csv(index=False).encode("utf-8"),
+                                   "ulil_multi_level_depth.csv", "text/csv")
+                st.caption("Depth is only the explicitly uploaded snapshot. It is not a live exchange feed; cumulative depth does not imply executable liquidity.")
             if book is None or book.empty:
-                st.warning("Order book tidak tersedia. Unggah snapshot bid/ask untuk spread, top depth, microprice dan imbalance aktual.")
+                if depth_ladder is None or depth_ladder.empty:
+                    st.warning("Order book tidak tersedia. Unggah snapshot top-of-book atau multi-level depth untuk spread dan depth aktual.")
             else:
                 latest = book.iloc[-1]
                 a, b, c, d, e = st.columns(5)
