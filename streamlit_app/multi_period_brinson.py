@@ -99,10 +99,17 @@ def multi_period_brinson_fachler(frame: pd.DataFrame) -> dict[str, pd.DataFrame 
         periods[f"Linked {component}"] = periods[component] * k_t / k_total
     for component in components:
         sector_effects[f"Linked {component}"] = 0.0
-    coeffs = pd.Series(k_t / k_total, index=periods["Period"])
+    coefficient_by_period = {
+        str(period): float(coefficient)
+        for period, coefficient in zip(periods["Period"].tolist(), k_t / k_total)
+    }
+    linked_coefficients = sector_effects["Period"].astype(str).map(coefficient_by_period).to_numpy(dtype=float)
+    if not np.isfinite(linked_coefficients).all():
+        raise RuntimeError("Unable to map Carino coefficients to sector-period rows.")
     for component in components:
-        sector_component = component.replace(" Effect", " Effect")
-        sector_effects[f"Linked {component}"] = sector_effects[component].to_numpy() * sector_effects["Period"].map(coeffs).to_numpy()
+        sector_effects[f"Linked {component}"] = (
+            sector_effects[component].to_numpy(dtype=float) * linked_coefficients
+        )
     linked = {component: float(periods[f"Linked {component}"].sum()) for component in components}
     linked_total = sum(linked.values())
     if not np.isclose(linked_total, active_total, rtol=1e-8, atol=1e-10):
