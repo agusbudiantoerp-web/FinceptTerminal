@@ -125,14 +125,14 @@ class RiskBudgetingTests(unittest.TestCase):
 
     def test_walk_forward_backtest_uses_prior_window_and_charges_turnover_costs(self):
         from streamlit_app.risk_budgeting import backtest_risk_budget_strategy
-        dates = pd.date_range("2025-01-01", periods=150, freq="B")
+        dates = pd.date_range("2025-01-01", periods=120, freq="B")
         result = backtest_risk_budget_strategy(
             self.returns.set_axis(dates), [0.5, 0.3, 0.2],
             lookback=60, rebalance_every=10, transaction_cost_bps=15.0,
         )
         path = result["path"]
-        self.assertEqual(len(path), 90)
-        self.assertEqual(result["summary"]["rebalances"], 9)
+        self.assertEqual(len(path), 60)
+        self.assertEqual(result["summary"]["rebalances"], 6)
         self.assertGreater(result["summary"]["total_one_way_turnover"], 0)
         self.assertGreater(result["summary"]["total_transaction_cost"], 0)
         self.assertTrue((path["Net Return"] <= path["Gross Return"] + 1e-12).all())
@@ -143,7 +143,7 @@ class RiskBudgetingTests(unittest.TestCase):
         from streamlit_app.risk_budgeting import backtest_risk_budget_strategy
         with self.assertRaisesRegex(ValueError, "more observations"):
             backtest_risk_budget_strategy(self.returns, [1, 1, 1], lookback=120)
-        with self.assertRaisesRegex(ValueError, "transaction costs"):
+        with self.assertRaisesRegex(ValueError, "Transaction costs"):
             backtest_risk_budget_strategy(self.returns, [1, 1, 1], lookback=60, transaction_cost_bps=-1)
 
 
