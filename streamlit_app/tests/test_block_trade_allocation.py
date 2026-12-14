@@ -152,6 +152,7 @@ def test_account_weighted_average_price_never_blends_different_instruments():
 
 def test_rejects_fractional_filled_quantity_before_lot_rounding():
     fills, instructions = sample()
+    fills["Filled Quantity"] = fills["Filled Quantity"].astype(object)
     fills.loc[0, "Filled Quantity"] = 1000.5
     with pytest.raises(ValueError, match="whole number"):
         allocate_block_fills(fills, instructions)
@@ -159,6 +160,7 @@ def test_rejects_fractional_filled_quantity_before_lot_rounding():
 
 def test_rejects_fractional_priority_instead_of_silently_truncating():
     fills, instructions = sample()
+    instructions["Priority"] = instructions["Priority"].astype(object)
     instructions.loc[0, "Priority"] = 1.5
     with pytest.raises(ValueError, match="Priority must be a non-negative integer"):
         allocate_block_fills(fills, instructions)

@@ -67,8 +67,6 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
         raise ValueError("Filled Quantity and Average Price must be positive.")
     if (f["Filled Quantity"] % 1 != 0).any():
         raise ValueError("Filled Quantity must be a whole number of shares/contracts.")
-    if ((i["Allocation %"] <= 0) | (i["Allocation %"] > 100)).any():
-        raise ValueError("Allocation % must be greater than 0 and at most 100.")
     if "Commission" not in f: f["Commission"] = 0.0
     f = _numeric(f, ["Commission"], "Fills")
     if (f["Commission"] < 0).any(): raise ValueError("Commission cannot be negative.")
@@ -95,6 +93,8 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
         total_pct = float(alloc["Allocation %"].sum())
         if not np.isfinite(total_pct) or total_pct <= 0:
             raise ValueError(f"{fill['Trade Ref']}: allocation percentage total must be finite and positive.")
+        if ((alloc["Allocation %"] <= 0) | (alloc["Allocation %"] > 100)).any():
+            raise ValueError(f"{fill['Trade Ref']}: Allocation % must be greater than 0 and at most 100.")
         if abs(total_pct - 100.0) > allocation_tolerance:
             raise ValueError(f"{fill['Trade Ref']}: allocation percentages total {total_pct:.6f}%, expected 100%.")
         weights = alloc["Allocation %"].to_numpy(dtype=float) / total_pct
