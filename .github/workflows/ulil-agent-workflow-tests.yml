@@ -6,6 +6,8 @@ on:
       - streamlit-web-terminal
     paths:
       - "streamlit_app/agent_workflow.py"
+      - "streamlit_app/agent_tools.py"
+      - "streamlit_app/tests/test_agent_tools.py"
       - "streamlit_app/agent_config.py"
       - "streamlit_app/tests/test_agent_config.py"
       - "streamlit_app/intelligence.py"
@@ -33,6 +35,6 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: pip install pytest
-      - run: PYTHONPATH=. pytest tests/test_agent_workflow.py tests/test_agent_config.py -q
+      - run: PYTHONPATH=. pytest tests/test_agent_workflow.py tests/test_agent_config.py tests/test_agent_tools.py -q
       - name: Compile agent integration
-        run: python -m py_compile intelligence.py agent_workflow.py agent_config.py
+        run: python -m py_compile intelligence.py agent_workflow.py agent_config.py agent_tools.py
