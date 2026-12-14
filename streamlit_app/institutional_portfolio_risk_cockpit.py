@@ -159,6 +159,70 @@ def calculate_performance_risk(frame: pd.DataFrame, periods_per_year: int = 252)
 
 
 
+def rolling_tail_risk_analytics(frame: pd.DataFrame, window: int = 63,
+                               periods_per_year: int = 252, confidence: float = 0.95) -> pd.DataFrame:
+    """Trailing realized volatility, downside risk and empirical VaR/ES from NAV returns."""
+    if isinstance(window, bool) or not isinstance(window, int) or window < 2:
+        raise ValueError("Rolling window harus integer minimal 2.")
+    if periods_per_year not in (12, 52, 252, 365):
+        raise ValueError("Periods per year harus 12, 52, 252, atau 365.")
+    if not np.isfinite(confidence) or not 0.5 < confidence < 1:
+        raise ValueError("Confidence harus di antara 0.5 dan 1.")
+    data = normalize_performance_history(frame)
+    returns = data.set_index("Date")["NAV"].pct_change().dropna()
+    if len(returns) < window:
+        raise ValueError(f"Minimal {window} observasi return diperlukan.")
+    if (returns <= -1).any():
+        raise ValueError("NAV return harus lebih besar dari -100%.")
+    loss = -returns
+    roll = returns.rolling(window, min_periods=window)
+    loss_roll = loss.rolling(window, min_periods=window)
+    out = pd.DataFrame(index=returns.index)
+    out["Rolling Annualized Volatility"] = roll.std(ddof=1) * np.sqrt(periods_per_year)
+    out["Rolling Downside Deviation"] = roll.apply(
+        lambda x: float(np.sqrt(np.mean(np.square(np.minimum(x, 0.0)))) * np.sqrt(periods_per_year)),
+        raw=True,
+    )
+    out["Rolling Historical VaR"] = loss_roll.quantile(confidence)
+    out["Rolling Historical Expected Shortfall"] = loss_roll.apply(
+        lambda x: float(np.mean(x[x >= np.quantile(x, confidence)])), raw=True
+    )
+    out["Rolling Worst-Window Return"] = roll.apply(
+        lambda x: float(np.prod(1.0 + x) - 1.0), raw=True
+    )
+    out["Rolling Worst Drawdown"] = roll.apply(
+        lambda x: float((np.cumprod(1.0 + x) / np.maximum.accumulate(np.cumprod(1.0 + x)) - 1.0).min()),
+        raw=True,
+    )
+    return out.replace([np.inf, -np.inf], np.nan)
+
+
+def historical_horizon_stress(frame: pd.DataFrame, horizons=(5, 10, 20)) -> pd.DataFrame:
+    """Rank observed compounded rolling loss windows; no synthetic shock or interpolation."""
+    data = normalize_performance_history(frame)
+    returns = data.set_index("Date")["NAV"].pct_change().dropna()
+    rows = []
+    for horizon in horizons:
+        if isinstance(horizon, bool) or not isinstance(horizon, int) or horizon < 1:
+            raise ValueError("Stress horizons harus integer positif.")
+        if len(returns) < horizon:
+            rows.append({"Horizon": horizon, "Worst Return": np.nan, "Start Date": None,
+                         "End Date": None, "Observations": len(returns), "Status": "INSUFFICIENT HISTORY"})
+            continue
+        wealth = (1.0 + returns).rolling(horizon, min_periods=horizon).apply(
+            lambda x: float(np.prod(x)), raw=True
+        )
+        worst_end = wealth.idxmin()
+        end_position = returns.index.get_loc(worst_end)
+        start_position = end_position - horizon + 1
+        rows.append({
+            "Horizon": horizon, "Worst Return": float(wealth.loc[worst_end] - 1.0),
+            "Start Date": returns.index[start_position], "End Date": worst_end,
+            "Observations": horizon, "Status": "OBSERVED",
+        })
+    return pd.DataFrame(rows)
+
+
 def build_integrated_risk_snapshot(performance, holdings=None, trades=None, exposure_profile=None):
     """Combine NAV risk with optional holdings concentration and counterparty/XVA layers."""
     if not isinstance(performance, dict):
