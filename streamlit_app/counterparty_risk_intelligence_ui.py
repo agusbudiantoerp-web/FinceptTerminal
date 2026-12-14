@@ -9,6 +9,7 @@ from counterparty_risk_intelligence import (
     wrong_way_risk_stress,
     summarize_counterparty_exposure,
     build_xva_stress_scenarios,
+    evaluate_counterparty_concentration_limits,
 )
 
 
@@ -95,6 +96,20 @@ def counterparty_risk_intelligence_page():
         st.download_button("EXPORT COUNTERPARTY CONCENTRATION CSV",
                            counterparty_summary.to_csv(index=False).encode(),
                            "ulil_counterparty_concentration.csv", "text/csv")
+        st.subheader("Counterparty concentration limits")
+        limit_a, limit_b = st.columns(2)
+        with limit_a:
+            exposure_limit = st.number_input("Maximum current exposure share (%)", min_value=0.0, max_value=100.0, value=35.0, step=1.0)
+        with limit_b:
+            pfe_limit = st.number_input("Maximum PFE proxy share (%)", min_value=0.0, max_value=100.0, value=35.0, step=1.0)
+        concentration_limits = evaluate_counterparty_concentration_limits(
+            counterparty_summary,
+            {"current_exposure_share_pct": exposure_limit, "pfe_share_pct": pfe_limit},
+        )
+        st.dataframe(concentration_limits, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT COUNTERPARTY LIMIT AUDIT CSV",
+                           concentration_limits.to_csv(index=False).encode(),
+                           "ulil_counterparty_concentration_limits.csv", "text/csv")
         st.subheader("XVA valuation summary")
         cols = st.columns(4)
         cols[0].metric("CVA", f"{summary['CVA']:,.2f}")
