@@ -210,9 +210,6 @@ def apply_mapping(
     duplicate_mask = pd.Series(False, index=source.index)
     if keys:
         duplicate_mask = output.duplicated(subset=keys, keep="first")
-        for idx in output.index[duplicate_mask]:
-            diagnostics.append({"source_row": idx, "field": ",".join(keys), "source_column": "",
-                                "source_value": "", "issue": "duplicate key"})
     if duplicate_policy == "flag" and keys:
         for idx in output.index[duplicate_mask]:
             diagnostics.append({"source_row": idx, "field": ",".join(keys), "source_column": "",
