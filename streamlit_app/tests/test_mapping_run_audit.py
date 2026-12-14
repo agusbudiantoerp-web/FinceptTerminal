@@ -96,5 +96,5 @@ class MappingRunAuditTests(unittest.TestCase):
         self.assertNotIn("mapping", rows[0])
 
 
-if __getattr__ == "__main__":
+if __name__ == "__main__":
     unittest.main()
