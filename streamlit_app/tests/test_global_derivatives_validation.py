@@ -12,6 +12,7 @@ from streamlit_app.global_derivatives import (
     add_quote_quality_diagnostics,
     enrich_chain,
     put_call_parity_diagnostics,
+    summarize_delta_skew,
 )
 
 
@@ -108,6 +109,35 @@ class GlobalDerivativesValidationTests(unittest.TestCase):
         self.assertEqual(enriched.iloc[0]["Quote Quality"], "TIGHT")
         self.assertAlmostEqual(float(enriched.iloc[0]["Quote Spread %"]), 4.0, places=6)
 
+
+
+    def test_delta_skew_uses_nearest_observed_25_delta_wings(self):
+        import pandas as pd
+        rows = pd.DataFrame([
+            {"Expiry": "2027-01-15", "DTE": 30, "OptionType": "Call", "Moneyness": 1.0, "IV (%)": 20.0, "Delta": 0.50},
+            {"Expiry": "2027-01-15", "DTE": 30, "OptionType": "Call", "Moneyness": 1.1, "IV (%)": 24.0, "Delta": 0.27},
+            {"Expiry": "2027-01-15", "DTE": 30, "OptionType": "Put", "Moneyness": 0.9, "IV (%)": 28.0, "Delta": -0.24},
+        ])
+        result = summarize_delta_skew(rows)
+        self.assertEqual(len(result), 1)
+        self.assertAlmostEqual(result.iloc[0]["25D Risk Reversal (pp)"], -4.0)
+        self.assertAlmostEqual(result.iloc[0]["25D Butterfly (pp)"], 6.0)
+        self.assertAlmostEqual(result.iloc[0]["Call Delta Used"], 0.27)
+        self.assertAlmostEqual(result.iloc[0]["Put Delta Used"], -0.24)
+
+    def test_delta_skew_preserves_missing_wings_and_rejects_invalid_inputs(self):
+        import pandas as pd
+        rows = pd.DataFrame([
+            {"Expiry": "2027-01-15", "DTE": 30, "OptionType": "Call", "Moneyness": 1.0, "IV (%)": 20.0, "Delta": 0.5},
+        ])
+        result = summarize_delta_skew(rows)
+        self.assertTrue(np.isnan(result.iloc[0]["25D Put IV (%)"]))
+        self.assertTrue(np.isnan(result.iloc[0]["25D Risk Reversal (pp)"]))
+        for target in [0, -0.1, 0.6, float("nan"), float("inf")]:
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                summarize_delta_skew(rows, target)
+        with self.assertRaisesRegex(ValueError, "requires"):
+            summarize_delta_skew(pd.DataFrame({"Expiry": []}))
 
     def test_put_call_parity_diagnostics_reconciles_and_uses_quote_width(self):
         import pandas as pd
