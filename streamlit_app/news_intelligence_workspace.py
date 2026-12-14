@@ -302,9 +302,12 @@ def news_workspace_page(history, close_series, fmt):
             m1, m2 = st.columns(2)
             m1.metric("NEEDS FOLLOW-UP", f"{pending_count:,}")
             m2.metric("ACKNOWLEDGED", f"{acknowledged_count:,}")
-            st.dataframe(events, use_container_width=True, hide_index=True, column_config={"URL": st.column_config.LinkColumn("Article", display_text="Open"), "Acknowledged": st.column_config.CheckboxColumn("Acknowledged")})
+            event_status = st.selectbox("History filter", ["All events", "Needs follow-up", "Acknowledged"], key="niw_alert_event_status")
+            visible_events = events if event_status == "All events" else events[events["Acknowledged"].eq(0 if event_status == "Needs follow-up" else 1)]
+            st.caption(f"Showing {len(visible_events):,} of {len(events):,} stored alert events.")
+            st.dataframe(visible_events, use_container_width=True, hide_index=True, column_config={"URL": st.column_config.LinkColumn("Article", display_text="Open"), "Acknowledged": st.column_config.CheckboxColumn("Acknowledged")})
             with st.form("niw_alert_event_ack_form"):
-                event_ids = st.multiselect("Alert event IDs", events["Event ID"].astype(int).tolist(), key="niw_ack_event_ids")
+                event_ids = st.multiselect("Alert event IDs", visible_events["Event ID"].astype(int).tolist(), key="niw_ack_event_ids")
                 ack_col, reopen_col = st.columns(2)
                 acknowledge = ack_col.form_submit_button("ACKNOWLEDGE SELECTED")
                 reopen = reopen_col.form_submit_button("REOPEN SELECTED")
@@ -315,6 +318,6 @@ def news_workspace_page(history, close_series, fmt):
                     st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
-            st.download_button("EXPORT NEWS ALERT HISTORY CSV", events.to_csv(index=False).encode("utf-8"), "ulil_news_alert_history.csv", "text/csv")
+            st.download_button("EXPORT NEWS ALERT HISTORY CSV", visible_events.to_csv(index=False).encode("utf-8"), "ulil_news_alert_history.csv", "text/csv")
         st.caption("SQLite uses ULIL_NEWS_ALERT_DB or .ulil_news. Cloud filesystems may be ephemeral without persistent storage.")
     st.caption("News content remains with its publisher. Headlines may be syndicated, stale or incomplete. Sentiment tags are lexical heuristics; ticker matching is query-based, and market returns are not causal attribution.")

@@ -230,7 +230,9 @@ def set_news_alert_events_acknowledged(event_ids, acknowledged, db_path):
         return cur.rowcount
 
 
-def list_news_alert_events(limit=200, db_path=".ulil_news/news_alerts.sqlite3"):
+def list_news_alert_events(limit=200, db_path=".ulil_news/news_alerts.sqlite3", status="all"):
+    if not isinstance(status, str) or status not in {"all", "open", "acknowledged"}:
+        raise ValueError("Status must be 'all', 'open' or 'acknowledged'.")
     if isinstance(limit, bool):
         raise ValueError("Limit must be an integer from 1 to 1000.")
     try:
@@ -246,7 +248,8 @@ def list_news_alert_events(limit=200, db_path=".ulil_news/news_alerts.sqlite3"):
             "CASE WHEN e.acknowledged_at IS NULL THEN 0 ELSE 1 END AS Acknowledged,"
             "e.acknowledged_at AS 'Acknowledged At UTC' "
             "FROM news_alert_events e JOIN news_alert_rules r ON r.rule_id=e.rule_id "
-            "ORDER BY e.event_id DESC LIMIT ?", (parsed_limit,)
+            + ("WHERE e.acknowledged_at IS NULL " if status == "open" else "WHERE e.acknowledged_at IS NOT NULL " if status == "acknowledged" else "")
+            + "ORDER BY e.event_id DESC LIMIT ?", (parsed_limit,)
         ).fetchall()
     return pd.DataFrame(
         [dict(row) for row in rows],

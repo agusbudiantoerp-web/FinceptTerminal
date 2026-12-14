@@ -180,13 +180,56 @@ class NewsAlertStoreTests(unittest.TestCase):
             set_news_alert_events_acknowledged([1], 1, self.db)
         self.assertEqual(set_news_alert_events_acknowledged([999], True, self.db), 0)
 
-    def test_alert_acknowledgement_migration_is_idempotent(self):
-        add_news_alert_rule("central bank", self.db)
-        evaluate_news_alert_rules(pd.DataFrame([{"Headline": "Central bank holds rates"}]), self.db)
+    def test_alert_acknowledgement_migrates_legacy_database_and_is_idempotent(self):
+        import sqlite3
+        with sqlite3.connect(self.db) as con:
+            con.executescript("""
+                CREATE TABLE news_alert_rules(
+                    rule_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    keyword TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    match_mode TEXT NOT NULL DEFAULT 'phrase'
+                );
+                CREATE TABLE news_alert_events(
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    rule_id INTEGER NOT NULL,
+                    article_hash TEXT NOT NULL,
+                    headline TEXT NOT NULL,
+                    url TEXT NOT NULL DEFAULT '',
+                    published TEXT NOT NULL DEFAULT '',
+                    matched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(rule_id, article_hash),
+                    FOREIGN KEY(rule_id) REFERENCES news_alert_rules(rule_id) ON DELETE CASCADE
+                );
+                INSERT INTO news_alert_rules(rule_id, keyword) VALUES(1, 'central bank');
+                INSERT INTO news_alert_events(event_id, rule_id, article_hash, headline)
+                VALUES(1, 1, 'legacy-hash', 'Central bank holds rates');
+            """)
         first = list_news_alert_events(db_path=self.db)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(int(first.iloc[0]["Acknowledged"]), 0)
+        self.assertTrue(pd.isna(first.iloc[0]["Acknowledged At UTC"]))
         second = list_news_alert_events(db_path=self.db)
         self.assertEqual(first.columns.tolist(), second.columns.tolist())
-        self.assertEqual(len(second), 1)
+        with sqlite3.connect(self.db) as con:
+            columns = {row[1] for row in con.execute("PRAGMA table_info(news_alert_events)")}
+        self.assertIn("acknowledged_at", columns)
+
+    def test_alert_event_status_filter(self):
+        add_news_alert_rule("central bank", self.db)
+        evaluate_news_alert_rules(pd.DataFrame([
+            {"Headline": "Central bank holds rates", "URL": "https://example.com/1"},
+            {"Headline": "Central bank cuts rates", "URL": "https://example.com/2"},
+        ]), self.db)
+        events = list_news_alert_events(db_path=self.db)
+        ids = events["Event ID"].astype(int).tolist()
+        set_news_alert_events_acknowledged([ids[0]], True, self.db)
+        self.assertEqual(len(list_news_alert_events(db_path=self.db, status="open")), 1)
+        self.assertEqual(len(list_news_alert_events(db_path=self.db, status="acknowledged")), 1)
+        self.assertEqual(len(list_news_alert_events(db_path=self.db, status="all")), 2)
+        with self.assertRaises(ValueError):
+            list_news_alert_events(db_path=self.db, status="snoozed")
 
     def test_validation(self):
         with self.assertRaises(ValueError):
