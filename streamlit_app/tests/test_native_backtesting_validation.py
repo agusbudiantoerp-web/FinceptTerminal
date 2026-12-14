@@ -166,6 +166,37 @@ class NativeBacktestValidationTests(unittest.TestCase):
             validate_backtest_request(payload)
 
 
+class WalkForwardConsistencyTests(unittest.TestCase):
+    def test_summarizes_out_of_sample_consistency_without_fabricating_missing_metrics(self):
+        from streamlit_app.native_backtesting import summarize_walk_forward_windows
+        rows = [
+            {"Window": 1, "Test return": 0.10, "Test CAGR": 0.20, "Test Sharpe": 1.2, "Test max drawdown": -0.08},
+            {"Window": 2, "Test return": -0.04, "Test CAGR": -0.10, "Test Sharpe": -0.3, "Test max drawdown": -0.15},
+            {"Window": 3, "Test return": 0.0, "Test CAGR": None, "Test Sharpe": None, "Test max drawdown": -0.02},
+        ]
+        table, summary = summarize_walk_forward_windows(rows)
+        self.assertEqual(summary["windows"], 3)
+        self.assertEqual(summary["positive_return_windows"], 1)
+        self.assertEqual(summary["negative_return_windows"], 1)
+        self.assertEqual(summary["flat_return_windows"], 1)
+        self.assertAlmostEqual(summary["positive_window_rate"], 1 / 3)
+        self.assertAlmostEqual(summary["median_test_return"], 0.0)
+        sharpe = table[table["Metric"] == "test_sharpe"].iloc[0]
+        self.assertEqual(sharpe["Observations"], 2)
+        self.assertAlmostEqual(sharpe["Worst"], -0.3)
+
+    def test_rejects_empty_duplicate_and_non_numeric_walk_forward_rows(self):
+        from streamlit_app.native_backtesting import summarize_walk_forward_windows
+        with self.assertRaisesRegex(ValueError, "at least one"):
+            summarize_walk_forward_windows([])
+        with self.assertRaisesRegex(ValueError, "unique"):
+            summarize_walk_forward_windows([{"Window": 1}, {"Window": 1}])
+        with self.assertRaisesRegex(ValueError, "non-numeric"):
+            summarize_walk_forward_windows([
+                {"Window": 1, "Test return": "positive"}
+            ])
+
+
 class WalkForwardWindowTests(unittest.TestCase):
     def test_builds_non_overlapping_chronological_test_windows(self):
         from datetime import date
