@@ -208,6 +208,95 @@ def summarize_surface(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
                           "ATM IV (%)": float(atm_row["IV (%)"])})
     return surface, pd.DataFrame(term_rows).sort_values("DTE")
 
+
+def build_option_strategy_payoff(
+    legs: pd.DataFrame,
+    spot: float,
+    price_range_pct: float = 30.0,
+    points: int = 241,
+    contract_multiplier: float = 100.0,
+) -> tuple[pd.DataFrame, dict]:
+    """Build expiry P&L for a bounded multi-leg long/short option strategy.
+
+    Premium is per underlying unit; results are multiplied by quantity and
+    contract multiplier. Max profit/loss are explicitly range-bounded.
+    """
+    try:
+        spot = float(spot)
+        width = float(price_range_pct)
+        multiplier = float(contract_multiplier)
+        count = int(points)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Spot, range, multiplier and points must be valid numeric values.") from None
+    if not math.isfinite(spot) or not 0 < spot <= 1e15:
+        raise ValueError("Spot must be finite, positive and no greater than 1e15.")
+    if not math.isfinite(width) or not 1 <= width <= 500:
+        raise ValueError("Price range must be between 1% and 500%.")
+    if not math.isfinite(multiplier) or not 0 < multiplier <= 1e6:
+        raise ValueError("Contract multiplier must be finite and between 0 and 1,000,000.")
+    if count < 21 or count > 1001:
+        raise ValueError("Payoff curve must contain between 21 and 1,001 points.")
+    required = {"OptionType", "Side", "Strike", "Quantity", "Premium"}
+    if not isinstance(legs, pd.DataFrame) or not required.issubset(legs.columns):
+        raise ValueError("Strategy legs require OptionType, Side, Strike, Quantity and Premium columns.")
+    frame = legs.loc[:, list(required)].copy()
+    frame["OptionType"] = frame["OptionType"].astype(str).str.strip().str.title()
+    frame["Side"] = frame["Side"].astype(str).str.strip().str.title()
+    if frame.empty:
+        raise ValueError("Add at least one valid option leg.")
+    if not frame["OptionType"].isin(["Call", "Put"]).all():
+        raise ValueError("OptionType must be Call or Put.")
+    if not frame["Side"].isin(["Long", "Short"]).all():
+        raise ValueError("Side must be Long or Short.")
+    for column in ("Strike", "Quantity", "Premium"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        values = frame[column].to_numpy(dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError(f"{column} must contain only finite numeric values.")
+    if (frame["Strike"] <= 0).any() or (frame["Strike"] > 1e15).any():
+        raise ValueError("Strike must be positive and no greater than 1e15.")
+    if (frame["Quantity"] <= 0).any() or (frame["Quantity"] > 1e6).any():
+        raise ValueError("Quantity must be positive and no greater than 1,000,000.")
+    if (frame["Premium"] < 0).any() or (frame["Premium"] > 1e15).any():
+        raise ValueError("Premium must be non-negative and no greater than 1e15.")
+
+    prices = np.linspace(spot * (1 - width / 100), spot * (1 + width / 100), count)
+    pnl = np.zeros(count, dtype=float)
+    net_premium = 0.0
+    for row in frame.itertuples(index=False):
+        sign = 1.0 if row.Side == "Long" else -1.0
+        intrinsic = np.maximum(prices - row.Strike, 0.0) if row.OptionType == "Call" else np.maximum(row.Strike - prices, 0.0)
+        scale = float(row.Quantity) * multiplier
+        pnl += sign * (intrinsic - float(row.Premium)) * scale
+        net_premium -= sign * float(row.Premium) * scale
+    if not np.isfinite(pnl).all() or not math.isfinite(net_premium):
+        raise ValueError("Strategy payoff overflowed; reduce quantities, premiums or contract multiplier.")
+
+    breakevens = []
+    for i in range(len(prices) - 1):
+        left, right = float(pnl[i]), float(pnl[i + 1])
+        if left == 0:
+            breakevens.append(float(prices[i]))
+        elif left * right < 0:
+            breakevens.append(float(prices[i] - left * (prices[i + 1] - prices[i]) / (right - left)))
+    if pnl[-1] == 0:
+        breakevens.append(float(prices[-1]))
+    breakevens = sorted({round(value, 10) for value in breakevens})
+    curve = pd.DataFrame({"Underlying at Expiry": prices, "Strategy P&L": pnl})
+    summary = {
+        "net_premium_cashflow": float(net_premium),
+        "max_profit_in_range": float(np.max(pnl)),
+        "max_loss_in_range": float(np.min(pnl)),
+        "best_price_in_range": float(prices[int(np.argmax(pnl))]),
+        "worst_price_in_range": float(prices[int(np.argmin(pnl))]),
+        "breakevens_in_range": breakevens,
+        "legs": int(len(frame)),
+        "range_low": float(prices[0]),
+        "range_high": float(prices[-1]),
+        "contract_multiplier": multiplier,
+    }
+    return curve, summary
+
 def derivatives_intelligence_page():
     st.title("GLOBAL DERIVATIVES & VOLATILITY INTELLIGENCE")
     st.caption("Option-chain analytics from user-supplied data: implied volatility, volatility surface, term structure, skew, Greeks, open interest and call/put parity checks. Not a live exchange feed.")
@@ -233,7 +322,7 @@ def derivatives_intelligence_page():
     except (ValueError, TypeError, OverflowError) as exc:
         st.error(str(exc))
         return
-    tabs = st.tabs(["Chain & Greeks", "Volatility Surface", "Term Structure & Skew", "Open Interest & Parity"])
+    tabs = st.tabs(["Chain & Greeks", "Volatility Surface", "Term Structure & Skew", "Open Interest & Parity", "Strategy Payoff"])
     with tabs[0]:
         cols = st.columns(5)
         cols[0].metric("OPTION ROWS", f"{len(frame):,}")
@@ -288,4 +377,51 @@ def derivatives_intelligence_page():
         else:
             st.info("Matching call and put quotes by expiry and strike are required for parity diagnostics.")
         st.download_button("EXPORT OI SUMMARY", oi.to_csv(index=False).encode(), "ulil_derivatives_open_interest.csv", "text/csv")
+
+    with tabs[4]:
+        st.markdown("Build a multi-leg option strategy and inspect expiry P&L. Premiums are entered per underlying unit; all results include the contract multiplier.")
+        default_legs = pd.DataFrame([
+            {"OptionType": "Call", "Side": "Long", "Strike": float(spot), "Quantity": 1.0, "Premium": 5.0},
+            {"OptionType": "Put", "Side": "Long", "Strike": float(spot), "Quantity": 1.0, "Premium": 5.0},
+        ])
+        legs = st.data_editor(
+            default_legs, num_rows="dynamic", use_container_width=True, hide_index=True,
+            column_config={
+                "OptionType": st.column_config.SelectboxColumn("OptionType", options=["Call", "Put"], required=True),
+                "Side": st.column_config.SelectboxColumn("Side", options=["Long", "Short"], required=True),
+                "Strike": st.column_config.NumberColumn("Strike", min_value=0.000001, format="%.4f"),
+                "Quantity": st.column_config.NumberColumn("Quantity", min_value=0.000001, format="%.4f"),
+                "Premium": st.column_config.NumberColumn("Premium / unit", min_value=0.0, format="%.4f"),
+            },
+            key="derivatives_strategy_legs",
+        )
+        payoff_cols = st.columns(3)
+        with payoff_cols[0]:
+            contract_multiplier = st.number_input("Contract multiplier", min_value=1.0, max_value=1000000.0, value=100.0, step=1.0, key="deriv_contract_multiplier")
+        with payoff_cols[1]:
+            price_range_pct = st.slider("Underlying price range (± %)", 5, 100, 30, key="deriv_payoff_range")
+        with payoff_cols[2]:
+            payoff_points = st.select_slider("Curve resolution", options=[51, 101, 241, 501, 1001], value=241, key="deriv_payoff_points")
+        try:
+            payoff_curve, payoff_summary = build_option_strategy_payoff(
+                legs, float(spot), float(price_range_pct), int(payoff_points), float(contract_multiplier)
+            )
+            metrics = st.columns(4)
+            metrics[0].metric("NET PREMIUM CASHFLOW", f"{payoff_summary['net_premium_cashflow']:,.2f}", help="Positive = net credit; negative = net debit.")
+            metrics[1].metric("MAX PROFIT IN RANGE", f"{payoff_summary['max_profit_in_range']:,.2f}")
+            metrics[2].metric("MAX LOSS IN RANGE", f"{payoff_summary['max_loss_in_range']:,.2f}")
+            metrics[3].metric("BREAKEVENS IN RANGE", str(len(payoff_summary["breakevens_in_range"])))
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=payoff_curve["Underlying at Expiry"], y=payoff_curve["Strategy P&L"], mode="lines", name="Expiry P&L"))
+            fig.add_hline(y=0, line_dash="dash", line_color="gray")
+            fig.add_vline(x=float(spot), line_dash="dot", line_color="gray", annotation_text="Current spot")
+            fig.update_layout(template="plotly_dark", title="Option Strategy Expiry Payoff", xaxis_title="Underlying at expiry", yaxis_title="P&L", height=480)
+            st.plotly_chart(fig, use_container_width=True)
+            st.write("**Breakeven prices in modeled range:** " + (", ".join(f"{value:,.4f}" for value in payoff_summary["breakevens_in_range"]) if payoff_summary["breakevens_in_range"] else "None detected"))
+            st.caption(f"Modeled underlying range: {payoff_summary['range_low']:,.4f} to {payoff_summary['range_high']:,.4f}. Max profit/loss are bounded to this range and are not theoretical global limits.")
+            st.dataframe(payoff_curve, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT STRATEGY PAYOFF", payoff_curve.to_csv(index=False).encode(), "ulil_option_strategy_payoff.csv", "text/csv")
+        except (ValueError, TypeError, OverflowError) as exc:
+            st.error(str(exc))
+
     st.caption("Black–Scholes European model with zero dividend yield. Greeks are theoretical and based on supplied or mid-implied IV. American exercise, dividends, borrow, settlement, stale quotes, bid/ask liquidity, contract multipliers and market microstructure can materially change results. No execution or broker connectivity.")
