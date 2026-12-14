@@ -242,6 +242,45 @@ def corporate_finance_page() -> None:
                 st.caption("Scenario grid varies annual EBITDA growth by ±5 percentage points and exit EV / EBITDA by ±1. Gross returns exclude interim distributions and detailed debt-interest/cash-sweep schedules.")
                 st.dataframe(sensitivity, hide_index=True, use_container_width=True)
                 st.download_button("EXPORT LBO SENSITIVITY CSV", sensitivity.to_csv(index=False).encode(), "ulil_lbo_sensitivity.csv", "text/csv")
+
+                with st.expander("OPERATING CASH FLOW & DEBT PAYDOWN WATERFALL", expanded=False):
+                    st.caption("Builds an annual cash flow and debt schedule from explicit operating assumptions. It is separate from the simplified manual cumulative-paydown sensitivity above.")
+                    d1, d2, d3 = st.columns(3)
+                    with d1:
+                        schedule_interest = st.number_input("Cash interest rate (%)", min_value=0.0, max_value=100.0, value=8.0, step=0.25, key="lbo_schedule_interest") / 100
+                        schedule_tax = st.number_input("Cash tax rate (%)", min_value=0.0, max_value=100.0, value=25.0, step=1.0, key="lbo_schedule_tax") / 100
+                    with d2:
+                        schedule_da = st.number_input("D&A / EBITDA (%)", min_value=0.0, max_value=100.0, value=15.0, step=1.0, key="lbo_schedule_da") / 100
+                        schedule_capex = st.number_input("Capex / EBITDA (%)", min_value=0.0, max_value=100.0, value=20.0, step=1.0, key="lbo_schedule_capex") / 100
+                    with d3:
+                        schedule_nwc = st.number_input("NWC investment / incremental EBITDA (%)", min_value=0.0, max_value=100.0, value=5.0, step=1.0, key="lbo_schedule_nwc") / 100
+                        schedule_amort = st.number_input("Mandatory amortization / initial debt (%)", min_value=0.0, max_value=100.0, value=5.0, step=1.0, key="lbo_schedule_amort") / 100
+                    schedule_sweep = st.slider("Excess cash sweep (%)", 0, 100, 75, key="lbo_schedule_sweep") / 100
+                    if st.button("BUILD ANNUAL DEBT SCHEDULE", key="run_lbo_debt_schedule"):
+                        try:
+                            schedule, schedule_summary = simulate_lbo_debt_schedule(
+                                entry_ebitda=entry_ebitda, entry_multiple=entry_multiple,
+                                entry_debt_pct=debt_pct, ebitda_growth=ebitda_growth,
+                                holding_years=holding_years, exit_multiple=exit_multiple,
+                                debt_interest_rate=schedule_interest, tax_rate=schedule_tax,
+                                da_pct_ebitda=schedule_da, capex_pct_ebitda=schedule_capex,
+                                nwc_pct_incremental_ebitda=schedule_nwc,
+                                mandatory_amortization_pct=schedule_amort,
+                                cash_sweep_pct=schedule_sweep, entry_fees_pct=fees_pct,
+                                exit_cash=exit_cash,
+                            )
+                            a, b, c = st.columns(3)
+                            a.metric("SCHEDULE EXIT DEBT", _money(schedule_summary["exit_debt"]))
+                            b.metric("SCHEDULE MOIC", f'{schedule_summary["gross_moic"]:.2f}x')
+                            c.metric("SCHEDULE GROSS IRR", f'{schedule_summary["gross_irr"]:.2%}')
+                            st.dataframe(schedule, hide_index=True, use_container_width=True)
+                            st.download_button("EXPORT ANNUAL DEBT SCHEDULE CSV",
+                                schedule.to_csv(index=False).encode(),
+                                "ulil_lbo_annual_debt_schedule.csv", "text/csv")
+                            st.caption("Cash taxes use max(EBIT minus cash interest, 0) × tax rate; NWC investment applies only to positive incremental EBITDA. No depreciation tax shields beyond this simplified taxable-income proxy, debt tranches, covenants, revolver, refinancing, interim sponsor distributions or tax-loss carryforwards.")
+                        except ValueError as exc:
+                            st.error(str(exc))
+
                 st.caption("Simplified single-entry/single-exit LBO. Debt paydown is user-entered cumulative paydown; interest, cash sweeps, interim distributions, fees at exit and tax leakage are not modeled.")
 
 
@@ -320,3 +359,109 @@ def calculate_merger_accretion_dilution(
         "after_tax_synergies": after_tax_synergy, "after_tax_incremental_d_and_a": after_tax_amortization,
         "after_tax_integration_costs": after_tax_integration,
     }
+
+
+def simulate_lbo_debt_schedule(
+    entry_ebitda: float,
+    entry_multiple: float,
+    entry_debt_pct: float,
+    ebitda_growth: float,
+    holding_years: int,
+    exit_multiple: float,
+    debt_interest_rate: float,
+    tax_rate: float,
+    da_pct_ebitda: float,
+    capex_pct_ebitda: float,
+    nwc_pct_incremental_ebitda: float = 0.0,
+    mandatory_amortization_pct: float = 0.0,
+    cash_sweep_pct: float = 1.0,
+    entry_fees_pct: float = 0.02,
+    exit_cash: float = 0.0,
+) -> tuple[pd.DataFrame, dict]:
+    """Annual simplified LBO operating cash flow and debt paydown waterfall."""
+    values = {
+        "entry_ebitda": entry_ebitda, "entry_multiple": entry_multiple,
+        "entry_debt_pct": entry_debt_pct, "ebitda_growth": ebitda_growth,
+        "exit_multiple": exit_multiple, "debt_interest_rate": debt_interest_rate,
+        "tax_rate": tax_rate, "da_pct_ebitda": da_pct_ebitda,
+        "capex_pct_ebitda": capex_pct_ebitda,
+        "nwc_pct_incremental_ebitda": nwc_pct_incremental_ebitda,
+        "mandatory_amortization_pct": mandatory_amortization_pct,
+        "cash_sweep_pct": cash_sweep_pct, "entry_fees_pct": entry_fees_pct,
+        "exit_cash": exit_cash,
+    }
+    for name, value in values.items():
+        if isinstance(value, (bool, np.bool_)):
+            raise ValueError(f"{name} must be numeric, not boolean.")
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be numeric.") from None
+        if not np.isfinite(number):
+            raise ValueError(f"{name} must be finite.")
+    if entry_ebitda <= 0 or entry_multiple <= 0 or exit_multiple <= 0:
+        raise ValueError("Entry EBITDA and entry/exit multiples must be positive.")
+    if not 0 <= entry_debt_pct <= 0.9:
+        raise ValueError("Entry debt percentage must be between 0 and 0.9.")
+    if ebitda_growth <= -1:
+        raise ValueError("EBITDA growth must be greater than -100%.")
+    if isinstance(holding_years, bool) or not isinstance(holding_years, (int, np.integer)) or not 1 <= holding_years <= 10:
+        raise ValueError("Holding period must be an integer from 1 to 10.")
+    for name, value in (("debt_interest_rate", debt_interest_rate), ("tax_rate", tax_rate),
+                        ("da_pct_ebitda", da_pct_ebitda), ("capex_pct_ebitda", capex_pct_ebitda),
+                        ("nwc_pct_incremental_ebitda", nwc_pct_incremental_ebitda),
+                        ("mandatory_amortization_pct", mandatory_amortization_pct),
+                        ("cash_sweep_pct", cash_sweep_pct), ("entry_fees_pct", entry_fees_pct)):
+        if value < 0 or value > 1:
+            raise ValueError(f"{name} must be between 0 and 1.")
+    if exit_cash < 0:
+        raise ValueError("Exit cash cannot be negative.")
+    entry_ev = entry_ebitda * entry_multiple
+    initial_debt = entry_ev * entry_debt_pct
+    sponsor_equity = entry_ev - initial_debt + entry_ev * entry_fees_pct
+    debt = initial_debt
+    prior_ebitda = entry_ebitda
+    rows = []
+    for year in range(1, holding_years + 1):
+        ebitda = entry_ebitda * (1 + ebitda_growth) ** year
+        da = ebitda * da_pct_ebitda
+        capex = ebitda * capex_pct_ebitda
+        delta_nwc = max(0.0, ebitda - prior_ebitda) * nwc_pct_incremental_ebitda
+        interest = debt * debt_interest_rate
+        ebit = ebitda - da
+        cash_tax = max(0.0, ebit - interest) * tax_rate
+        cash_flow_before_debt = ebitda - interest - cash_tax - capex - delta_nwc
+        mandatory = min(debt, initial_debt * mandatory_amortization_pct)
+        after_mandatory = max(0.0, cash_flow_before_debt - mandatory)
+        sweep = min(max(0.0, debt - mandatory), after_mandatory * cash_sweep_pct)
+        total_paydown = mandatory + sweep
+        ending_debt = max(0.0, debt - total_paydown)
+        retained_cash = max(0.0, cash_flow_before_debt - total_paydown)
+        row = {
+            "Year": year, "EBITDA": ebitda, "D&A": da, "EBIT": ebit,
+            "Beginning Debt": debt, "Cash Interest": interest, "Cash Taxes": cash_tax,
+            "Capital Expenditure": capex, "Change in NWC": delta_nwc,
+            "Cash Flow Before Debt Paydown": cash_flow_before_debt,
+            "Mandatory Amortization": mandatory, "Cash Sweep": sweep,
+            "Total Debt Paydown": total_paydown, "Ending Debt": ending_debt,
+            "Retained Cash": retained_cash,
+        }
+        if not np.isfinite(np.asarray(list(row.values()), dtype=float)).all():
+            raise ValueError("LBO debt schedule produced non-finite results.")
+        rows.append(row)
+        debt, prior_ebitda = ending_debt, ebitda
+    schedule = pd.DataFrame(rows)
+    exit_ebitda = float(schedule.iloc[-1]["EBITDA"])
+    exit_ev = exit_ebitda * exit_multiple
+    exit_equity = exit_ev + exit_cash - debt
+    moic = exit_equity / sponsor_equity
+    irr = moic ** (1 / holding_years) - 1 if moic > 0 else float("nan")
+    summary = {
+        "entry_enterprise_value": entry_ev, "initial_debt": initial_debt,
+        "sponsor_equity": sponsor_equity, "exit_ebitda": exit_ebitda,
+        "exit_enterprise_value": exit_ev, "exit_debt": debt,
+        "exit_equity_value": exit_equity, "gross_moic": moic, "gross_irr": irr,
+    }
+    if not np.isfinite(np.asarray(list(summary.values()), dtype=float)).all():
+        raise ValueError("LBO return summary produced non-finite results.")
+    return schedule, summary
