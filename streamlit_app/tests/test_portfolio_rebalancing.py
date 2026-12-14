@@ -117,6 +117,42 @@ class PortfolioRebalancingValidationTests(unittest.TestCase):
         self.assertEqual(order["Execution Status"], "READY")
         self.assertEqual(order["Residual Trade Value"], -1500)
 
+    def test_execution_plan_estimates_tax_on_positive_realized_gains(self):
+        from portfolio_rebalancing import build_execution_plan
+        trades = pd.DataFrame([{"Ticker": "AAA", "Trade Value": -2000.0, "Estimated Cost": 2.0}])
+        inputs = pd.DataFrame([{"Ticker": "AAA", "Market Price": 120.0, "Current Quantity": 20,
+                                "Lot Size": 1, "Cost Basis": 100.0}])
+        result = build_execution_plan(trades, inputs, cash_available=0, capital_gains_tax_rate=0.20)
+        order = result["orders"].iloc[0]
+        self.assertEqual(order["Planned Quantity"], 16)
+        self.assertAlmostEqual(order["Estimated Realized Gain"], 320.0)
+        self.assertAlmostEqual(order["Estimated Capital Gains Tax"], 64.0)
+        self.assertAlmostEqual(result["summary"]["estimated_capital_gains_tax"], 64.0)
+        self.assertAlmostEqual(result["summary"]["ending_cash"], 1848.0)
+
+    def test_no_cost_basis_is_not_imputed_and_no_tax_is_assumed(self):
+        from portfolio_rebalancing import build_execution_plan
+        trades = pd.DataFrame([{"Ticker": "AAA", "Trade Value": -1000.0, "Estimated Cost": 1.0}])
+        inputs = pd.DataFrame([{"Ticker": "AAA", "Market Price": 100.0, "Current Quantity": 20}])
+        result = build_execution_plan(trades, inputs, capital_gains_tax_rate=0.25)
+        order = result["orders"].iloc[0]
+        self.assertTrue(pd.isna(order["Estimated Realized Gain"]))
+        self.assertEqual(order["Estimated Capital Gains Tax"], 0.0)
+        self.assertEqual(result["summary"]["sell_orders_with_cost_basis"], 0)
+
+    def test_cost_basis_and_tax_rate_validation(self):
+        from portfolio_rebalancing import build_execution_plan
+        trades = pd.DataFrame([{"Ticker": "AAA", "Trade Value": -1000.0, "Estimated Cost": 1.0}])
+        base = {"Ticker": "AAA", "Market Price": 100.0, "Current Quantity": 20}
+        for basis in (True, 0.0, float("inf"), "bad"):
+            inputs = pd.DataFrame([{**base, "Cost Basis": basis}])
+            with self.subTest(basis=basis), self.assertRaises(ValueError):
+                build_execution_plan(trades, inputs)
+        inputs = pd.DataFrame([{**base, "Cost Basis": 90.0}])
+        for rate in (True, -0.01, 1.01, float("nan")):
+            with self.subTest(rate=rate), self.assertRaises(ValueError):
+                build_execution_plan(trades, inputs, capital_gains_tax_rate=rate)
+
     def test_optimizer_handoff_builds_exact_target_frame(self):
         from portfolio_rebalancing import build_optimizer_rebalance_input
         frame = build_optimizer_rebalance_input(
