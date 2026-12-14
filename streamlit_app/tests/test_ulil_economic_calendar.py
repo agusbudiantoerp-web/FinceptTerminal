@@ -106,6 +106,35 @@ class EconomicCalendarTests(unittest.TestCase):
         # The seventh observation is not allowed to influence its own baseline.
         self.assertGreater(result["Historical surprise z-score"].iloc[6], 1.0)
 
+    def test_historical_surprise_does_not_use_same_day_observations_as_prior_history(self):
+        from streamlit_app.ulil_economic_calendar import calculate_surprise_history
+        rows = [{
+            "Date": f"2026-01-{i + 1:02d}", "Event": "CPI",
+            "Country": "US", "Currency": "USD", "Forecast": "0", "Actual": str(value),
+        } for i, value in enumerate([1, 2, 1, 2, 1])]
+        rows.extend([
+            {"Date": "2026-01-06", "Event": "CPI", "Country": "US", "Currency": "USD", "Forecast": "0", "Actual": "2"},
+            {"Date": "2026-01-06", "Event": "CPI", "Country": "US", "Currency": "USD", "Forecast": "0", "Actual": "100"},
+            {"Date": "2026-01-07", "Event": "CPI", "Country": "US", "Currency": "USD", "Forecast": "0", "Actual": "2"},
+        ])
+        result = calculate_surprise_history(pd.DataFrame(rows), lookback=5, min_history=5)
+        self.assertAlmostEqual(result.iloc[5]["Prior surprise mean"], 1.4)
+        self.assertAlmostEqual(result.iloc[6]["Prior surprise mean"], 1.4)
+        self.assertAlmostEqual(result.iloc[7]["Prior surprise mean"], 1.6)
+
+    def test_historical_surprise_rejects_invalid_dates_and_blank_events(self):
+        from streamlit_app.ulil_economic_calendar import calculate_surprise_history
+        base = {
+            "Date": "2026-01-01", "Event": "CPI", "Country": "US",
+            "Currency": "USD", "Forecast": "0", "Actual": "1",
+        }
+        invalid_date = pd.DataFrame([{**base, "Date": "not-a-date"}])
+        blank_event = pd.DataFrame([{**base, "Event": "  "}])
+        with self.assertRaisesRegex(ValueError, "invalid or missing dates"):
+            calculate_surprise_history(invalid_date)
+        with self.assertRaisesRegex(ValueError, "blank event"):
+            calculate_surprise_history(blank_event)
+
     def test_historical_surprise_groups_events_and_rejects_invalid_windows(self):
         from streamlit_app.ulil_economic_calendar import calculate_surprise_history
         rows = [{

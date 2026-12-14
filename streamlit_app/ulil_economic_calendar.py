@@ -249,20 +249,32 @@ def calculate_surprise_history(
     result["_currency_key"] = result["Currency"].fillna("").astype(str).str.strip().str.upper()
     result["_date_key"] = pd.to_datetime(result["Date"], errors="coerce", utc=True)
     result["_row_order"] = range(len(result))
+    if result["_date_key"].isna().any():
+        raise ValueError("Surprise history contains invalid or missing dates.")
+    if result["_event_key"].eq("").any():
+        raise ValueError("Surprise history contains blank event names.")
     result = result.sort_values(["_date_key", "_row_order"], kind="stable")
     result["Prior surprise mean"] = float("nan")
     result["Prior surprise std"] = float("nan")
     result["Historical surprise z-score"] = float("nan")
     keys = ["_event_key", "_country_key", "_currency_key"]
     for _, group in result.groupby(keys, dropna=False, sort=False):
-        values = pd.to_numeric(group["Surprise"], errors="coerce")
-        prior = values.shift(1).rolling(window=lookback, min_periods=min_history)
-        means = prior.mean()
-        stds = prior.std(ddof=1)
-        zscore = ((values - means) / stds).where(stds.gt(0) & stds.notna())
-        result.loc[group.index, "Prior surprise mean"] = means.to_numpy()
-        result.loc[group.index, "Prior surprise std"] = stds.to_numpy()
-        result.loc[group.index, "Historical surprise z-score"] = zscore.to_numpy()
+        prior_values = []
+        # All observations sharing a release date use the same strictly-prior
+        # baseline. Same-day rows are appended only after every row for that
+        # date has been scored, avoiding an artificial intra-day ordering.
+        for _, same_date in group.groupby("_date_key", sort=True):
+            history = pd.Series(prior_values[-lookback:], dtype="float64")
+            if len(history) >= min_history:
+                mean = float(history.mean())
+                std = float(history.std(ddof=1))
+                if math.isfinite(std) and std > 0:
+                    current = pd.to_numeric(same_date["Surprise"], errors="coerce")
+                    result.loc[same_date.index, "Prior surprise mean"] = mean
+                    result.loc[same_date.index, "Prior surprise std"] = std
+                    result.loc[same_date.index, "Historical surprise z-score"] = (current - mean) / std
+            current_values = pd.to_numeric(same_date["Surprise"], errors="coerce").dropna().tolist()
+            prior_values.extend(float(value) for value in current_values if math.isfinite(float(value)))
     result = result.sort_values("_row_order", kind="stable").drop(
         columns=["_event_key", "_country_key", "_currency_key", "_date_key", "_row_order"]
     )
