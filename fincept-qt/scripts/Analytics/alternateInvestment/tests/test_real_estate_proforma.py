@@ -90,3 +90,12 @@ def test_cli_stdin_and_selftest_flag():
     st = subprocess.run([sys.executable, os.path.join(ALT, "real_estate_proforma.py"), "--selftest"],
                         capture_output=True, text=True, timeout=60)
     assert st.returncode == 0 and json.loads(st.stdout)["data"]["passed"]
+
+def test_reit_input_validation_without_network():
+    for payload, expected in (({"tickers": []}, "at least one REIT ticker"),
+                              ({"tickers": ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]}, "At most 10 tickers")):
+        try:
+            re_pf.reit_compare(payload)
+            assert False, "Expected InputError"
+        except InputError as exc:
+            assert expected.lower() in str(exc).lower()
