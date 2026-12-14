@@ -125,6 +125,14 @@ class BreadthTimeSeriesTests(unittest.TestCase):
         self.assertAlmostEqual(last["% Unchanged"], 25.0)
         self.assertAlmostEqual(last["Advance-Decline Ratio"], 2.0)
         self.assertEqual(int(last["Return Coverage"]), 4)
+        self.assertAlmostEqual(last["% Return Coverage"], 100.0)
+        self.assertAlmostEqual(last["Equal-Weight Daily Return %"], np.mean([
+            102 / 101 - 1, 104 / 102 - 1, 98 / 99 - 1, 0.0
+        ]) * 100)
+        self.assertTrue(np.isfinite(last["Equal-Weight Index (100)"]))
+        self.assertAlmostEqual(last["Median Cross-Section Return %"], np.median([
+            102 / 101 - 1, 104 / 102 - 1, 98 / 99 - 1, 0.0
+        ]) * 100)
 
     def test_calculates_new_high_low_differential_index_and_smoothing(self):
         index = pd.date_range("2024-01-01", periods=262, freq="B")
