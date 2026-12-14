@@ -204,7 +204,7 @@ def historical_horizon_stress(frame: pd.DataFrame, horizons=(5, 10, 20)) -> pd.D
     rows = []
     for horizon in horizons:
         if isinstance(horizon, bool) or not isinstance(horizon, int) or horizon < 1:
-            raise ValueError("Stress horizons harus integer positif.")
+            raise ValueError("Stress horizons must be positive integers.")
         if len(returns) < horizon:
             rows.append({"Horizon": horizon, "Worst Return": np.nan, "Start Date": None,
                          "End Date": None, "Observations": len(returns), "Status": "INSUFFICIENT HISTORY"})
