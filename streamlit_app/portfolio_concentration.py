@@ -153,6 +153,49 @@ def calculate_concentration(frame: pd.DataFrame) -> dict:
     }
 
 
+
+def evaluate_concentration_limits(result: dict, limits: dict[str, float]) -> pd.DataFrame:
+    """Compare observed portfolio concentration with explicit user-defined limits (%)."""
+    if not isinstance(result, dict) or not isinstance(limits, dict) or not limits:
+        raise ValueError("Concentration result and non-empty limits mapping are required.")
+    allowed = {"top1_weight", "top5_weight", "top10_weight", "sector", "industry", "issuer", "account"}
+    unknown = set(limits) - allowed
+    if unknown:
+        raise ValueError("Unknown concentration limit keys: " + ", ".join(sorted(unknown)))
+    rows = []
+    for key, raw_limit in limits.items():
+        if isinstance(raw_limit, (bool, np.bool_)):
+            raise ValueError(f"Limit for {key} must be numeric, not boolean.")
+        try:
+            limit = float(raw_limit)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"Limit for {key} must be numeric.") from exc
+        if not np.isfinite(limit) or not 0 <= limit <= 100:
+            raise ValueError(f"Limit for {key} must be finite and between 0 and 100 percent.")
+        if key in {"top1_weight", "top5_weight", "top10_weight"}:
+            observed = float(result[key]) * 100.0
+            label = {"top1_weight": "Top 1 holding", "top5_weight": "Top 5 holdings",
+                     "top10_weight": "Top 10 holdings"}[key]
+            largest = label
+        else:
+            groups = result[key]
+            if not isinstance(groups, pd.DataFrame) or groups.empty or "Weight %" not in groups:
+                raise ValueError(f"Missing concentration group data for {key}.")
+            observed_row = groups.sort_values("Weight %", ascending=False).iloc[0]
+            observed = float(observed_row["Weight %"])
+            group_column = {"sector": "Sector", "industry": "Industry",
+                            "issuer": "Issuer", "account": "Account"}[key]
+            largest = str(observed_row[group_column])
+            label = f"Maximum {key.title()} weight"
+        if not np.isfinite(observed) or observed < 0 or observed > 100 + 1e-8:
+            raise ValueError(f"Observed concentration for {key} is outside 0–100 percent.")
+        headroom = limit - observed
+        rows.append({"Metric": label, "Observed %": observed, "Limit %": limit,
+                     "Headroom (pp)": headroom, "Largest Group": largest,
+                     "Status": "BREACH" if headroom < -1e-9 else "WITHIN LIMIT"})
+    return pd.DataFrame(rows)
+
+
 def portfolio_concentration_page() -> None:
     st.title("PORTFOLIO CONCENTRATION INTELLIGENCE")
     st.caption("Position, issuer, sector, industry and account concentration using actual user-supplied market values. Latest snapshot date is analyzed.")
@@ -195,6 +238,38 @@ def portfolio_concentration_page() -> None:
         ["sector_normalized_entropy", "industry_normalized_entropy", "issuer_normalized_entropy", "account_normalized_entropy"],
     ):
         column.metric(label, f'{result[key]:.2f}', f'{result[normalized_key]:.1%} normalized entropy')
+
+    st.subheader("Concentration risk limits & breach monitor")
+    st.caption("Limits are configurable monitoring thresholds supplied by the operator. Breaches are alerts only; no orders are blocked or executed.")
+    with st.expander("Configure portfolio concentration limits", expanded=True):
+        limit_cols = st.columns(4)
+        limit_defaults = [
+            ("top1_weight", "Maximum top 1 (%)", 20.0),
+            ("top5_weight", "Maximum top 5 (%)", 60.0),
+            ("top10_weight", "Maximum top 10 (%)", 80.0),
+            ("sector", "Maximum sector (%)", 35.0),
+            ("industry", "Maximum industry (%)", 25.0),
+            ("issuer", "Maximum issuer (%)", 20.0),
+            ("account", "Maximum account (%)", 60.0),
+        ]
+        configured_limits = {}
+        for index, (key, label, default) in enumerate(limit_defaults):
+            configured_limits[key] = limit_cols[index % 4].number_input(
+                label, min_value=0.0, max_value=100.0, value=default, step=1.0,
+                key=f"ulil_concentration_limit_{key}")
+    limit_report = evaluate_concentration_limits(result, configured_limits)
+    breach_count = int(limit_report["Status"].eq("BREACH").sum())
+    status_col, breach_col = st.columns(2)
+    status_col.metric("LIMIT MONITOR", "BREACH" if breach_count else "WITHIN LIMIT")
+    breach_col.metric("LIMIT BREACHES", breach_count)
+    if breach_count:
+        st.warning("Satu atau lebih konsentrasi melampaui limit yang dikonfigurasi.")
+    else:
+        st.success("Seluruh metrik konsentrasi berada dalam limit yang dikonfigurasi.")
+    st.dataframe(limit_report, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT CONCENTRATION LIMIT AUDIT", limit_report.to_csv(index=False).encode(),
+                       "ulil_concentration_limit_audit.csv", "text/csv")
+
     st.subheader("Largest positions")
     st.dataframe(result["holdings"].head(20), use_container_width=True, hide_index=True)
     tabs = st.tabs(["Sector", "Industry", "Issuer", "Account"])
