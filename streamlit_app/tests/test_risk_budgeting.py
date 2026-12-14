@@ -139,6 +139,34 @@ class RiskBudgetingTests(unittest.TestCase):
         self.assertTrue(np.isfinite(path[["Net Return", "Net Growth", "Net Drawdown"]].to_numpy()).all())
         self.assertAlmostEqual(float(result["weights"].iloc[0, 1:].sum()), 1.0, places=8)
 
+    def test_walk_forward_cvar_backtest_is_out_of_sample_and_cost_aware(self):
+        from streamlit_app.risk_budgeting import backtest_risk_budget_strategy
+        dates = pd.date_range("2025-01-01", periods=120, freq="B")
+        result = backtest_risk_budget_strategy(
+            self.returns.set_axis(dates), [0.5, 0.3, 0.2],
+            lookback=60, rebalance_every=10, transaction_cost_bps=15.0,
+            risk_measure="Historical CVaR", confidence=0.90,
+        )
+        path = result["path"]
+        summary = result["summary"]
+        self.assertEqual(len(path), 60)
+        self.assertEqual(summary["rebalances"], 6)
+        self.assertEqual(summary["risk_measure"], "Historical CVaR")
+        self.assertEqual(summary["confidence"], 0.90)
+        self.assertGreater(summary["total_transaction_cost"], 0)
+        self.assertTrue(np.isfinite([summary["out_of_sample_var"], summary["out_of_sample_cvar"]]).all())
+        self.assertGreater(summary["out_of_sample_tail_observations"], 0)
+        self.assertTrue((path["Net Return"] <= path["Gross Return"] + 1e-12).all())
+        self.assertTrue(np.isfinite(result["weights"].iloc[:, 1:].to_numpy()).all())
+        self.assertAlmostEqual(float(result["weights"].iloc[0, 1:].sum()), 1.0, places=7)
+
+    def test_walk_forward_backtest_rejects_invalid_risk_measure_and_confidence(self):
+        from streamlit_app.risk_budgeting import backtest_risk_budget_strategy
+        with self.assertRaisesRegex(ValueError, "Risk measure"):
+            backtest_risk_budget_strategy(self.returns, [1, 1, 1], lookback=60, risk_measure="Unknown")
+        with self.assertRaisesRegex(ValueError, "confidence"):
+            backtest_risk_budget_strategy(self.returns, [1, 1, 1], lookback=60, confidence=1.0)
+
     def test_walk_forward_backtest_rejects_insufficient_history_and_invalid_cost(self):
         from streamlit_app.risk_budgeting import backtest_risk_budget_strategy
         with self.assertRaisesRegex(ValueError, "more observations"):
