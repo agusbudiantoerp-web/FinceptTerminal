@@ -119,7 +119,7 @@
     {
       "name": "QuantLib Suite",
       "category": "QuantLib",
-      "scope": "Quantitative models, curves, calibration and risk solvers",
+      "scope": "User-supplied continuous-compounding zero curve, discount factors, segment forwards, linear zero-rate interpolation, bond cash-flow valuation, Macaulay/effective duration and DV01; key-rate duration and key-rate DV01 from central single-node 1 bp curve bumps; parallel duration and convexity; exact-tenor multi-node basis-point shock repricing with scenario P&L, return and CSV/JSON export; transparent analytical approximation, not the QuantLib C++ library or a calibrated market curve.",
       "status": "partial"
     },
     {
