@@ -161,3 +161,69 @@ def futures_scenario_grid(spot, futures_price, quantity, multiplier=1.0, side="L
         rows.append({"futures_price_shock_pct":float(shock)*100,"scenario_futures_price":shocked,
                      "incremental_pnl":pnl})
     return pd.DataFrame(rows)
+
+
+
+def summarize_futures_term_structure(contracts):
+    """Validate and summarize an observed futures curve without interpolating missing tenors."""
+    frame = pd.DataFrame(contracts).copy()
+    required = {"contract", "maturity_years", "futures_price"}
+    if frame.columns.has_duplicates:
+        raise ValueError("Futures curve columns must be unique.")
+    if not required.issubset(frame.columns):
+        raise ValueError(f"Futures curve requires columns: {', '.join(sorted(required))}.")
+    if len(frame) < 2 or len(frame) > 1000:
+        raise ValueError("Futures curve requires between 2 and 1,000 contracts.")
+    if frame[["contract", "maturity_years", "futures_price"]].isna().any().any():
+        raise ValueError("Futures curve contract, maturity and price fields must be populated.")
+    names = frame["contract"].astype(str).str.strip()
+    if names.eq("").any() or names.duplicated().any():
+        raise ValueError("Futures contract identifiers must be non-empty and unique.")
+    for column in ("maturity_years", "futures_price"):
+        if frame[column].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"Futures curve {column} values must be numeric, not boolean.")
+        try:
+            frame[column] = pd.to_numeric(frame[column], errors="raise").astype(float)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"Futures curve {column} values must be numeric.") from None
+        if not np.isfinite(frame[column].to_numpy()).all():
+            raise ValueError(f"Futures curve {column} values must be finite.")
+    if (frame["maturity_years"] <= 0).any() or (frame["futures_price"] <= 0).any():
+        raise ValueError("Futures curve maturities and prices must be positive.")
+    if frame["maturity_years"].duplicated().any():
+        raise ValueError("Futures curve maturities must be unique.")
+    frame["contract"] = names
+    frame = frame.sort_values("maturity_years", kind="stable").reset_index(drop=True)
+    frame["tenor_gap_years"] = frame["maturity_years"].diff()
+    frame["calendar_spread_far_minus_near"] = frame["futures_price"].diff()
+    frame["spread_pct_near"] = frame["futures_price"].pct_change() * 100
+    frame["implied_annualized_carry_pct"] = (
+        np.log(frame["futures_price"] / frame["futures_price"].shift(1))
+        / frame["tenor_gap_years"] * 100
+    )
+    frame["carry_slope_change_bps"] = frame["implied_annualized_carry_pct"].diff() * 100
+    _finite_outputs(
+        frame[["tenor_gap_years", "calendar_spread_far_minus_near",
+               "spread_pct_near", "implied_annualized_carry_pct",
+               "carry_slope_change_bps"]].iloc[1:].fillna(0).to_numpy().ravel(),
+        "Futures term-structure analytics",
+    )
+    adjacent = frame.iloc[1:]
+    summary = {
+        "contract_count": int(len(frame)),
+        "front_contract": str(frame.iloc[0]["contract"]),
+        "back_contract": str(frame.iloc[-1]["contract"]),
+        "front_to_back_spread": float(frame.iloc[-1]["futures_price"] - frame.iloc[0]["futures_price"]),
+        "front_to_back_spread_pct": float((frame.iloc[-1]["futures_price"] / frame.iloc[0]["futures_price"] - 1) * 100),
+        "average_implied_annualized_carry_pct": float(adjacent["implied_annualized_carry_pct"].mean()),
+        "minimum_implied_annualized_carry_pct": float(adjacent["implied_annualized_carry_pct"].min()),
+        "maximum_implied_annualized_carry_pct": float(adjacent["implied_annualized_carry_pct"].max()),
+        "curve_state": (
+            "CONTANGO" if frame.iloc[-1]["futures_price"] > frame.iloc[0]["futures_price"]
+            else "BACKWARDATION" if frame.iloc[-1]["futures_price"] < frame.iloc[0]["futures_price"]
+            else "FLAT"
+        ),
+    }
+    _finite_outputs([v for v in summary.values() if isinstance(v, (int, float))],
+                    "Futures term-structure summary")
+    return frame, summary
