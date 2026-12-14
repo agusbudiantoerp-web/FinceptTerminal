@@ -61,6 +61,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_ai_chat_engine.py
+      - name: Test SQLite persistent agent run history
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_agent_workflow.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
