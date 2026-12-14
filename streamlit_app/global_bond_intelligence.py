@@ -117,10 +117,10 @@ def sovereign_spread_history(frame: pd.DataFrame, benchmark: str, tenor: str) ->
         raise ValueError(f"Benchmark country {benchmark} has no observation at {tenor}.")
     benchmark_yield = wide[benchmark]
     spreads = wide.subtract(benchmark_yield, axis=0).mul(100.0)
-    spreads = spreads.drop(columns=[benchmark])
-    spreads = spreads.dropna(how="all")
-    if spreads.empty:
-        raise ValueError("No same-date sovereign yield comparisons are available.")
+    # Keep every benchmark observation date, including dates where peer quotes are absent.
+    spreads = spreads.drop(columns=[benchmark]).reindex(benchmark_yield.index)
+    if spreads.empty or len(spreads.columns) == 0:
+        raise ValueError("No peer sovereign yield series are available for comparison.")
     spreads.index.name = "Date"
     spreads.columns.name = "Country"
     return spreads
