@@ -47,7 +47,7 @@
     {
       "name": "Algo Trading",
       "category": "Trading",
-      "scope": "Historical OHLCV signal-to-paper-order engine; moving-average crossover, RSI mean reversion, momentum, MACD crossover, Bollinger breakout and Donchian breakout; next-bar signal lag, risk-budget and maximum-allocation sizing, fee/slippage assumptions, stop-loss/take-profit controls, daily-loss circuit breaker, equity/drawdown/Sharpe/Sortino metrics and CSV paper order ledger; no live broker routing or exchange fills",
+      "scope": "Historical OHLCV signal-to-paper-order engine; moving-average crossover, RSI mean reversion, momentum, MACD crossover, Bollinger breakout and Donchian breakout; next-bar signal lag, risk-budget and maximum-allocation sizing, fee/base-slippage assumptions, configurable square-root market-impact estimate scaled by order notional versus daily traded-value proxy, volume participation and impact-cost audit columns, stop-loss/take-profit controls, daily-loss circuit breaker, equity/drawdown/Sharpe/Sortino metrics and CSV paper order ledger; daily volume × open price is only a liquidity proxy, not order-book execution; no live broker routing or exchange fills",
       "status": "partial"
     },
     {
