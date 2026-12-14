@@ -365,7 +365,7 @@
     {
       "name": "Strategy Performance Attribution",
       "category": "Quantitative Research",
-      "scope": "Multi-strategy portfolio performance, benchmark-relative active return/tracking error/information ratio/beta/alpha, arithmetic daily contribution attribution and reconciliation; rolling 63-day volatility, Sharpe and benchmark tracking error diagnostics with CSV exports",
+      "scope": "Multi-strategy portfolio performance, benchmark-relative active return/tracking error/information ratio/beta/alpha, arithmetic daily contribution attribution and reconciliation; rolling 63-day volatility, Sharpe and benchmark tracking error diagnostics with CSV exports; strategy-level and portfolio downside deviation, Sortino and Calmar ratios, historical 95% VaR and expected shortfall loss magnitudes, and Ulcer Index; explicit daily-return historical methodology and annualized risk-free hurdle",
       "status": "partial"
     },
     {
