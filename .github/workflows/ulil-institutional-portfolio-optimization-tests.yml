@@ -8,6 +8,7 @@ on:
       - "streamlit_app/portfolio_optimization_engine.py"
       - "streamlit_app/tests/test_institutional_optimizer_costs.py"
       - "streamlit_app/tests/test_portfolio_optimization_engine.py"
+      - "streamlit_app/tests/test_institutional_portfolio_risk_attribution.py"
       - ".github/workflows/ulil-institutional-portfolio-optimization-tests.yml"
   pull_request:
     paths:
@@ -31,4 +32,4 @@ jobs:
       - name: Run optimizer regression tests
         env:
           PYTHONPATH: streamlit_app
-        run: python -m pytest -q streamlit_app/tests/test_institutional_optimizer_costs.py streamlit_app/tests/test_portfolio_optimization_engine.py tests/test_optimizer_warehouse_bridge.py
+        run: python -m pytest -q streamlit_app/tests/test_institutional_optimizer_costs.py streamlit_app/tests/test_portfolio_optimization_engine.py streamlit_app/tests/test_institutional_portfolio_risk_attribution.py tests/test_optimizer_warehouse_bridge.py
