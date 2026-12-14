@@ -128,3 +128,46 @@ def native_quant_lab_page(history_fn):
         except Exception as exc:
             st.error(f"Native quant analysis could not run: {type(exc).__name__}: {exc}")
     st.warning("The native CLI may require optional packages such as statsmodels or scikit-learn that are not installed in every web deployment. If unavailable, the module reports the dependency error. Results are historical model diagnostics, not forecasts guaranteed to occur or investment recommendations.")
+
+    with st.expander("AI FACTOR DISCOVERY · LEAKAGE-AWARE WALK-FORWARD ML", expanded=False):
+        st.caption("Train Ridge and Random Forest models on trailing price/volume factors, then evaluate only on a chronological out-of-sample window. This is a research diagnostic, not an execution strategy.")
+        with st.form("ai_factor_discovery_form"):
+            f1, f2, f3 = st.columns(3)
+            with f1:
+                factor_train = float(st.slider("Training share", 0.50, 0.90, 0.70, 0.05, key="factor_train_share"))
+            with f2:
+                factor_refit = int(st.select_slider("Refit interval (sessions)", options=[1, 5, 10, 20, 30, 60], value=20, key="factor_refit"))
+            with f3:
+                factor_seed = int(st.number_input("Factor model seed", min_value=0, max_value=2_147_483_647, value=42, key="factor_seed"))
+            factor_run = st.form_submit_button("RUN WALK-FORWARD FACTOR DISCOVERY", type="primary", use_container_width=True)
+        if factor_run:
+            if not symbol:
+                st.error("Enter a ticker in the Native AI Quant Lab header.")
+            else:
+                try:
+                    from ai_quant_factor_discovery import run_walk_forward_factor_discovery
+                    with st.spinner("Building lagged factors and running expanding-window models..."):
+                        factor_data = history_fn(symbol, period)
+                        if factor_data is None or factor_data.empty:
+                            raise ValueError("No historical data returned for the selected ticker.")
+                        factor_result = run_walk_forward_factor_discovery(
+                            factor_data, train_fraction=factor_train,
+                            refit_every=factor_refit, random_seed=factor_seed
+                        )
+                    st.success(f"Walk-forward evaluation complete · {symbol} · {factor_result['test_observations']} untouched OOS observations")
+                    import pandas as pd
+                    metrics_df = pd.DataFrame(factor_result["metrics"])
+                    st.dataframe(metrics_df, use_container_width=True, hide_index=True)
+                    st.subheader("Out-of-sample predicted vs realized next-session returns")
+                    pred_df = factor_result["predictions"].copy()
+                    pred_df.index = pd.to_datetime(pred_df.index)
+                    st.line_chart(pred_df[["actual_next_return", "ridge_prediction", "random_forest_prediction"]], use_container_width=True)
+                    st.subheader("Random Forest factor importance")
+                    st.bar_chart(factor_result["feature_importance"].set_index("feature"), use_container_width=True)
+                    st.download_button("EXPORT OOS PREDICTIONS CSV", pred_df.to_csv(index_label="date").encode(), "ulil_ai_quant_oos_predictions.csv", "text/csv")
+                    st.download_button("EXPORT FACTOR IMPORTANCE CSV", factor_result["feature_importance"].to_csv(index=False).encode(), "ulil_ai_quant_factor_importance.csv", "text/csv")
+                    st.caption(f"Training rows: {factor_result['train_observations']:,} · OOS rows: {factor_result['test_observations']:,} · {factor_result['methodology']} No random split, no in-sample score presented as OOS performance. Model metrics do not establish profitability or predictive edge.")
+                except (ValueError, KeyError, TypeError) as exc:
+                    st.error(f"Factor discovery could not run: {exc}")
+                except Exception as exc:
+                    st.error(f"Factor discovery error: {type(exc).__name__}: {exc}")
