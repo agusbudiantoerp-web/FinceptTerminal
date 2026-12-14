@@ -375,6 +375,64 @@ def data_mapping_page():
     )
     if spec_export_error:
         st.caption(f"JSON export unavailable until the specification is valid: {spec_export_error}")
+    st.subheader("Persistent mapping execution audit")
+    st.caption("Record an explicit mapping run with source/specification fingerprints, quality counts and a verifiable hash-linked audit entry. No source rows or credentials are stored in the audit log.")
+    if st.button(
+        "COMMIT CURRENT MAPPING RUN TO AUDIT TRAIL",
+        key="commit_mapping_run_audit",
+        disabled=not bool(mapping) or mapped.empty,
+    ):
+        try:
+            from mapping_run_audit import MappingRunAuditStore, dataframe_fingerprint
+            audit_store = MappingRunAuditStore()
+            audit_entry = audit_store.append_run(
+                source_label=source_label,
+                source_sha256=dataframe_fingerprint(source),
+                target_schema=target_schema_name,
+                spec=spec_payload,
+                rows_in=int(result["rows_in"]),
+                rows_out=int(result["rows_out"]),
+                invalid_rows=int(result["invalid_rows"]),
+                error_cells=int(result["error_cells"]),
+                duplicate_rows=int(result["duplicate_rows"]),
+                schema_issues=int(len(schema_issues)),
+                mapping_issues=int(len(issues_frame)),
+            )
+            st.success(
+                f"Audit run {audit_entry['run_id']} recorded · "
+                f"SHA-256 {audit_entry['entry_sha256'][:16]}…"
+            )
+        except Exception as exc:
+            st.error(f"Could not record mapping audit: {type(exc).__name__}: {exc}")
+    try:
+        from mapping_run_audit import MappingRunAuditStore
+        audit_store = MappingRunAuditStore()
+        audit_rows = audit_store.list_runs(limit=25)
+        audit_check = audit_store.verify_chain()
+        if audit_check["valid"]:
+            st.success(
+                f"Audit chain verified · {audit_check['entries']:,} entries · "
+                f"head {audit_check['head_sha256'][:16] if audit_check['head_sha256'] else 'empty'}"
+            )
+        else:
+            st.error(
+                f"Audit chain integrity failure at entry {audit_check['failed_run_id']}: "
+                f"{audit_check['reason']}"
+            )
+        if audit_rows:
+            audit_frame = pd.DataFrame(audit_rows)
+            st.dataframe(audit_frame, use_container_width=True, hide_index=True)
+            st.download_button(
+                "EXPORT MAPPING RUN AUDIT CSV",
+                audit_frame.to_csv(index=False).encode("utf-8"),
+                "ulil_mapping_run_audit.csv",
+                "text/csv",
+                key="export_mapping_run_audit",
+            )
+        else:
+            st.info("No mapping execution has been committed to the audit trail yet.")
+    except Exception as exc:
+        st.warning(f"Mapping audit store is unavailable: {type(exc).__name__}: {exc}")
     if st.button("SAVE MAPPING SPECIFICATION + NEW REVISION", key="save_mapping_spec", disabled=not bool(mapping)):
         try:
             saved = spec_store.save(
