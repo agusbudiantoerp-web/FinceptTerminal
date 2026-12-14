@@ -152,5 +152,35 @@ class FactorRiskModelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one shock"):
             calculate_weighted_portfolio_factor_exposure(result["betas"], result["factor_covariance"], pd.Series({"FUND_A": 1.0, "FUND_B": 1.0}), pd.Series({"MARKET": 1.0}))
 
+
+    def test_weighted_portfolio_factor_exposure_rejects_duplicate_asset_factor_rows(self):
+        from streamlit_app.factor_risk_model import calculate_weighted_portfolio_factor_exposure
+        result = calculate_factor_decomposition(self.assets, self.factors)
+        duplicated = pd.concat([result["betas"], result["betas"].iloc[[0]]], ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "unique, nonblank"):
+            calculate_weighted_portfolio_factor_exposure(
+                duplicated, result["factor_covariance"], pd.Series({"FUND_A": 0.6, "FUND_B": 0.4})
+            )
+
+    def test_weighted_portfolio_factor_exposure_rejects_nonfinite_betas(self):
+        from streamlit_app.factor_risk_model import calculate_weighted_portfolio_factor_exposure
+        result = calculate_factor_decomposition(self.assets, self.factors)
+        invalid = result["betas"].copy()
+        invalid.loc[0, "Beta"] = np.inf
+        with self.assertRaisesRegex(ValueError, "finite numeric"):
+            calculate_weighted_portfolio_factor_exposure(
+                invalid, result["factor_covariance"], pd.Series({"FUND_A": 0.6, "FUND_B": 0.4})
+            )
+
+    def test_weighted_portfolio_factor_exposure_rejects_boolean_shocks(self):
+        from streamlit_app.factor_risk_model import calculate_weighted_portfolio_factor_exposure
+        result = calculate_factor_decomposition(self.assets, self.factors)
+        shocks = pd.Series({"MARKET": True, "VALUE": 0.0, "MOMENTUM": 0.0})
+        with self.assertRaisesRegex(ValueError, "not booleans"):
+            calculate_weighted_portfolio_factor_exposure(
+                result["betas"], result["factor_covariance"],
+                pd.Series({"FUND_A": 0.6, "FUND_B": 0.4}), shocks
+            )
+
 if __name__ == "__main__":
     unittest.main()

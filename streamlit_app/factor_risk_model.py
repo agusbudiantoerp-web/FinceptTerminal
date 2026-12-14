@@ -208,57 +208,6 @@ def build_factor_returns_from_warehouse(
 
 
 
-def build_factor_returns_from_warehouse(
-    asset_symbols, factor_symbols, interval: str = "1d",
-    start: str | None = None, end: str | None = None,
-    path: str | None = None, min_observations: int = 60,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Build strict synchronized asset/factor returns from shared warehouse OHLCV."""
-    try:
-        from .market_data_warehouse import read_bars
-    except ImportError:
-        from market_data_warehouse import read_bars
-    def normalize_symbols(values, label):
-        if isinstance(values, (str, bytes)):
-            raise ValueError(f"{label} symbols must be provided as a list.")
-        result = list(dict.fromkeys(str(x).strip().upper() for x in values if str(x).strip()))
-        if not result:
-            raise ValueError(f"Select at least one {label.lower()} instrument.")
-        if len(result) > 40:
-            raise ValueError(f"Select no more than 40 {label.lower()} instruments.")
-        return result
-    assets = normalize_symbols(asset_symbols, "Asset")
-    factors = normalize_symbols(factor_symbols, "Factor")
-    overlap = sorted(set(assets).intersection(factors))
-    if overlap:
-        raise ValueError("Asset and factor instruments must be distinct: " + ", ".join(overlap))
-    if interval not in {"1d", "1wk", "1mo"}:
-        raise ValueError("Factor risk warehouse interval must be 1d, 1wk or 1mo.")
-    if isinstance(min_observations, bool) or not isinstance(min_observations, int) or min_observations < 60:
-        raise ValueError("Minimum observations must be an integer of at least 60.")
-    symbols = assets + factors
-    bars = read_bars(symbols, interval=interval, path=path, start=start, end=end, limit=1_000_000)
-    if bars.empty:
-        raise ValueError("No matching OHLCV bars found in the warehouse. Ingest history first.")
-    bars = bars.copy()
-    bars["timestamp"] = pd.to_datetime(bars["timestamp"], utc=True, errors="coerce")
-    bars["close"] = pd.to_numeric(bars["close"], errors="coerce")
-    bars = bars.dropna(subset=["timestamp", "close"])
-    if (bars["close"] <= 0).any():
-        raise ValueError("Warehouse close prices must be positive.")
-    prices = bars.pivot_table(index="timestamp", columns="symbol", values="close", aggfunc="last")
-    missing = sorted(set(symbols) - set(prices.columns))
-    if missing:
-        raise ValueError("No warehouse prices available for: " + ", ".join(missing))
-    prices = prices.reindex(columns=symbols).sort_index()
-    returns = prices.pct_change(fill_method=None).dropna(how="any")
-    if len(returns) < min_observations:
-        raise ValueError(f"Only {len(returns)} synchronized return observations; need at least {min_observations}.")
-    values = returns.to_numpy(dtype=float)
-    if not np.isfinite(values).all() or (values <= -1).any():
-        raise ValueError("Warehouse returns contain invalid or non-finite values.")
-    return returns.loc[:, assets].copy(), returns.loc[:, factors].copy()
-
 def calculate_weighted_portfolio_factor_exposure(betas: pd.DataFrame, factor_covariance: np.ndarray, weights: pd.Series, factor_shocks: pd.Series | None = None) -> dict:
     """Aggregate asset factor betas into a fully invested long-only portfolio view.
 
@@ -277,13 +226,25 @@ def calculate_weighted_portfolio_factor_exposure(betas: pd.DataFrame, factor_cov
     if not np.isfinite(w.to_numpy()).all() or (w < 0).any() or float(w.sum()) <= 0:
         raise ValueError("Portfolio weights must be finite, non-negative and have a positive total.")
     w = w / float(w.sum())
-    beta_frame = betas.pivot(index="Asset", columns="Factor", values="Beta")
-    if set(w.index) != set(beta_frame.index):
+    beta_input = betas.loc[:, ["Asset", "Factor", "Beta"]].copy()
+    if beta_input[["Asset", "Factor"]].isna().any().any():
+        raise ValueError("Beta model asset and factor identifiers cannot be missing.")
+    beta_input["Asset"] = beta_input["Asset"].astype(str).str.strip()
+    beta_input["Factor"] = beta_input["Factor"].astype(str).str.strip()
+    if (beta_input["Asset"].eq("").any() or beta_input["Factor"].eq("").any()
+            or beta_input.duplicated(["Asset", "Factor"]).any()):
+        raise ValueError("Beta model must contain unique, nonblank asset-factor pairs.")
+    beta_input["Beta"] = pd.to_numeric(beta_input["Beta"], errors="coerce")
+    if not np.isfinite(beta_input["Beta"].to_numpy(dtype=float)).all():
+        raise ValueError("Factor betas must contain finite numeric values.")
+    beta_frame = beta_input.pivot(index="Asset", columns="Factor", values="Beta")
+    if set(w.index.astype(str)) != set(beta_frame.index):
         raise ValueError("Weights must match the beta model asset universe exactly.")
+    w.index = w.index.astype(str)
     beta_frame = beta_frame.reindex(index=w.index)
     if beta_frame.empty or beta_frame.isna().any().any():
         raise ValueError("Every portfolio asset must have a beta for every modeled factor.")
-    beta_values = beta_frame.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    beta_values = beta_frame.to_numpy(dtype=float)
     covariance = np.asarray(factor_covariance, dtype=float)
     factor_count = beta_values.shape[1]
     if covariance.shape != (factor_count, factor_count) or not np.isfinite(covariance).all():
@@ -303,7 +264,10 @@ def calculate_weighted_portfolio_factor_exposure(betas: pd.DataFrame, factor_cov
     if factor_shocks is not None:
         if not isinstance(factor_shocks, pd.Series) or set(factor_shocks.index) != set(factor_names):
             raise ValueError("Factor shocks must contain exactly one shock for every modeled factor.")
-        shocks = pd.to_numeric(factor_shocks.reindex(factor_names), errors="coerce").to_numpy(dtype=float)
+        raw_shocks = factor_shocks.reindex(factor_names)
+        if raw_shocks.map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError("Factor shocks must be numeric percentages, not booleans.")
+        shocks = pd.to_numeric(raw_shocks, errors="coerce").to_numpy(dtype=float)
         if not np.isfinite(shocks).all():
             raise ValueError("Factor shocks must be finite percentages.")
         scenario = pd.DataFrame({"Factor": factor_names, "Shock (%)": shocks,
