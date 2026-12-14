@@ -60,6 +60,28 @@ class TestRollingHistoricalVaRBacktest(unittest.TestCase):
         self.assertAlmostEqual(float(frame.iloc[0]["Realized Loss"]), 0.15)
         self.assertEqual(summary["Observed Exceptions"], 1)
 
+    def test_exception_clusters_and_severity_are_auditable(self):
+        returns = pd.Series([0.001] * 40 + [-0.15, -0.12] + [0.001] * 8)
+        frame, summary = backtest_historical_var(returns, confidence=0.95, window=40)
+        self.assertEqual(summary["Observed Exceptions"], 2)
+        self.assertEqual(summary["Maximum Consecutive Exceptions"], 2)
+        self.assertAlmostEqual(summary["Expected Exceptions"], len(frame) * 0.05)
+        self.assertAlmostEqual(summary["Exception Count / Expected"],
+                               2 / (len(frame) * 0.05))
+        self.assertEqual(int(frame["Cumulative Exceptions"].iloc[-1]), 2)
+        self.assertEqual(int(frame["Exception Streak"].max()), 2)
+        self.assertGreater(summary["Maximum Excess Loss on Exceptions %"], 0.0)
+        self.assertIn("Rolling 60D Exception Rate %", frame.columns)
+        self.assertIn("Excess Loss %", frame.columns)
+
+    def test_no_exception_sample_reports_zero_streak_and_severity(self):
+        returns = pd.Series([0.001] * 75)
+        frame, summary = backtest_historical_var(returns, confidence=0.95, window=40)
+        self.assertEqual(summary["Maximum Consecutive Exceptions"], 0)
+        self.assertEqual(summary["Maximum Excess Loss on Exceptions %"], 0.0)
+        self.assertTrue((frame["Cumulative Exceptions"] == 0).all())
+        self.assertTrue((frame["Exception Streak"] == 0).all())
+
     def test_invalid_window_and_short_history_rejected(self):
         with self.assertRaisesRegex(ValueError, "at least 30"):
             backtest_historical_var(pd.Series([0.001] * 50), window=20)
