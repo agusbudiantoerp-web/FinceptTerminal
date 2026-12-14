@@ -273,7 +273,7 @@ def macro_intelligence_page():
     st.caption("Momentum compares each indicator with its immediately preceding available annual observation. GDP and inflation may refer to different latest years. Regime labels are descriptive quadrants, not forecasts.")
     st.dataframe(regime_matrix, use_container_width=True, hide_index=True)
     st.download_button("EXPORT MACRO REGIME MATRIX CSV", regime_matrix.to_csv(index=False).encode("utf-8"), "ulil_macro_regime_matrix.csv", "text/csv")
-        st.subheader("Cross-country comparison")
+    st.subheader("Cross-country comparison")
     chosen = st.selectbox("Indicator to compare", indicators, key="macro_compare_indicator")
     compare = filtered[filtered["Indicator"] == chosen]
     if not compare.empty:
