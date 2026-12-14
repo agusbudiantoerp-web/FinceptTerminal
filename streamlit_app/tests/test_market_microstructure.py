@@ -198,5 +198,61 @@ class MarketMicrostructureInputTests(unittest.TestCase):
         self.assertTrue((result["Total Cost Estimate (bps)"].diff().dropna() > 0).all())
 
 
+    def test_trade_print_parser_normalizes_side_and_derives_signed_flow(self):
+        from market_microstructure import parse_trade_prints, trade_flow_metrics
+        csv = io.StringIO(
+            "Timestamp,Symbol,Price,Size,Side\\n"
+            "2026-01-01T09:00:02,bbca.jk,101,5,sell\\n"
+            "2026-01-01T09:00:01,bbca.jk,100,10,buy\\n"
+        )
+        trades = parse_trade_prints(csv)
+        self.assertEqual(trades.iloc[0]["Side"], "BUY")
+        self.assertEqual(trades.iloc[0]["Cumulative Volume Delta"], 10)
+        flow, metrics = trade_flow_metrics(trades, window=2)
+        self.assertEqual(metrics["Trade Count"], 2)
+        self.assertEqual(metrics["Net Aggressive Volume"], 5)
+        self.assertAlmostEqual(metrics["Volume Imbalance (%)"], 100 * 5 / 15)
+        self.assertAlmostEqual(metrics["Trade VWAP"], (100 * 10 + 101 * 5) / 15)
+        self.assertEqual(flow.iloc[-1]["Cumulative Volume Delta"], 5)
+
+    def test_trade_print_parser_rejects_invalid_side_and_nonfinite_values(self):
+        from market_microstructure import parse_trade_prints
+        invalid_side = io.StringIO(
+            "Timestamp,Symbol,Price,Size,Side\\n"
+            "2026-01-01T09:00:00,AAA,100,10,UNKNOWN\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "BUY or SELL"):
+            parse_trade_prints(invalid_side)
+        infinite = io.StringIO(
+            "Timestamp,Symbol,Price,Size,Side\\n"
+            "2026-01-01T09:00:00,AAA,100,inf,BUY\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "finite"):
+            parse_trade_prints(infinite)
+
+    def test_trade_flow_metrics_rejects_boolean_window_and_bad_numeric_fields(self):
+        from market_microstructure import parse_trade_prints, trade_flow_metrics
+        csv = io.StringIO(
+            "Timestamp,Symbol,Price,Size,Side\\n"
+            "2026-01-01T09:00:00,AAA,100,10,BUY\\n"
+        )
+        trades = parse_trade_prints(csv)
+        with self.assertRaisesRegex(ValueError, "rolling window"):
+            trade_flow_metrics(trades, window=True)
+        trades.loc[0, "Signed Size"] = float("inf")
+        with self.assertRaisesRegex(ValueError, "finite and positive"):
+            trade_flow_metrics(trades)
+
+    def test_trade_print_parser_rejects_notional_overflow(self):
+        from market_microstructure import parse_trade_prints
+        csv = io.StringIO(
+            "Timestamp,Symbol,Price,Size,Side\\n"
+            "2026-01-01T09:00:00,AAA,1e200,1e200,BUY\\n"
+        )
+        with self.assertRaisesRegex(ValueError, "notional overflowed"):
+            parse_trade_prints(csv)
+
+
+
 if __name__ == "__main__":
     unittest.main()
