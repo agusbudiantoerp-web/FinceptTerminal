@@ -57,6 +57,10 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest -q streamlit_app/tests/test_ai_quant_factor_discovery.py
+      - name: Test AI Chat conversation safety and history
+        env:
+          PYTHONPATH: streamlit_app
+        run: python -m pytest -q streamlit_app/tests/test_ai_chat_engine.py
       - name: Validate feature catalog structure
         run: |
           python - <<'PY'
