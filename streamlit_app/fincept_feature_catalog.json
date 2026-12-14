@@ -107,7 +107,7 @@
     {
       "name": "M&A Analytics",
       "category": "Research",
-      "scope": "Deal comparables, accretion/dilution, event studies; merger EPS accretion/dilution bridge with explicit stock/debt/cash funding mix, debt interest and foregone cash yield, tax effects, partial synergy realization, incremental purchase-accounting D&A, year-one integration costs, year-one versus steady-state EPS and validation tests",
+      "scope": "Deal comparables, accretion/dilution, event studies; merger EPS accretion/dilution bridge with explicit stock/debt/cash funding mix, debt interest and foregone cash yield, tax effects, partial synergy realization, incremental purchase-accounting D&A, year-one integration costs, year-one versus steady-state EPS and validation tests; leveraged-buyout sponsor return sensitivity grid across EBITDA growth and exit EV/EBITDA, MOIC and gross IRR scenario exports with numeric and capital-structure validation",
       "status": "partial"
     },
     {
