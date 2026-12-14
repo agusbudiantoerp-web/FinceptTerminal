@@ -111,19 +111,20 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
                        risk_pct: float = 1.0, max_position_pct: float = 95.0,
                        fee_bps: float = 10.0, slippage_bps: float = 5.0,
                        stop_loss_pct: float = 0.0, take_profit_pct: float = 0.0,
-                       max_daily_loss_pct: float = 3.0) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+                       max_daily_loss_pct: float = 3.0,
+                       market_impact_bps: float = 0.0) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     if not isinstance(frame, pd.DataFrame) or frame.empty or frame.columns.has_duplicates:
         raise ValueError("Backtest input must be a non-empty OHLCV DataFrame with unique columns.")
     if not REQUIRED.issubset(frame.columns):
         raise ValueError("Backtest input requires Date, Open, High, Low, Close and Volume.")
     numeric_params = [initial_capital, risk_pct, max_position_pct, fee_bps, slippage_bps,
-                      stop_loss_pct, take_profit_pct, max_daily_loss_pct]
+                      stop_loss_pct, take_profit_pct, max_daily_loss_pct, market_impact_bps]
     if any(isinstance(v, (bool, np.bool_)) for v in numeric_params) or not np.isfinite(numeric_params).all():
         raise ValueError("Capital, risk and execution parameters must be finite numeric values.")
     if initial_capital <= 0 or not 0 < risk_pct <= 10 or not 0 < max_position_pct <= 100:
         raise ValueError("Periksa modal, risk budget (0–10%) dan batas posisi (0–100%).")
-    if min(fee_bps, slippage_bps, stop_loss_pct, take_profit_pct, max_daily_loss_pct) < 0 or max(fee_bps, slippage_bps) > 5000 or max(stop_loss_pct, take_profit_pct, max_daily_loss_pct) > 100:
-        raise ValueError("Biaya harus 0–5,000 bps; stop, target dan batas rugi harus 0–100%.")
+    if min(fee_bps, slippage_bps, market_impact_bps, stop_loss_pct, take_profit_pct, max_daily_loss_pct) < 0 or max(fee_bps, slippage_bps, market_impact_bps) > 5000 or max(stop_loss_pct, take_profit_pct, max_daily_loss_pct) > 100:
+        raise ValueError("Biaya dan koefisien impact harus 0–5,000 bps; stop, target dan batas rugi harus 0–100%.")
     data = frame.copy().reset_index(drop=True)
     for col in REQUIRED - {"Date"}:
         data[col] = pd.to_numeric(data[col], errors="coerce")
@@ -142,14 +143,15 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
     desired = raw.shift(1).fillna(0.0).clip(0, 1)
     risk_weight = min(max_position_pct / 100.0,
                       (risk_pct / stop_loss_pct) if stop_loss_pct > 0 else max_position_pct / 100.0)
-    cost_rate = (fee_bps + slippage_bps) / 10000.0
+    base_cost_rate = (fee_bps + slippage_bps) / 10000.0
 
     equity = float(initial_capital)
     position = 0.0
     entry_price = np.nan
     halted = False
     equity_values, net_returns, gross_returns = [], [], []
-    costs, turnovers, breaker_states, target_weights = [], [], [], []
+    costs, impact_costs, impact_bps_values, participation_values = [], [], [], []
+    turnovers, breaker_states, target_weights = [], [], []
     order_rows = []
 
     for i, row in data.iterrows():
@@ -163,7 +165,8 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
         desired_weight = 0.0 if halted else float(desired.iloc[i]) * risk_weight
         open_change = desired_weight - position
         turnover = abs(open_change)
-        day_cost = abs(open_change) * cost_rate
+        day_impact_bps = 0.0
+        day_cost = abs(open_change) * base_cost_rate
 
         if abs(open_change) > 1e-12:
             order_rows.append({
@@ -202,7 +205,6 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
                 intraday_pnl = desired_weight * (float(exit_price) / open_price - 1.0)
                 exit_turnover = desired_weight
                 turnover += exit_turnover
-                day_cost += exit_turnover * cost_rate
                 order_rows.append({
                     "Date": row["Date"], "Side": "SELL",
                     "Target Weight Change": float(-exit_turnover), "Reference Price": float(exit_price),
@@ -212,6 +214,14 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
                 end_position = 0.0
                 entry_price = np.nan
 
+        traded_notional = equity * turnover
+        dollar_volume = float(row["Volume"]) * open_price
+        participation = traded_notional / dollar_volume if dollar_volume > 0 else (float("inf") if traded_notional > 0 else 0.0)
+        if not np.isfinite(participation):
+            raise ValueError("Order participation is undefined because traded volume is zero.")
+        day_impact_bps = float(market_impact_bps) * np.sqrt(max(0.0, participation))
+        impact_cost = turnover * day_impact_bps / 10000.0
+        day_cost += impact_cost
         gross_daily = (1.0 + gap_pnl) * (1.0 + intraday_pnl) - 1.0
         daily = gross_daily - day_cost
         if not np.isfinite([gap_pnl, intraday_pnl, gross_daily, daily, day_cost, turnover]).all():
@@ -229,6 +239,9 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
         gross_returns.append(gross_daily)
         net_returns.append(daily)
         costs.append(day_cost)
+        impact_costs.append(impact_cost)
+        impact_bps_values.append(day_impact_bps)
+        participation_values.append(participation)
         turnovers.append(turnover)
         breaker_states.append(halted)
 
@@ -238,6 +251,9 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
     result["Gross Return"] = gross_returns
     result["Turnover"] = turnovers
     result["Trading Cost"] = costs
+    result["Market Impact (bps)"] = impact_bps_values
+    result["Estimated Impact Cost"] = impact_costs
+    result["Volume Participation"] = participation_values
     result["Net Return"] = net_returns
     result["Equity"] = equity_values
     result["Drawdown"] = result["Equity"] / result["Equity"].cummax() - 1
@@ -261,6 +277,10 @@ def run_paper_backtest(frame: pd.DataFrame, strategy: str = "Moving Average Cros
         "Sortino": float(sortino) if pd.notna(sortino) else np.nan,
         "Maximum Drawdown %": float(result["Drawdown"].min() * 100),
         "Total Trading Cost %": float(result["Trading Cost"].sum() * 100),
+        "Estimated Market Impact Cost": float(result["Estimated Impact Cost"].sum()),
+        "Average Volume Participation %": float(result["Volume Participation"].mean() * 100),
+        "Maximum Volume Participation %": float(result["Volume Participation"].max() * 100),
+        "Average Market Impact (bps)": float(result["Market Impact (bps)"].mean()),
         "Exposure %": float(result["Target Weight"].mean() * 100), "Paper Orders": int(len(orders)),
         "Circuit Breaker": bool(halted),
     }
@@ -296,11 +316,13 @@ def algo_trading_engine_page():
         stop = d3.number_input("Stop loss (%)", min_value=0.0, value=0.0, step=0.5)
         take = d4.number_input("Take profit (%)", min_value=0.0, value=0.0, step=0.5)
         daily_limit = st.slider("Daily loss circuit breaker (%)", 0.5, 20.0, 3.0, 0.5)
+        impact = st.number_input("Market impact coefficient (bps at 100% daily dollar volume)", min_value=0.0, max_value=5000.0, value=0.0, step=1.0)
         if st.button("RUN PAPER STRATEGY", type="primary"):
             result, orders, metrics = run_paper_backtest(
                 frame, strategy, int(fast), int(slow), float(rsi_entry), float(rsi_exit),
                 int(momentum_window), float(capital), float(risk_pct), float(max_position),
-                float(fee), float(slip), float(stop), float(take), float(daily_limit))
+                float(fee), float(slip), float(stop), float(take), float(daily_limit),
+                float(impact))
             st.session_state["algo_engine_result"] = result
             st.session_state["algo_engine_orders"] = orders
             st.session_state["algo_engine_metrics"] = metrics
@@ -326,6 +348,7 @@ def algo_trading_engine_page():
                 st.json(metrics)
                 st.download_button("EXPORT ORDER LEDGER", orders.to_csv(index=False).encode(), "ulil_algo_paper_orders.csv", "text/csv")
                 st.download_button("EXPORT BACKTEST", result.to_csv(index=False).encode(), "ulil_algo_backtest.csv", "text/csv")
+                    st.caption("Market impact uses a square-root participation proxy: coefficient × √(order notional / daily traded-value proxy). Volume × open price is only a daily dollar-volume approximation; this is not order-book impact or a guaranteed fill model.")
             st.caption("No live broker, exchange, API-key or real-money routing. Orders are paper records; returns are historical simulation, not a forecast.")
     except (ValueError, KeyError, pd.errors.ParserError) as exc:
         st.error(str(exc))
