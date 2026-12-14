@@ -185,9 +185,27 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
                               "benchmark_gross_notional"]],
         on=["Symbol", "Side", "Currency"], how="left", validate="many_to_one"
     )
+    # Normalize execution quality so positive values always mean adverse
+    # execution versus the broker-fill VWAP, regardless of trade direction.
+    buy_mask = account_summary["Side"].eq("BUY")
+    sell_mask = account_summary["Side"].eq("SELL")
     account_summary["execution_price_deviation_bps"] = (
         account_summary["weighted_average_price"] / account_summary["instrument_vwap"] - 1
     ) * 10000
+    account_summary["execution_cost_bps"] = np.where(
+        buy_mask,
+        account_summary["execution_price_deviation_bps"],
+        np.where(sell_mask, -account_summary["execution_price_deviation_bps"], np.nan),
+    )
+    account_summary["execution_cost_notional"] = (
+        account_summary["allocated_notional"] * account_summary["execution_cost_bps"] / 10000
+    )
+    account_summary["execution_quality"] = np.select(
+        [account_summary["execution_cost_bps"] > 1e-9,
+         account_summary["execution_cost_bps"] < -1e-9],
+        ["ADVERSE", "FAVORABLE"],
+        default="AT VWAP",
+    )
     account_summary["commission_bps"] = (
         account_summary["allocated_commission"] / account_summary["allocated_notional"] * 10000
     )
@@ -197,7 +215,8 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
     )
     if not np.isfinite(account_summary[[
         "weighted_average_price", "instrument_vwap", "execution_price_deviation_bps",
-        "commission_bps", "allocated_notional_share_pct"
+        "commission_bps", "allocated_notional_share_pct", "execution_cost_bps",
+        "execution_cost_notional"
     ]].to_numpy(dtype=float)).all():
         raise ValueError("Account execution-quality attribution contains non-finite values.")
     for table, label in ((currency_summary, "Currency"), (instrument_summary, "Instrument"), (account_summary, "Account")):
