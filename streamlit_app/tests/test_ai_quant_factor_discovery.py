@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from ai_quant_factor_discovery import build_factor_dataset, run_walk_forward_factor_discovery
+from ai_quant_factor_discovery import build_factor_dataset, run_walk_forward_factor_discovery, evaluate_long_flat_signal
 
 
 class AIFactorDiscoveryTests(unittest.TestCase):
@@ -44,6 +44,37 @@ class AIFactorDiscoveryTests(unittest.TestCase):
             run_walk_forward_factor_discovery(self.data, train_fraction=0.4)
         with self.assertRaises(ValueError):
             run_walk_forward_factor_discovery(self.data.iloc[:100], min_train_size=100)
+
+
+    def test_long_flat_signal_charges_turnover_costs(self):
+        actual = np.array([0.02, -0.01, 0.03, -0.02])
+        predicted = np.array([0.01, 0.01, -0.01, 0.02])
+        free = evaluate_long_flat_signal(actual, predicted, cost_bps=0)
+        charged = evaluate_long_flat_signal(actual, predicted, cost_bps=10)
+        self.assertEqual(free["observations"], 4)
+        self.assertAlmostEqual(charged["transaction_cost_drag"], 0.002)
+        self.assertLess(charged["net_return"], free["net_return"])
+        self.assertEqual(charged["turnover_units"], 3.0)
+        self.assertEqual(len(charged["equity_curve"]), 4)
+
+    def test_walk_forward_includes_net_signal_metrics(self):
+        result = run_walk_forward_factor_discovery(
+            self.data, train_fraction=0.65, refit_every=20,
+            min_train_size=200, random_seed=3, transaction_cost_bps=12
+        )
+        self.assertEqual(set(result["signal_metrics"]), {"Ridge", "Random Forest"})
+        for name, metrics in result["signal_metrics"].items():
+            self.assertEqual(metrics["observations"], result["test_observations"])
+            self.assertAlmostEqual(metrics["transaction_cost_drag"], result["signal_curves"][name]["transaction_cost"].sum())
+        self.assertEqual(result["transaction_cost_bps"], 12.0)
+
+    def test_signal_evaluator_rejects_invalid_inputs(self):
+        for actual, predicted, cost in [
+            ([0.1], [], 10), ([float("nan")], [0.1], 10),
+            ([0.1], [0.2], 501), ([0.1], [0.2], float("inf")),
+        ]:
+            with self.subTest(actual=actual, predicted=predicted, cost=cost), self.assertRaises(ValueError):
+                evaluate_long_flat_signal(actual, predicted, cost)
 
 
 if __name__ == "__main__":
