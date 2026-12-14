@@ -70,6 +70,7 @@ def build_institutional_nav_bridge(
     securities_market_value: float,
     base_currency: str,
     cash_reconciliation: str = "NOT_CHECKED",
+    fx_base_cash_balance: float | None = None,
 ) -> dict:
     """Build a NAV bridge using exactly one explicit cash source to prevent double counting."""
     import math
@@ -100,6 +101,20 @@ def build_institutional_nav_bridge(
         raise ValueError("Market values cannot be negative.")
     selected_cash = normalized["OMS cash"] if source == "OMS_LEDGER" else normalized["FX cash market value"]
     omitted_cash = normalized["FX cash market value"] if source == "OMS_LEDGER" else normalized["OMS cash"]
+    if fx_base_cash_balance is None:
+        cash_difference = None
+    else:
+        if isinstance(fx_base_cash_balance, bool):
+            raise ValueError("FX base-currency cash balance must be finite.")
+        try:
+            fx_base_cash = float(fx_base_cash_balance)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("FX base-currency cash balance must be finite.") from exc
+        if not math.isfinite(fx_base_cash):
+            raise ValueError("FX base-currency cash balance must be finite.")
+        cash_difference = normalized["OMS cash"] - fx_base_cash
+        if not math.isfinite(cash_difference):
+            raise ValueError("Cash reconciliation difference overflowed.")
     nav = selected_cash + normalized["Securities market value"]
     if not math.isfinite(nav):
         raise ValueError("NAV aggregation overflowed.")
@@ -118,7 +133,7 @@ def build_institutional_nav_bridge(
         "omitted_alternative_cash": omitted_cash, "securities_market_value": normalized["Securities market value"],
         "nav": nav, "cash_reconciliation": reconciliation,
         "nav_control_status": control_status,
-        "cash_reconciliation_difference": normalized["OMS cash"] - normalized["FX cash market value"],
+        "cash_reconciliation_difference": cash_difference,
         "double_counting_prevented": True, "components": components,
     }
 
@@ -336,7 +351,7 @@ def unified_multicurrency_portfolio_page():
                 nav_bridge = build_institutional_nav_bridge(
                     cash_source, result["oms_cash"], result["fx_cash_market_value"],
                     security_result["market_value_base"], result["base_currency"],
-                    result["cash_reconciliation"],
+                    result["cash_reconciliation"], result["fx_base_cash"],
                 )
                 nav_metrics = st.columns(3)
                 nav_metrics[0].metric("INSTITUTIONAL NAV", f'{nav_bridge["nav"]:,.2f} {result["base_currency"]}')
@@ -346,6 +361,7 @@ def unified_multicurrency_portfolio_page():
                 st.caption(
                     f'Control: {nav_bridge["nav_control_status"]} · cash source: {nav_bridge["cash_source"]} · '
                     f'excluded alternative cash: {nav_bridge["omitted_alternative_cash"]:,.2f} {result["base_currency"]} · '
+                    f'OMS vs FX base-currency cash difference: {nav_bridge["cash_reconciliation_difference"] if nav_bridge["cash_reconciliation_difference"] is not None else "not supplied"} · '
                     f'cash reconciliation: {nav_bridge["cash_reconciliation"]}. '
                     "NAV ini adalah bridge kontrol berbasis mark yang diunggah, bukan NAV kustodian/audited."
                 )
