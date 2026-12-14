@@ -43,6 +43,29 @@ def _bounds(n,min_weight,max_weight):
         raise ValueError("Batas bobot tidak memungkinkan portofolio fully invested.")
     return [(float(min_weight),float(max_weight))]*n
 
+def portfolio_volatility_attribution(weights, covariance, assets):
+    """Euler volatility contributions reconcile exactly to portfolio volatility."""
+    w = np.asarray(weights, dtype=float)
+    cov = np.asarray(covariance, dtype=float)
+    names = list(assets)
+    if w.ndim != 1 or cov.shape != (len(w), len(w)) or len(names) != len(w):
+        raise ValueError("Weights, covariance and asset labels must have matching dimensions.")
+    if not np.isfinite(w).all() or not np.isfinite(cov).all() or (w < 0).any():
+        raise ValueError("Weights and covariance must be finite; weights must be non-negative.")
+    if not np.allclose(cov, cov.T, rtol=1e-9, atol=1e-10):
+        raise ValueError("Covariance matrix must be symmetric.")
+    variance = float(w @ cov @ w)
+    if not np.isfinite(variance) or variance <= 0:
+        raise ValueError("Portfolio variance must be finite and positive.")
+    volatility = float(np.sqrt(variance))
+    component = w * (cov @ w) / volatility
+    if not np.isfinite(component).all():
+        raise ValueError("Volatility contribution produced non-finite values.")
+    return pd.DataFrame({"Asset": names, "Weight": w,
+        "Component Volatility": component,
+        "Risk Contribution (%)": component / volatility * 100.0})
+
+
 def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: int=252,
         risk_free_rate: float=0.03, min_weight: float=0.0, max_weight: float=0.35,
         shrinkage: float=0.10, frontier_points: int=15, candidates: int=4000,
@@ -176,6 +199,10 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
                      "Historical CVaR":historical_cvar,
                      **{a:float(x) for a,x in zip(assets,w)}})
     allocations=pd.DataFrame(rows)
+    risk_attribution = pd.concat([
+        portfolio_volatility_attribution(w, cov, assets).assign(Strategy=name)
+        for name, w in strategies.items()
+    ], ignore_index=True)[["Strategy", "Asset", "Weight", "Component Volatility", "Risk Contribution (%)"]]
     current=None
     if aligned_current is not None:
         cw=aligned_current
@@ -190,7 +217,7 @@ def optimize_institutional_portfolio(returns: pd.DataFrame, periods_per_year: in
                  "post_trade_weights":target}
     frontier_frame=pd.DataFrame(frontier)
     return {"assets":assets,"observations":len(data),"annualized_expected_returns":pd.DataFrame({"Asset":assets,"Expected Return":mu}),
-       "covariance":pd.DataFrame(cov,index=assets,columns=assets),"allocations":allocations,
+       "covariance":pd.DataFrame(cov,index=assets,columns=assets),"allocations":allocations,"risk_attribution":risk_attribution,
        "frontier":frontier_frame,"min_vol_weights":min_w,"max_sharpe_weights":maxs_w,"risk_parity_weights":rp.x,
        "current_rebalance":current,"risk_free_rate":risk_free_rate,"shrinkage":shrinkage,
        "cvar":cvar_result}
@@ -332,6 +359,13 @@ def institutional_portfolio_optimization_page():
             st.dataframe(cvar_attribution, use_container_width=True, hide_index=True)
             st.caption("Component contributions use each asset's average return on portfolio-tail observations. Their sum reconciles to portfolio historical CVaR; shares may be negative when assets hedge tail losses.")
             st.dataframe(result["allocations"],use_container_width=True,hide_index=True)
+            st.subheader("Euler volatility contribution by strategy")
+            risk_strategy = st.selectbox("Risk attribution strategy", list(result["risk_attribution"]["Strategy"].drop_duplicates()), key="ulil_optimizer_risk_attribution_strategy")
+            risk_view = result["risk_attribution"].loc[result["risk_attribution"]["Strategy"] == risk_strategy].drop(columns=["Strategy"])
+            st.dataframe(risk_view, use_container_width=True, hide_index=True)
+            st.metric("Reconciled component volatility", f'{risk_view["Component Volatility"].sum():.2%}')
+            st.caption("Euler component volatility sums to portfolio volatility; contribution shares can be negative for hedging positions.")
+            st.download_button("EXPORT EULER RISK ATTRIBUTION", result["risk_attribution"].to_csv(index=False).encode(), "ulil_portfolio_euler_risk_attribution.csv", "text/csv")
             st.subheader("Portfolio handoff — Risk Cockpit & Backtesting")
             strategy_name = st.selectbox("Allocation to hand off", list(result["allocations"]["Strategy"]), key="ulil_optimizer_handoff_strategy")
             selected = result["allocations"].set_index("Strategy").loc[strategy_name, assets].to_dict()
