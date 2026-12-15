@@ -11,6 +11,7 @@ from streamlit_app.settlement_custody import (
     build_settlement_liquidity_exposure,
     analyze_counterparty_settlement_exposure,
     analyze_counterparty_credit_stress,
+    analyze_counterparty_cva,
 )
 
 
@@ -249,6 +250,37 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         duplicate = pd.concat([good,good],ignore_index=True)
         with self.assertRaisesRegex(ValueError, "must be unique"):
             analyze_counterparty_credit_stress(exposure,duplicate)
+
+
+    def test_counterparty_cva_expected_loss_discounting_and_currency_summary(self):
+        data = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","EAD":1000,"PD (%)":2,"LGD (%)":40,"Maturity (Years)":1,"Discount Rate (%)":5},
+            {"Counterparty":"BANK-B","Currency":"USD","EAD":2000,"PD (%)":1,"LGD (%)":50,"Maturity (Years)":2,"Discount Rate (%)":0},
+        ])
+        result = analyze_counterparty_cva(data)
+        a = result["detail"].query("Counterparty == 'BANK-A'").iloc[0]
+        self.assertAlmostEqual(a["Expected Loss"], 8.0)
+        self.assertAlmostEqual(a["CVA Proxy"], 8.0/1.05)
+        self.assertAlmostEqual(result["total_expected_loss"], 18.0)
+        self.assertAlmostEqual(result["total_cva_proxy"], 8.0/1.05+10.0)
+        self.assertEqual(set(result["currency_summary"]["Currency"]), {"IDR","USD"})
+
+    def test_counterparty_cva_rejects_invalid_pd_lgd_identity_and_duplicates(self):
+        data = pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","EAD":100,"PD (%)":101,"LGD (%)":40,"Maturity (Years)":1,"Discount Rate (%)":5}])
+        with self.assertRaisesRegex(ValueError, "PD and LGD"):
+            analyze_counterparty_cva(data)
+        data.loc[0,"PD (%)"] = 1
+        data.loc[0,"Counterparty"] = " "
+        with self.assertRaisesRegex(ValueError, "cannot be blank"):
+            analyze_counterparty_cva(data)
+        data.loc[0,"Counterparty"] = "BANK-A"
+        with self.assertRaisesRegex(ValueError, "must be unique"):
+            analyze_counterparty_cva(pd.concat([data,data],ignore_index=True))
+
+    def test_counterparty_cva_rejects_overflow(self):
+        data = pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","EAD":1e308,"PD (%)":100,"LGD (%)":100,"Maturity (Years)":1,"Discount Rate (%)":0}])
+        with self.assertRaisesRegex(ValueError, "overflowed"):
+            analyze_counterparty_cva(data)
 
 
 if __name__ == "__main__":
