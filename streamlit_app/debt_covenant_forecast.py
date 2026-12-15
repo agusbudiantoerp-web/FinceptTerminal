@@ -86,6 +86,10 @@ def forecast_covenant_headroom(facilities: pd.DataFrame, covenants: pd.DataFrame
     })
     worst = out.sort_values(["Scenario", "Facility ID", "Covenant ID", "Period"]).groupby(
         ["Scenario", "Facility ID", "Covenant ID"], as_index=False
-    ).agg(Worst Headroom=("Headroom", "min"), Breach Periods=("Breach", "sum"), Forecast Periods=("Forecast ID", "count"))
+    ).agg(**{
+        "Worst Headroom": ("Headroom", "min"),
+        "Breach Periods": ("Breach", "sum"),
+        "Forecast Periods": ("Forecast ID", "count"),
+    })
     return {"forecast": out.sort_values(["Scenario", "Period", "Facility ID", "Covenant ID"]),
             "scenario_summary": summary, "worst_case": worst, "facilities": f}
