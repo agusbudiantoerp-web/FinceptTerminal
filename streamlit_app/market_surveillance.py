@@ -201,6 +201,74 @@ def summarize_anomaly_episodes(result: pd.DataFrame) -> pd.DataFrame:
         ascending=[False, False, True, True],
     ).reset_index(drop=True)
 
+
+def summarize_surveillance_by_symbol(
+    result: pd.DataFrame,
+    episodes: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Create a symbol-level surveillance coverage and severity scorecard."""
+    required = {"Date", "Symbol", "Alert", "Severity Tier", "Anomaly Severity Score"}
+    if not isinstance(result, pd.DataFrame):
+        raise TypeError("Surveillance results must be a DataFrame.")
+    missing = required.difference(result.columns)
+    if missing:
+        raise ValueError("Missing surveillance columns: " + ", ".join(sorted(missing)))
+    columns = [
+        "Symbol", "Observations", "Alert Sessions", "Alert Rate (%)",
+        "Critical Sessions", "High Sessions", "Elevated Sessions",
+        "Price Return Alerts", "Volume Alerts", "Range Alerts", "Large Gaps",
+        "Episodes", "Peak Severity Score", "Mean Severity Score",
+        "First Alert (UTC)", "Last Alert (UTC)",
+    ]
+    if result.empty:
+        return pd.DataFrame(columns=columns)
+    data = result.copy()
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
+    data["Symbol"] = data["Symbol"].astype(str).str.strip().str.upper()
+    if data["Date"].isna().any() or data["Symbol"].eq("").any():
+        raise ValueError("Surveillance scorecard contains invalid dates or symbols.")
+    if data.duplicated(["Symbol", "Date"]).any():
+        raise ValueError("Surveillance scorecard requires unique symbol/date observations.")
+    data["Anomaly Severity Score"] = pd.to_numeric(data["Anomaly Severity Score"], errors="coerce")
+    if data["Anomaly Severity Score"].isna().any() or not np.isfinite(data["Anomaly Severity Score"]).all():
+        raise ValueError("Anomaly severity scores must be finite.")
+    data["Alert"] = data["Alert"].fillna("NORMAL").astype(str)
+    data["Severity Tier"] = data["Severity Tier"].fillna("NORMAL").astype(str).str.upper()
+    episode_counts = {}
+    if episodes is not None and not episodes.empty:
+        if not {"Symbol", "Episode ID"}.issubset(episodes.columns):
+            raise ValueError("Episode input requires Symbol and Episode ID.")
+        episode_counts = episodes.groupby("Symbol")["Episode ID"].nunique().to_dict()
+    records = []
+    for symbol, group in data.sort_values(["Symbol", "Date"]).groupby("Symbol", sort=True):
+        flags = group["Alert"].str.split("|")
+        alert_mask = group["Alert"].ne("NORMAL")
+        alert_rows = group.loc[alert_mask]
+        record = {
+            "Symbol": symbol,
+            "Observations": int(len(group)),
+            "Alert Sessions": int(alert_mask.sum()),
+            "Alert Rate (%)": float(alert_mask.mean() * 100),
+            "Critical Sessions": int(group["Severity Tier"].eq("CRITICAL").sum()),
+            "High Sessions": int(group["Severity Tier"].eq("HIGH").sum()),
+            "Elevated Sessions": int(group["Severity Tier"].eq("ELEVATED").sum()),
+            "Price Return Alerts": int(flags.apply(lambda x: "PRICE_RETURN_ANOMALY" in x).sum()),
+            "Volume Alerts": int(flags.apply(lambda x: "VOLUME_ANOMALY" in x).sum()),
+            "Range Alerts": int(flags.apply(lambda x: "RANGE_ANOMALY" in x).sum()),
+            "Large Gaps": int(flags.apply(lambda x: "LARGE_GAP" in x).sum()),
+            "Episodes": int(episode_counts.get(symbol, 0)),
+            "Peak Severity Score": float(group["Anomaly Severity Score"].max()),
+            "Mean Severity Score": float(group["Anomaly Severity Score"].mean()),
+            "First Alert (UTC)": alert_rows["Date"].min() if not alert_rows.empty else pd.NaT,
+            "Last Alert (UTC)": alert_rows["Date"].max() if not alert_rows.empty else pd.NaT,
+        }
+        records.append(record)
+    return pd.DataFrame(records, columns=columns).sort_values(
+        ["Critical Sessions", "Peak Severity Score", "Alert Rate (%)", "Symbol"],
+        ascending=[False, False, False, True],
+    ).reset_index(drop=True)
+
+
 def market_surveillance_page() -> None:
     st.title("MARKET SURVEILLANCE & ANOMALY DETECTION")
     st.caption("Historical price, gap, volume and range surveillance using rolling robust baselines. Alerts are diagnostics, not manipulation findings or trading signals.")
@@ -231,9 +299,13 @@ def market_surveillance_page() -> None:
         selected = result[result["Symbol"] == symbol]
         st.plotly_chart(px.line(selected, x="Date", y="Close", title=f"{symbol} price history"), use_container_width=True)
         st.dataframe(selected[["Date", "Open", "High", "Low", "Close", "Volume", "Return (%)", "Gap (%)", "Range (%)", "Alert"]], use_container_width=True, hide_index=True)
+        st.subheader("Symbol surveillance scorecard")
+        episodes = summarize_anomaly_episodes(result)
+        scorecard = summarize_surveillance_by_symbol(result, episodes)
+        st.dataframe(scorecard, use_container_width=True, hide_index=True)
+        st.download_button("Download symbol surveillance scorecard", scorecard.to_csv(index=False).encode("utf-8"), "market_surveillance_symbol_scorecard.csv", "text/csv")
         st.subheader("Surveillance alert ledger")
         st.dataframe(alerts, use_container_width=True, hide_index=True)
-        episodes = summarize_anomaly_episodes(result)
         st.subheader("Anomaly episode register")
         st.caption("Consecutive observations are grouped by symbol and anomaly type. Episode continuity follows the uploaded observation sequence, not a universal exchange calendar.")
         if episodes.empty:
