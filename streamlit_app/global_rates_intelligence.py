@@ -90,6 +90,38 @@ def curve_spread_history(curve: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+
+def curve_shape_history(curve: pd.DataFrame, inversion_threshold_bps: float = -25.0,
+                        steep_threshold_bps: float = 25.0) -> pd.DataFrame:
+    """Track 2s10s slope, 2s10s30s butterfly and transparent curve-regime transitions."""
+    if not np.isfinite(inversion_threshold_bps) or not np.isfinite(steep_threshold_bps):
+        raise ValueError("Curve regime thresholds must be finite.")
+    if inversion_threshold_bps >= steep_threshold_bps:
+        raise ValueError("Inversion threshold must be below steepening threshold.")
+    data = normalize_curve(curve)
+    required = {"2Y", "10Y", "30Y"}
+    if not required.issubset(data.columns):
+        raise ValueError("Curve-shape history requires 2Y, 10Y and 30Y tenor columns.")
+    result = pd.DataFrame(index=data.index)
+    result["10Y–2Y slope (bps)"] = (data["10Y"] - data["2Y"]) * 100.0
+    result["2s10s30s butterfly (bps)"] = (
+        2.0 * data["10Y"] - data["2Y"] - data["30Y"]
+    ) * 100.0
+    slope = result["10Y–2Y slope (bps)"]
+    result["Curve regime"] = np.select(
+        [slope.le(inversion_threshold_bps), slope.ge(steep_threshold_bps)],
+        ["Inverted", "Steep"], default="Flat",
+    )
+    result.loc[slope.isna(), "Curve regime"] = "Unavailable"
+    result["Regime transition"] = (
+        result["Curve regime"].ne(result["Curve regime"].shift())
+        & result["Curve regime"].ne("Unavailable")
+        & result["Curve regime"].shift().notna()
+        & result["Curve regime"].shift().ne("Unavailable")
+    )
+    result.index.name = "Date"
+    return result
+
 def curve_pca_factors(curve: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Extract descriptive level/slope/curvature factors from complete par-yield observations.
 
@@ -271,6 +303,31 @@ def _render_curve(curve: pd.DataFrame, title: str) -> None:
         st.plotly_chart(spread_fig, use_container_width=True)
     st.download_button("EXPORT HISTORICAL CURVE SPREADS CSV", spread_history.reset_index().to_csv(index=False).encode("utf-8"),
                        "ulil_historical_curve_spreads.csv", "text/csv")
+
+    st.subheader("Historical curve shape & regime transitions")
+    try:
+        shape_history = curve_shape_history(curve)
+        shape_col, regime_col = st.columns([2, 1])
+        with shape_col:
+            shape_long = shape_history[["10Y–2Y slope (bps)", "2s10s30s butterfly (bps)"]].reset_index().melt(
+                id_vars="Date", var_name="Curve measure", value_name="Basis points")
+            shape_fig = px.line(shape_long, x="Date", y="Basis points", color="Curve measure",
+                                title="Historical slope and butterfly")
+            shape_fig.add_hline(y=0, line_dash="dash")
+            shape_fig.update_layout(template="plotly_dark", height=360)
+            st.plotly_chart(shape_fig, use_container_width=True)
+        with regime_col:
+            transitions = shape_history.loc[shape_history["Regime transition"]].copy()
+            st.metric("Current curve regime", str(shape_history["Curve regime"].iloc[-1]))
+            st.metric("Regime transitions", int(shape_history["Regime transition"].sum()))
+            st.dataframe(transitions.reset_index()[["Date", "Curve regime"]].tail(12),
+                         use_container_width=True, hide_index=True)
+        st.download_button("EXPORT CURVE SHAPE & REGIME HISTORY CSV",
+                           shape_history.reset_index().to_csv(index=False).encode("utf-8"),
+                           "ulil_curve_shape_regime_history.csv", "text/csv")
+    except ValueError as exc:
+        st.info(f"Curve-shape history unavailable: {exc}")
+
     st.subheader("Yield-curve PCA · level / slope / curvature diagnostics")
     try:
         factor_history, factor_loadings = curve_pca_factors(curve)
