@@ -14,6 +14,7 @@ from streamlit_app.settlement_custody import (
     analyze_counterparty_cva,
     analyze_counterparty_portfolio_risk,
     analyze_correlated_default_risk,
+    analyze_credit_rating_migration,
     analyze_wrong_way_risk,
 )
 
@@ -368,6 +369,40 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         row = result["summary"].iloc[0]
         self.assertGreater(row["Systemic Stress Expected Loss"], row["Expected Loss"])
         self.assertGreaterEqual(row["Probability Multiple Defaults %"], 0)
+
+
+    def test_credit_rating_transition_matrix_and_portfolio_expected_loss(self):
+        transitions = pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":90},
+            {"From Rating":"AAA","To Rating":"AA","Count":8},
+            {"From Rating":"AAA","To Rating":"D","Count":2},
+            {"From Rating":"AA","To Rating":"AAA","Count":10},
+            {"From Rating":"AA","To Rating":"AA","Count":80},
+            {"From Rating":"AA","To Rating":"BBB","Count":8},
+            {"From Rating":"AA","To Rating":"D","Count":2},
+        ])
+        portfolio = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","Current Rating":"AAA","EAD":1000,"LGD (%)":40},
+            {"Counterparty":"BANK-B","Currency":"IDR","Current Rating":"AA","EAD":500,"LGD (%)":50},
+        ])
+        result = analyze_credit_rating_migration(transitions, portfolio, rating_order=("AAA","AA","BBB","D"))
+        aaa = result["rating_metrics"].query("Current Rating == 'AAA'").iloc[0]
+        self.assertAlmostEqual(aaa["Downgrade Probability %"], 10.0)
+        self.assertAlmostEqual(aaa["Default Transition Probability %"], 2.0)
+        self.assertAlmostEqual(result["portfolio_summary"].iloc[0]["Expected Default Loss"], 14.0)
+        self.assertAlmostEqual(result["transition_matrix"].loc["AAA"].sum(), 1.0)
+
+    def test_credit_rating_migration_rejects_missing_source_rows_and_invalid_counts(self):
+        transitions = pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":10},
+            {"From Rating":"AAA","To Rating":"D","Count":1},
+        ])
+        with self.assertRaisesRegex(ValueError, "positive observed transitions"):
+            analyze_credit_rating_migration(transitions, rating_order=("AAA","AA","D"))
+        bad = transitions.copy()
+        bad.loc[0,"Count"] = -1
+        with self.assertRaisesRegex(ValueError, "non-negative"):
+            analyze_credit_rating_migration(bad, rating_order=("AAA","D"))
 
 
 if __name__ == "__main__":
