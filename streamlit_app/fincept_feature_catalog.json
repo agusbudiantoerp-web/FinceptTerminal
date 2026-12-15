@@ -1069,6 +1069,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Facility-level maturity ladder with explicit borrower/lender legal entities, currency, agreement, maturity, outstanding principal and committed limit; overdue, 0–30, 31–90, 91–180, 181–365 and >365 day buckets; configurable warning and critical horizons; utilization, weighted maturity, currency-separated lender and borrower concentration, duplicate/reference/amount validation, exception queue and CSV template/export. No FX aggregation, lender connectivity, refinancing commitment, covenant interpretation, legal opinion or funding execution."
+    },
+    {
+      "name": "Intercompany Interest Rate Reset & Benchmark Repricing",
+      "category": "Treasury & Intercompany",
+      "scope": "Facility-level benchmark reset calendar with explicit borrower/lender legal entities, currency and agreement references; current and previous benchmark fixing, contractual margin, rate floor/cap, reset frequency validation, all-in rate calculation, repricing basis-point movement, annual interest run-rate and annualized sensitivity, overdue and upcoming reset queue, currency/benchmark-separated summary and CSV export; inputs are user-supplied and indicative, without external fixing verification, tax or transfer-pricing opinion, lender confirmation, accounting posting or payment execution",
+      "status": "partial"
     }
   ]
 }
