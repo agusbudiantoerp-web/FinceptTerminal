@@ -28,7 +28,7 @@ class SovereignDebtRedemptionWallTests(unittest.TestCase):
 
     def test_floating_rate_share_is_reported_per_maturity_year(self):
         schedule, _ = build_sovereign_debt_redemption_wall(self.frame, "2026-01-01")
-        row = schedule[(schedule["Currency"] == "IDR") & (schedule["Maturity Year"] == 2029)].iloc[0]
+        row = schedule[(schedule["Currency"] == "IDR") & (schedule["Maturity Year"] == 2028)].iloc[0]
         self.assertAlmostEqual(row["Floating-rate share (%)"], 100.0)
 
     def test_rejects_duplicate_instruments_invalid_principal_and_past_maturity(self):
