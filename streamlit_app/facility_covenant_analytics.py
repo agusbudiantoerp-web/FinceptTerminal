@@ -87,9 +87,12 @@ def analyze_facility_covenants(facilities: pd.DataFrame, covenants: pd.DataFrame
     merged["Result"] = np.select([~merged["Applicable"], merged["Breach"]], ["OUT OF SCOPE", "BREACH"], default="COMPLIANT")
     merged = merged.merge(f[["Facility ID", "Entity", "Currency", "Lender", "Utilization %", "Undrawn Amount", "Maturity Date", "Maturity Status"]],
                           on="Facility ID", how="left", validate="many_to_one")
-    summary = f.groupby(["Entity", "Currency"], as_index=False).agg(
-        Facilities=("Facility ID", "nunique"), Total Limit=("Facility Limit", "sum"),
-        Drawn=("Drawn Amount", "sum"), Undrawn=("Undrawn Amount", "sum"))
+    summary = f.groupby(["Entity", "Currency"], as_index=False).agg(**{
+        "Facilities": ("Facility ID", "nunique"),
+        "Total Limit": ("Facility Limit", "sum"),
+        "Drawn": ("Drawn Amount", "sum"),
+        "Undrawn": ("Undrawn Amount", "sum"),
+    })
     summary["Utilization %"] = np.where(summary["Total Limit"] > 0, summary["Drawn"] / summary["Total Limit"] * 100, np.nan)
     return {"facilities": f, "covenants": c, "observations": merged, "summary": summary}
 
