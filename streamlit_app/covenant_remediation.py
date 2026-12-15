@@ -25,6 +25,9 @@ def build_covenant_remediation_register(cases,facilities,actions=None,waivers=No
     a=_frame(actions if actions is not None else pd.DataFrame(columns=ACTION_FIELDS),ACTION_FIELDS,"Actions",{"Description","Cost","Evidence Reference"})
     w=_frame(waivers if waivers is not None else pd.DataFrame(columns=WAIVER_FIELDS),WAIVER_FIELDS,"Waivers",{"Decision Date","Approved Extension Days","Approver","Conditions","Evidence Reference"})
     if c.empty: raise ValueError("At least one covenant case is required.")
+    for frame, cols in [(c, ["Case ID", "Facility ID"]), (f, ["Facility ID"]), (a, ["Action ID", "Case ID"]), (w, ["Waiver ID", "Case ID"])]:
+        for col in cols:
+            if col in frame.columns: frame[col] = frame[col].astype(str).str.strip()
     if c["Case ID"].astype(str).duplicated().any(): raise ValueError("Case ID must be unique.")
     if f["Facility ID"].astype(str).duplicated().any(): raise ValueError("Facility ID must be unique.")
     if not c["Facility ID"].astype(str).isin(f["Facility ID"].astype(str)).all(): raise ValueError("Case references an unknown facility.")

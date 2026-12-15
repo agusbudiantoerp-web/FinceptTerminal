@@ -27,8 +27,11 @@ def covenant_remediation_page():
     a,b,c,e=st.columns(4)
     a.metric("Tracked cases",len(d)); b.metric("Overdue",int((d["Remediation Status"]=="OVERDUE").sum())); c.metric("Waiver pending",int(d["Pending Waiver"].sum())); e.metric("Verified cures",int(d["Verified Cure"].sum()))
     tabs=st.tabs(["Case register","Exceptions","Actions","Waivers","Summary & exports"])
-    for tab,key in zip(tabs,["case_register","exceptions","actions","waivers","summary"]):
-        with tab: st.dataframe(r[key],use_container_width=True,hide_index=True)
+    with tabs[0]: st.dataframe(r["case_register"],use_container_width=True,hide_index=True)
+    with tabs[1]: st.dataframe(r["exceptions"],use_container_width=True,hide_index=True)
+    with tabs[2]: st.dataframe(r["actions"],use_container_width=True,hide_index=True)
+    with tabs[3]: st.dataframe(r["waivers"],use_container_width=True,hide_index=True)
     with tabs[4]:
+        st.dataframe(r["summary"],use_container_width=True,hide_index=True)
         for key,frame in r.items(): st.download_button(f"Export {key}",frame.to_csv(index=False),f"covenant_remediation_{key}.csv",key=f"cure_export_{key}")
     st.warning("Workflow and evidence tracker only; not a legal interpretation or authenticated lender approval. Only explicitly verified actions close a case.")
