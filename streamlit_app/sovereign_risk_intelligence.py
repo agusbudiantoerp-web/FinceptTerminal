@@ -519,6 +519,27 @@ def sovereign_risk_page():
         except (TypeError, ValueError, KeyError) as exc:
             st.error(f"Sovereign maturity input error: {exc}")
 
+
+    st.subheader("Annual sovereign redemption wall")
+    st.caption("Annual principal maturities are grouped separately by currency. Redemption percentages are calculated within each currency; different currency notionals are never added into a single monetary total.")
+    if maturity_upload is not None:
+        try:
+            redemption_schedule, redemption_summary = build_sovereign_debt_redemption_wall(
+                pd.read_csv(maturity_upload), maturity_as_of
+            )
+            st.markdown("**Near-term refinancing concentration by currency**")
+            st.dataframe(redemption_summary, use_container_width=True, hide_index=True)
+            st.markdown("**Annual principal redemption schedule**")
+            st.dataframe(redemption_schedule, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT ANNUAL REDEMPTION WALL CSV",
+                               redemption_schedule.to_csv(index=False).encode("utf-8"),
+                               "sovereign_annual_redemption_wall.csv", "text/csv")
+            st.download_button("EXPORT REFINANCING CONCENTRATION CSV",
+                               redemption_summary.to_csv(index=False).encode("utf-8"),
+                               "sovereign_refinancing_concentration.csv", "text/csv")
+        except (TypeError, ValueError, KeyError) as exc:
+            st.error(f"Redemption wall input error: {exc}")
+
     st.subheader("Peer-country screening comparison")
     comparison = []
     for name in [selected, *peers]:
@@ -546,3 +567,64 @@ def sovereign_risk_page():
         st.plotly_chart(fig, use_container_width=True)
     st.download_button("EXPORT PEER COMPARISON", comparison_frame.to_csv(index=False).encode("utf-8"),
                        "ulil_sovereign_peer_comparison.csv", "text/csv")
+
+
+def build_sovereign_debt_redemption_wall(instruments, as_of):
+    """Build an annual, currency-separated sovereign principal redemption wall."""
+    required = {"Instrument", "Currency", "Principal", "Maturity Date", "Coupon Type"}
+    missing = required.difference(instruments.columns)
+    if missing:
+        raise ValueError("Instrument data missing: " + ", ".join(sorted(missing)))
+    if instruments.empty:
+        raise ValueError("Instrument data cannot be empty.")
+    frame = instruments[list(required)].copy()
+    for col in ("Instrument", "Currency", "Coupon Type"):
+        frame[col] = frame[col].astype("string").str.strip()
+        if frame[col].isna().any() or frame[col].eq("").any():
+            raise ValueError(f"{col} must be populated.")
+    if frame["Instrument"].duplicated().any():
+        raise ValueError("Instrument identifiers must be unique.")
+    if frame["Principal"].map(lambda x: isinstance(x, bool)).any():
+        raise ValueError("Principal must be finite and positive.")
+    principal = pd.to_numeric(frame["Principal"], errors="coerce")
+    if principal.isna().any() or not np.isfinite(principal.to_numpy(dtype=float)).all() or (principal <= 0).any():
+        raise ValueError("Principal must be finite and positive.")
+    frame["Principal"] = principal.astype(float)
+    frame["Maturity Date"] = pd.to_datetime(frame["Maturity Date"], errors="coerce")
+    if frame["Maturity Date"].isna().any():
+        raise ValueError("Maturity Date must contain valid dates.")
+    if isinstance(as_of, bool):
+        raise ValueError("as_of must be a valid date.")
+    valuation_date = pd.to_datetime(as_of, errors="coerce")
+    if pd.isna(valuation_date):
+        raise ValueError("as_of must be a valid date.")
+    valuation_date = pd.Timestamp(valuation_date).normalize()
+    frame["Days to Maturity"] = (frame["Maturity Date"].dt.normalize() - valuation_date).dt.days
+    if (frame["Days to Maturity"] < 0).any():
+        raise ValueError("Maturity dates cannot precede the valuation date.")
+    frame["Maturity Year"] = frame["Maturity Date"].dt.year.astype(int)
+    frame["Coupon Type"] = frame["Coupon Type"].str.casefold()
+    frame["Floating Principal"] = np.where(frame["Coupon Type"].eq("floating"), frame["Principal"], 0.0)
+    currency_totals = frame.groupby("Currency")["Principal"].sum().to_dict()
+    schedule = frame.groupby(["Currency", "Maturity Year"], as_index=False).agg(
+        Principal=("Principal", "sum"),
+        Instruments=("Instrument", "count"),
+        Floating_principal=("Floating Principal", "sum"),
+    ).rename(columns={"Floating_principal": "Floating-rate principal"})
+    schedule = schedule.sort_values(["Currency", "Maturity Year"]).reset_index(drop=True)
+    schedule["Currency total principal"] = schedule["Currency"].map(currency_totals).astype(float)
+    schedule["Annual redemption share (%)"] = schedule["Principal"] / schedule["Currency total principal"] * 100.0
+    schedule["Cumulative redemption share (%)"] = schedule.groupby("Currency")["Annual redemption share (%)"].cumsum()
+    schedule["Floating-rate share (%)"] = schedule["Floating-rate principal"] / schedule["Principal"] * 100.0
+    schedule["Years from valuation"] = schedule["Maturity Year"] - valuation_date.year
+    summary_rows = []
+    for currency, group in frame.groupby("Currency"):
+        total = float(group["Principal"].sum())
+        row = {"Currency": currency, "Total principal": total}
+        for horizon in (1, 3, 5):
+            due = float(group.loc[group["Days to Maturity"] <= horizon * 365, "Principal"].sum())
+            row[f"Due within {horizon}Y (%)"] = due / total * 100.0
+            row[f"Principal due within {horizon}Y"] = due
+        summary_rows.append(row)
+    summary = pd.DataFrame(summary_rows).sort_values("Currency").reset_index(drop=True)
+    return schedule, summary
