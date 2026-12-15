@@ -344,6 +344,53 @@ def summarize_fills(fills: pd.DataFrame) -> pd.DataFrame:
 
 
 
+
+def summarize_execution_quality(fills: pd.DataFrame, dimension: str) -> pd.DataFrame:
+    """Attribute normalized execution fills to venue or algorithm without double-counting parent orders."""
+    if dimension not in {"Venue", "Algo"}:
+        raise ValueError("Execution quality dimension must be Venue or Algo.")
+    required = {"OrderID", "ArrivalPrice", "FilledQuantity", "Shortfall", "Fees", "FillPrice"}
+    missing = required.difference(fills.columns)
+    if missing or dimension not in fills.columns:
+        missing = missing | ({dimension} if dimension not in fills.columns else set())
+        raise ValueError("Missing execution quality columns: " + ", ".join(sorted(missing)))
+    frame = fills.copy()
+    labels = frame[dimension].fillna("").astype(str).str.strip()
+    frame["Attribution"] = labels.mask(labels.eq(""), "UNSPECIFIED")
+    numeric_columns = ["ArrivalPrice", "FilledQuantity", "Shortfall", "Fees", "FillPrice"]
+    numeric = frame[numeric_columns].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(numeric).all() or (frame["ArrivalPrice"] <= 0).any() or (frame["FilledQuantity"] <= 0).any():
+        raise ValueError("Execution quality inputs must be finite with positive prices and fill quantities.")
+    rows = []
+    for label, group in frame.groupby("Attribution", sort=True):
+        filled = group["FilledQuantity"].to_numpy(dtype=float)
+        arrival = group["ArrivalPrice"].to_numpy(dtype=float)
+        fill_price = group["FillPrice"].to_numpy(dtype=float)
+        shortfall = float(group["Shortfall"].sum())
+        fees = float(group["Fees"].sum())
+        denominator = float(np.sum(arrival * filled))
+        notional = float(np.sum(fill_price * filled))
+        if not np.isfinite([shortfall, fees, denominator, notional]).all() or denominator <= 0:
+            raise ValueError(f"Execution quality aggregation overflowed or is invalid: {label}.")
+        all_in = shortfall + fees
+        rows.append({
+            dimension: label,
+            "Parent Orders": int(group["OrderID"].nunique()),
+            "Fill Records": int(len(group)),
+            "Filled Quantity": float(filled.sum()),
+            "Executed Notional": notional,
+            "Average Fill Price": notional / float(filled.sum()),
+            "Implementation Shortfall": shortfall,
+            "Slippage (bps)": shortfall / denominator * 10000,
+            "Fees": fees,
+            "All-in Shortfall": all_in,
+            "All-in Shortfall (bps)": all_in / denominator * 10000,
+        })
+    result = pd.DataFrame(rows)
+    if not result.empty and not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Execution quality output contains non-finite metrics.")
+    return result.sort_values(["All-in Shortfall (bps)", "Parent Orders"], ascending=[False, False]).reset_index(drop=True)
+
 def build_rebalance_execution_preview(rebalance_result: dict) -> pd.DataFrame:
     """Convert a rebalancer result into a read-only, value-based execution preview."""
     if not isinstance(rebalance_result, dict) or not isinstance(rebalance_result.get("trades"), pd.DataFrame):
@@ -507,11 +554,19 @@ def execution_intelligence_page():
                         use_container_width=True,
                     )
                     st.caption("Positive signed slippage is adverse; negative is price improvement. Benchmark columns are only shown when supplied in the source fills CSV.")
-                if "Venues" in grouped and grouped["Venues"].astype(str).str.len().gt(0).any():
-                    st.subheader("Venue and algorithm attribution")
-                    st.dataframe(grouped[["OrderID", "Symbol", "Side", "Venues", "Algorithms", "Fill Count",
-                                          "Slippage (bps)", "All-in Shortfall (bps)"]],
-                                 use_container_width=True, hide_index=True)
+                if "Venue" in fills.columns or "Algo" in fills.columns:
+                    st.subheader("Execution quality attribution")
+                    for dimension in ("Venue", "Algo"):
+                        if dimension in fills.columns and fills[dimension].fillna("").astype(str).str.strip().ne("").any():
+                            attribution = summarize_execution_quality(fills, dimension)
+                            st.markdown(f"**By {dimension.lower()}**")
+                            st.dataframe(attribution, use_container_width=True, hide_index=True)
+                            st.download_button(
+                                f"EXPORT {dimension.upper()} ATTRIBUTION CSV",
+                                attribution.to_csv(index=False).encode("utf-8"),
+                                f"ulil_execution_{dimension.lower()}_attribution.csv", "text/csv",
+                                key=f"exec_{dimension.lower()}_attribution_export",
+                            )
                 st.dataframe(grouped, use_container_width=True, hide_index=True)
                 st.download_button("EXPORT PARENT-ORDER TCA CSV", grouped.to_csv(index=False).encode(), "ulil_parent_order_tca.csv", "text/csv")
             except ValueError as exc:
