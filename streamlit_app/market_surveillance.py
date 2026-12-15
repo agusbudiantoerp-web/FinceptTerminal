@@ -127,6 +127,78 @@ def detect_market_anomalies(
     return pd.concat(output, ignore_index=True).sort_values(["Symbol", "Date"]).reset_index(drop=True)
 
 
+
+def summarize_anomaly_episodes(result: pd.DataFrame) -> pd.DataFrame:
+    """Collapse consecutive same-symbol anomaly flags into auditable episodes."""
+    if not isinstance(result, pd.DataFrame):
+        raise TypeError("Surveillance results must be a DataFrame.")
+    required = {"Date", "Symbol", "Alert", "Anomaly Severity Score", "Maximum Threshold Multiple"}
+    missing = required.difference(result.columns)
+    if missing:
+        raise ValueError("Missing surveillance columns: " + ", ".join(sorted(missing)))
+    columns = [
+        "Episode ID", "Symbol", "Anomaly Type", "Start (UTC)", "End (UTC)",
+        "Observed Sessions", "Peak Severity Score", "Peak Threshold Multiple",
+        "Peak Absolute Return Z", "Peak Volume Z", "Peak Range Z",
+    ]
+    if result.empty:
+        return pd.DataFrame(columns=columns)
+    data = result.copy()
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
+    if data["Date"].isna().any() or data["Symbol"].isna().any():
+        raise ValueError("Episode input contains invalid dates or symbols.")
+    if data.duplicated(["Symbol", "Date"]).any():
+        raise ValueError("Episode input must have unique symbol/date observations.")
+    for col in ("Anomaly Severity Score", "Maximum Threshold Multiple"):
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+        if data[col].isna().any() or not np.isfinite(data[col]).all():
+            raise ValueError(f"{col} must contain finite numeric values.")
+    z_columns = {
+        "Peak Absolute Return Z": "Return (%) Robust Z",
+        "Peak Volume Z": "Volume Robust Z",
+        "Peak Range Z": "Range (%) Robust Z",
+    }
+    for col in z_columns.values():
+        if col not in data:
+            data[col] = np.nan
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    records = []
+    for symbol, group in data.sort_values(["Symbol", "Date"]).groupby("Symbol", sort=True):
+        active = []
+        for _, row in group.iterrows():
+            flags = set(str(row["Alert"]).split("|")) - {"", "NORMAL"}
+            current_types = sorted(flags)
+            for anomaly_type in current_types:
+                active.append((row, anomaly_type))
+        # Build episodes independently by anomaly type; only adjacent observations
+        # in that symbol's supplied chronology are considered continuous.
+        for anomaly_type in sorted({item[1] for item in active}):
+            selected = group[group["Alert"].astype(str).str.split("|").apply(lambda flags: anomaly_type in flags)].copy()
+            if selected.empty:
+                continue
+            selected = selected.sort_values("Date").reset_index(drop=True)
+            run_id = 0
+            for _, run in selected.groupby((selected.index.to_series().diff().fillna(1) > 1).cumsum()):
+                run_id += 1
+                row = {
+                    "Episode ID": f"{symbol}-{anomaly_type}-{run_id:03d}",
+                    "Symbol": symbol,
+                    "Anomaly Type": anomaly_type,
+                    "Start (UTC)": run["Date"].min(),
+                    "End (UTC)": run["Date"].max(),
+                    "Observed Sessions": int(len(run)),
+                    "Peak Severity Score": float(run["Anomaly Severity Score"].max()),
+                    "Peak Threshold Multiple": float(run["Maximum Threshold Multiple"].max()),
+                }
+                for label, source in z_columns.items():
+                    values = run[source].abs() if label == "Peak Absolute Return Z" else run[source]
+                    row[label] = float(values.max()) if values.notna().any() else np.nan
+                records.append(row)
+    return pd.DataFrame(records, columns=columns).sort_values(
+        ["Peak Severity Score", "Observed Sessions", "Symbol", "Anomaly Type"],
+        ascending=[False, False, True, True],
+    ).reset_index(drop=True)
+
 def market_surveillance_page() -> None:
     st.title("MARKET SURVEILLANCE & ANOMALY DETECTION")
     st.caption("Historical price, gap, volume and range surveillance using rolling robust baselines. Alerts are diagnostics, not manipulation findings or trading signals.")
@@ -159,6 +231,14 @@ def market_surveillance_page() -> None:
         st.dataframe(selected[["Date", "Open", "High", "Low", "Close", "Volume", "Return (%)", "Gap (%)", "Range (%)", "Alert"]], use_container_width=True, hide_index=True)
         st.subheader("Surveillance alert ledger")
         st.dataframe(alerts, use_container_width=True, hide_index=True)
+        episodes = summarize_anomaly_episodes(result)
+        st.subheader("Anomaly episode register")
+        st.caption("Consecutive observations are grouped by symbol and anomaly type. Episode continuity follows the uploaded observation sequence, not a universal exchange calendar.")
+        if episodes.empty:
+            st.info("No anomaly episodes were detected in this sample.")
+        else:
+            st.dataframe(episodes, use_container_width=True, hide_index=True)
+            st.download_button("Download anomaly episode register", episodes.to_csv(index=False).encode("utf-8"), "market_surveillance_episodes.csv", "text/csv")
         st.download_button("Download complete surveillance report", result.to_csv(index=False).encode("utf-8"), "market_surveillance_report.csv", "text/csv")
         st.download_button("Download alert ledger", alerts.to_csv(index=False).encode("utf-8"), "market_surveillance_alerts.csv", "text/csv")
         st.warning("Statistical outliers can result from genuine news, corporate actions, illiquidity, bad data or market events. This module does not identify intent, prove manipulation, or provide exchange surveillance certification.")
