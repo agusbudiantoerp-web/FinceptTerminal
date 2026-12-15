@@ -1015,11 +1015,12 @@ def settlement_custody_page() -> None:
                     migration_file=st.file_uploader("Observed rating transitions CSV",type=["csv"],key="cp_rating_transitions")
                     migration_template=pd.DataFrame(columns=["From Rating","To Rating","Count"])
                     st.download_button("Rating transition template",migration_template.to_csv(index=False).encode(),"ulil_rating_transition_template.csv","text/csv")
+                    migration_portfolio_file=st.file_uploader("Optional rated counterparty portfolio CSV",type=["csv"],key="cp_rating_portfolio")
+                    migration_portfolio_template=pd.DataFrame(columns=["Counterparty","Currency","Current Rating","EAD","LGD (%)"])
+                    st.download_button("Rated portfolio template",migration_portfolio_template.to_csv(index=False).encode(),"ulil_rated_counterparty_portfolio_template.csv","text/csv")
                     if migration_file is not None:
-                        migration_portfolio=default_risk_data.rename(columns={"PD (%)":"PD (%)"}).copy()
-                        migration_portfolio["Current Rating"]=migration_portfolio.get("Current Rating",pd.Series(dtype=str))
-                        migration_portfolio["LGD (%)"]=migration_portfolio.get("LGD (%)",pd.Series(dtype=float))
-                        migration=analyze_credit_rating_migration(pd.read_csv(migration_file),migration_portfolio if {"Counterparty","Currency","EAD","LGD (%)","Current Rating"}.issubset(migration_portfolio.columns) else None)
+                        migration_portfolio=pd.read_csv(migration_portfolio_file) if migration_portfolio_file is not None else None
+                        migration=analyze_credit_rating_migration(pd.read_csv(migration_file),migration_portfolio)
                         st.caption(migration["methodology"])
                         st.markdown("Observed transition probability matrix")
                         st.dataframe(migration["transition_matrix"].style.format("{:.2%}"),use_container_width=True)
