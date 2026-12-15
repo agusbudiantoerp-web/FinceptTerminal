@@ -930,7 +930,7 @@
       "name": "Environmental & Climate Intelligence",
       "category": "Environmental, Social & Governance",
       "status": "partial",
-      "scope": "Facility-period environmental KPI analysis from uploaded operational data; validates Scope 1/2/3 emissions, revenue, energy, renewable energy, water and waste; calculates total emissions, emissions/water/waste intensity, renewable-energy share and user-assumption carbon-cost exposure; CSV template and export; zero-denominator preservation and strict numeric/duplicate validation; user-supplied data only, no verified ESG assurance, emissions-factor library, lifecycle boundary assurance, regulatory filing or live facility/utility connectivity."
+      "scope": "Facility-period environmental KPI analysis from uploaded operational data; validates Scope 1/2/3 emissions, revenue, energy, renewable energy, water and waste; calculates total emissions, emissions/water/waste intensity, renewable-energy share and user-assumption carbon-cost exposure; CSV template and export; zero-denominator preservation and strict numeric/duplicate validation; user-supplied data only, no verified ESG assurance, emissions-factor library, lifecycle boundary assurance, regulatory filing or live facility/utility connectivity. Adds editable low/central/high-style user-defined carbon price and emissions-reduction scenarios, baseline/residual/avoided emissions and indicative carbon-cost sensitivities with validation and CSV export; scenario assumptions are illustrative, not forecasts."
     }
   ]
 }
