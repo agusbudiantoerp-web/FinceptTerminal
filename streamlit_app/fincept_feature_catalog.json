@@ -949,6 +949,12 @@
       "category": "Portfolio & Risk",
       "status": "partial",
       "scope": "Entity- and currency-segregated collateral allocation across margin calls; eligibility and encumbrance controls; haircut-adjusted credit capacity; asset availability deadlines; allocation priority by transfer cost, haircut and availability; no double allocation; estimated transfer cost and residual margin shortfall; timestamped intraday cash ladder by entity/currency with opening cash, inflow/outflow, closing/minimum cash, cutoff breaches and peak funding gap; CSV templates and exports. User-supplied inventory and schedules only; no live bank, custodian, CCP, CSD, payment-rail or collateral eligibility confirmation; not a regulatory liquidity or margin model."
+    },
+    {
+      "name": "Collateral Reconciliation, Margin Dispute & Settlement Optimization",
+      "category": "Portfolio & Risk",
+      "status": "partial",
+      "scope": "Expected-vs-custodian collateral movement reconciliation by allocation reference, entity, currency, counterparty, asset, value date and received credit; missing, unexpected, unsettled and amount-break flags; margin dispute register with response deadlines, aging, owner and open disputed amount; settlement queue with legal-netting confirmation gates, matching entity/counterparty/currency/netting set/value date, gross-to-net funding reduction, cutoff and priority sequencing, cash consumption and residual funding shortfall. User-supplied files only; no live custodian/CCP/payment-rail connectivity, legal opinion, CSA interpretation or automatic payment release."
     }
   ]
 }
