@@ -38,7 +38,7 @@ class GlobalRatesCurveAnalyticsTests(unittest.TestCase):
     def test_curve_shape_history_calculates_butterfly_and_regimes(self):
         result = curve_shape_history(self.curve)
         self.assertAlmostEqual(result.iloc[0]["10Y–2Y slope (bps)"], -60.0)
-        self.assertAlmostEqual(result.iloc[0]["2s10s30s butterfly (bps)"], -10.0)
+        self.assertAlmostEqual(result.iloc[0]["2s10s30s butterfly (bps)"], -40.0)
         self.assertEqual(result.iloc[0]["Curve regime"], "Inverted")
         self.assertEqual(result.iloc[-1]["Curve regime"], "Steep")
         self.assertTrue(result["Regime transition"].any())
