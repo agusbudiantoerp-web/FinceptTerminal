@@ -580,7 +580,34 @@ def build_rebalance_execution_preview(rebalance_result: dict) -> pd.DataFrame:
 def execution_intelligence_page():
     st.title("MULTI-ASSET EXECUTION & TRANSACTION COST INTELLIGENCE")
     st.caption("Research-grade execution simulator and TCA workspace. VWAP/TWAP/POV schedules use uploaded OHLCV bars and an explicit illustrative spread/impact model. No live broker routing.")
-    sim_tab, tca_tab, guide_tab = st.tabs(["Execution Simulator", "Transaction Cost Analysis", "Data Specification"])
+    sim_tab, tca_tab, pretrade_tab, guide_tab = st.tabs(["Execution Simulator", "Transaction Cost Analysis", "Pre-trade Controls", "Data Specification"])
+    with pretrade_tab:
+        st.subheader("OMS pre-trade control gate")
+        st.caption("Upload a parent-order blotter to apply transparent notional and limit-price controls. This is a local review gate only; it does not route or submit orders.")
+        blotter = st.file_uploader("Parent-order blotter CSV", type=["csv"], key="exec_pretrade_upload")
+        c1, c2 = st.columns(2)
+        with c1:
+            max_notional = st.number_input("Maximum order notional (reference currency)", min_value=1.0, value=1_000_000_000.0, step=10_000_000.0, key="exec_pretrade_max_notional")
+        with c2:
+            price_collar = st.number_input("Maximum adverse limit-price deviation (bps)", min_value=0.0, value=500.0, step=25.0, key="exec_pretrade_price_collar")
+        st.markdown("**Required CSV columns:** OrderID, Symbol, Side, Quantity, ReferencePrice, LimitPrice.")
+        if blotter is not None:
+            try:
+                pretrade_orders = pd.read_csv(blotter)
+                checked_orders = validate_pretrade_orders(pretrade_orders, max_notional, price_collar)
+                approved = int((checked_orders["Pre-trade Status"] == "APPROVED FOR REVIEW").sum())
+                blocked = int((checked_orders["Pre-trade Status"] == "BLOCKED").sum())
+                m1, m2, m3 = st.columns(3)
+                m1.metric("PARENT ORDERS", len(checked_orders))
+                m2.metric("APPROVED FOR REVIEW", approved)
+                m3.metric("BLOCKED", blocked)
+                st.dataframe(checked_orders, use_container_width=True, hide_index=True)
+                st.download_button("EXPORT PRE-TRADE CONTROL RESULTS", checked_orders.to_csv(index=False).encode("utf-8"),
+                                   "ulil_pretrade_control_results.csv", "text/csv", key="exec_pretrade_export")
+            except (ValueError, pd.errors.ParserError) as exc:
+                st.error(str(exc))
+        else:
+            st.info("Upload a CSV blotter to run the pre-trade control checks.")
     with sim_tab:
         rebalance_result = st.session_state.get("ulil_rebalance_result")
         if rebalance_result is not None:
