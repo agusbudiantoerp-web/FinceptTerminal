@@ -49,6 +49,27 @@ class MarketSurveillanceSeverityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unique symbol/date"):
             summarize_anomaly_episodes(duplicated)
 
+    def test_symbol_scorecard_reconciles_alerts_and_episode_counts(self):
+        result = detect_market_anomalies(flat_market_with_shock(), lookback=10, min_history=8)
+        episodes = summarize_anomaly_episodes(result)
+        from market_surveillance import summarize_surveillance_by_symbol
+        scorecard = summarize_surveillance_by_symbol(result, episodes)
+        row = scorecard.iloc[0]
+        self.assertEqual(row["Symbol"], "TEST")
+        self.assertEqual(row["Observations"], 12)
+        self.assertEqual(row["Alert Sessions"], 1)
+        self.assertEqual(row["Price Return Alerts"], 1)
+        self.assertEqual(row["Episodes"], len(episodes))
+        self.assertEqual(row["Peak Severity Score"], 100.0)
+        self.assertEqual(row["Alert Rate (%)"], 100.0 / 12)
+
+    def test_symbol_scorecard_rejects_duplicate_symbol_dates(self):
+        result = detect_market_anomalies(flat_market_with_shock(), lookback=10, min_history=8)
+        duplicated = pd.concat([result, result.iloc[[-1]]], ignore_index=True)
+        from market_surveillance import summarize_surveillance_by_symbol
+        with self.assertRaisesRegex(ValueError, "unique symbol/date"):
+            summarize_surveillance_by_symbol(duplicated)
+
 
 if __name__ == "__main__":
     unittest.main()
