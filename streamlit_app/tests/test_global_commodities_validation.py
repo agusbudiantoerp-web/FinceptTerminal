@@ -111,6 +111,11 @@ class GlobalCommoditiesValidationTests(unittest.TestCase):
         })
         result = summarize_futures_curve_history(frame)
         self.assertEqual(result["Structure"].tolist(), ["Contango", "Backwardation"])
+        self.assertAlmostEqual(result.loc[0, "Annualized Roll Yield Proxy (%)"],
+                               -result.loc[0, "Annualized Curve Slope (%)"], places=10)
+        self.assertAlmostEqual(result.loc[1, "Monthly Roll Yield Proxy (%)"],
+                               -result.loc[1, "Annualized Curve Slope (%)"] * 30.4375 / 365.0, places=10)
+        self.assertAlmostEqual(result.loc[0, "Curve Carry per Front Unit"], -2.0, places=10)
         self.assertTrue(pd.isna(result["Prior Structure"].iloc[0]))
         self.assertFalse(bool(result["Structure Transition"].iloc[0]))
         self.assertTrue(bool(result["Structure Transition"].iloc[1]))
