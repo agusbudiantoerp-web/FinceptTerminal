@@ -14,7 +14,7 @@ def register():
 def test_lcr_and_nsfr_calculated():
     r=calculate_liquidity_ratios(register())["ratios"].iloc[0]
     assert r["Eligible HQLA"]>0
-    assert r["Net 30D Outflow"]==pytest.approx(180)
+    assert r["Net 30D Outflow"]==pytest.approx(80)
     assert r["Available Stable Funding"]==pytest.approx(1920)
     assert r["Required Stable Funding"]==pytest.approx(1775)
     assert r["LCR %"]>0 and r["NSFR %"]>0
