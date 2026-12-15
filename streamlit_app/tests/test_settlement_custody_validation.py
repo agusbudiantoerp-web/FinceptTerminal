@@ -278,7 +278,10 @@ class SettlementCustodyValidationTests(unittest.TestCase):
             analyze_counterparty_cva(pd.concat([data,data],ignore_index=True))
 
     def test_counterparty_cva_rejects_overflow(self):
-        data = pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","EAD":1e308,"PD (%)":100,"LGD (%)":100,"Maturity (Years)":1,"Discount Rate (%)":0}])
+        data = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","EAD":1e308,"PD (%)":100,"LGD (%)":100,"Maturity (Years)":1,"Discount Rate (%)":0},
+            {"Counterparty":"BANK-B","Currency":"IDR","EAD":1e308,"PD (%)":100,"LGD (%)":100,"Maturity (Years)":1,"Discount Rate (%)":0},
+        ])
         with self.assertRaisesRegex(ValueError, "overflowed"):
             analyze_counterparty_cva(data)
 
