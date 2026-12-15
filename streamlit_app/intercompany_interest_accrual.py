@@ -113,5 +113,5 @@ def calculate_intercompany_interest(loans, payments=None, as_of=None):
     detail_df=pd.DataFrame(detail)
     if detail_df.empty: summary=pd.DataFrame()
     else:
-        summary=detail_df.groupby(["Lender Entity","Borrower Entity","Currency"],as_index=False).agg(Loan Count=("Loan ID","count"),Outstanding Principal=("Outstanding Principal","sum"),Net Accrued Interest=("Net Accrued Interest","sum"),Interest Paid=("Interest Paid","sum"))
+        summary=detail_df.groupby(["Lender Entity","Borrower Entity","Currency"],as_index=False).agg({"Loan ID":"count","Outstanding Principal":"sum","Net Accrued Interest":"sum","Interest Paid":"sum"}).rename(columns={"Loan ID":"Loan Count"})
     return {"detail":detail_df,"summary":summary,"exceptions":pd.DataFrame(exceptions),"as_of":as_of}
