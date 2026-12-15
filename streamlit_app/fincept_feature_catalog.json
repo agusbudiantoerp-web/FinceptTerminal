@@ -931,6 +931,12 @@
       "category": "Environmental, Social & Governance",
       "status": "partial",
       "scope": "Facility-period environmental KPI analysis from uploaded operational data; validates Scope 1/2/3 emissions, revenue, energy, renewable energy, water and waste; calculates total emissions, emissions/water/waste intensity, renewable-energy share and user-assumption carbon-cost exposure; CSV template and export; zero-denominator preservation and strict numeric/duplicate validation; user-supplied data only, no verified ESG assurance, emissions-factor library, lifecycle boundary assurance, regulatory filing or live facility/utility connectivity. Adds editable low/central/high-style user-defined carbon price and emissions-reduction scenarios, baseline/residual/avoided emissions and indicative carbon-cost sensitivities with validation and CSV export; scenario assumptions are illustrative, not forecasts; facility-level chronological trend analytics for Scope 1/2/3 mix, total-emissions change, emissions/revenue intensity, renewable-energy share, water and waste intensity; per-facility prior-observation comparisons, no interpolation, and explicit missing percentage change when the prior baseline is zero"
+    },
+    {
+      "name": "Institutional Liquidity Risk & Funding Intelligence",
+      "category": "Portfolio & Risk",
+      "status": "partial",
+      "scope": "User-supplied contractual cash-flow maturity ladder with overdue/same-day/1–7D/8–30D/31–90D/91–180D/181–365D/>365D buckets; entity × currency gross inflow/outflow, net and cumulative gaps; funding source concentration HHI and largest-source share; funding runoff and eligible liquid-resource diagnostics; configurable additional runoff stress scenarios and CSV exports. Currency silos are preserved; no cross-currency netting. Coverage values are analytical proxies, not Basel LCR/NSFR, regulatory capital, calibrated survival horizon, confirmed facility availability or bank connectivity."
     }
   ]
 }
