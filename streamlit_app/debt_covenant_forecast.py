@@ -79,11 +79,11 @@ def forecast_covenant_headroom(facilities: pd.DataFrame, covenants: pd.DataFrame
     out["Result"] = np.select([~out["In Effect"], out["Breach"]], ["OUT OF EFFECT", "BREACH"], default="COMPLIANT")
     out = out.merge(f[["Facility ID", "Entity", "Currency", "Facility Limit", "Drawn Amount", "Status"]], on="Facility ID", how="left", validate="many_to_one")
     out["Risk Level"] = np.select([out["Result"].eq("BREACH"), out["Headroom"] <= 0.05 * out["Threshold"].abs()], ["BREACH", "LOW HEADROOM"], default="WITHIN HEADROOM")
-    summary = out.groupby(["Scenario", "Currency", "Result"], as_index=False).agg(
-        Forecast Observations=("Forecast ID", "count"),
-        Breaches=("Breach", "sum"),
-        Minimum Headroom=("Headroom", "min")
-    )
+    summary = out.groupby(["Scenario", "Currency", "Result"], as_index=False).agg(**{
+        "Forecast Observations": ("Forecast ID", "count"),
+        "Breaches": ("Breach", "sum"),
+        "Minimum Headroom": ("Headroom", "min"),
+    })
     worst = out.sort_values(["Scenario", "Facility ID", "Covenant ID", "Period"]).groupby(
         ["Scenario", "Facility ID", "Covenant ID"], as_index=False
     ).agg(Worst Headroom=("Headroom", "min"), Breach Periods=("Breach", "sum"), Forecast Periods=("Forecast ID", "count"))
