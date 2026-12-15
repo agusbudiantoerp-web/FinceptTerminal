@@ -1117,6 +1117,12 @@
       "category": "Treasury & Funding",
       "status": "partial",
       "scope": "Matched currency and tenor internal funding curves; explicit base rate, liquidity premium, credit spread, capital charge and reserve cost; asset FTP credits and liability FTP charges; business-unit contribution margin; tenor coverage and overlap controls; currency-siloed summaries and CSV exports. User-supplied curves and positions; no market curve feed, regulatory capital determination, accounting posting or external transfer pricing opinion."
+    },
+    {
+      "name": "Asset-Liability Repricing Gap & NII Sensitivity",
+      "category": "Treasury & Funding",
+      "status": "partial",
+      "scope": "Explicit asset/liability register with currency, business unit, repricing and maturity dates, fixed/floating classification and benchmark; overnight through >365-day repricing buckets, asset/liability and cumulative gap, currency-specific user-defined parallel rate shocks, horizon-limited simple NII impact, validation, exception queue and CSV exports. Static-balance indicative analysis only; excludes behavioral assumptions, prepayments, basis/curve-shape risk, optionality, compounding, taxes, regulatory IRRBB certification, accounting posting and external curve feeds."
     }
   ]
 }
