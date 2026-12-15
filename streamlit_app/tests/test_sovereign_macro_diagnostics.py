@@ -12,14 +12,14 @@ class SovereignMacroDiagnosticsTests(unittest.TestCase):
         latest = result.iloc[-1]
         self.assertEqual(latest["YoY change"], 6)
         self.assertAlmostEqual(latest["YoY change (%)"], 6 / 14 * 100)
-        self.assertEqual(latest["Three-year change"], 10)
-        self.assertAlmostEqual(latest["Three-year change (%)"], 100)
+        self.assertEqual(latest["Three-year change"], 8)
+        self.assertAlmostEqual(latest["Three-year change (%)"], 8 / 12 * 100)
 
     def test_calendar_gaps_do_not_create_yoy_or_three_year_values(self):
         history = pd.DataFrame({"Year":[2019, 2020, 2022, 2023, 2024], "Value":[5, 6, 9, 10, 12]})
         result = build_sovereign_macro_diagnostics(history).set_index("Year")
         self.assertTrue(pd.isna(result.loc[2022, "YoY change"]))
-        self.assertTrue(pd.isna(result.loc[2023, "Three-year change"]))
+        self.assertTrue(pd.isna(result.loc[2024, "Three-year change"]))
         self.assertEqual(result.loc[2023, "YoY change"], 1)
 
     def test_five_year_volatility_requires_five_consecutive_annual_changes(self):
