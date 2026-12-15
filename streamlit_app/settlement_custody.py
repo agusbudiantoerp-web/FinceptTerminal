@@ -96,12 +96,63 @@ def reconcile_settlements(internal: pd.DataFrame, custodian: pd.DataFrame,
         rows.append({"Trade Ref": r["Trade Ref"], "Reconciliation Status": status, "Exception": reason,
                      "Custodian Status": r.get("Settlement Status_Custodian", "NOT_RECEIVED"),
                      "Account": r.get("Account_Internal", r.get("Account_Custodian")),
+                     "Currency": r.get("Currency_Internal", r.get("Currency_Custodian")),
                      "Symbol": r.get("Symbol_Internal", r.get("Symbol_Custodian")),
                      "Settle Date": r.get("Settle Date_Internal", r.get("Settle Date_Custodian")),
                      "Internal Net Amount": r.get("Net Amount_Internal"),
                      "Custodian Net Amount": r.get("Net Amount_Custodian"),
                      "Price Difference (bps)": price_difference_bps if r["_merge"] == "both" else np.nan})
     return pd.DataFrame(rows)
+
+
+
+def build_settlement_obligation_aging(reconciliation: pd.DataFrame, as_of: str | pd.Timestamp) -> dict:
+    """Age unsettled settlement obligations without aggregating across currencies."""
+    required = {"Trade Ref", "Reconciliation Status", "Settle Date", "Currency", "Internal Net Amount"}
+    if not isinstance(reconciliation, pd.DataFrame) or not required.issubset(reconciliation.columns):
+        raise ValueError("Settlement aging requires: " + ", ".join(sorted(required)))
+    asof = pd.to_datetime(as_of, errors="coerce")
+    if pd.isna(asof):
+        raise ValueError("As-of date must be valid.")
+    df = reconciliation.copy()
+    if df["Trade Ref"].astype(str).str.strip().eq("").any() or df["Trade Ref"].duplicated().any():
+        raise ValueError("Trade Ref must be non-empty and unique.")
+    df["Settle Date"] = pd.to_datetime(df["Settle Date"], errors="coerce")
+    df["Internal Net Amount"] = pd.to_numeric(df["Internal Net Amount"], errors="coerce")
+    if df[["Settle Date", "Internal Net Amount"]].isna().any().any():
+        raise ValueError("Settlement dates and internal net amounts must be valid.")
+    if not np.isfinite(df["Internal Net Amount"].to_numpy(dtype=float)).all() or (df["Internal Net Amount"] < 0).any():
+        raise ValueError("Settlement obligation amounts must be finite and non-negative.")
+    df["Currency"] = df["Currency"].astype(str).str.strip().str.upper()
+    if df["Currency"].eq("").any():
+        raise ValueError("Settlement currency cannot be blank.")
+    unsettled = df.loc[~df["Reconciliation Status"].eq("MATCHED_SETTLED")].copy()
+    unsettled["Days from Settlement Date"] = (asof.normalize() - unsettled["Settle Date"].dt.normalize()).dt.days
+    days = unsettled["Days from Settlement Date"]
+    unsettled["Aging Bucket"] = np.select(
+        [days.gt(10), days.between(6, 10), days.between(3, 5), days.between(1, 2),
+         days.eq(0), days.between(-2, -1), days.lt(-2)],
+        [">10D OVERDUE", "6–10D OVERDUE", "3–5D OVERDUE", "1–2D OVERDUE",
+         "DUE TODAY", "DUE IN 1–2D", "DUE IN >2D"],
+        default="UNCLASSIFIED",
+    )
+    unsettled["Overdue Days"] = days.clip(lower=0)
+    summary = unsettled.groupby(["Currency", "Aging Bucket"], as_index=False, sort=True).agg(
+        **{"Obligation Count": ("Trade Ref", "count"),
+           "Outstanding Amount": ("Internal Net Amount", "sum"),
+           "Maximum Overdue Days": ("Overdue Days", "max")}
+    )
+    if not np.isfinite(summary[["Outstanding Amount", "Maximum Overdue Days"]].to_numpy(dtype=float)).all():
+        raise ValueError("Settlement aging aggregation overflowed.")
+    return {
+        "obligations": unsettled.sort_values(["Currency", "Days from Settlement Date", "Trade Ref"], ascending=[True, False, True]),
+        "summary": summary,
+        "unsettled_count": int(len(unsettled)),
+        "overdue_count": int(days.gt(0).sum()),
+        "due_today_count": int(days.eq(0).sum()),
+        "future_due_count": int(days.lt(0).sum()),
+        "currencies": sorted(unsettled["Currency"].unique().tolist()),
+    }
 
 
 def reconcile_custody_positions(internal: pd.DataFrame, statement: pd.DataFrame,
@@ -418,6 +469,18 @@ def settlement_custody_page() -> None:
             metrics[3].metric("BREAKS / MISSING",int((~result["Reconciliation Status"].isin(["MATCHED_SETTLED","PENDING_OR_FAILED"])).sum()))
             st.dataframe(result,use_container_width=True,hide_index=True)
             st.download_button("Export settlement exceptions",result.to_csv(index=False).encode(),"ulil_settlement_reconciliation.csv","text/csv")
+            st.markdown("**Settlement obligation aging**")
+            aging_as_of = st.date_input("Aging as-of date", value=pd.Timestamp.today().date(), key="settle_aging_asof")
+            aging = build_settlement_obligation_aging(result, aging_as_of)
+            a1,a2,a3,a4 = st.columns(4)
+            a1.metric("Unsettled obligations", aging["unsettled_count"])
+            a2.metric("Overdue", aging["overdue_count"])
+            a3.metric("Due today", aging["due_today_count"])
+            a4.metric("Future due", aging["future_due_count"])
+            st.caption("Amounts are grouped by currency; different currencies are never added together.")
+            st.dataframe(aging["summary"],use_container_width=True,hide_index=True)
+            st.dataframe(aging["obligations"],use_container_width=True,hide_index=True)
+            st.download_button("Export settlement aging",aging["obligations"].to_csv(index=False).encode(),"ulil_settlement_obligation_aging.csv","text/csv")
         except (ValueError,TypeError) as exc:
             st.error(str(exc))
     st.divider()
