@@ -1015,6 +1015,12 @@
       "category": "Portfolio & Risk",
       "status": "partial",
       "scope": "Reconciles user-provided bank account register, fee schedules and bank charges by account, service, currency and billing period; calculates expected versus actual fee amounts, missing/unscheduled charges, variance, entity/currency summaries and CSV exports; no live bank feed, contractual legal interpretation or automated fee recovery."
+    },
+    {
+      "name": "Facility Utilization & Covenant Compliance",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Facility register with explicit legal entity, currency, lender, limit, drawn amount, undrawn capacity, maturity and status; facility utilization derived from drawn/limit; dated covenant register with comparator, threshold, unit and effective period; observation records require explicit facility/covenant identity and evidence reference; utilization covenant values derive from facility register while other metrics remain explicitly observed; breach/headroom monitoring, entity-by-currency facility summaries, CSV templates and exports. User-uploaded data only; no lender connectivity, legal covenant interpretation, automated compliance certification or facility drawdown."
     }
   ]
 }
