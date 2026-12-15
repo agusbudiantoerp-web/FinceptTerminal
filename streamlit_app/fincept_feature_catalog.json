@@ -677,7 +677,7 @@
     {
       "name": "Fund Treasury & Cash Forecasting",
       "category": "Fund Treasury & Operations",
-      "scope": "Multi-currency daily cash ladder from user-provided opening balances and dated inflows/outflows; stressed outflow uplift and inflow realization haircut; projected closing cash, deficit days and peak funding gap by currency; consolidated reporting-currency cash ladder using dated explicit FX rates, currency-level FX shocks, stale-rate flags and currency attribution; reproducible Monte Carlo cash-flow-at-risk with daily P05/P50/P95 cash distributions, deficit probabilities, 95th-percentile peak funding gap and expected shortfall; CSV templates and exports; no cash pooling, bank connectivity or payment execution",
+      "scope": "Multi-currency daily cash ladder from user-provided opening balances and dated inflows/outflows; stressed outflow uplift and inflow realization haircut; projected closing cash, deficit days and peak funding gap by currency; consolidated reporting-currency cash ladder using dated explicit FX rates, currency-level FX shocks, stale-rate flags and currency attribution; reproducible Monte Carlo cash-flow-at-risk with daily P05/P50/P95 cash distributions, deficit probabilities, 95th-percentile peak funding gap and expected shortfall; CSV templates and exports; no cash pooling, bank connectivity or payment execution; reverse-stress cash deficit breakpoint solver using bisection to identify the minimum proportional outflow uplift that first creates a negative projected balance under multiple inflow-realization assumptions, with explicit already-in-deficit and no-breach-within-search-range states, precision controls and CSV audit export",
       "status": "implemented"
     },
     {
@@ -933,4 +933,4 @@
       "scope": "Facility-period environmental KPI analysis from uploaded operational data; validates Scope 1/2/3 emissions, revenue, energy, renewable energy, water and waste; calculates total emissions, emissions/water/waste intensity, renewable-energy share and user-assumption carbon-cost exposure; CSV template and export; zero-denominator preservation and strict numeric/duplicate validation; user-supplied data only, no verified ESG assurance, emissions-factor library, lifecycle boundary assurance, regulatory filing or live facility/utility connectivity. Adds editable low/central/high-style user-defined carbon price and emissions-reduction scenarios, baseline/residual/avoided emissions and indicative carbon-cost sensitivities with validation and CSV export; scenario assumptions are illustrative, not forecasts; facility-level chronological trend analytics for Scope 1/2/3 mix, total-emissions change, emissions/revenue intensity, renewable-energy share, water and waste intensity; per-facility prior-observation comparisons, no interpolation, and explicit missing percentage change when the prior baseline is zero"
     }
   ]
-}
+}\n
