@@ -84,6 +84,71 @@ def _risk_screen(snapshot: dict) -> tuple[float | None, str, list[str]]:
     return score, label, notes
 
 
+def build_sovereign_macro_diagnostics(history: pd.DataFrame) -> pd.DataFrame:
+    """Build gap-aware annual macro momentum and volatility diagnostics.
+
+    Year-over-year changes are only calculated for adjacent calendar years.
+    Three-year changes require an exact t-3 observation; no interpolation,
+    forward-fill, or fabricated annual observations are used.
+    """
+    required = {"Year", "Value"}
+    if not isinstance(history, pd.DataFrame):
+        raise TypeError("history must be a pandas DataFrame.")
+    if history.columns.has_duplicates:
+        raise ValueError("History columns must be unique.")
+    missing = required - set(history.columns)
+    if missing:
+        raise ValueError("History missing: " + ", ".join(sorted(missing)))
+    if history.empty:
+        raise ValueError("History cannot be empty.")
+    frame = history[["Year", "Value"]].copy()
+    if frame["Year"].isna().any() or frame["Value"].map(lambda value: isinstance(value, (bool,))).any():
+        raise ValueError("Year must be present and Value cannot be boolean.")
+    years = pd.to_numeric(frame["Year"], errors="coerce")
+    values = pd.to_numeric(frame["Value"], errors="coerce")
+    if years.isna().any() or values.isna().any():
+        raise ValueError("Year and Value must be numeric and non-missing.")
+    if not years.map(lambda value: float(value).is_integer()).all():
+        raise ValueError("Year must contain whole calendar years.")
+    if not values.map(lambda value: pd.notna(value) and abs(float(value)) != float("inf")).all():
+        raise ValueError("Value must contain finite numeric observations.")
+    frame["Year"] = years.astype(int)
+    frame["Value"] = values.astype(float)
+    if (frame["Year"] <= 0).any():
+        raise ValueError("Year must be a positive calendar year.")
+    if frame["Year"].duplicated().any():
+        raise ValueError("History must contain one observation per year.")
+    frame = frame.sort_values("Year").reset_index(drop=True)
+    prior = frame[["Year", "Value"]].copy()
+    prior["Year"] += 1
+    prior = prior.rename(columns={"Value": "Prior year value"})
+    frame = frame.merge(prior, on="Year", how="left", validate="one_to_one")
+    frame["YoY change"] = frame["Value"] - frame["Prior year value"]
+    frame["YoY change (%)"] = (
+        frame["YoY change"] / frame["Prior year value"].abs().where(frame["Prior year value"].ne(0)) * 100
+    )
+    three_year = frame[["Year", "Value"]].copy()
+    three_year["Year"] += 3
+    three_year = three_year.rename(columns={"Value": "Value three years earlier"})
+    frame = frame.merge(three_year, on="Year", how="left", validate="one_to_one")
+    frame["Three-year change"] = frame["Value"] - frame["Value three years earlier"]
+    frame["Three-year change (%)"] = (
+        frame["Three-year change"] / frame["Value three years earlier"].abs().where(frame["Value three years earlier"].ne(0)) * 100
+    )
+    # Volatility uses only five consecutive one-year changes.
+    consecutive = frame["Year"].diff().eq(1)
+    annual_change = frame["YoY change"].where(consecutive)
+    frame["Five-year change volatility"] = annual_change.rolling(5, min_periods=5).std(ddof=1)
+    frame["Observation gap from prior"] = frame["Year"].diff()
+    frame["Latest observation flag"] = frame["Year"].eq(frame["Year"].max())
+    ordered = [
+        "Year", "Value", "Prior year value", "YoY change", "YoY change (%)",
+        "Value three years earlier", "Three-year change", "Three-year change (%)",
+        "Five-year change volatility", "Observation gap from prior", "Latest observation flag",
+    ]
+    return frame[ordered]
+
+
 def sovereign_risk_page():
     st.title("SOVEREIGN RISK & COUNTRY INTELLIGENCE")
     st.caption("Cross-country macro fundamentals · External vulnerability · Fiscal capacity · World Bank annual observations")
