@@ -81,6 +81,38 @@ def model_carbon_transition_scenarios(total_emissions_tco2e: float, scenarios: p
     return out
 
 
+def build_environmental_trend(performance: pd.DataFrame) -> pd.DataFrame:
+    """Calculate facility-level observed period changes without interpolation."""
+    required = ["Facility", "Period", "Scope1_tCO2e", "Scope2_tCO2e", "Scope3_tCO2e", "Total_Emissions_tCO2e", "Emissions_Intensity_tCO2e_per_Revenue_m", "Renewable_Energy_Share_pct", "Water_Intensity_m3_per_Revenue_m", "Waste_Intensity_t_per_Revenue_m"]
+    if not isinstance(performance, pd.DataFrame) or performance.empty or not performance.columns.is_unique:
+        raise ValueError("A non-empty DataFrame with unique columns is required.")
+    missing = [c for c in required if c not in performance.columns]
+    if missing: raise ValueError("Missing trend fields: " + ", ".join(missing))
+    out = performance[required].copy()
+    for c in ("Facility", "Period"):
+        out[c] = out[c].astype("string").str.strip()
+        if out[c].isna().any() or out[c].eq("").any(): raise ValueError(f"{c} must be non-empty.")
+    if out.duplicated(["Facility", "Period"]).any(): raise ValueError("Facility and Period combinations must be unique.")
+    optional_nan = {"Emissions_Intensity_tCO2e_per_Revenue_m", "Renewable_Energy_Share_pct", "Water_Intensity_m3_per_Revenue_m", "Waste_Intensity_t_per_Revenue_m"}
+    for c in required[2:]:
+        if out[c].map(lambda v: isinstance(v, (bool, np.bool_))).any(): raise ValueError(f"{c} cannot contain booleans.")
+        out[c] = pd.to_numeric(out[c], errors="coerce")
+        if np.isinf(out[c].to_numpy(dtype=float)).any() or (out[c].isna().any() and c not in optional_nan): raise ValueError(f"{c} must contain valid finite values.")
+        if (out[c].dropna() < 0).any(): raise ValueError(f"{c} cannot contain negative values.")
+    out = out.sort_values(["Facility", "Period"], kind="stable").reset_index(drop=True)
+    total = out[["Scope1_tCO2e", "Scope2_tCO2e", "Scope3_tCO2e"]].sum(axis=1)
+    if not np.allclose(total, out["Total_Emissions_tCO2e"], rtol=1e-9, atol=1e-9): raise ValueError("Scope emissions do not reconcile to total emissions.")
+    for n in (1, 2, 3): out[f"Scope{n}_Share_pct"] = np.where(total > 0, out[f"Scope{n}_tCO2e"] / total * 100, np.nan)
+    metrics = {"Total_Emissions_tCO2e":"Emissions", "Emissions_Intensity_tCO2e_per_Revenue_m":"Emissions_Intensity", "Renewable_Energy_Share_pct":"Renewable_Share", "Water_Intensity_m3_per_Revenue_m":"Water_Intensity", "Waste_Intensity_t_per_Revenue_m":"Waste_Intensity"}
+    for source, label in metrics.items():
+        previous = out.groupby("Facility", sort=False)[source].shift(1)
+        out[f"Previous_{label}"] = previous
+        out[f"{label}_Change"] = out[source] - previous
+        out[f"{label}_Change_pct"] = np.where(previous.notna() & previous.ne(0), (out[source] / previous - 1) * 100, np.nan)
+    if np.isinf(out.select_dtypes(include=[np.number]).to_numpy(dtype=float)).any(): raise ValueError("Environmental trend produced infinite values.")
+    return out
+
+
 def environmental_performance_page() -> None:
     import streamlit as st
 
