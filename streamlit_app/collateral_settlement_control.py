@@ -146,48 +146,49 @@ def optimize_settlement_queue(obligations: pd.DataFrame, available_cash: pd.Data
     group = ["Entity", "Counterparty", "Currency", "Netting Set", "Value Date"]
     net_rows, consumed = [], set()
     for key, part in df.groupby(group, sort=True):
-        if len(part) > 1 and part["Netting Confirmed"].all():
-            pay = float(part.loc[part["Direction"].eq("PAY"), "Amount"].sum())
-            receive = float(part.loc[part["Direction"].eq("RECEIVE"), "Amount"].sum())
-            net = pay - receive
+        pay = float(part.loc[part["Direction"].eq("PAY"), "Amount"].sum())
+        receive = float(part.loc[part["Direction"].eq("RECEIVE"), "Amount"].sum())
+        can_net = len(part) > 1 and bool(part["Netting Confirmed"].all())
+        if can_net:
             net_rows.append({"Entity":key[0],"Counterparty":key[1],"Currency":key[2],"Netting Set":key[3],
                              "Value Date":key[4],"Gross Pay":pay,"Gross Receive":receive,
-                             "Net Pay":max(net,0.0),"Net Receive":max(-net,0.0),
+                             "Net Pay":max(pay-receive,0.0),"Net Receive":max(receive-pay,0.0),
                              "Gross-to-Net Reduction":min(pay,receive),"Obligation Count":len(part),
-                             "Netting Applied":True})
+                             "Netting Applied":True,"Priority":float(part["Priority"].min()),
+                             "Payment Cutoff":part["Payment Cutoff"].min()})
             consumed.update(part["Obligation ID"].tolist())
-    for row in df[~df["Obligation ID"].isin(consumed)].itertuples(index=False):
-        net_rows.append({"Entity":row.Entity,"Counterparty":row.Counterparty,"Currency":row.Currency,
-                         "Netting Set":row._4,"Value Date":row._5,
-                         "Gross Pay":row.Amount if row.Direction=="PAY" else 0.0,
-                         "Gross Receive":row.Amount if row.Direction=="RECEIVE" else 0.0,
-                         "Net Pay":row.Amount if row.Direction=="PAY" else 0.0,
-                         "Net Receive":row.Amount if row.Direction=="RECEIVE" else 0.0,
-                         "Gross-to-Net Reduction":0.0,"Obligation Count":1,"Netting Applied":False})
-    netted = pd.DataFrame(net_rows)
-    netted = netted.merge(cash, on=["Entity","Currency"], how="left", validate="many_to_one")
+    for _, row in df[~df["Obligation ID"].isin(consumed)].iterrows():
+        net_rows.append({"Entity":row["Entity"],"Counterparty":row["Counterparty"],"Currency":row["Currency"],
+                         "Netting Set":row["Netting Set"],"Value Date":row["Value Date"],
+                         "Gross Pay":row["Amount"] if row["Direction"]=="PAY" else 0.0,
+                         "Gross Receive":row["Amount"] if row["Direction"]=="RECEIVE" else 0.0,
+                         "Net Pay":row["Amount"] if row["Direction"]=="PAY" else 0.0,
+                         "Net Receive":row["Amount"] if row["Direction"]=="RECEIVE" else 0.0,
+                         "Gross-to-Net Reduction":0.0,"Obligation Count":1,"Netting Applied":False,
+                         "Priority":float(row["Priority"]),"Payment Cutoff":row["Payment Cutoff"]})
+    netted = pd.DataFrame(net_rows).merge(cash, on=["Entity","Currency"], how="left", validate="many_to_one")
     if netted["Available Cash"].isna().any():
         raise ValueError("Every obligation entity/currency requires an available cash balance.")
-    netted = netted.sort_values(["Value Date","Payment Cutoff"] if "Payment Cutoff" in netted else ["Value Date"], kind="stable") if False else netted
-    # Cash consumption is sequenced by earliest cutoff then higher priority (lower number).
-    urgency = df.groupby(group, as_index=False).agg(Priority=("Priority","min"), Payment_Cutoff=("Payment Cutoff","min"))
-    netted = netted.merge(urgency, left_on=group, right_on=group, how="left", validate="many_to_one")
-    netted = netted.sort_values(["Payment_Cutoff","Priority","Value Date","Entity","Currency","Counterparty"], kind="stable")
+    netted = netted.sort_values(["Payment Cutoff","Priority","Value Date","Entity","Currency","Counterparty"], kind="stable")
     remaining = {}
     decisions = []
-    for row in netted.itertuples(index=False):
-        key=(row.Entity,row.Currency)
-        if key not in remaining: remaining[key]=float(row._14)
-        amount=float(row._10)
-        pay_now=min(amount,remaining[key])
+    for _, row in netted.iterrows():
+        key=(row["Entity"],row["Currency"])
+        if key not in remaining:
+            remaining[key]=float(row["Available Cash"])
+        amount=float(row["Net Pay"])
+        cash_before=remaining[key]
+        pay_now=min(amount,cash_before)
         remaining[key]-=pay_now
-        decisions.append({"Entity":row.Entity,"Currency":row.Currency,"Counterparty":row.Counterparty,
-                          "Netting Set":row._4,"Value Date":row._5,"Gross Pay":row._6,"Gross Receive":row._7,
-                          "Net Pay":row._8,"Net Receive":row._9,"Gross-to-Net Reduction":row._11,
-                          "Obligation Count":row._12,"Netting Applied":row._13,
-                          "Available Cash Before":remaining[key]+pay_now,"Payment Amount Prioritized":pay_now,
+        decisions.append({"Entity":row["Entity"],"Currency":row["Currency"],"Counterparty":row["Counterparty"],
+                          "Netting Set":row["Netting Set"],"Value Date":row["Value Date"],
+                          "Gross Pay":row["Gross Pay"],"Gross Receive":row["Gross Receive"],
+                          "Net Pay":row["Net Pay"],"Net Receive":row["Net Receive"],
+                          "Gross-to-Net Reduction":row["Gross-to-Net Reduction"],
+                          "Obligation Count":row["Obligation Count"],"Netting Applied":row["Netting Applied"],
+                          "Available Cash Before":cash_before,"Payment Amount Prioritized":pay_now,
                           "Funding Shortfall":amount-pay_now,"Available Cash After":remaining[key],
-                          "Priority":row.Priority,"Payment Cutoff":row.Payment_Cutoff})
+                          "Priority":row["Priority"],"Payment Cutoff":row["Payment Cutoff"]})
     result=pd.DataFrame(decisions)
     return {"queue":result,"total_gross_pay":float(result["Gross Pay"].sum()),
             "total_net_pay":float(result["Net Pay"].sum()),
