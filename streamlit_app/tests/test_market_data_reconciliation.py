@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timezone
 import pandas as pd
 
 from streamlit_app.market_data_reconciliation import (
-    build_session_calendar, normalize_provider_quotes, reconcile_quotes,
+    build_session_calendar, normalize_provider_quotes, reconcile_quotes, summarize_provider_reliability,
 )
 
 
@@ -118,6 +118,46 @@ class ProviderReconciliationTests(unittest.TestCase):
         )
         self.assertTrue(result["Quality"].str.contains("FUTURE_TIMESTAMP").any())
         self.assertTrue((result["Age (sec)"] >= 0).all())
+
+
+class ProviderReliabilitySummaryTests(unittest.TestCase):
+    def test_summarizes_provider_quality_coverage_and_flags(self):
+        frame = pd.DataFrame([
+            {"Symbol": "AAPL", "Provider": "Feed A", "Divergence (bps)": 2.0, "Age (sec)": 10.0, "Quality": "OK"},
+            {"Symbol": "MSFT", "Provider": "Feed A", "Divergence (bps)": 4.0, "Age (sec)": 20.0, "Quality": "OK"},
+            {"Symbol": "AAPL", "Provider": "Feed B", "Divergence (bps)": 80.0, "Age (sec)": 4000.0, "Quality": "PRICE_OUTLIER|STALE|TIMESTAMP_SKEW"},
+            {"Symbol": "MSFT", "Provider": "Feed B", "Divergence (bps)": 10.0, "Age (sec)": 0.0, "Quality": "FUTURE_TIMESTAMP"},
+        ])
+        result = summarize_provider_reliability(frame).set_index("Provider")
+        self.assertEqual(result.loc["Feed A", "Symbol_Coverage"], 2)
+        self.assertEqual(result.loc["Feed A", "Clean_Rate_Pct"], 100.0)
+        self.assertEqual(result.loc["Feed B", "Flagged_Rows"], 2)
+        self.assertEqual(result.loc["Feed B", "Price_Outlier_Rows"], 1)
+        self.assertEqual(result.loc["Feed B", "Stale_Rows"], 1)
+        self.assertEqual(result.loc["Feed B", "Future_Timestamp_Rows"], 1)
+        self.assertEqual(result.loc["Feed B", "Timestamp_Skew_Rows"], 1)
+        self.assertEqual(result.index.tolist(), ["Feed A", "Feed B"])
+
+    def test_provider_summary_rejects_empty_missing_and_nonfinite_data(self):
+        with self.assertRaisesRegex(ValueError, "cannot be empty"):
+            summarize_provider_reliability(pd.DataFrame())
+        with self.assertRaisesRegex(ValueError, "missing"):
+            summarize_provider_reliability(pd.DataFrame([{"Provider": "A"}]))
+        invalid = pd.DataFrame([{
+            "Symbol": "AAPL", "Provider": "Feed A",
+            "Divergence (bps)": float("inf"), "Age (sec)": 1.0, "Quality": "OK",
+        }])
+        with self.assertRaisesRegex(ValueError, "finite numeric"):
+            summarize_provider_reliability(invalid)
+
+    def test_provider_summary_rejects_boolean_and_negative_age(self):
+        base = {"Symbol": "AAPL", "Provider": "Feed A", "Divergence (bps)": 1.0, "Age (sec)": 1.0, "Quality": "OK"}
+        boolean = pd.DataFrame([{**base, "Age (sec)": True}])
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            summarize_provider_reliability(boolean)
+        negative = pd.DataFrame([{**base, "Age (sec)": -1.0}])
+        with self.assertRaisesRegex(ValueError, "negative"):
+            summarize_provider_reliability(negative)
 
 
 if __name__ == "__main__":
