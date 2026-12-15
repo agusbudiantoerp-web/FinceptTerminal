@@ -23,7 +23,7 @@ class MaturityLadderTests(unittest.TestCase):
         r=build_intercompany_maturity_ladder([self.row(**{"Committed Limit":50}),self.row(**{"Facility ID":"F2","Lender / Counterparty":"A"})],as_of="2026-01-16")
         self.assertEqual(len(r["exceptions"]),2)
     def test_weighted_days_to_maturity(self):
-        rows=[self.row(),self.row(**{"Facility ID":"F2","Outstanding Principal":300,"Maturity Date":"2026-04-16"})]
+        rows=[self.row(),self.row(**{"Facility ID":"F2","Outstanding Principal":300,"Committed Limit":400,"Maturity Date":"2026-04-16"})]
         r=build_intercompany_maturity_ladder(rows,as_of="2026-01-16")
         self.assertAlmostEqual(r["metrics"]["weighted_days"],(30*100+90*300)/400)
 if __name__=="__main__": unittest.main()
