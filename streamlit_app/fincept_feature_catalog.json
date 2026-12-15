@@ -991,6 +991,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Reconciles uploaded expected payment instructions against normalized pacs.002 status reports and pacs.004 return records using explicit original message and transaction references; tracks latest transaction status, missing and unexpected status/return records, return amount and currency breaks, raw rejection/return reason-code analytics and CSV templates/exports. Preserves entity, currency and counterparty dimensions; reason codes are not given guessed descriptions. Upload-based controls only; no SWIFT/bank connectivity, live status feed, message transmission or payment release."
+    },
+    {
+      "name": "Payment Repair Queue & Exception Case Management",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Exception case register with explicit payment/message/transaction references, entity, currency, counterparty, amount, priority, owner and SLA due time; case-state transition audit, maker-checker approval with separate proposer/approver and evidence reference, overdue queue, entity/currency/priority/state summaries and CSV templates/exports. Approved resubmission-ready cases are flagged for controlled downstream handling only; no payment repair writeback, transmission, retry or release."
     }
   ]
 }
