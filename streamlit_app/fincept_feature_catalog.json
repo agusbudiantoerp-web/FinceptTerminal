@@ -967,6 +967,12 @@
       "category": "Treasury & Operations",
       "scope": "Structured payment failure incident register with unique incident and obligation IDs, explicit entity/currency/counterparty identity, failure type, severity, named owner, next action, response SLA, age, breach detection, escalation state, resolution timestamp, open amount and counterparty exposure roll-up; user-maintained operational workflow without live payment-rail connectivity or automatic recovery execution.",
       "status": "partial"
+    },
+    {
+      "name": "Payment Recovery Orchestration & Settlement Retry",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Reconciles expected payment instructions against supplied bank/payment-rail observations using transaction ID, payment ID, entity, currency, explicit counterparty, amount and status; identifies missing, unexpected, identity/amount and status breaks; proposes retry attempt only when retryable status, retry timestamp, retry window, max-attempt and unique idempotency-key gates pass; records recovery route and currency/entity silos; CSV templates and exports. Planning-only workflow: does not transmit, retry, cancel or release payments and has no live bank/payment-rail connectivity."
     }
   ]
 }
