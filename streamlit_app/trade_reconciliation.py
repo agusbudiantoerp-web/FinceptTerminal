@@ -87,10 +87,49 @@ def reconcile_trades(broker: pd.DataFrame, ledger: pd.DataFrame,
             "Order ID": row["Order ID"], "Symbol": row["Symbol"], "Side": row["Side"],
             "Broker Qty": broker_qty, "Ledger Qty": ledger_qty,
             "Qty Difference": broker_qty - ledger_qty,
+            "Broker Notional": float(row["Notional Broker"]) if pd.notna(row.get("Notional Broker")) else 0.0,
+            "Ledger Notional": float(row["Notional Ledger"]) if pd.notna(row.get("Notional Ledger")) else 0.0,
+            "Notional Difference": (float(row["Notional Broker"]) if pd.notna(row.get("Notional Broker")) else 0.0) - (float(row["Notional Ledger"]) if pd.notna(row.get("Notional Ledger")) else 0.0),
             "Broker Avg Price": broker_price, "Ledger Avg Price": ledger_price,
             "Price Difference (bps)": divergence, "Status": status,
         })
     return pd.DataFrame(rows).sort_values(["Status", "Order ID"]).reset_index(drop=True)
+
+
+
+def summarize_reconciliation(result: pd.DataFrame) -> dict[str, float | int]:
+    """Return additive, currency-preserving reconciliation control totals."""
+    required = {"Status", "Broker Notional", "Ledger Notional", "Qty Difference"}
+    missing = sorted(required.difference(result.columns))
+    if missing:
+        raise ValueError(f"Hasil rekonsiliasi tidak memiliki kolom: {', '.join(missing)}")
+    if result.empty:
+        return {
+            "rows_checked": 0, "matched": 0, "exceptions": 0,
+            "match_rate_pct": 0.0, "broker_notional": 0.0,
+            "ledger_notional": 0.0, "absolute_notional_difference": 0.0,
+            "absolute_quantity_difference": 0.0, "exception_notional": 0.0,
+        }
+    import numpy as np
+    numeric = result[["Broker Notional", "Ledger Notional", "Qty Difference"]].to_numpy(dtype=float)
+    if not np.isfinite(numeric).all():
+        raise ValueError("Control total rekonsiliasi harus finite.")
+    matched = int(result["Status"].eq("MATCHED").sum())
+    exceptions = int(len(result) - matched)
+    broker_total = float(result["Broker Notional"].sum())
+    ledger_total = float(result["Ledger Notional"].sum())
+    exception_notional = float(result.loc[result["Status"].ne("MATCHED"), ["Broker Notional", "Ledger Notional"]].sum().sum())
+    values = [broker_total, ledger_total, exception_notional]
+    if not np.isfinite(values).all():
+        raise ValueError("Agregasi control total menghasilkan nilai tidak finite.")
+    return {
+        "rows_checked": int(len(result)), "matched": matched,
+        "exceptions": exceptions, "match_rate_pct": matched / len(result) * 100.0,
+        "broker_notional": broker_total, "ledger_notional": ledger_total,
+        "absolute_notional_difference": abs(broker_total - ledger_total),
+        "absolute_quantity_difference": float(result["Qty Difference"].abs().sum()),
+        "exception_notional": exception_notional,
+    }
 
 
 def trade_reconciliation_page() -> None:
@@ -120,11 +159,13 @@ def trade_reconciliation_page() -> None:
                 st.warning("Belum ada transaksi pada portfolio account ini.")
             else:
                 result = reconcile_trades(broker, ledger)
-                counts = result["Status"].value_counts()
-                a,b,c = st.columns(3)
-                a.metric("Matched", int(counts.get("MATCHED",0)))
-                b.metric("Exceptions", int((result["Status"]!="MATCHED").sum()))
-                c.metric("Rows checked", len(result))
+                summary = summarize_reconciliation(result)
+                a,b,c,d = st.columns(4)
+                a.metric("Matched", summary["matched"])
+                b.metric("Exceptions", summary["exceptions"])
+                c.metric("Match rate", f"{summary['match_rate_pct']:.1f}%")
+                d.metric("Exception notional", f"{summary['exception_notional']:,.2f}")
+                st.caption(f"Broker notional: {summary['broker_notional']:,.2f} · Ledger notional: {summary['ledger_notional']:,.2f} · Absolute net notional difference: {summary['absolute_notional_difference']:,.2f}")
                 st.dataframe(result,use_container_width=True,hide_index=True)
                 st.download_button("EXPORT RECONCILIATION CSV",result.to_csv(index=False).encode(),
                                    "ulil_trade_reconciliation.csv","text/csv")
