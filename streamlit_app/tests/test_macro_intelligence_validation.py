@@ -153,5 +153,39 @@ class MacroIntelligenceValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "threshold"):
             build_growth_inflation_regimes(panel, True)
 
+    def test_growth_inflation_regime_rejects_duplicate_and_nonfinite_observations(self):
+        from streamlit_app.macro_intelligence import build_growth_inflation_regimes
+        rows = [
+            {"Country": "Indonesia", "Indicator": "GDP growth (%)", "Year": 2023, "Value": 4.0},
+            {"Country": "Indonesia", "Indicator": "GDP growth (%)", "Year": 2023, "Value": 5.0},
+        ]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            build_growth_inflation_regimes(pd.DataFrame(rows))
+        rows[1]["Year"] = 2024
+        rows[1]["Value"] = float("inf")
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            build_growth_inflation_regimes(pd.DataFrame(rows))
+
+    def test_growth_inflation_regime_rejects_boolean_and_fractional_years(self):
+        from streamlit_app.macro_intelligence import build_growth_inflation_regimes
+        panel = pd.DataFrame([
+            {"Country": "Indonesia", "Indicator": "GDP growth (%)", "Year": 2023, "Value": 4.0},
+            {"Country": "Indonesia", "Indicator": "GDP growth (%)", "Year": 2024, "Value": 5.0},
+        ])
+        panel.loc[0, "Value"] = True
+        panel["Value"] = panel["Value"].astype(object)
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            build_growth_inflation_regimes(panel)
+        panel.loc[0, "Value"] = 4.0
+        panel.loc[1, "Year"] = 2024.5
+        with self.assertRaisesRegex(ValueError, "whole numbers"):
+            build_growth_inflation_regimes(panel)
+
+    def test_growth_inflation_regime_rejects_numpy_boolean_threshold(self):
+        import numpy as np
+        from streamlit_app.macro_intelligence import build_growth_inflation_regimes
+        with self.assertRaisesRegex(ValueError, "threshold"):
+            build_growth_inflation_regimes(pd.DataFrame(), np.bool_(True))
+
 if __name__ == "__main__":
     unittest.main()
