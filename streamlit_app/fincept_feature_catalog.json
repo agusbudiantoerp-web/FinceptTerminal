@@ -1105,6 +1105,12 @@
       "category": "Treasury & Funding",
       "status": "partial",
       "scope": "Loan-level hedge register linked by explicit Loan ID to debt exposures; approved and active hedge filtering, benchmark compatibility, hedge-notional coverage, loan floor/cap application, weighted hedge fixed-rate reference, multi-scenario parallel benchmark shocks, estimated annual interest sensitivity and net hedge offset, borrower/currency summary, exception queue and CSV export. User-supplied data and simplified linear sensitivity only; not IFRS 9/ASC 815 hedge-accounting effectiveness, valuation, legal confirmation or trade execution."
+    },
+    {
+      "name": "Treasury Funding Cost Attribution & Liquidity Cost Allocation",
+      "category": "Treasury & Funding",
+      "status": "partial",
+      "scope": "Facility-level annualized funding cost build-up from principal interest, undrawn commitment fees, recurring charges and amortized upfront fees; controlled allocation of facility cost and principal to explicit cost centers with 100% reconciliation; entity/currency-separated weighted cost-of-funds basis points, non-active facility exception handling and CSV exports. User-supplied rates and balances; no live lender quotes, FX translation, derivative valuation, accounting posting or payment execution."
     }
   ]
 }
