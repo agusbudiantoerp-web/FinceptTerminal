@@ -538,6 +538,20 @@ def sovereign_risk_page():
             st.download_button("EXPORT REFINANCING CONCENTRATION CSV",
                                redemption_summary.to_csv(index=False).encode("utf-8"),
                                "sovereign_refinancing_concentration.csv", "text/csv")
+            st.markdown("**Interest-rate shock transmission**")
+            st.caption("Floating-rate principal is assumed to reprice immediately; fixed-rate principal is assumed to reprice only after its maturity and refinancing. The output is an incremental annual run-rate at each horizon, not a cash-interest forecast.")
+            shock_cols = st.columns(2)
+            with shock_cols[0]:
+                refinancing_shock_bps = st.number_input("Refinancing rate shock (bp)", min_value=-2000, max_value=2000, value=200, step=25, key="sov_refinancing_shock_bps")
+            with shock_cols[1]:
+                repricing_horizon = st.slider("Repricing horizon (years)", 1, 30, 10, key="sov_repricing_horizon")
+            repricing = build_sovereign_refinancing_rate_sensitivity(
+                pd.read_csv(maturity_upload), maturity_as_of, refinancing_shock_bps, repricing_horizon
+            )
+            st.dataframe(repricing, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT REPRICING SENSITIVITY CSV",
+                               repricing.to_csv(index=False).encode("utf-8"),
+                               "sovereign_refinancing_rate_sensitivity.csv", "text/csv")
         except (TypeError, ValueError, KeyError) as exc:
             st.error(f"Redemption wall input error: {exc}")
 
@@ -629,3 +643,81 @@ def build_sovereign_debt_redemption_wall(instruments, as_of):
         summary_rows.append(row)
     summary = pd.DataFrame(summary_rows).sort_values("Currency").reset_index(drop=True)
     return schedule, summary
+
+
+
+def build_sovereign_refinancing_rate_sensitivity(instruments, as_of, shock_bps, years=10):
+    """Estimate currency-separated annual interest run-rate after rate shocks.
+
+    Floating principal reprices immediately. Fixed-rate principal reprices only
+    after its maturity date, assuming it is refinanced at the shocked rate.
+    Principal is assumed unchanged; this is a deterministic sensitivity, not
+    a forecast of coupons, issuance, amortization, or government cash interest.
+    """
+    required = {"Instrument", "Currency", "Principal", "Maturity Date", "Coupon Type"}
+    if not isinstance(instruments, pd.DataFrame):
+        raise TypeError("instruments must be a pandas DataFrame.")
+    if instruments.empty:
+        raise ValueError("Instrument data cannot be empty.")
+    missing = required.difference(instruments.columns)
+    if missing:
+        raise ValueError("Instrument data missing: " + ", ".join(sorted(missing)))
+    if isinstance(years, bool) or not isinstance(years, int) or not 1 <= years <= 30:
+        raise ValueError("years must be an integer from 1 to 30.")
+    if isinstance(shock_bps, bool):
+        raise ValueError("shock_bps must be finite numeric.")
+    try:
+        shock = float(shock_bps)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("shock_bps must be finite numeric.") from exc
+    if not np.isfinite(shock) or not -2000 <= shock <= 2000:
+        raise ValueError("shock_bps must be finite and between -2000 and 2000.")
+    if isinstance(as_of, bool):
+        raise ValueError("as_of must be a valid date.")
+    valuation_date = pd.to_datetime(as_of, errors="coerce")
+    if pd.isna(valuation_date):
+        raise ValueError("as_of must be a valid date.")
+    valuation_date = pd.Timestamp(valuation_date).normalize()
+    frame = instruments[list(required)].copy()
+    for column in ("Instrument", "Currency", "Coupon Type"):
+        frame[column] = frame[column].astype("string").str.strip()
+        if frame[column].isna().any() or frame[column].eq("").any():
+            raise ValueError(f"{column} must be populated.")
+    if frame["Instrument"].duplicated().any():
+        raise ValueError("Instrument identifiers must be unique.")
+    if frame["Principal"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Principal must be finite and positive.")
+    principal = pd.to_numeric(frame["Principal"], errors="coerce")
+    if principal.isna().any() or not np.isfinite(principal.to_numpy(dtype=float)).all() or (principal <= 0).any():
+        raise ValueError("Principal must be finite and positive.")
+    frame["Principal"] = principal.astype(float)
+    frame["Maturity Date"] = pd.to_datetime(frame["Maturity Date"], errors="coerce")
+    if frame["Maturity Date"].isna().any():
+        raise ValueError("Maturity Date must contain valid dates.")
+    if (frame["Maturity Date"].dt.normalize() < valuation_date).any():
+        raise ValueError("Maturity dates cannot precede the valuation date.")
+    frame["Coupon Type"] = frame["Coupon Type"].str.casefold()
+    if not frame["Coupon Type"].isin(["fixed", "floating"]).all():
+        raise ValueError("Coupon Type must be Fixed or Floating.")
+    rows = []
+    shock_rate = shock / 10000.0
+    for currency, group in frame.groupby("Currency", sort=True):
+        floating = float(group.loc[group["Coupon Type"].eq("floating"), "Principal"].sum())
+        fixed = group.loc[group["Coupon Type"].eq("fixed")]
+        for year in range(1, years + 1):
+            horizon_date = valuation_date + pd.DateOffset(years=year)
+            refinanced_fixed = float(fixed.loc[
+                fixed["Maturity Date"].dt.normalize().le(horizon_date), "Principal"
+            ].sum())
+            repriced = floating + refinanced_fixed
+            rows.append({
+                "Currency": currency,
+                "Horizon year": year,
+                "Horizon date": horizon_date.date().isoformat(),
+                "Floating-rate principal repriced": floating,
+                "Fixed-rate principal refinanced to date": refinanced_fixed,
+                "Total repriced principal": repriced,
+                "Rate shock (bp)": shock,
+                "Incremental annual interest run-rate": repriced * shock_rate,
+            })
+    return pd.DataFrame(rows)
