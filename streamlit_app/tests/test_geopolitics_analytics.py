@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from streamlit_app.geopolitics_analytics import build_geopolitical_attention, normalize_gdelt_articles, summarize_geopolitical_geography, summarize_media_attention_trends
+from streamlit_app.geopolitics_analytics import build_geopolitical_attention, cluster_cross_source_headlines, normalize_gdelt_articles, summarize_geopolitical_geography, summarize_media_attention_trends
 
 
 class GeopoliticsAnalyticsTests(unittest.TestCase):
@@ -63,6 +63,27 @@ class GeopoliticsAnalyticsTests(unittest.TestCase):
         self.assertEqual(result["top_three_country_share_pct"], 0.0)
         with self.assertRaises(TypeError):
             summarize_geopolitical_geography(None)
+
+
+    def test_cross_source_story_clusters_group_similar_titles_and_keep_provenance(self):
+        frame = pd.DataFrame([
+            {"Title": "Red Sea shipping disruption forces vessel rerouting", "Source": "a.example", "Published": "2026-12-14T08:00:00Z", "Country": "US", "URL": "https://a.example/1"},
+            {"Title": "Vessel rerouting after Red Sea shipping disruption", "Source": "b.example", "Published": "2026-12-14T09:00:00Z", "Country": "GB", "URL": "https://b.example/2"},
+            {"Title": "Central bank cuts interest rates unexpectedly", "Source": "c.example", "Published": "2026-12-14T10:00:00Z", "Country": "JP", "URL": "https://c.example/3"},
+        ])
+        result = cluster_cross_source_headlines(frame, 0.45)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]["Headlines"], 2)
+        self.assertEqual(result.iloc[0]["Unique sources"], 2)
+        self.assertIn("a.example", result.iloc[0]["Sources"])
+        self.assertIn("b.example", result.iloc[0]["Sources"])
+        self.assertIn("https://a.example/1", result.iloc[0]["Original URLs"])
+
+    def test_cross_source_story_clusters_validate_threshold_and_empty_input(self):
+        self.assertTrue(cluster_cross_source_headlines(pd.DataFrame()).empty)
+        for value in [True, 0.1, 1.1, "0.5"]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                cluster_cross_source_headlines(pd.DataFrame(), value)
 
     def test_empty_input_returns_stable_empty_outputs(self):
         result = build_geopolitical_attention(pd.DataFrame())
