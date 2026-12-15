@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from environmental_intelligence import build_environmental_performance, model_carbon_transition_scenarios
+from environmental_intelligence import build_environmental_performance, build_environmental_trend, model_carbon_transition_scenarios
 
 
 def sample():
@@ -79,3 +79,29 @@ def test_carbon_transition_rejects_invalid_baseline_and_duplicate_names():
         model_carbon_transition_scenarios(-1, duplicate)
     with pytest.raises(ValueError):
         model_carbon_transition_scenarios(100, duplicate)
+
+def test_environmental_trend_tracks_facilities_and_scope_mix_without_cross_contamination():
+    frame = pd.DataFrame([
+        {"Facility":"Plant A","Period":"2026-01","Scope1_tCO2e":100,"Scope2_tCO2e":50,"Scope3_tCO2e":50,"Revenue_m":10,"Energy_MWh":100,"Renewable_MWh":20,"Water_m3":500,"Waste_t":10},
+        {"Facility":"Plant A","Period":"2026-02","Scope1_tCO2e":80,"Scope2_tCO2e":40,"Scope3_tCO2e":40,"Revenue_m":10,"Energy_MWh":100,"Renewable_MWh":40,"Water_m3":400,"Waste_t":8},
+        {"Facility":"Plant B","Period":"2026-01","Scope1_tCO2e":30,"Scope2_tCO2e":20,"Scope3_tCO2e":10,"Revenue_m":5,"Energy_MWh":50,"Renewable_MWh":10,"Water_m3":100,"Waste_t":2},
+    ])
+    performance = build_environmental_performance(frame)
+    trend = build_environmental_trend(performance)
+    a = trend.loc[trend["Facility"].eq("Plant A")].reset_index(drop=True)
+    b = trend.loc[trend["Facility"].eq("Plant B")].iloc[0]
+    assert a.loc[0, "Emissions_Change"] != a.loc[0, "Emissions_Change"]
+    assert a.loc[1, "Emissions_Change"] == -40
+    assert a.loc[1, "Emissions_Change_pct"] == pytest.approx(-20)
+    assert a.loc[1, "Renewable_Share_Change"] == pytest.approx(20)
+    assert a.loc[1, "Scope1_Share_pct"] == pytest.approx(50)
+    assert b["Emissions_Change"] != b["Emissions_Change"]
+
+
+def test_environmental_trend_preserves_zero_baseline_percentage_as_missing():
+    frame = pd.DataFrame([
+        {"Facility":"Plant A","Period":"2026-01","Scope1_tCO2e":0,"Scope2_tCO2e":0,"Scope3_tCO2e":0,"Revenue_m":10,"Energy_MWh":100,"Renewable_MWh":0,"Water_m3":0,"Waste_t":0},
+        {"Facility":"Plant A","Period":"2026-02","Scope1_tCO2e":10,"Scope2_tCO2e":0,"Scope3_tCO2e":0,"Revenue_m":10,"Energy_MWh":100,"Renewable_MWh":10,"Water_m3":10,"Waste_t":1},
+    ])
+    trend = build_environmental_trend(build_environmental_performance(frame))
+    assert pd.isna(trend.iloc[1]["Emissions_Change_pct"])
