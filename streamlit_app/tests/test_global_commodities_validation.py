@@ -11,6 +11,7 @@ from streamlit_app.global_commodities import (
     futures_curve_metrics,
     parse_futures_chain,
     summarize_commodity_history,
+    summarize_futures_curve_history,
 )
 
 
@@ -98,6 +99,47 @@ class GlobalCommoditiesValidationTests(unittest.TestCase):
         duplicate_dates = pd.DataFrame({"Gold": [100.0, 101.0]}, index=pd.to_datetime(["2025-01-01", "2025-01-01"]))
         with self.assertRaisesRegex(ValueError, "duplicate dates"):
             summarize_commodity_history(duplicate_dates)
+
+
+    def test_curve_history_tracks_structure_transitions_by_commodity(self):
+        frame = pd.DataFrame({
+            "Date": pd.to_datetime(["2025-01-01"] * 2 + ["2025-01-02"] * 2),
+            "Commodity": ["WTI"] * 4,
+            "Contract": ["FRONT", "BACK", "FRONT", "BACK"],
+            "Expiry": pd.to_datetime(["2025-02-01", "2025-04-01", "2025-02-01", "2025-04-01"]),
+            "Price": [70.0, 72.0, 73.0, 71.0],
+        })
+        result = summarize_futures_curve_history(frame)
+        self.assertEqual(result["Structure"].tolist(), ["Contango", "Backwardation"])
+        self.assertEqual(result["Prior Structure"].iloc[0], None if pd.isna(result["Prior Structure"].iloc[0]) else result["Prior Structure"].iloc[0])
+        self.assertFalse(bool(result["Structure Transition"].iloc[0]))
+        self.assertTrue(bool(result["Structure Transition"].iloc[1]))
+        self.assertEqual(int(result["Structure Transition"].sum()), 1)
+
+    def test_curve_history_rejects_duplicate_contract_keys_and_invalid_prices(self):
+        frame = pd.DataFrame({
+            "Date": pd.to_datetime(["2025-01-01", "2025-01-01"]),
+            "Commodity": ["WTI", "WTI"], "Contract": ["FRONT", "FRONT"],
+            "Expiry": pd.to_datetime(["2025-02-01", "2025-02-01"]),
+            "Price": [70.0, 71.0],
+        })
+        with self.assertRaisesRegex(ValueError, "duplicate Date/Commodity/Contract"):
+            summarize_futures_curve_history(frame)
+        frame = frame.iloc[:1].copy()
+        frame["Price"] = [np.inf]
+        with self.assertRaisesRegex(ValueError, "finite and positive"):
+            summarize_futures_curve_history(frame)
+
+    def test_curve_history_requires_valid_dates_and_dataframe(self):
+        with self.assertRaisesRegex(TypeError, "DataFrame"):
+            summarize_futures_curve_history([])
+        frame = pd.DataFrame({
+            "Date": ["bad"], "Commodity": ["WTI"], "Contract": ["FRONT"],
+            "Expiry": ["2025-02-01"], "Price": [70.0],
+        })
+        with self.assertRaisesRegex(ValueError, "valid"):
+            summarize_futures_curve_history(frame)
+
 
 
 if __name__ == "__main__":
