@@ -450,10 +450,13 @@ def analyze_counterparty_credit_stress(
     result["Delayed Sell Receipts at Risk"] = result["Unsettled Sell Receipts"]
     result["Stressed Gross Funding Requirement"] = result["Unsettled Buy Funding"] * (1 + float(funding_stress_pct) / 100)
     result["Incremental Funding Buffer"] = result["Stressed Gross Funding Requirement"] - result["Unsettled Buy Funding"]
-    if not np.isfinite(result[["Base Credit Exposure", "Stressed Credit Exposure",
-                              "Credit Limit Utilization %", "Stressed Limit Utilization %",
-                              "Stressed Gross Funding Requirement", "Incremental Funding Buffer"]].to_numpy(dtype=float)).all():
+    finite_fields = ["Base Credit Exposure", "Stressed Credit Exposure",
+                     "Stressed Gross Funding Requirement", "Incremental Funding Buffer"]
+    if not np.isfinite(result[finite_fields].to_numpy(dtype=float)).all():
         raise ValueError("Credit or settlement stress calculation overflowed.")
+    configured = result["Credit Limit"].notna()
+    if configured.any() and not np.isfinite(result.loc[configured, ["Credit Limit Utilization %", "Stressed Limit Utilization %"]].to_numpy(dtype=float)).all():
+        raise ValueError("Credit limit utilization calculation overflowed.")
     result = result.sort_values(["Currency", "Stressed Limit Utilization %", "Counterparty"],
                                 ascending=[True, False, True], na_position="last")
     return {
