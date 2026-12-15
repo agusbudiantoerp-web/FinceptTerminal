@@ -1093,6 +1093,12 @@
       "category": "Treasury & Funding",
       "scope": "Compares existing loan remaining monthly level-payment cash flows against user-supplied refinancing offers using discounted present value; includes principal, current and new rates/terms, discount-rate assumptions, prepayment penalty, upfront and closing costs, PV savings, best offer ranking, currency-separated summary and CSV exports; no live lender quotes, floating-rate resets, tax/legal treatment, FX translation, irregular amortization, hedging or transaction execution.",
       "status": "partial"
+    },
+    {
+      "name": "Covenant Cure, Waiver & Remediation Control",
+      "category": "Treasury & Operations",
+      "scope": "Tracks covenant breach cases against facility references, breach date and cure deadline; records remediation actions, costs, evidence and verified cure status; supports pending, approved, rejected and withdrawn waiver requests, with only latest approved extension changing the effective deadline; flags overdue and near-deadline cases and closed cases without verified cure; includes currency/severity/status summaries and CSV exports; excludes legal interpretation, lender authentication, automatic notices and execution.",
+      "status": "partial"
     }
   ]
 }
