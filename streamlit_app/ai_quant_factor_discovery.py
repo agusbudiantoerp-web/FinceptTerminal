@@ -133,6 +133,78 @@ def evaluate_long_flat_signal(
         "methodology": "Long/flat signal: forecast > 0 holds one unit for the next session; otherwise cash. One-way cost is charged per unit turnover. No leverage, shorting, financing, borrow, taxes, market impact or capacity model.",
     }
 
+def summarize_oos_volatility_regimes(
+    predictions: pd.DataFrame,
+    training_returns: pd.Series,
+    cost_bps: float = 10.0,
+    lookback: int = 20,
+) -> pd.DataFrame:
+    """Attribute OOS long/flat model returns to low/medium/high trailing-volatility regimes.
+
+    Regime thresholds are estimated only from the training sample. Each OOS
+    observation's volatility uses returns strictly prior to that observation.
+    """
+    if not isinstance(predictions, pd.DataFrame) or predictions.empty:
+        raise ValueError("Predictions must be a non-empty DataFrame.")
+    required = {"actual_next_return", "ridge_prediction", "random_forest_prediction"}
+    if not required.issubset(predictions.columns):
+        raise ValueError(f"Predictions must include {sorted(required)}.")
+    if not predictions.index.is_unique or not predictions.index.is_monotonic_increasing:
+        raise ValueError("Prediction dates must be unique and chronological.")
+    if isinstance(lookback, bool) or not isinstance(lookback, int) or not 5 <= lookback <= 252:
+        raise ValueError("Volatility lookback must be an integer from 5 to 252.")
+    if isinstance(cost_bps, (bool, np.bool_)):
+        raise ValueError("Transaction cost must be numeric, not boolean.")
+    try:
+        cost_bps = float(cost_bps)
+        train = pd.to_numeric(training_returns, errors="raise").astype(float)
+        actual = pd.to_numeric(predictions["actual_next_return"], errors="raise").astype(float)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Training and OOS returns must be numeric.") from None
+    if not np.isfinite(cost_bps) or not 0 <= cost_bps <= 500:
+        raise ValueError("Transaction cost must be between 0 and 500 basis points.")
+    if len(train) < lookback or not np.isfinite(train.to_numpy()).all() or not np.isfinite(actual.to_numpy()).all():
+        raise ValueError("Training returns must contain at least one full finite volatility window.")
+    if not actual.index.equals(predictions.index):
+        raise ValueError("OOS return index mismatch.")
+    training_vol = train.rolling(lookback, min_periods=lookback).std(ddof=1).dropna()
+    if training_vol.empty:
+        raise ValueError("Insufficient training history for volatility regimes.")
+    low_cut, high_cut = training_vol.quantile([1 / 3, 2 / 3]).to_numpy(dtype=float)
+    combined = pd.concat([train, actual])
+    trailing_vol = combined.rolling(lookback, min_periods=lookback).std(ddof=1).shift(1).reindex(actual.index)
+    regime = pd.cut(trailing_vol, [-np.inf, low_cut, high_cut, np.inf],
+                    labels=["Low volatility", "Medium volatility", "High volatility"], include_lowest=True)
+    output = []
+    for model, column in [("Ridge", "ridge_prediction"), ("Random Forest", "random_forest_prediction")]:
+        predicted = pd.to_numeric(predictions[column], errors="raise").astype(float)
+        if not np.isfinite(predicted.to_numpy()).all():
+            raise ValueError(f"{model} predictions must be finite.")
+        position = (predicted > 0).astype(float)
+        turnover = position.diff().abs()
+        if len(turnover):
+            turnover.iloc[0] = position.iloc[0]
+        net = position * actual - turnover * cost_bps / 10000.0
+        for label in ["Low volatility", "Medium volatility", "High volatility"]:
+            mask = regime.astype("string").eq(label)
+            values = net.loc[mask].to_numpy(dtype=float)
+            if len(values):
+                wealth = np.cumprod(1 + values)
+                if not np.isfinite(wealth).all() or (1 + values <= 0).any():
+                    raise ValueError("Regime-conditioned equity became non-positive.")
+                peak = np.maximum.accumulate(np.r_[1.0, wealth])[1:]
+                vol = float(np.std(values, ddof=1)) if len(values) > 1 else 0.0
+                output.append({
+                    "Model": model, "Volatility_Regime": label, "Observations": int(len(values)),
+                    "Net_Return_Pct": float((wealth[-1] - 1) * 100),
+                    "Annualized_Volatility_Pct": float(vol * np.sqrt(252) * 100),
+                    "Sharpe_Zero_RF": float(np.mean(values) / vol * np.sqrt(252)) if vol > 0 else np.nan,
+                    "Max_Drawdown_Pct": float(np.min(wealth / peak - 1) * 100),
+                    "Market_Exposure_Pct": float(position.loc[mask].mean() * 100),
+                })
+    return pd.DataFrame(output)
+
+
 def run_walk_forward_factor_discovery(
     data: pd.DataFrame,
     train_fraction: float = 0.7,
@@ -187,6 +259,14 @@ def run_walk_forward_factor_discovery(
         predictions["Random Forest"][start:end] = forest.predict(x_test)
         importances = dict(zip(FEATURES, forest.named_steps["model"].feature_importances_.astype(float)))
     actual = y.iloc[split:].to_numpy(dtype=float)
+    regime_predictions = pd.DataFrame({
+        "actual_next_return": actual,
+        "ridge_prediction": predictions["Ridge"][split:],
+        "random_forest_prediction": predictions["Random Forest"][split:],
+    }, index=dataset.index[split:])
+    regime_diagnostics = summarize_oos_volatility_regimes(
+        regime_predictions, y.iloc[:split], cost_bps=transaction_cost_bps
+    )
     rows = []
     prediction_frame = pd.DataFrame(index=dataset.index[split:])
     prediction_frame["actual_next_return"] = actual
