@@ -322,6 +322,80 @@ def build_settlement_liquidity_exposure(internal: pd.DataFrame, custodian: pd.Da
     }
 
 
+
+def analyze_counterparty_settlement_exposure(internal: pd.DataFrame, custodian: pd.DataFrame) -> dict:
+    """Measure counterparty settlement exposure using an explicit Counterparty identifier."""
+    if not isinstance(internal, pd.DataFrame) or "Counterparty" not in internal.columns:
+        raise ValueError("Internal trade blotter must include an explicit Counterparty column.")
+    if internal.columns.has_duplicates:
+        raise ValueError("Internal trade blotter must have unique columns.")
+    left = internal.copy()
+    left["Counterparty"] = left["Counterparty"].astype("string").str.strip()
+    if left["Counterparty"].isna().any() or left["Counterparty"].eq("").any():
+        raise ValueError("Counterparty identifiers cannot be blank.")
+    left["Counterparty"] = left["Counterparty"].str.upper()
+    if left["Trade Ref"].duplicated().any():
+        raise ValueError("Trade Ref must be unique for counterparty attribution.")
+    normalized = _normalize(left, TRADE_FIELDS, "Internal trade blotter")
+    normalized["Counterparty"] = left["Counterparty"].to_numpy()
+    normalized["Buy Funding"] = np.where(normalized["Side"].eq("BUY"), normalized["Net Amount"], 0.0)
+    normalized["Sell Receipts"] = np.where(normalized["Side"].eq("SELL"), normalized["Net Amount"], 0.0)
+    normalized["Signed Net Settlement"] = normalized["Sell Receipts"] - normalized["Buy Funding"]
+
+    reconciliation = reconcile_settlements(internal, custodian)
+    status = reconciliation[["Trade Ref", "Reconciliation Status", "Exception"]].copy()
+    detail = normalized.merge(status, on="Trade Ref", how="left", validate="one_to_one")
+    detail["Reconciliation Status"] = detail["Reconciliation Status"].fillna("UNMATCHED_INTERNAL")
+    detail["Unsettled Buy Funding"] = np.where(
+        (~detail["Reconciliation Status"].eq("MATCHED_SETTLED")) & detail["Side"].eq("BUY"),
+        detail["Net Amount"], 0.0)
+    detail["Unsettled Sell Receipts"] = np.where(
+        (~detail["Reconciliation Status"].eq("MATCHED_SETTLED")) & detail["Side"].eq("SELL"),
+        detail["Net Amount"], 0.0)
+    detail["Unsettled Net Cash"] = detail["Unsettled Sell Receipts"] - detail["Unsettled Buy Funding"]
+    keys = ["Counterparty", "Settle Date", "Currency"]
+    by_date = detail.groupby(keys, as_index=False, sort=True).agg(
+        **{"Gross Buy Funding": ("Buy Funding", "sum"),
+           "Gross Sell Receipts": ("Sell Receipts", "sum"),
+           "Net Settlement Cash": ("Signed Net Settlement", "sum"),
+           "Unsettled Buy Funding": ("Unsettled Buy Funding", "sum"),
+           "Unsettled Sell Receipts": ("Unsettled Sell Receipts", "sum"),
+           "Unsettled Net Cash": ("Unsettled Net Cash", "sum"),
+           "Trade Count": ("Trade Ref", "count"),
+           "Unsettled Trade Count": ("Reconciliation Status", lambda x: int((~x.eq("MATCHED_SETTLED")).sum()))}
+    )
+    by_counterparty = detail.groupby(["Counterparty", "Currency"], as_index=False, sort=True).agg(
+        **{"Gross Buy Funding": ("Buy Funding", "sum"),
+           "Gross Sell Receipts": ("Sell Receipts", "sum"),
+           "Net Settlement Cash": ("Signed Net Settlement", "sum"),
+           "Unsettled Buy Funding": ("Unsettled Buy Funding", "sum"),
+           "Unsettled Sell Receipts": ("Unsettled Sell Receipts", "sum"),
+           "Unsettled Net Cash": ("Unsettled Net Cash", "sum"),
+           "Trade Count": ("Trade Ref", "count"),
+           "Unsettled Trade Count": ("Reconciliation Status", lambda x: int((~x.eq("MATCHED_SETTLED")).sum()))}
+    )
+    by_counterparty["Absolute Unsettled Net Exposure"] = by_counterparty["Unsettled Net Cash"].abs()
+    by_counterparty["Currency Exposure Share %"] = (
+        by_counterparty["Absolute Unsettled Net Exposure"] /
+        by_counterparty.groupby("Currency")["Absolute Unsettled Net Exposure"].transform("sum").replace(0, np.nan) * 100
+    ).fillna(0.0)
+    numeric = ["Gross Buy Funding", "Gross Sell Receipts", "Net Settlement Cash",
+               "Unsettled Buy Funding", "Unsettled Sell Receipts", "Unsettled Net Cash"]
+    for frame in (by_date, by_counterparty):
+        if not np.isfinite(frame[numeric].to_numpy(dtype=float)).all():
+            raise ValueError("Counterparty exposure aggregation overflowed.")
+    return {
+        "by_settlement_date": by_date,
+        "by_counterparty": by_counterparty.sort_values(
+            ["Currency", "Absolute Unsettled Net Exposure", "Counterparty"],
+            ascending=[True, False, True]),
+        "trade_detail": detail.sort_values(["Currency", "Counterparty", "Settle Date", "Trade Ref"]),
+        "counterparty_count": int(detail["Counterparty"].nunique()),
+        "unsettled_trade_count": int((~detail["Reconciliation Status"].eq("MATCHED_SETTLED")).sum()),
+        "netting_scope": "Explicit user-supplied Counterparty identifier × settlement date × currency. Analytical exposure only; not legal netting, credit-limit utilization or settlement instruction.",
+    }
+
+
 def analyze_prime_brokerage(accounts: pd.DataFrame) -> dict:
     cols=["Account","Currency","Gross Long Market Value","Gross Short Market Value",
           "Debit Balance","Credit Balance","Financing Rate %","Short Rebate %","Initial Margin %","Maintenance Margin %"]
@@ -487,7 +561,7 @@ def settlement_custody_page() -> None:
         internal_file=st.file_uploader("Internal trade blotter CSV",type=["csv"],key="settle_internal")
     with b:
         custodian_file=st.file_uploader("Custodian settlement status CSV",type=["csv"],key="settle_custodian")
-    internal_template=pd.DataFrame(columns=TRADE_FIELDS)
+    internal_template=pd.DataFrame(columns=TRADE_FIELDS + ["Counterparty"])
     custodian_template=pd.DataFrame(columns=CUSTODY_FIELDS)
     st.download_button("Internal trade template",internal_template.to_csv(index=False).encode(),"ulil_internal_settlement_template.csv","text/csv")
     st.download_button("Custodian status template",custodian_template.to_csv(index=False).encode(),"ulil_custodian_settlement_template.csv","text/csv")
@@ -519,6 +593,19 @@ def settlement_custody_page() -> None:
             st.dataframe(liquidity["currency_summary"],use_container_width=True,hide_index=True)
             st.dataframe(liquidity["exposure"],use_container_width=True,hide_index=True)
             st.download_button("Export account/date funding exposure",liquidity["exposure"].to_csv(index=False).encode(),"ulil_settlement_funding_exposure.csv","text/csv")
+            st.markdown("**Counterparty exposure & settlement risk**")
+            if "Counterparty" in pd.read_csv(internal_file, nrows=0).columns:
+                cp = analyze_counterparty_settlement_exposure(pd.read_csv(internal_file), pd.read_csv(custodian_file))
+                c1,c2=st.columns(2)
+                c1.metric("Explicit counterparties",cp["counterparty_count"])
+                c2.metric("Unsettled trades",cp["unsettled_trade_count"])
+                st.caption(cp["netting_scope"])
+                st.dataframe(cp["by_counterparty"],use_container_width=True,hide_index=True)
+                st.dataframe(cp["by_settlement_date"],use_container_width=True,hide_index=True)
+                st.download_button("Export counterparty exposure",cp["by_counterparty"].to_csv(index=False).encode(),"ulil_counterparty_settlement_exposure.csv","text/csv")
+                st.download_button("Export counterparty settlement detail",cp["trade_detail"].to_csv(index=False).encode(),"ulil_counterparty_settlement_detail.csv","text/csv")
+            else:
+                st.warning("Counterparty analytics require an explicit Counterparty column in the internal trade blotter. Account names are not used as substitutes.")
         except (ValueError,TypeError) as exc:
             st.error(str(exc))
     st.divider()
