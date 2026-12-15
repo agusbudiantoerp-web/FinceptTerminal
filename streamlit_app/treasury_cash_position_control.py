@@ -92,11 +92,14 @@ def build_treasury_cash_position(accounts: pd.DataFrame, balances: pd.DataFrame,
         forecast = f.groupby(["Entity","Currency","Forecast Bucket"], observed=False)["Eligible Signed Amount"].sum().reset_index()
     else:
         forecast = pd.DataFrame(columns=["Entity","Currency","Forecast Bucket","Eligible Signed Amount"])
-    summary = merged.groupby(["Entity","Currency"], as_index=False).agg(
-        Accounts=("Account ID","count"), Ledger Cash=("Ledger Balance","sum"),
-        Available Cash=("Available Balance","sum"), Reserved Cash=("Reserved Balance","sum"),
-        Reconciliation Breaks=("Balance Check", lambda x: int(x.eq("BREAK").sum())),
-        Inactive Accounts=("Position Status", lambda x: int(x.ne("AVAILABLE").sum())))
+    summary = merged.groupby(["Entity","Currency"], as_index=False).agg(**{
+        "Accounts": ("Account ID","count"),
+        "Ledger Cash": ("Ledger Balance","sum"),
+        "Available Cash": ("Available Balance","sum"),
+        "Reserved Cash": ("Reserved Balance","sum"),
+        "Reconciliation Breaks": ("Balance Check", lambda x: int(x.eq("BREAK").sum())),
+        "Inactive Accounts": ("Position Status", lambda x: int(x.ne("AVAILABLE").sum())),
+    })
     return {"accounts": merged.sort_values(["Entity","Currency","Bank","Account ID"]),
             "summary": summary, "flows": f, "forecast": forecast,
             "as_of": as_of}
