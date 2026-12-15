@@ -20,7 +20,7 @@ def _require(frame: pd.DataFrame, fields: list[str], label: str) -> pd.DataFrame
         raise ValueError(f"{label} missing columns: {', '.join(missing)}")
     out = frame[fields].copy()
     for col in fields:
-        if out[col].isna().any():
+        if col != "Effective To" and out[col].isna().any():
             raise ValueError(f"{label}: {col} cannot be blank.")
         if col != "Effective To" and out[col].dtype == object and out[col].astype(str).str.strip().eq("").any():
             raise ValueError(f"{label}: {col} cannot be blank.")
