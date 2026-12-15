@@ -15,6 +15,7 @@ from streamlit_app.settlement_custody import (
     analyze_counterparty_portfolio_risk,
     analyze_correlated_default_risk,
     analyze_credit_rating_migration,
+    analyze_credit_portfolio_stress,
     analyze_wrong_way_risk,
 )
 
@@ -406,6 +407,41 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         bad.loc[0,"Count"] = -1
         with self.assertRaisesRegex(ValueError, "non-negative"):
             analyze_credit_rating_migration(bad, rating_order=("AAA","D"))
+
+
+    def test_credit_portfolio_stress_and_economic_capital_proxy(self):
+        transitions = pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":90},
+            {"From Rating":"AAA","To Rating":"D","Count":10},
+            {"From Rating":"D","To Rating":"D","Count":100},
+        ])
+        matrix = analyze_credit_rating_migration(transitions, rating_order=("AAA","D"))["transition_matrix"]
+        portfolio = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","Current Rating":"AAA","EAD":1000,"LGD (%)":40},
+            {"Counterparty":"BANK-B","Currency":"IDR","Current Rating":"AAA","EAD":500,"LGD (%)":50},
+        ])
+        result = analyze_credit_portfolio_stress(portfolio,matrix,default_stress_multiplier=2,lgd_addon_pct=10)
+        row=result["summary"].iloc[0]
+        self.assertGreater(row["Stressed Expected Loss"],row["Base Expected Loss"])
+        self.assertGreater(row["Incremental Stress Loss"],0)
+        self.assertGreater(row["Independent Credit Risk Capital Proxy"],0)
+
+    def test_credit_portfolio_stress_rejects_duplicate_obligor_and_invalid_shocks(self):
+        transitions = pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":90},
+            {"From Rating":"AAA","To Rating":"D","Count":10},
+            {"From Rating":"D","To Rating":"D","Count":100},
+        ])
+        matrix = analyze_credit_rating_migration(transitions, rating_order=("AAA","D"))["transition_matrix"]
+        portfolio = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","Current Rating":"AAA","EAD":100,"LGD (%)":40},
+            {"Counterparty":"BANK-A","Currency":"IDR","Current Rating":"AAA","EAD":100,"LGD (%)":40},
+        ])
+        with self.assertRaisesRegex(ValueError,"unique"):
+            analyze_credit_portfolio_stress(portfolio,matrix)
+        portfolio=portfolio.iloc[:1]
+        with self.assertRaisesRegex(ValueError,"between 1 and 20"):
+            analyze_credit_portfolio_stress(portfolio,matrix,default_stress_multiplier=0.5)
 
 
 if __name__ == "__main__":
