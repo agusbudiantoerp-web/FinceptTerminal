@@ -520,6 +520,81 @@ def analyze_counterparty_cva(default_risk: pd.DataFrame) -> dict:
             "methodology": "Single-horizon expected loss = EAD × cumulative PD at stated horizon × LGD. CVA proxy discounts expected loss at supplied rate over stated maturity. No exposure profile, survival curve, recovery timing, wrong-way risk, netting set, collateral, CVA capital, market-implied PD or regulatory CVA model is included."}
 
 
+
+def analyze_counterparty_portfolio_risk(default_risk: pd.DataFrame, simulations: int = 10000,
+                                        seed: int = 42, confidence: float = 0.99) -> dict:
+    """Currency-separated concentration and independent-default portfolio loss simulation."""
+    cva = analyze_counterparty_cva(default_risk)
+    if isinstance(simulations, (bool, np.bool_)) or not isinstance(simulations, (int, np.integer)) or not 100 <= simulations <= 500000:
+        raise ValueError("Simulations must be an integer between 100 and 500000.")
+    if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, (int, np.integer)) or seed < 0:
+        raise ValueError("Seed must be a non-negative integer.")
+    if isinstance(confidence, (bool, np.bool_)) or not np.isfinite(confidence) or not 0.5 < float(confidence) < 1:
+        raise ValueError("Confidence must be greater than 50% and less than 100%.")
+    d = cva["detail"].copy()
+    d["Expected Loss Contribution"] = d["Expected Loss"]
+    d["Currency EAD"] = d.groupby("Currency")["EAD"].transform("sum")
+    d["EAD Share %"] = np.where(d["Currency EAD"] > 0, d["EAD"] / d["Currency EAD"] * 100.0, 0.0)
+    concentration = d.groupby("Currency", as_index=False).agg(
+        **{"Total EAD": ("EAD", "sum"), "Counterparty Count": ("Counterparty", "nunique"),
+           "Largest Counterparty Share %": ("EAD Share %", "max"),
+           "HHI": ("EAD Share %", lambda x: float(np.square(x / 100.0).sum() * 10000.0))})
+    if not np.isfinite(concentration[["Total EAD", "Largest Counterparty Share %", "HHI"]].to_numpy(dtype=float)).all():
+        raise ValueError("Counterparty concentration aggregation overflowed.")
+    rng = np.random.default_rng(int(seed))
+    defaults = rng.random((int(simulations), len(d))) < (d["PD Decimal"].to_numpy(dtype=float)[None, :])
+    losses = defaults @ (d["EAD"].to_numpy(dtype=float) * d["LGD Decimal"].to_numpy(dtype=float))
+    if not np.isfinite(losses).all():
+        raise ValueError("Portfolio default-loss simulation overflowed.")
+    var = float(np.quantile(losses, float(confidence)))
+    tail = losses[losses >= var]
+    summary = {"simulations": int(simulations), "seed": int(seed), "confidence": float(confidence),
+               "mean_loss": float(losses.mean()), "probability_any_default_pct": float((defaults.any(axis=1).mean()) * 100.0),
+               "var": var, "expected_shortfall": float(tail.mean()) if len(tail) else var,
+               "maximum_simulated_loss": float(losses.max())}
+    return {"counterparty_detail": d.sort_values(["Currency", "EAD Share %"], ascending=[True, False]),
+            "concentration": concentration, "simulation": summary,
+            "loss_distribution": pd.DataFrame({"Simulated Portfolio Loss": losses}),
+            "methodology": "Independent Bernoulli defaults using supplied cumulative PD at each counterparty horizon; loss = EAD × LGD on default. No default dependence, wrong-way adjustment, netting, collateral, recovery timing or cross-currency conversion. Results are scenario diagnostics, not regulatory capital or a calibrated portfolio model."}
+
+
+def analyze_wrong_way_risk(history: pd.DataFrame, warning_threshold: float = 0.30) -> dict:
+    """Measure exposure correlation with adverse market-factor moves by counterparty/currency."""
+    fields = ["Date", "Counterparty", "Currency", "Exposure", "Market Factor", "Factor Return"]
+    if not isinstance(history, pd.DataFrame) or not set(fields).issubset(history.columns) or history.empty:
+        raise ValueError("Wrong-way history requires: " + ", ".join(fields))
+    if isinstance(warning_threshold, (bool, np.bool_)) or not np.isfinite(warning_threshold) or not 0 <= float(warning_threshold) <= 1:
+        raise ValueError("Warning threshold must be between 0 and 1.")
+    d = history[fields].copy()
+    d["Date"] = pd.to_datetime(d["Date"], errors="coerce").dt.normalize()
+    for col in ["Counterparty", "Currency", "Market Factor"]:
+        d[col] = d[col].astype("string").str.strip().str.upper()
+        if d[col].isna().any() or d[col].eq("").any():
+            raise ValueError(f"{col} cannot be blank.")
+    for col in ["Exposure", "Factor Return"]:
+        d[col] = pd.to_numeric(d[col], errors="coerce")
+    if d[["Date", "Exposure", "Factor Return"]].isna().any().any() or not np.isfinite(d[["Exposure", "Factor Return"]].to_numpy(dtype=float)).all():
+        raise ValueError("Wrong-way history dates and numeric values must be finite and valid.")
+    if (d["Exposure"] < 0).any():
+        raise ValueError("Exposure must be non-negative.")
+    keys = ["Date", "Counterparty", "Currency", "Market Factor"]
+    if d.duplicated(keys).any():
+        raise ValueError("Wrong-way history keys Date × Counterparty × Currency × Market Factor must be unique.")
+    d["Adverse Factor Move"] = -d["Factor Return"]
+    rows = []
+    for (cp, currency, factor), g in d.groupby(["Counterparty", "Currency", "Market Factor"], sort=True):
+        valid = g[["Exposure", "Adverse Factor Move"]].dropna()
+        pearson = valid["Exposure"].corr(valid["Adverse Factor Move"]) if len(valid) >= 5 else np.nan
+        spearman = valid["Exposure"].corr(valid["Adverse Factor Move"], method="spearman") if len(valid) >= 5 else np.nan
+        status = "INSUFFICIENT_HISTORY" if len(valid) < 5 else ("POTENTIAL_WRONG_WAY" if pearson >= float(warning_threshold) else "NO_THRESHOLD_BREACH")
+        rows.append({"Counterparty": cp, "Currency": currency, "Market Factor": factor,
+                     "Observations": int(len(valid)), "Pearson Exposure vs Adverse Move": pearson,
+                     "Spearman Exposure vs Adverse Move": spearman, "Diagnostic": status})
+    result = pd.DataFrame(rows)
+    return {"detail": result, "potential_wrong_way_count": int(result["Diagnostic"].eq("POTENTIAL_WRONG_WAY").sum()),
+            "methodology": "Pearson/Spearman correlation of exposure with negative factor returns; positive correlation indicates exposure tends to rise during adverse factor moves. Correlation is not causality or a calibrated EAD/PD adjustment. At least five aligned observations are required."}
+
+
 def analyze_prime_brokerage(accounts: pd.DataFrame) -> dict:
     cols=["Account","Currency","Gross Long Market Value","Gross Short Market Value",
           "Debit Balance","Credit Balance","Financing Rate %","Short Rebate %","Initial Margin %","Maintenance Margin %"]
