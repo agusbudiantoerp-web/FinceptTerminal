@@ -52,8 +52,6 @@ def optimize_intercompany_netting(obligations: pd.DataFrame, agreements: pd.Data
     agreement_refs = a["Agreement Reference"].dropna().astype(str).str.strip()
     duplicate_obligations = set(obligation_ids[obligation_ids.duplicated(keep=False)])
     duplicate_agreements = set(agreement_refs[agreement_refs.duplicated(keep=False)])
-    for duplicate_id in sorted(duplicate_obligations):
-        exceptions.append({"Record Type": "OBLIGATION", "Record ID": duplicate_id, "Reason": "DUPLICATE_OBLIGATION_ID"})
     for duplicate_ref in sorted(duplicate_agreements):
         exceptions.append({"Record Type": "AGREEMENT", "Record ID": duplicate_ref, "Reason": "DUPLICATE_AGREEMENT_REFERENCE"})
 
