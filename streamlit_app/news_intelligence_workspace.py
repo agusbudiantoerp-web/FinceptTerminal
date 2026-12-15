@@ -131,6 +131,55 @@ def build_news_event_impact(
             "Observations": event_window_sessions + 1,
         })
     return pd.DataFrame(rows)
+
+def summarize_news_event_impact(event_impact: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate descriptive event-window returns by ticker; no causal inference."""
+    required = {"Ticker", "Ticker return %", "Benchmark return %", "Active return (pp)"}
+    if not isinstance(event_impact, pd.DataFrame) or not required.issubset(event_impact.columns):
+        raise ValueError("event_impact requires ticker, ticker return, benchmark return and active return columns")
+    if event_impact.empty:
+        return pd.DataFrame(columns=[
+            "Ticker", "Events", "Mean ticker return %", "Median ticker return %",
+            "Positive event rate %", "Mean benchmark return %",
+            "Mean active return (pp)", "Benchmark outperformance rate %",
+            "Active return standard deviation (pp)",
+        ])
+    frame = event_impact[list(required)].copy()
+    frame["Ticker"] = frame["Ticker"].astype(str).str.strip().str.upper()
+    if frame["Ticker"].eq("").any():
+        raise ValueError("Ticker values cannot be empty")
+    numeric = ["Ticker return %", "Benchmark return %", "Active return (pp)"]
+    for column in numeric:
+        raw = frame[column]
+        if raw.map(lambda value: isinstance(value, (bool,))).any():
+            raise ValueError(f"{column} must contain finite numeric values")
+        frame[column] = pd.to_numeric(raw, errors="coerce")
+        if frame[column].isna().any() or not frame[column].map(math.isfinite).all():
+            raise ValueError(f"{column} must contain finite numeric values")
+    grouped = frame.groupby("Ticker", sort=True)
+    summary = grouped.agg(
+        Events=("Ticker return %", "size"),
+        **{
+            "Mean ticker return %": ("Ticker return %", "mean"),
+            "Median ticker return %": ("Ticker return %", "median"),
+            "Mean benchmark return %": ("Benchmark return %", "mean"),
+            "Mean active return (pp)": ("Active return (pp)", "mean"),
+            "Active return standard deviation (pp)": ("Active return (pp)", "std"),
+        },
+    ).reset_index()
+    positive = grouped["Ticker return %"].apply(lambda values: float(values.gt(0).mean() * 100))
+    outperform = grouped["Active return (pp)"].apply(lambda values: float(values.gt(0).mean() * 100))
+    summary["Positive event rate %"] = summary["Ticker"].map(positive)
+    summary["Benchmark outperformance rate %"] = summary["Ticker"].map(outperform)
+    summary["Active return standard deviation (pp)"] = summary["Active return standard deviation (pp)"].fillna(0.0)
+    return summary[
+        ["Ticker", "Events", "Mean ticker return %", "Median ticker return %",
+         "Positive event rate %", "Mean benchmark return %",
+         "Mean active return (pp)", "Benchmark outperformance rate %",
+         "Active return standard deviation (pp)"]
+    ]
+
+
 def news_workspace_page(history, close_series, fmt):
     st.title("NEWS & INTELLIGENCE WORKSPACE")
     st.caption("Unified headline wire · ticker watch · sentiment and event clustering · refresh-based alerts")
@@ -240,6 +289,12 @@ def news_workspace_page(history, close_series, fmt):
                 st.info("Insufficient aligned price history or no matched ticker events for this event window.")
             else:
                 st.metric("MATCHED NEWS EVENTS", f"{len(event_impact):,}")
+                event_summary = summarize_news_event_impact(event_impact)
+                st.subheader("Ticker-level event response diagnostics")
+                st.dataframe(event_summary, use_container_width=True, hide_index=True)
+                st.download_button("EXPORT TICKER EVENT SUMMARY CSV", event_summary.to_csv(index=False).encode("utf-8"),
+                                   "ulil_news_event_impact_summary.csv", "text/csv", key="niw_event_summary_export")
+                st.subheader("Individual event observations")
                 st.dataframe(event_impact, use_container_width=True, hide_index=True)
                 st.download_button("EXPORT NEWS EVENT IMPACT CSV", event_impact.to_csv(index=False).encode("utf-8"), "ulil_news_event_impact.csv", "text/csv")
         st.caption("Descriptive event-window price context only: first trading session on/after publication date, prior-close baseline, and benchmark-relative compounded return difference. Overlapping headlines are not independent; this is not causal attribution.")
