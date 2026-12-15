@@ -495,11 +495,11 @@ def summarize_xva_term_structure(xva_profile):
     required = {"year", "cva_contribution", "dva_contribution", "fva_contribution"}
     if frame.columns.has_duplicates:
         raise ValueError("XVA profile columns must be unique.")
+    if frame.empty:
+        raise ValueError("XVA profile cannot be empty.")
     missing = required - set(frame.columns)
     if missing:
         raise ValueError("XVA profile missing: " + ", ".join(sorted(missing)))
-    if frame.empty:
-        raise ValueError("XVA profile cannot be empty.")
     numeric = ["year", "cva_contribution", "dva_contribution", "fva_contribution"]
     frame = _numeric(frame, numeric, "XVA term structure")
     years = frame.year.to_numpy(dtype=float)
