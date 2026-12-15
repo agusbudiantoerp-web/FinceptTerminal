@@ -331,12 +331,8 @@ def simulate_intraday_liquidity_stress(obligations: pd.DataFrame, opening_cash: 
         event_frames.append(events)
     detail = pd.concat(results, ignore_index=True) if results else pd.DataFrame()
     events = pd.concat(event_frames, ignore_index=True) if event_frames else pd.DataFrame()
-    scenario_summary = detail.groupby("Scenario", as_index=False).agg(
-        **{"Peak Funding Shortfall": ("Peak Funding Shortfall", "sum"),
-           "Minimum Intraday Cash": ("Minimum Intraday Cash", "sum"),
-           "Ending Cash": ("Ending Cash", "sum"),
-           "Pending Receipt Count": ("Pending Receipt Count", "sum")}
-    )
+    scenario_summary = detail[["Scenario", "Entity", "Currency", "Peak Funding Shortfall",
+                                "Minimum Intraday Cash", "Ending Cash", "Pending Receipt Count"]].copy()
     return {
         "detail": detail, "events": events, "scenario_summary": scenario_summary,
         "worst_peak_funding_shortfall": float(scenario_summary["Peak Funding Shortfall"].max()),
@@ -429,7 +425,7 @@ def collateral_settlement_control_page() -> None:
         if st.button("RUN INTRADAY LIQUIDITY STRESS",key="ulil_run_intraday_stress"):
             try:
                 r=simulate_intraday_liquidity_stress(pd.read_csv(ru) if ru else receipt_rows,pd.read_csv(ro) if ro else opening,pd.read_csv(su) if su else stress_scenarios)
-                st.metric("Worst scenario peak funding shortfall",f'{r["worst_peak_funding_shortfall"]:,.2f}')
+                st.metric("Worst entity/currency peak funding shortfall",f'{r["worst_peak_funding_shortfall"]:,.2f}')
                 st.dataframe(r["scenario_summary"],use_container_width=True,hide_index=True)
                 st.dataframe(r["detail"],use_container_width=True,hide_index=True)
                 st.dataframe(r["events"],use_container_width=True,hide_index=True)
