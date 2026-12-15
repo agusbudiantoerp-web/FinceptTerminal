@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from global_rates_intelligence import classify_curve_regime, curve_spread_history, curve_snapshot
+from global_rates_intelligence import classify_curve_regime, curve_pca_factors, curve_spread_history, curve_snapshot
 
 
 class GlobalRatesCurveAnalyticsTests(unittest.TestCase):
@@ -34,6 +34,32 @@ class GlobalRatesCurveAnalyticsTests(unittest.TestCase):
         self.assertEqual(result["regime"], "Steep")
         self.assertAlmostEqual(result["10y_2y_bps"], 50.0)
         self.assertAlmostEqual(result["2s10s30s_butterfly_bps"], 30.0)
+
+    def test_curve_pca_returns_three_factors_and_variance_shares(self):
+        factors, loadings = curve_pca_factors(self.curve)
+        self.assertEqual(list(factors.columns), ["PC1", "PC2", "PC3"])
+        self.assertEqual(len(factors), len(self.curve))
+        self.assertEqual(set(loadings["Tenor"]), set(self.curve.columns))
+        explained = loadings.attrs["explained_variance_pct"]
+        self.assertAlmostEqual(sum(explained.values()), 100.0, places=8)
+        self.assertTrue(np.isfinite(factors.to_numpy()).all())
+        self.assertTrue(np.isfinite(loadings[["PC1", "PC2", "PC3"]].to_numpy()).all())
+
+    def test_curve_pca_requires_three_tenors_and_complete_observations(self):
+        with self.assertRaisesRegex(ValueError, "three numeric maturity"):
+            curve_pca_factors(self.curve[["2Y", "10Y"]])
+        sparse = self.curve.copy()
+        sparse.loc[:, :] = np.nan
+        with self.assertRaisesRegex(ValueError, "three complete dated"):
+            curve_pca_factors(sparse)
+
+    def test_curve_pca_rejects_zero_variation(self):
+        flat = pd.DataFrame(
+            {"3M": [4.0] * 4, "2Y": [4.1] * 4, "10Y": [4.2] * 4},
+            index=pd.date_range("2026-01-01", periods=4),
+        )
+        with self.assertRaisesRegex(ValueError, "no cross-date yield variation"):
+            curve_pca_factors(flat)
 
     def test_curve_regime_reports_insufficient_tenors(self):
         snapshot = pd.DataFrame({"Tenor": ["2Y"], "Yield (%)": [4.0]})
