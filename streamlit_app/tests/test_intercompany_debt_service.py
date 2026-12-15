@@ -18,7 +18,7 @@ class IntercompanyDebtServiceTests(unittest.TestCase):
         self.assertEqual(int((d["Principal Due"]>0).sum()),1)
         self.assertAlmostEqual(d.iloc[-1]["Principal Due"],1200000)
     def test_interest_uses_actual_days_and_day_count(self):
-        r=build_intercompany_debt_service(pd.DataFrame([self.row(**{"Maturity Date":"2027-01-31","Next Payment Date":"2027-01-31","Payment Frequency Months":1})]))
+        r=build_intercompany_debt_service(pd.DataFrame([self.row(**{"As-of Date":"2026-12-31","Maturity Date":"2027-01-31","Next Payment Date":"2027-01-31","Payment Frequency Months":1})]))
         self.assertAlmostEqual(r["detail"].iloc[0]["Interest Due"],1200000*.12*31/365)
     def test_inactive_facility_has_no_schedule(self):
         r=build_intercompany_debt_service(pd.DataFrame([self.row(**{"Status":"SUSPENDED"})]))
