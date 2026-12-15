@@ -279,10 +279,74 @@ def analyze_settlement_receipt_liquidity(obligations: pd.DataFrame,
     }
 
 
+
+STRESS_SCENARIO_FIELDS = ["Scenario", "Receipt Delay Hours", "Payment Acceleration Hours", "Receipt Failure (%)", "Payment Shock (%)"]
+
+
+def simulate_intraday_liquidity_stress(obligations: pd.DataFrame, opening_cash: pd.DataFrame,
+                                       scenarios: pd.DataFrame) -> dict:
+    """Run deterministic operational stress overlays; no probability calibration."""
+    base = _required(obligations, RECEIPT_FIELDS, "Settlement receipt liquidity")
+    sc = _required(scenarios, STRESS_SCENARIO_FIELDS, "Intraday liquidity stress scenarios")
+    _ids(sc, ["Scenario"], "Intraday liquidity stress scenarios")
+    if sc["Scenario"].duplicated().any():
+        raise ValueError("Scenario names must be unique.")
+    numeric = STRESS_SCENARIO_FIELDS[1:]
+    for col in numeric:
+        sc[col] = pd.to_numeric(sc[col], errors="coerce")
+        if not np.isfinite(sc[col].to_numpy(float)).all():
+            raise ValueError(f"{col} must contain finite numbers.")
+    if (sc[["Receipt Delay Hours", "Payment Acceleration Hours"]] < 0).any().any():
+        raise ValueError("Receipt delay and payment acceleration must be non-negative.")
+    if ((sc[["Receipt Failure (%)", "Payment Shock (%)"]] < 0) |
+        (sc[["Receipt Failure (%)", "Payment Shock (%)"]] > 100)).any().any():
+        raise ValueError("Receipt failure and payment shock must be between 0 and 100 percent.")
+    results = []
+    event_frames = []
+    for _, scenario in sc.iterrows():
+        stressed = base.copy()
+        stressed["Payment Cutoff"] = pd.to_datetime(stressed["Payment Cutoff"], errors="coerce")
+        stressed["Receipt Available At"] = pd.to_datetime(stressed["Receipt Available At"], errors="coerce")
+        pay = stressed["Direction"].astype(str).str.upper().eq("PAY")
+        receive = stressed["Direction"].astype(str).str.upper().eq("RECEIVE")
+        stressed.loc[pay, "Payment Cutoff"] -= pd.to_timedelta(float(scenario["Payment Acceleration Hours"]), unit="h")
+        stressed.loc[pay, "Amount"] = pd.to_numeric(stressed.loc[pay, "Amount"], errors="coerce") * (1 + float(scenario["Payment Shock (%)"]) / 100)
+        stressed.loc[receive, "Receipt Available At"] += pd.to_timedelta(float(scenario["Receipt Delay Hours"]), unit="h")
+        confirmed = stressed["Receipt Status"].astype(str).str.strip().str.upper().isin(CONFIRMED_RECEIPT_STATUSES)
+        failed = receive & confirmed & (float(scenario["Receipt Failure (%)"]) > 0)
+        stressed.loc[failed, "Receipt Status"] = "FAILED"
+        if float(scenario["Receipt Failure (%)"]) < 100:
+            stressed.loc[failed, "Amount"] = pd.to_numeric(stressed.loc[failed, "Amount"], errors="coerce") * (1 - float(scenario["Receipt Failure (%)"]) / 100)
+        result = analyze_settlement_receipt_liquidity(stressed, opening_cash)
+        summary = result["summary"].copy()
+        summary.insert(0, "Scenario", scenario["Scenario"])
+        summary["Receipt Delay Hours"] = float(scenario["Receipt Delay Hours"])
+        summary["Payment Acceleration Hours"] = float(scenario["Payment Acceleration Hours"])
+        summary["Receipt Failure (%)"] = float(scenario["Receipt Failure (%)"])
+        summary["Payment Shock (%)"] = float(scenario["Payment Shock (%)"])
+        results.append(summary)
+        events = result["events"].copy()
+        events.insert(0, "Scenario", scenario["Scenario"])
+        event_frames.append(events)
+    detail = pd.concat(results, ignore_index=True) if results else pd.DataFrame()
+    events = pd.concat(event_frames, ignore_index=True) if event_frames else pd.DataFrame()
+    scenario_summary = detail.groupby("Scenario", as_index=False).agg(
+        **{"Peak Funding Shortfall": ("Peak Funding Shortfall", "sum"),
+           "Minimum Intraday Cash": ("Minimum Intraday Cash", "sum"),
+           "Ending Cash": ("Ending Cash", "sum"),
+           "Pending Receipt Count": ("Pending Receipt Count", "sum")}
+    )
+    return {
+        "detail": detail, "events": events, "scenario_summary": scenario_summary,
+        "worst_peak_funding_shortfall": float(scenario_summary["Peak Funding Shortfall"].max()),
+        "methodology": "Deterministic overlays: delay all receipt availability timestamps, accelerate payment cutoffs, apply a haircut to confirmed receipt amounts through failure percentage, and increase payment amounts through payment shock. No event probabilities, correlations, intraday credit lines or payment-rail confirmation are inferred."
+    }
+
+
 def collateral_settlement_control_page() -> None:
     st.title("Collateral Reconciliation, Margin Dispute & Settlement Optimization")
     st.caption("Three controls: reconcile expected vs custodian collateral, manage margin disputes and prioritize settlement obligations. User-provided data only; legal netting requires explicit confirmation.")
-    t1,t2,t3,t4=st.tabs(["Collateral Reconciliation","Margin Disputes","Settlement Queue","Receipt-Confirmed Liquidity"])
+    t1,t2,t3,t4,t5=st.tabs(["Collateral Reconciliation","Margin Disputes","Settlement Queue","Receipt-Confirmed Liquidity","Intraday Stress Simulation"])
     with t1:
         exp=pd.DataFrame([{"Allocation Ref":"ALLOC-001","Entity":"FUND-A","Currency":"USD","Counterparty":"BANK-A","Asset ID":"UST-01","Allocated Credit":490000,"Value Date":"2026-12-15"}])
         act=pd.DataFrame([{"Allocation Ref":"ALLOC-001","Entity":"FUND-A","Currency":"USD","Counterparty":"BANK-A","Asset ID":"UST-01","Received Credit":490000,"Value Date":"2026-12-15","Settlement Status":"SETTLED"}])
@@ -351,4 +415,23 @@ def collateral_settlement_control_page() -> None:
                 st.dataframe(r["events"],use_container_width=True,hide_index=True)
                 st.caption(r["methodology"])
                 st.download_button("Export receipt-confirmed cash ladder",r["events"].to_csv(index=False).encode(),"ulil_receipt_confirmed_cash_ladder.csv","text/csv")
+            except (ValueError,TypeError,KeyError) as exc: st.error(str(exc))
+
+    with t5:
+        stress_scenarios=pd.DataFrame([
+            {"Scenario":"BASELINE","Receipt Delay Hours":0,"Payment Acceleration Hours":0,"Receipt Failure (%)":0,"Payment Shock (%)":0},
+            {"Scenario":"RECEIPT DELAY","Receipt Delay Hours":4,"Payment Acceleration Hours":0,"Receipt Failure (%)":0,"Payment Shock (%)":0},
+            {"Scenario":"COMBINED SEVERE","Receipt Delay Hours":8,"Payment Acceleration Hours":2,"Receipt Failure (%)":50,"Payment Shock (%)":10},
+        ])
+        st.download_button("Download stress scenario template",stress_scenarios.to_csv(index=False).encode(),"ulil_intraday_stress_scenarios_template.csv","text/csv")
+        su=st.file_uploader("Upload stress scenarios",type=["csv"],key="ulil_intraday_stress_scenarios")
+        if st.button("RUN INTRADAY LIQUIDITY STRESS",key="ulil_run_intraday_stress"):
+            try:
+                r=simulate_intraday_liquidity_stress(pd.read_csv(ru) if ru else receipt_rows,pd.read_csv(ro) if ro else opening,pd.read_csv(su) if su else stress_scenarios)
+                st.metric("Worst scenario peak funding shortfall",f'{r["worst_peak_funding_shortfall"]:,.2f}')
+                st.dataframe(r["scenario_summary"],use_container_width=True,hide_index=True)
+                st.dataframe(r["detail"],use_container_width=True,hide_index=True)
+                st.dataframe(r["events"],use_container_width=True,hide_index=True)
+                st.caption(r["methodology"])
+                st.download_button("Export stress results",r["detail"].to_csv(index=False).encode(),"ulil_intraday_stress_results.csv","text/csv")
             except (ValueError,TypeError,KeyError) as exc: st.error(str(exc))
