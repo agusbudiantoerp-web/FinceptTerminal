@@ -10,6 +10,7 @@ from streamlit_app.settlement_custody import (
     build_settlement_obligation_aging,
     build_settlement_liquidity_exposure,
     analyze_counterparty_settlement_exposure,
+    analyze_counterparty_credit_stress,
 )
 
 
@@ -197,6 +198,57 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         custodian["Settlement Status"] = "SETTLED"
         with self.assertRaisesRegex(ValueError, "overflowed"):
             analyze_counterparty_settlement_exposure(internal, custodian)
+
+
+    def test_counterparty_credit_limits_and_stress_scenarios(self):
+        exposure = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","Unsettled Net Cash":800.0,
+             "Unsettled Buy Funding":1000.0,"Unsettled Sell Receipts":200.0},
+            {"Counterparty":"BANK-B","Currency":"USD","Unsettled Net Cash":400.0,
+             "Unsettled Buy Funding":500.0,"Unsettled Sell Receipts":100.0},
+        ])
+        limits = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","Credit Limit":900.0},
+            {"Counterparty":"BANK-B","Currency":"USD","Credit Limit":1000.0},
+        ])
+        result = analyze_counterparty_credit_stress(exposure, limits, 20, 10, 3)
+        a = result["detail"].query("Counterparty == 'BANK-A'").iloc[0]
+        self.assertEqual(a["Limit Status"], "STRESS_BREACH")
+        self.assertAlmostEqual(a["Credit Limit Utilization %"], 800/900*100)
+        self.assertAlmostEqual(a["Stressed Limit Utilization %"], 800*1.2/900*100)
+        self.assertEqual(a["Stressed Gross Funding Requirement"], 1100)
+        self.assertEqual(a["Delayed Sell Receipts at Risk"], 200)
+        self.assertEqual(a["Settlement Delay Days"], 3)
+        self.assertEqual(result["stress_breaches"], 1)
+        self.assertEqual(result["base_breaches"], 0)
+
+    def test_counterparty_credit_stress_flags_missing_limits_and_separates_currency(self):
+        exposure = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","Unsettled Net Cash":100,
+             "Unsettled Buy Funding":100,"Unsettled Sell Receipts":0},
+            {"Counterparty":"BANK-A","Currency":"USD","Unsettled Net Cash":100,
+             "Unsettled Buy Funding":100,"Unsettled Sell Receipts":0},
+        ])
+        limits = pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","Credit Limit":200}])
+        result = analyze_counterparty_credit_stress(exposure, limits)
+        self.assertEqual(result["missing_limits"], 1)
+        self.assertEqual(set(result["stressed_funding_total_by_currency"]["Currency"]), {"IDR","USD"})
+        self.assertIn("NO_LIMIT_CONFIGURED", set(result["detail"]["Limit Status"]))
+
+    def test_counterparty_credit_stress_rejects_bad_limits_and_assumptions(self):
+        exposure = pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","Unsettled Net Cash":100,
+            "Unsettled Buy Funding":100,"Unsettled Sell Receipts":0}])
+        good = pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","Credit Limit":200}])
+        bad = good.copy(); bad.loc[0,"Credit Limit"] = 0
+        with self.assertRaisesRegex(ValueError, "positive"):
+            analyze_counterparty_credit_stress(exposure,bad)
+        with self.assertRaisesRegex(ValueError, "between 0 and 1000"):
+            analyze_counterparty_credit_stress(exposure,good,credit_stress_pct=float("inf"))
+        with self.assertRaisesRegex(ValueError, "integer"):
+            analyze_counterparty_credit_stress(exposure,good,delay_days=1.5)
+        duplicate = pd.concat([good,good],ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "must be unique"):
+            analyze_counterparty_credit_stress(exposure,duplicate)
 
 
 if __name__ == "__main__":
