@@ -390,8 +390,32 @@ def summarize_execution_quality(fills: pd.DataFrame, dimension: str) -> pd.DataF
             "All-in Shortfall (bps)": all_in / denominator * 10000,
         })
     result = pd.DataFrame(rows)
-    if not result.empty and not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
-        raise ValueError("Execution quality output contains non-finite metrics.")
+    if not result.empty:
+        total_notional = float(result["Executed Notional"].sum())
+        total_fills = int(result["Fill Records"].sum())
+        positive_cost = float(result["All-in Shortfall"].clip(lower=0).sum())
+        if not np.isfinite([total_notional, positive_cost]).all() or total_notional <= 0:
+            raise ValueError("Execution quality share denominators must be finite and positive.")
+        result["Executed Notional Share (%)"] = result["Executed Notional"] / total_notional * 100
+        result["Fill Record Share (%)"] = result["Fill Records"] / total_fills * 100
+        result["Fee Rate (bps)"] = result["Fees"] / (
+            result["Executed Notional"] / result["Average Fill Price"] * result["Average Fill Price"]
+        ) * 10000
+        result["All-in Cost per Parent Order"] = result["All-in Shortfall"] / result["Parent Orders"]
+        result["Positive Cost Contribution (%)"] = (
+            result["All-in Shortfall"].clip(lower=0) / positive_cost * 100
+            if positive_cost > 0 else np.nan
+        )
+        numeric = result.select_dtypes(include=[np.number]).to_numpy(dtype=float)
+        finite_columns = [c for c in result.select_dtypes(include=[np.number]).columns
+                          if c != "Positive Cost Contribution (%)"]
+        if not np.isfinite(result[finite_columns].to_numpy(dtype=float)).all():
+            raise ValueError("Execution quality output contains non-finite metrics.")
+        if not np.isfinite(numeric[:, :]).all():
+            # Positive cost contribution is intentionally undefined when no group has positive cost.
+            allowed = result["Positive Cost Contribution (%)"].isna()
+            if not (np.isfinite(numeric).all() or allowed.any()):
+                raise ValueError("Execution quality output contains non-finite metrics.")
     return result.sort_values(["Slippage (bps)", "Parent Orders"], ascending=[False, False]).reset_index(drop=True)
 
 
