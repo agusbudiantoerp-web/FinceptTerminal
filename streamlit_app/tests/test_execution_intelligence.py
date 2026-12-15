@@ -278,10 +278,10 @@ class RebalancingExecutionHandoffTests(unittest.TestCase):
 class ExecutionQualityAttributionTests(unittest.TestCase):
     def test_attributes_fills_by_venue_and_algorithm_with_filled_notional_weights(self):
         raw = io.StringIO(
-            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,Fees,Venue,Algo\\n"
-            "O-1,AAA,BUY,100,100,101,25,1,XIDX,VWAP\\n"
-            "O-1,AAA,BUY,100,100,102,25,2,XIDX,TWAP\\n"
-            "O-2,BBB,SELL,50,50,49,50,1,NYSE,VWAP\\n"
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,Fees,Venue,Algo\n"
+            "O-1,AAA,BUY,100,100,101,25,1,XIDX,VWAP\n"
+            "O-1,AAA,BUY,100,100,102,25,2,XIDX,TWAP\n"
+            "O-2,BBB,SELL,50,50,49,50,1,NYSE,VWAP\n"
         )
         fills = parse_fills(raw)
         venue = summarize_execution_quality(fills, "Venue").set_index("Venue")
@@ -296,8 +296,8 @@ class ExecutionQualityAttributionTests(unittest.TestCase):
 
     def test_missing_attribution_is_reported_and_invalid_dimensions_rejected(self):
         fills = parse_fills(io.StringIO(
-            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity\\n"
-            "O-1,AAA,BUY,10,100,101,10\\n"
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity\n"
+            "O-1,AAA,BUY,10,100,101,10\n"
         ))
         fills["Venue"] = ""
         result = summarize_execution_quality(fills, "Venue")
