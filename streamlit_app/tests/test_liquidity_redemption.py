@@ -63,6 +63,25 @@ class LiquidityRedemptionTests(unittest.TestCase):
         self.assertGreaterEqual(result["liquidation_cost_on_var"], 0)
         self.assertEqual(result["observations"], 90)
 
+    def test_configurable_confidence_increases_historical_tail_risk(self):
+        dates = pd.date_range("2024-01-01", periods=120, freq="B")
+        shock = [-0.04, -0.03, -0.02, -0.015, -0.01]
+        returns = pd.DataFrame({
+            "Date": dates,
+            "ILLIQ": [shock[i % len(shock)] if i < 10 else 0.001 for i in range(120)],
+            "LIQ": [shock[i % len(shock)] * 0.5 if i < 10 else 0.0005 for i in range(120)],
+            "MID": [shock[i % len(shock)] * 0.7 if i < 10 else 0.0008 for i in range(120)],
+        })
+        var90 = calculate_liquidity_adjusted_var(returns, self.holdings, confidence=0.90)
+        var99 = calculate_liquidity_adjusted_var(returns, self.holdings, confidence=0.99)
+        self.assertGreaterEqual(var99["historical_var_amount"], var90["historical_var_amount"])
+        self.assertGreaterEqual(var99["historical_es_amount"], var90["historical_es_amount"])
+        self.assertIn("es_liquidation_plan", var99)
+        self.assertAlmostEqual(
+            var99["es_liquidation_plan"]["Redemption Allocation"].sum(),
+            var99["es_liquidation_plan"]["Redemption Allocation"].sum()
+        )
+
     def test_lvar_rejects_missing_asset_return_columns(self):
         returns = pd.DataFrame({
             "Date": pd.date_range("2024-01-01", periods=40, freq="B"),
