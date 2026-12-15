@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import unittest
 
+import numpy as np
 import pandas as pd
 
 from streamlit_app.global_bond_intelligence import parse_sovereign_debt
@@ -145,6 +146,42 @@ class GlobalBondIntelligenceTests(unittest.TestCase):
         ])
         with self.assertRaisesRegex(ValueError, "duplicate Date/Country"):
             sovereign_spread_history(frame, "Benchmark", "10Y")
+
+
+    def test_credit_spread_risk_diagnostics_calculates_percentile_and_changes(self):
+        from streamlit_app.global_bond_intelligence import credit_spread_risk_diagnostics
+        dates = pd.bdate_range("2025-01-01", periods=260)
+        history = pd.DataFrame({
+            "HY OAS": np.linspace(3.0, 4.0, 260),
+            "IG OAS": np.linspace(1.0, 1.2, 260),
+        }, index=dates)
+        result = credit_spread_risk_diagnostics(history, lookback=252)
+        hy = result.loc[result["Spread"] == "HY OAS"].iloc[0]
+        self.assertAlmostEqual(hy["Latest (%)"], 4.0)
+        self.assertAlmostEqual(hy["Trailing Percentile (%)"], 100.0)
+        self.assertEqual(hy["Observations"], 252)
+        self.assertAlmostEqual(hy["21-Obs Change (bps)"], (4.0 - history["HY OAS"].iloc[-22]) * 100)
+        self.assertTrue(np.isfinite(hy["Daily Change Volatility (bps)"]))
+
+    def test_credit_spread_risk_diagnostics_preserves_short_history_gaps(self):
+        from streamlit_app.global_bond_intelligence import credit_spread_risk_diagnostics
+        history = pd.DataFrame(
+            {"HY OAS": [3.1, np.nan, 3.4, 3.5]},
+            index=pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-05", "2026-01-08"]),
+        )
+        result = credit_spread_risk_diagnostics(history, lookback=20).iloc[0]
+        self.assertEqual(result["Observations"], 3)
+        self.assertTrue(np.isnan(result["21-Obs Change (bps)"]))
+        self.assertTrue(np.isnan(result["63-Obs Change (bps)"]))
+
+    def test_credit_spread_risk_diagnostics_validates_lookback(self):
+        from streamlit_app.global_bond_intelligence import credit_spread_risk_diagnostics
+        history = pd.DataFrame({"HY OAS": [3.1, 3.2]},
+                               index=pd.to_datetime(["2026-01-01", "2026-01-02"]))
+        with self.assertRaisesRegex(ValueError, "at least 20"):
+            credit_spread_risk_diagnostics(history, lookback=10)
+        with self.assertRaisesRegex(ValueError, "integer"):
+            credit_spread_risk_diagnostics(history, lookback=True)
 
 
 if __name__ == "__main__":
