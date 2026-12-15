@@ -382,6 +382,38 @@ def native_portfolio_risk_page(history_fn):
                 "ulil_component_risk_attribution.csv", "text/csv")
         except ValueError as exc:
             st.warning(f"Component risk attribution unavailable: {exc}")
+        st.subheader("Portfolio scenario loss attribution")
+        st.caption("Upload scenario shocks as simple asset returns (for example -0.15 = -15%). Asset loss contributions are additive and reconcile to total portfolio loss; these are user-defined shocks, not forecasts.")
+        scenario_template = pd.DataFrame({
+            "Scenario": ["Equity selloff", "Rates and credit shock"],
+            **{symbol: [-0.15, -0.05] for symbol in aligned_weights.index},
+        })
+        st.download_button(
+            "DOWNLOAD SCENARIO SHOCK TEMPLATE CSV",
+            scenario_template.to_csv(index=False).encode("utf-8"),
+            "ulil_portfolio_scenario_template.csv",
+            "text/csv",
+        )
+        scenario_file = st.file_uploader(
+            "Upload scenario shocks CSV", type=["csv"], key="ulil_portfolio_scenario_upload"
+        )
+        if scenario_file is not None:
+            try:
+                scenario_input = pd.read_csv(scenario_file)
+                scenario_result = calculate_scenario_loss_attribution(
+                    scenario_input, attribution_weights, portfolio_value
+                )
+                st.dataframe(scenario_result, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "EXPORT SCENARIO LOSS ATTRIBUTION CSV",
+                    scenario_result.to_csv(index=False).encode("utf-8"),
+                    "ulil_portfolio_scenario_loss_attribution.csv",
+                    "text/csv",
+                )
+            except (ValueError, TypeError, KeyError) as exc:
+                st.error(f"Scenario attribution could not run: {exc}")
+            except Exception as exc:
+                st.error(f"Scenario file could not be processed: {type(exc).__name__}: {exc}")
         st.subheader("Historical portfolio performance")
         p1, p2, p3 = st.columns(3)
         p1.metric("PERIOD RETURN", f"{(portfolio_equity.iloc[-1] / portfolio_value - 1) * 100:.2f}%")
