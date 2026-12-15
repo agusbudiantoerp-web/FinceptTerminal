@@ -9,6 +9,7 @@ from streamlit_app.settlement_custody import (
     reconcile_settlements,
     build_settlement_obligation_aging,
     build_settlement_liquidity_exposure,
+    analyze_counterparty_settlement_exposure,
 )
 
 
@@ -150,6 +151,52 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         custodian["Settlement Status"] = "SETTLED"
         with self.assertRaisesRegex(ValueError, "overflowed"):
             build_settlement_liquidity_exposure(internal, custodian)
+
+
+    def test_counterparty_exposure_requires_explicit_identifier(self):
+        internal, custodian = self.trade_frames()
+        with self.assertRaisesRegex(ValueError, "explicit Counterparty"):
+            analyze_counterparty_settlement_exposure(internal, custodian)
+        internal["Counterparty"] = "CP-A"
+        internal.loc[0, "Counterparty"] = " "
+        with self.assertRaisesRegex(ValueError, "cannot be blank"):
+            analyze_counterparty_settlement_exposure(internal, custodian)
+
+    def test_counterparty_exposure_groups_by_counterparty_date_currency_and_unsettled_status(self):
+        internal = pd.DataFrame([
+            {"Trade Ref":"B1","Account":"A1","Counterparty":"BANK-A","Settle Date":"2026-12-15","Symbol":"AAA","Side":"BUY","Quantity":10,"Price":100,"Currency":"IDR","Net Amount":1000},
+            {"Trade Ref":"S1","Account":"A1","Counterparty":"BANK-A","Settle Date":"2026-12-15","Symbol":"BBB","Side":"SELL","Quantity":5,"Price":100,"Currency":"IDR","Net Amount":700},
+            {"Trade Ref":"B2","Account":"A2","Counterparty":"BANK-B","Settle Date":"2026-12-15","Symbol":"CCC","Side":"BUY","Quantity":2,"Price":100,"Currency":"IDR","Net Amount":200},
+            {"Trade Ref":"B3","Account":"A1","Counterparty":"BANK-A","Settle Date":"2026-12-16","Symbol":"DDD","Side":"BUY","Quantity":1,"Price":100,"Currency":"USD","Net Amount":100},
+        ])
+        custodian = internal.copy()
+        custodian["Settlement Status"] = ["SETTLED", "PENDING", "SETTLED", "SETTLED"]
+        result = analyze_counterparty_settlement_exposure(internal, custodian)
+        cp_a = result["by_counterparty"].query("Counterparty == 'BANK-A' and Currency == 'IDR'").iloc[0]
+        self.assertEqual(cp_a["Unsettled Buy Funding"], 0)
+        self.assertEqual(cp_a["Unsettled Sell Receipts"], 700)
+        self.assertEqual(cp_a["Unsettled Net Cash"], 700)
+        self.assertEqual(result["counterparty_count"], 2)
+        self.assertEqual(result["unsettled_trade_count"], 1)
+        self.assertEqual(set(result["by_counterparty"]["Currency"]), {"IDR", "USD"})
+        self.assertEqual(result["by_settlement_date"].query("Counterparty == 'BANK-A' and Currency == 'IDR'").iloc[0]["Trade Count"], 2)
+
+    def test_counterparty_exposure_rejects_duplicate_trade_reference_and_overflow(self):
+        internal, custodian = self.trade_frames()
+        internal["Counterparty"] = "BANK-A"
+        internal = pd.concat([internal] * 2, ignore_index=True)
+        custodian = pd.concat([custodian] * 2, ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "Trade Ref must be unique"):
+            analyze_counterparty_settlement_exposure(internal, custodian)
+        internal, custodian = self.trade_frames()
+        internal["Counterparty"] = "BANK-A"
+        internal["Net Amount"] = 1e308
+        internal = pd.concat([internal] * 2, ignore_index=True)
+        internal["Trade Ref"] = ["B1", "B2"]
+        custodian = internal.copy()
+        custodian["Settlement Status"] = "SETTLED"
+        with self.assertRaisesRegex(ValueError, "overflowed"):
+            analyze_counterparty_settlement_exposure(internal, custodian)
 
 
 if __name__ == "__main__":
