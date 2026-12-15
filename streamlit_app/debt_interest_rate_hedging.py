@@ -53,10 +53,10 @@ def analyze_debt_hedges(loans, hedges, as_of=None, shocks_bps=None):
         direction="; ".join(sorted(set(valid["Hedge Direction"].astype(str).str.upper()))) if len(valid) else "UNHEDGED"
         coverage=capped/float(loan["Notional"])
         # Pay-fixed swaps offset benchmark increases; receive-fixed offsets decreases. This is a simplified linear sensitivity.
-        hedge_sensitivity=0.0
-        for _,h in valid.iterrows():
-            sign=-1.0 if str(h["Hedge Direction"]).upper()=="PAY FIXED" else 1.0
-            hedge_sensitivity += sign*min(float(h["Hedge Notional"]),float(loan["Notional"]))*0.01
+        pay_fixed_notional=float(valid.loc[valid["Hedge Direction"].astype(str).str.upper()=="PAY FIXED","Hedge Notional"].sum())
+        receive_fixed_notional=float(valid.loc[valid["Hedge Direction"].astype(str).str.upper()=="RECEIVE FIXED","Hedge Notional"].sum())
+        # Cap each directional hedge bucket at the underlying loan notional to avoid over-crediting excess swaps.
+        hedge_sensitivity=min(pay_fixed_notional,float(loan["Notional"]))-min(receive_fixed_notional,float(loan["Notional"]))
         for shock in shocks_bps:
             shocked_benchmark=current+float(shock)/100
             shocked_loan=min(max(shocked_benchmark+float(loan["Loan Margin (%)"]),float(loan["Loan Floor (%)"])),float(loan["Loan Cap (%)"]))
