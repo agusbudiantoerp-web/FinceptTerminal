@@ -22,7 +22,7 @@ def _require(frame: pd.DataFrame, fields: list[str], label: str) -> pd.DataFrame
     for col in fields:
         if out[col].isna().any():
             raise ValueError(f"{label}: {col} cannot be blank.")
-        if out[col].dtype == object and out[col].astype(str).str.strip().eq("").any():
+        if col != "Effective To" and out[col].dtype == object and out[col].astype(str).str.strip().eq("").any():
             raise ValueError(f"{label}: {col} cannot be blank.")
     return out
 
