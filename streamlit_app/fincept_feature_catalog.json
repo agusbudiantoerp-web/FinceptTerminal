@@ -851,7 +851,7 @@
     {
       "name": "Institutional Post-Trade Control Tower",
       "category": "Settlement & Custody Operations",
-      "scope": "Triparty collateral allocation ranked by liquidity and haircut; margin-call dispute register with outstanding resolution and undisputed payable; counterparty/currency/date settlement netting and gross-to-net funding benefit; internal-to-custodian cash reconciliation with balance arithmetic integrity; transparent rules-based settlement-fail triage. User-supplied data only; no triparty/CCP/CSD/custodian connectivity, legal netting validation or calibrated failure probability.",
+      "scope": "Triparty collateral allocation ranked by liquidity and haircut; margin-call dispute register with outstanding resolution and undisputed payable; counterparty/currency/date settlement netting and gross-to-net funding benefit; internal-to-custodian cash reconciliation with balance arithmetic integrity; transparent rules-based settlement-fail triage. User-supplied data only; no triparty/CCP/CSD/custodian connectivity, legal netting validation or calibrated failure probability. Settlement obligation aging extension: calculates overdue days, due-today and future-due buckets, counts and outstanding amounts by currency without cross-currency aggregation; ranked obligation detail and CSV export; as-of date configurable, no live settlement calendar or connectivity.",
       "status": "implemented"
     },
     {
