@@ -174,6 +174,7 @@ def build_sovereign_debt_sustainability(
         "interest_shock_pp": interest_shock_pp,
         "primary_balance_shock_pp": primary_balance_shock_pp,
     }
+    normalized = {}
     for name, value in inputs.items():
         if isinstance(value, bool):
             raise ValueError(f"{name} must be finite numeric.")
@@ -183,13 +184,14 @@ def build_sovereign_debt_sustainability(
             raise ValueError(f"{name} must be finite numeric.") from exc
         if not pd.notna(numeric) or numeric in (float("inf"), float("-inf")):
             raise ValueError(f"{name} must be finite numeric.")
-    if initial_debt_pct_gdp < 0:
+        normalized[name] = numeric
+    if normalized["initial_debt_pct_gdp"] < 0:
         raise ValueError("Initial debt must be non-negative.")
-    if years not in range(1, 31) or isinstance(years, bool):
+    if isinstance(years, bool) or not isinstance(years, int) or years not in range(1, 31):
         raise ValueError("years must be an integer from 1 to 30.")
-    growth = float(nominal_gdp_growth_pct) + float(growth_shock_pp)
-    interest = float(effective_interest_rate_pct) + float(interest_shock_pp)
-    primary = float(primary_balance_pct_gdp) + float(primary_balance_shock_pp)
+    growth = normalized["nominal_gdp_growth_pct"] + normalized["growth_shock_pp"]
+    interest = normalized["effective_interest_rate_pct"] + normalized["interest_shock_pp"]
+    primary = normalized["primary_balance_pct_gdp"] + normalized["primary_balance_shock_pp"]
     if growth <= -100 or interest <= -100:
         raise ValueError("Growth and interest rates must be greater than -100%.")
     debt = float(initial_debt_pct_gdp)
