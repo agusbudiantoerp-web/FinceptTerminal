@@ -146,6 +146,14 @@ def prediction_markets_page() -> None:
         st.write(f"**Category:** {item['Category']} · **24h volume:** USD {item['24h volume (USD)']:,.0f}")
         st.write(f"**Outcomes:** {item['Outcomes'] or 'Not supplied'}")
         st.write(f"**Market-implied probabilities:** {item['Outcome probabilities (%)'] or 'Not supplied'}")
+        st.write("**Distribution diagnostics:** " + str(item["Probability quality"]))
+        q1, q2, q3 = st.columns(3)
+        with q1:
+            st.metric("Probability sum", "—" if pd.isna(item["Probability sum (%)"]) else f"{item['Probability sum (%)']:.1f}%")
+        with q2:
+            st.metric("Entropy (bits)", "—" if pd.isna(item["Probability entropy (bits)"]) else f"{item['Probability entropy (bits)']:.3f}")
+        with q3:
+            st.metric("Outcome HHI", "—" if pd.isna(item["Probability HHI"]) else f"{item['Probability HHI']:.3f}")
         if item["Market URL"]:
             st.markdown(f"[Open original Polymarket market]({item['Market URL']})")
     if not view.empty:
