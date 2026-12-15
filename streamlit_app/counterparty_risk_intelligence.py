@@ -425,3 +425,65 @@ def summarize_wrong_way_stress_attribution(stress_profile):
     if not np.isclose(grouped.stressed_cva.sum(), frame.stressed_cva.sum(), rtol=1e-10, atol=1e-8):
         raise ValueError("Stressed CVA attribution does not reconcile.")
     return grouped
+
+
+def convert_cumulative_pd_to_marginal(pd_curve):
+    """Convert cumulative default probability to unconditional and conditional period PD.
+
+    The unconditional marginal PD is F(t)-F(t-1), suitable for period CVA
+    weighting. The conditional forward PD divides that increment by survival
+    at the start of the period. Curves are independent by counterparty/netting set.
+    """
+    frame = pd.DataFrame(pd_curve).copy()
+    required = {"counterparty", "netting_set", "year", "cumulative_pd"}
+    if frame.columns.has_duplicates:
+        raise ValueError("PD curve columns must be unique.")
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError("PD curve missing: " + ", ".join(sorted(missing)))
+    if frame.empty:
+        raise ValueError("PD curve cannot be empty.")
+    for column in ("counterparty", "netting_set"):
+        frame[column] = frame[column].astype(str).str.strip()
+        if frame[column].eq("").any():
+            raise ValueError(f"{column} cannot be empty.")
+    frame = _numeric(frame, ["year", "cumulative_pd"], "PD curve")
+    if (frame.year <= 0).any() or not np.equal(
+        frame.year.to_numpy(dtype=float), np.floor(frame.year.to_numpy(dtype=float))
+    ).all():
+        raise ValueError("PD curve year must be a positive whole number.")
+    if ((frame.cumulative_pd < 0) | (frame.cumulative_pd > 1)).any():
+        raise ValueError("Cumulative PD must be between 0 and 1.")
+    if frame.duplicated(["counterparty", "netting_set", "year"]).any():
+        raise ValueError("PD curve must have unique counterparty/netting_set/year rows.")
+    frame = frame.sort_values(["counterparty", "netting_set", "year"]).reset_index(drop=True)
+    frame["survival_start"] = 1.0
+    frame["marginal_pd"] = 0.0
+    frame["conditional_forward_pd"] = 0.0
+    for _, indices in frame.groupby(["counterparty", "netting_set"], sort=False).groups.items():
+        prior_cumulative = 0.0
+        prior_year = None
+        for index in indices:
+            year = int(frame.at[index, "year"])
+            cumulative = float(frame.at[index, "cumulative_pd"])
+            if prior_year is not None and year <= prior_year:
+                raise ValueError("PD curve years must increase within each counterparty/netting set.")
+            if cumulative < prior_cumulative:
+                raise ValueError("Cumulative PD must be non-decreasing within each counterparty/netting set.")
+            survival = 1.0 - prior_cumulative
+            if survival <= 0:
+                raise ValueError("PD curve cannot extend beyond 100% cumulative default probability.")
+            marginal = cumulative - prior_cumulative
+            frame.at[index, "survival_start"] = survival
+            frame.at[index, "marginal_pd"] = marginal
+            frame.at[index, "conditional_forward_pd"] = marginal / survival
+            prior_cumulative = cumulative
+            prior_year = year
+    frame["survival_end"] = 1.0 - frame["cumulative_pd"]
+    output = frame[[
+        "counterparty", "netting_set", "year", "cumulative_pd",
+        "survival_start", "survival_end", "marginal_pd", "conditional_forward_pd",
+    ]]
+    if not np.isfinite(output.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("PD curve conversion produced non-finite output.")
+    return output
