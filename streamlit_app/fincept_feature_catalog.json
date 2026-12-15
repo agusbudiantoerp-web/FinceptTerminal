@@ -1033,6 +1033,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Legal-gated cash pool and account member register; single-entity and multi-entity pool classification; effective-date, legal authorization, tax approval, regulatory approval and bank setup gates; one explicit header account per pool; account-level minimum reserves, maximum sweep caps and participant priorities; same-currency validation; deterministic participant-to-header concentration and header-to-participant reserve restoration proposals; pro-forma account balances, reserve shortfall diagnostics, movement audit and CSV exports. Proposals only; no bank connectivity, legal/tax opinion, interest allocation, payment initiation or execution."
+    },
+    {
+      "name": "Intercompany Funding & Transfer Pricing Control",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Explicit intercompany loan register keyed by lender and borrower legal entities; agreement, currency, tenor, principal, benchmark and user-supplied arm's-length pricing range; legal/tax/treasury approval gates; dated principal repayment roll-forward; simple ACT/365 accrued-interest estimate; benchmark spread in basis points; loan-level and entity/currency funding summaries; payment evidence audit and CSV templates/exports. Indicative monitoring only: benchmark and pricing ranges are user inputs, not a transfer-pricing opinion; no compounding, tax-law validation, FX translation, loan booking, payment, cash transfer or accounting entry."
     }
   ]
 }
