@@ -147,10 +147,10 @@ def test_intraday_stress_models_receipt_delay_acceleration_and_payment_shock():
         {"Scenario":"COMBINED","Receipt Delay Hours":3,"Payment Acceleration Hours":1,"Receipt Failure (%)":50,"Payment Shock (%)":20},
     ])
     result = simulate_intraday_liquidity_stress(obligations, opening, scenarios)
-    summary = result["scenario_summary"].set_index("Scenario")
-    assert summary.loc["BASE", "Peak Funding Shortfall"] == pytest.approx(50)
-    assert summary.loc["DELAY", "Peak Funding Shortfall"] == pytest.approx(50)
-    assert summary.loc["COMBINED", "Peak Funding Shortfall"] == pytest.approx(70)
+    summary = result["scenario_summary"]
+    assert summary.loc[summary["Scenario"] == "BASE", "Peak Funding Shortfall"].iloc[0] == pytest.approx(50)
+    assert summary.loc[summary["Scenario"] == "DELAY", "Peak Funding Shortfall"].iloc[0] == pytest.approx(50)
+    assert summary.loc[summary["Scenario"] == "COMBINED", "Peak Funding Shortfall"].iloc[0] == pytest.approx(70)
     assert result["worst_peak_funding_shortfall"] == pytest.approx(70)
 
 
