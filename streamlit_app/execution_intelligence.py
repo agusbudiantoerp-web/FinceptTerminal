@@ -626,6 +626,21 @@ def execution_intelligence_page():
                                 f"ulil_execution_{dimension.lower()}_attribution.csv", "text/csv",
                                 key=f"exec_{dimension.lower()}_attribution_export",
                             )
+                if "Timestamp" in fills.columns:
+                    st.subheader("Execution timing analytics (UTC)")
+                    timing_bucket = st.selectbox("Time attribution bucket", ["Hour", "Weekday", "Date"], key="exec_timing_bucket")
+                    timing = summarize_execution_timing(fills, timing_bucket)
+                    if not timing.empty:
+                        st.plotly_chart(
+                            px.bar(timing, x="Time Bucket", y="All-in Cost (bps)", color="Side", barmode="group",
+                                   title=f"All-in execution cost by {timing_bucket.lower()} (UTC)", template="plotly_dark"),
+                            use_container_width=True,
+                        )
+                        st.dataframe(timing, use_container_width=True, hide_index=True)
+                        st.download_button("EXPORT EXECUTION TIMING CSV", timing.to_csv(index=False).encode("utf-8"),
+                                           "ulil_execution_timing_utc.csv", "text/csv", key="exec_timing_export")
+                    else:
+                        st.info("No valid timestamp buckets are available in the uploaded fills.")
                 st.dataframe(grouped, use_container_width=True, hide_index=True)
                 st.download_button("EXPORT PARENT-ORDER TCA CSV", grouped.to_csv(index=False).encode(), "ulil_parent_order_tca.csv", "text/csv")
             except ValueError as exc:
