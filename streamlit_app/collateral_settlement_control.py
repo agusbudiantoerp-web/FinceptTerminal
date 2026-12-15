@@ -314,8 +314,9 @@ def simulate_intraday_liquidity_stress(obligations: pd.DataFrame, opening_cash: 
         stressed.loc[receive, "Receipt Available At"] += pd.to_timedelta(float(scenario["Receipt Delay Hours"]), unit="h")
         confirmed = stressed["Receipt Status"].astype(str).str.strip().str.upper().isin(CONFIRMED_RECEIPT_STATUSES)
         failed = receive & confirmed & (float(scenario["Receipt Failure (%)"]) > 0)
-        stressed.loc[failed, "Receipt Status"] = "FAILED"
-        if float(scenario["Receipt Failure (%)"]) < 100:
+        if float(scenario["Receipt Failure (%)"]) >= 100:
+            stressed.loc[failed, "Receipt Status"] = "FAILED"
+        elif float(scenario["Receipt Failure (%)"]) > 0:
             stressed.loc[failed, "Amount"] = pd.to_numeric(stressed.loc[failed, "Amount"], errors="coerce") * (1 - float(scenario["Receipt Failure (%)"]) / 100)
         result = analyze_settlement_receipt_liquidity(stressed, opening_cash)
         summary = result["summary"].copy()
