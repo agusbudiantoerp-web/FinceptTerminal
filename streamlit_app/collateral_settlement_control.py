@@ -197,10 +197,92 @@ def optimize_settlement_queue(obligations: pd.DataFrame, available_cash: pd.Data
             "methodology":"Netting only within identical legal netting sets after explicit confirmation; cash is sequenced by cutoff and priority. No cash pooling across entities/currencies."}
 
 
+
+RECEIPT_FIELDS = [
+    "Obligation ID", "Entity", "Currency", "Counterparty", "Direction", "Amount",
+    "Payment Cutoff", "Receipt Status", "Receipt Available At", "Priority",
+]
+OPENING_CASH_FIELDS = ["Entity", "Currency", "Opening Cash"]
+CONFIRMED_RECEIPT_STATUSES = {"SETTLED", "CONFIRMED", "RECEIVED"}
+
+
+def analyze_settlement_receipt_liquidity(obligations: pd.DataFrame,
+                                         opening_cash: pd.DataFrame) -> dict:
+    """Sequence settlement cash by timestamp; pending receipts never fund payments."""
+    df = _required(obligations, RECEIPT_FIELDS, "Settlement receipt liquidity")
+    cash = _required(opening_cash, OPENING_CASH_FIELDS, "Opening cash balances")
+    _ids(df, ["Obligation ID", "Entity", "Currency", "Counterparty", "Direction", "Receipt Status"],
+         "Settlement receipt liquidity")
+    _ids(cash, ["Entity", "Currency"], "Opening cash balances")
+    if df["Obligation ID"].duplicated().any() or cash.duplicated(["Entity", "Currency"]).any():
+        raise ValueError("Obligation IDs and entity/currency opening cash keys must be unique.")
+    if not df["Direction"].isin(["PAY", "RECEIVE"]).all():
+        raise ValueError("Direction must be PAY or RECEIVE.")
+    df["Amount"] = pd.to_numeric(df["Amount"], errors="coerce")
+    cash["Opening Cash"] = pd.to_numeric(cash["Opening Cash"], errors="coerce")
+    if not np.isfinite(df["Amount"].to_numpy(float)).all() or not np.isfinite(cash["Opening Cash"].to_numpy(float)).all():
+        raise ValueError("Amounts and opening cash must be finite.")
+    if (df["Amount"] < 0).any() or (cash["Opening Cash"] < 0).any():
+        raise ValueError("Amounts and opening cash must be non-negative.")
+    df["Payment Cutoff"] = pd.to_datetime(df["Payment Cutoff"], errors="coerce")
+    df["Receipt Available At"] = pd.to_datetime(df["Receipt Available At"], errors="coerce")
+    if df[["Payment Cutoff", "Receipt Available At"]].isna().any().any():
+        raise ValueError("Payment cutoffs and receipt availability timestamps must be valid.")
+    df["Priority"] = pd.to_numeric(df["Priority"], errors="coerce")
+    if not np.isfinite(df["Priority"].to_numpy(float)).all() or (df["Priority"] < 0).any():
+        raise ValueError("Priority must be finite and non-negative.")
+    cash_keys = set(map(tuple, cash[["Entity", "Currency"]].to_numpy()))
+    obligation_keys = set(map(tuple, df[["Entity", "Currency"]].drop_duplicates().to_numpy()))
+    if not obligation_keys.issubset(cash_keys):
+        raise ValueError("Every obligation entity/currency pair requires an opening cash balance.")
+    df["Receipt Confirmed"] = df["Receipt Status"].isin(CONFIRMED_RECEIPT_STATUSES)
+    df["Event Timestamp"] = np.where(
+        df["Direction"].eq("PAY"), df["Payment Cutoff"], df["Receipt Available At"]
+    )
+    df["Event Timestamp"] = pd.to_datetime(df["Event Timestamp"], errors="coerce")
+    df["Cash Impact"] = np.where(
+        df["Direction"].eq("RECEIVE") & df["Receipt Confirmed"], df["Amount"],
+        np.where(df["Direction"].eq("PAY"), -df["Amount"], 0.0)
+    )
+    df["Receipt Excluded"] = df["Direction"].eq("RECEIVE") & ~df["Receipt Confirmed"]
+    df = df.sort_values(["Entity", "Currency", "Event Timestamp", "Priority", "Obligation ID"],
+                        kind="stable").reset_index(drop=True)
+    df = df.merge(cash, on=["Entity", "Currency"], how="left", validate="many_to_one")
+    df["Closing Cash"] = df["Opening Cash"] + df.groupby(["Entity", "Currency"])["Cash Impact"].cumsum()
+    df["Funding Shortfall"] = (-df["Closing Cash"]).clip(lower=0.0)
+    df["Cash Event Type"] = np.select(
+        [df["Direction"].eq("PAY"), df["Receipt Confirmed"]],
+        ["PAYMENT", "CONFIRMED RECEIPT"], default="PENDING RECEIPT - EXCLUDED"
+    )
+    summary = df.groupby(["Entity", "Currency"], as_index=False, sort=True).agg(
+        **{
+            "Opening Cash": ("Opening Cash", "first"),
+            "Ending Cash": ("Closing Cash", "last"),
+            "Minimum Intraday Cash": ("Closing Cash", "min"),
+            "Peak Funding Shortfall": ("Funding Shortfall", "max"),
+            "Confirmed Receipts": ("Cash Impact", lambda x: float(x[x > 0].sum())),
+            "Pending Receipts Excluded": ("Amount", lambda x: float(x[df.loc[x.index, "Receipt Excluded"]].sum())),
+            "Payments": ("Amount", lambda x: float(x[df.loc[x.index, "Direction"].eq("PAY")].sum())),
+            "Pending Receipt Count": ("Receipt Excluded", "sum"),
+        }
+    )
+    numeric = ["Opening Cash", "Ending Cash", "Minimum Intraday Cash", "Peak Funding Shortfall",
+               "Confirmed Receipts", "Pending Receipts Excluded", "Payments"]
+    if not np.isfinite(summary[numeric].to_numpy(float)).all() or not np.isfinite(df["Closing Cash"].to_numpy(float)).all():
+        raise ValueError("Settlement liquidity aggregation overflowed.")
+    return {
+        "events": df, "summary": summary,
+        "total_peak_funding_shortfall": float(summary["Peak Funding Shortfall"].sum()),
+        "pending_receipt_count": int(df["Receipt Excluded"].sum()),
+        "confirmed_receipt_count": int((df["Direction"].eq("RECEIVE") & df["Receipt Confirmed"]).sum()),
+        "methodology": "Only receipts marked SETTLED, CONFIRMED or RECEIVED are credited, and only at Receipt Available At. Pending/forecast receipts are excluded from available cash. No cross-entity or cross-currency pooling."
+    }
+
+
 def collateral_settlement_control_page() -> None:
     st.title("Collateral Reconciliation, Margin Dispute & Settlement Optimization")
     st.caption("Three controls: reconcile expected vs custodian collateral, manage margin disputes and prioritize settlement obligations. User-provided data only; legal netting requires explicit confirmation.")
-    t1,t2,t3=st.tabs(["Collateral Reconciliation","Margin Disputes","Settlement Queue"])
+    t1,t2,t3,t4=st.tabs(["Collateral Reconciliation","Margin Disputes","Settlement Queue","Receipt-Confirmed Liquidity"])
     with t1:
         exp=pd.DataFrame([{"Allocation Ref":"ALLOC-001","Entity":"FUND-A","Currency":"USD","Counterparty":"BANK-A","Asset ID":"UST-01","Allocated Credit":490000,"Value Date":"2026-12-15"}])
         act=pd.DataFrame([{"Allocation Ref":"ALLOC-001","Entity":"FUND-A","Currency":"USD","Counterparty":"BANK-A","Asset ID":"UST-01","Received Credit":490000,"Value Date":"2026-12-15","Settlement Status":"SETTLED"}])
@@ -245,4 +327,28 @@ def collateral_settlement_control_page() -> None:
                 a,b,c,d=st.columns(4);a.metric("Gross pay",f'{r["total_gross_pay"]:,.2f}');b.metric("Net pay",f'{r["total_net_pay"]:,.2f}');c.metric("Gross-to-net reduction",f'{r["gross_to_net_reduction"]:,.2f}');d.metric("Funding shortfall",f'{r["total_funding_shortfall"]:,.2f}')
                 st.dataframe(r["queue"],use_container_width=True,hide_index=True)
                 st.download_button("Export settlement priority queue",r["queue"].to_csv(index=False).encode(),"ulil_settlement_priority_queue.csv","text/csv")
+            except (ValueError,TypeError,KeyError) as exc: st.error(str(exc))
+
+    with t4:
+        receipt_rows=pd.DataFrame([
+            {"Obligation ID":"PAY-01","Entity":"FUND-A","Currency":"USD","Counterparty":"BANK-A","Direction":"PAY","Amount":80000,"Payment Cutoff":"2026-12-15 12:00","Receipt Status":"N/A","Receipt Available At":"2026-12-15 12:00","Priority":1},
+            {"Obligation ID":"REC-01","Entity":"FUND-A","Currency":"USD","Counterparty":"BANK-B","Direction":"RECEIVE","Amount":50000,"Payment Cutoff":"2026-12-15 13:00","Receipt Status":"CONFIRMED","Receipt Available At":"2026-12-15 11:00","Priority":1},
+            {"Obligation ID":"REC-02","Entity":"FUND-A","Currency":"USD","Counterparty":"BANK-C","Direction":"RECEIVE","Amount":40000,"Payment Cutoff":"2026-12-15 15:00","Receipt Status":"PENDING","Receipt Available At":"2026-12-15 10:00","Priority":2},
+        ])
+        opening=pd.DataFrame([{"Entity":"FUND-A","Currency":"USD","Opening Cash":60000}])
+        st.download_button("Download receipt liquidity template",receipt_rows.to_csv(index=False).encode(),"ulil_settlement_receipt_liquidity_template.csv","text/csv")
+        st.download_button("Download opening cash template",opening.to_csv(index=False).encode(),"ulil_settlement_receipt_opening_cash_template.csv","text/csv")
+        ru=st.file_uploader("Upload settlement obligations with receipt status",type=["csv"],key="ulil_receipt_liquidity_events")
+        ro=st.file_uploader("Upload opening cash balances",type=["csv"],key="ulil_receipt_liquidity_opening")
+        if st.button("RUN RECEIPT-CONFIRMED LIQUIDITY",key="ulil_run_receipt_liquidity"):
+            try:
+                r=analyze_settlement_receipt_liquidity(pd.read_csv(ru) if ru else receipt_rows,pd.read_csv(ro) if ro else opening)
+                a,b,c=st.columns(3)
+                a.metric("Peak funding shortfall",f'{r["total_peak_funding_shortfall"]:,.2f}')
+                b.metric("Confirmed receipts",r["confirmed_receipt_count"])
+                c.metric("Pending receipts excluded",r["pending_receipt_count"])
+                st.dataframe(r["summary"],use_container_width=True,hide_index=True)
+                st.dataframe(r["events"],use_container_width=True,hide_index=True)
+                st.caption(r["methodology"])
+                st.download_button("Export receipt-confirmed cash ladder",r["events"].to_csv(index=False).encode(),"ulil_receipt_confirmed_cash_ladder.csv","text/csv")
             except (ValueError,TypeError,KeyError) as exc: st.error(str(exc))
