@@ -18,6 +18,7 @@ from streamlit_app.settlement_custody import (
     analyze_credit_portfolio_stress,
     analyze_sector_credit_contagion,
     analyze_credit_early_warning,
+    analyze_institutional_credit_dashboard,
     analyze_wrong_way_risk,
 )
 
@@ -508,6 +509,43 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         history=pd.DataFrame([{"Snapshot Date":"2026-12-15","Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Rating":"AAA","EAD":100}])
         with self.assertRaisesRegex(ValueError,"two distinct"):
             analyze_credit_early_warning(history,matrix)
+
+
+    def test_institutional_credit_dashboard_consolidates_currency_metrics(self):
+        transitions=pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":98},
+            {"From Rating":"AAA","To Rating":"D","Count":2},
+            {"From Rating":"BBB","To Rating":"BBB","Count":90},
+            {"From Rating":"BBB","To Rating":"D","Count":10},
+            {"From Rating":"D","To Rating":"D","Count":100},
+        ])
+        matrix=analyze_credit_rating_migration(transitions,rating_order=("AAA","BBB","D"))["transition_matrix"]
+        portfolio=pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Current Rating":"BBB","EAD":1000,"LGD (%)":40},
+            {"Counterparty":"BANK-B","Currency":"IDR","Sector":"ENERGY","Current Rating":"AAA","EAD":500,"LGD (%)":50},
+        ])
+        result=analyze_institutional_credit_dashboard(portfolio,matrix,sector_shock_pp=2,default_stress_multiplier=2)
+        row=result["currency_dashboard"].loc[result["currency_dashboard"]["Currency"].eq("IDR")].iloc[0]
+        self.assertAlmostEqual(row["Total EAD"],1500)
+        self.assertAlmostEqual(row["Counterparty HHI"],(1000/1500)**2*10000+(500/1500)**2*10000)
+        self.assertIn("Sector HHI",result["currency_dashboard"].columns)
+        self.assertEqual(len(result["counterparty_concentration"]),2)
+
+    def test_institutional_credit_dashboard_optional_watchlist(self):
+        transitions=pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":99},
+            {"From Rating":"AAA","To Rating":"D","Count":1},
+            {"From Rating":"D","To Rating":"D","Count":100},
+        ])
+        matrix=analyze_credit_rating_migration(transitions,rating_order=("AAA","D"))["transition_matrix"]
+        portfolio=pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Current Rating":"AAA","EAD":100,"LGD (%)":40}])
+        history=pd.DataFrame([
+            {"Snapshot Date":"2026-11-30","Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Rating":"AAA","EAD":100},
+            {"Snapshot Date":"2026-12-15","Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Rating":"AAA","EAD":110},
+        ])
+        result=analyze_institutional_credit_dashboard(portfolio,matrix,history=history)
+        self.assertIsNotNone(result["early_warning"])
+        self.assertEqual(len(result["early_warning"]["watchlist"]),1)
 
 
 if __name__ == "__main__":
