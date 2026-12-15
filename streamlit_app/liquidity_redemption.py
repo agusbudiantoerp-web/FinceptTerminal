@@ -267,10 +267,11 @@ def liquidity_redemption_page() -> None:
     st.subheader("Liquidity-Adjusted VaR & Expected Shortfall")
     st.caption("Optional historical return series matched to holdings symbols. Historical tail loss is augmented by modeled spread/impact cost; funding gaps are shown separately.")
     returns_upload = st.file_uploader("Upload historical asset returns CSV (Date + one column per holding symbol)", type=["csv"], key="ulil_lvar_returns")
+    confidence_level = st.slider("Historical tail confidence (%)", 90.0, 99.9, 95.0, 0.1, key="ulil_lvar_confidence") / 100.0
     if returns_upload is not None:
         try:
             lvar = calculate_liquidity_adjusted_var(
-                pd.read_csv(returns_upload), holdings, 0.95, participation,
+                pd.read_csv(returns_upload), holdings, confidence_level, participation,
                 volume_factor, spread_mult, impact_bps, horizon
             )
             m = st.columns(4)
@@ -278,9 +279,13 @@ def liquidity_redemption_page() -> None:
             m[1].metric("Liquidity-adjusted VaR", f"{lvar['liquidity_adjusted_var_pct']:.2%}")
             m[2].metric("Historical ES", f"{lvar['historical_es_pct']:.2%}")
             m[3].metric("Liquidity-adjusted ES", f"{lvar['liquidity_adjusted_es_pct']:.2%}")
-            st.caption(f"VaR liquidation cost {lvar['liquidation_cost_on_var']:,.0f} · VaR liquidation funding gap {lvar['var_liquidation_funding_gap']:,.0f} · {lvar['observations']} observations.")
+            st.caption(f"Confidence {confidence_level:.1%} · {lvar['observations']} complete observations · VaR liquidation cost {lvar['liquidation_cost_on_var']:,.0f} · VaR funding gap {lvar['var_liquidation_funding_gap']:,.0f} · ES funding gap {lvar['es_liquidation_funding_gap']:,.0f}.")
+            st.markdown("**VaR liquidation plan**")
             st.dataframe(lvar["var_liquidation_plan"], use_container_width=True, hide_index=True)
             st.download_button("Export liquidity-adjusted VaR plan", lvar["var_liquidation_plan"].to_csv(index=False).encode("utf-8"), "ulil_liquidity_adjusted_var_plan.csv", "text/csv")
+            st.markdown("**Expected Shortfall liquidation plan**")
+            st.dataframe(lvar["es_liquidation_plan"], use_container_width=True, hide_index=True)
+            st.download_button("Export liquidity-adjusted ES plan", lvar["es_liquidation_plan"].to_csv(index=False).encode("utf-8"), "ulil_liquidity_adjusted_es_plan.csv", "text/csv")
         except (ValueError, TypeError, KeyError, pd.errors.ParserError) as exc:
             st.error(f"Liquidity-adjusted VaR: {exc}")
     st.caption("Cost estimate = half-spread × widening multiplier + square-root participation impact coefficient. ADV and spreads are user inputs; taxes, commissions, market gaps, price limits, settlement calendars and correlated selling pressure are not modeled.")
