@@ -162,3 +162,11 @@ def environmental_performance_page() -> None:
         st.download_button("Export carbon transition scenarios", scenario_result.to_csv(index=False).encode("utf-8"), "ulil_carbon_transition_scenarios.csv", "text/csv")
     except Exception as exc:
         st.error(f"Carbon scenario validation failed: {exc}")
+    st.subheader("Facility emissions & resource trend")
+    st.caption("Period changes compare consecutive uploaded observations per facility. No missing periods are interpolated; percentage changes from a zero baseline remain unavailable.")
+    try:
+        trend = build_environmental_trend(result)
+        st.dataframe(trend, use_container_width=True, hide_index=True)
+        st.download_button("Export environmental trend audit", trend.to_csv(index=False).encode("utf-8"), "ulil_environmental_trend.csv", "text/csv")
+    except Exception as exc:
+        st.error(f"Environmental trend validation failed: {exc}")
