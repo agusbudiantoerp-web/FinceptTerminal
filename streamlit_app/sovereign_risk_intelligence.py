@@ -552,6 +552,17 @@ def sovereign_risk_page():
             st.download_button("EXPORT REPRICING SENSITIVITY CSV",
                                repricing.to_csv(index=False).encode("utf-8"),
                                "sovereign_refinancing_rate_sensitivity.csv", "text/csv")
+
+            if "Creditor Type" in pd.read_csv(maturity_upload, nrows=0).columns:
+                st.markdown("**Creditor concentration by currency**")
+                creditor_profile = build_sovereign_creditor_concentration(
+                    pd.read_csv(maturity_upload), maturity_as_of
+                )
+                st.caption("Creditor shares and HHI are calculated separately within each currency. HHI is based on the uploaded creditor-type categories, not beneficial-owner identities.")
+                st.dataframe(creditor_profile, use_container_width=True, hide_index=True)
+                st.download_button("EXPORT CREDITOR CONCENTRATION CSV",
+                                   creditor_profile.to_csv(index=False).encode("utf-8"),
+                                   "sovereign_creditor_concentration.csv", "text/csv")
         except (TypeError, ValueError, KeyError) as exc:
             st.error(f"Redemption wall input error: {exc}")
 
@@ -645,6 +656,63 @@ def build_sovereign_debt_redemption_wall(instruments, as_of):
     return schedule, summary
 
 
+
+
+def build_sovereign_creditor_concentration(instruments, as_of):
+    """Summarize creditor concentration and maturity exposure within each currency."""
+    required = {"Instrument", "Currency", "Principal", "Maturity Date", "Coupon Type", "Creditor Type"}
+    if not isinstance(instruments, pd.DataFrame):
+        raise TypeError("instruments must be a pandas DataFrame.")
+    if instruments.empty:
+        raise ValueError("Instrument data cannot be empty.")
+    missing = required.difference(instruments.columns)
+    if missing:
+        raise ValueError("Instrument data missing: " + ", ".join(sorted(missing)))
+    if isinstance(as_of, bool):
+        raise ValueError("as_of must be a valid date.")
+    valuation_date = pd.to_datetime(as_of, errors="coerce")
+    if pd.isna(valuation_date):
+        raise ValueError("as_of must be a valid date.")
+    valuation_date = pd.Timestamp(valuation_date).normalize()
+    frame = instruments[list(required)].copy()
+    for column in ("Instrument", "Currency", "Coupon Type", "Creditor Type"):
+        frame[column] = frame[column].astype("string").str.strip()
+        if frame[column].isna().any() or frame[column].eq("").any():
+            raise ValueError(f"{column} must be populated.")
+    if frame["Instrument"].duplicated().any():
+        raise ValueError("Instrument identifiers must be unique.")
+    if frame["Principal"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Principal must be finite and positive.")
+    principal = pd.to_numeric(frame["Principal"], errors="coerce")
+    if principal.isna().any() or not np.isfinite(principal.to_numpy(dtype=float)).all() or (principal <= 0).any():
+        raise ValueError("Principal must be finite and positive.")
+    frame["Principal"] = principal.astype(float)
+    frame["Maturity Date"] = pd.to_datetime(frame["Maturity Date"], errors="coerce")
+    if frame["Maturity Date"].isna().any():
+        raise ValueError("Maturity Date must contain valid dates.")
+    frame["Days to Maturity"] = (frame["Maturity Date"].dt.normalize() - valuation_date).dt.days
+    if (frame["Days to Maturity"] < 0).any():
+        raise ValueError("Maturity dates cannot precede the valuation date.")
+    frame["Coupon Type"] = frame["Coupon Type"].str.casefold()
+    if not frame["Coupon Type"].isin(["fixed", "floating"]).all():
+        raise ValueError("Coupon Type must be Fixed or Floating.")
+    currency_totals = frame.groupby("Currency")["Principal"].sum().to_dict()
+    grouped = frame.groupby(["Currency", "Creditor Type"], as_index=False).agg(
+        Principal=("Principal", "sum"),
+        Instruments=("Instrument", "count"),
+        Floating_principal=("Principal", lambda values: float(values[frame.loc[values.index, "Coupon Type"].eq("floating")].sum())),
+        Principal_days=("Principal", lambda values: float((values * frame.loc[values.index, "Days to Maturity"]).sum())),
+    )
+    grouped = grouped.rename(columns={"Floating_principal": "Floating-rate principal"})
+    grouped["Currency total principal"] = grouped["Currency"].map(currency_totals).astype(float)
+    grouped["Creditor share (%)"] = grouped["Principal"] / grouped["Currency total principal"] * 100.0
+    grouped["Floating-rate share (%)"] = grouped["Floating-rate principal"] / grouped["Principal"] * 100.0
+    grouped["Weighted average days to maturity"] = grouped["Principal_days"] / grouped["Principal"]
+    hhi = grouped.assign(_share_sq=grouped["Creditor share (%)"] ** 2).groupby("Currency")["_share_sq"].sum()
+    grouped["Creditor concentration HHI"] = grouped["Currency"].map(hhi).astype(float)
+    return grouped.drop(columns=["Principal_days"]).sort_values(
+        ["Currency", "Principal"], ascending=[True, False]
+    ).reset_index(drop=True)
 
 def build_sovereign_refinancing_rate_sensitivity(instruments, as_of, shock_bps, years=10):
     """Estimate currency-separated annual interest run-rate after rate shocks.
