@@ -1129,6 +1129,12 @@
       "category": "Treasury & Funding",
       "status": "partial",
       "scope": "Position-level currency-specific indicative LCR and NSFR; Level 1/2A/2B HQLA classification and haircuts; configurable Level 2 and Level 2B caps; 30-day cash outflow/inflow factors with 75% inflow cap; user-supplied ASF/RSF factors; eligibility validation, currency silos, ratio dashboard and CSV exports. Management analytics only, not regulatory reporting or local supervisory eligibility determination; no live bank data or regulatory filing."
+    },
+    {
+      "name": "Deposit Beta & Customer Pricing Margin Analytics",
+      "category": "Treasury & Funding",
+      "status": "partial",
+      "scope": "Deposit product and customer-segment register with current/previous administered rates and benchmark snapshots; observed deposit beta with configurable floor/cap, all-in deposit funding cost from liquidity/reserve/servicing add-ons, asset-yield net interest margin and annual contribution, reset calendar, currency-separated segment economics, parallel benchmark shock scenarios, input validation and CSV templates/exports. User-supplied snapshot analytics only; no calibrated behavioral deposit decay, customer-level profitability, live pricing, external benchmark verification, regulatory IRRBB determination or automated pricing execution."
     }
   ]
 }
