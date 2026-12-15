@@ -12,6 +12,8 @@ from streamlit_app.settlement_custody import (
     analyze_counterparty_settlement_exposure,
     analyze_counterparty_credit_stress,
     analyze_counterparty_cva,
+    analyze_counterparty_portfolio_risk,
+    analyze_wrong_way_risk,
 )
 
 
@@ -284,6 +286,50 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         ])
         with self.assertRaisesRegex(ValueError, "overflowed"):
             analyze_counterparty_cva(data)
+
+
+    def test_counterparty_portfolio_concentration_and_simulation_are_reproducible(self):
+        data = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","EAD":800,"PD (%)":20,"LGD (%)":50,"Maturity (Years)":1,"Discount Rate (%)":5},
+            {"Counterparty":"BANK-B","Currency":"IDR","EAD":200,"PD (%)":10,"LGD (%)":40,"Maturity (Years)":1,"Discount Rate (%)":5},
+            {"Counterparty":"BANK-C","Currency":"USD","EAD":500,"PD (%)":5,"LGD (%)":30,"Maturity (Years)":1,"Discount Rate (%)":5},
+        ])
+        a = analyze_counterparty_portfolio_risk(data, simulations=2000, seed=7)
+        b = analyze_counterparty_portfolio_risk(data, simulations=2000, seed=7)
+        idr = a["concentration"].query("Currency == 'IDR'").iloc[0]
+        self.assertAlmostEqual(idr["HHI"], 6800.0)
+        self.assertAlmostEqual(idr["Largest Counterparty Share %"], 80.0)
+        self.assertEqual(a["simulation"], b["simulation"])
+        self.assertGreaterEqual(a["simulation"]["expected_shortfall"], a["simulation"]["var"])
+
+    def test_counterparty_portfolio_rejects_invalid_simulation_controls(self):
+        data = pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","EAD":100,"PD (%)":2,"LGD (%)":40,"Maturity (Years)":1,"Discount Rate (%)":5}])
+        with self.assertRaisesRegex(ValueError, "between 100"):
+            analyze_counterparty_portfolio_risk(data, simulations=10)
+        with self.assertRaisesRegex(ValueError, "Seed"):
+            analyze_counterparty_portfolio_risk(data, seed=-1)
+
+    def test_wrong_way_risk_detects_exposure_rising_with_adverse_factor_moves(self):
+        data = pd.DataFrame([
+            {"Date":f"2026-01-{i:02d}","Counterparty":"BANK-A","Currency":"USD","Exposure":100+i*10,
+             "Market Factor":"EQUITY","Factor Return":-i/100}
+            for i in range(1, 8)
+        ])
+        result = analyze_wrong_way_risk(data)
+        row = result["detail"].iloc[0]
+        self.assertEqual(row["Diagnostic"], "POTENTIAL_WRONG_WAY")
+        self.assertAlmostEqual(row["Pearson Exposure vs Adverse Move"], 1.0)
+        self.assertEqual(result["potential_wrong_way_count"], 1)
+
+    def test_wrong_way_risk_flags_insufficient_history_and_rejects_duplicate_dates(self):
+        data = pd.DataFrame([
+            {"Date":f"2026-01-0{i}","Counterparty":"BANK-A","Currency":"USD","Exposure":100+i,
+             "Market Factor":"RATES","Factor Return":i/100}
+            for i in range(1, 5)
+        ])
+        self.assertEqual(analyze_wrong_way_risk(data)["detail"].iloc[0]["Diagnostic"], "INSUFFICIENT_HISTORY")
+        with self.assertRaisesRegex(ValueError, "must be unique"):
+            analyze_wrong_way_risk(pd.concat([data, data.iloc[[0]]], ignore_index=True))
 
 
 if __name__ == "__main__":
