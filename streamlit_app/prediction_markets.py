@@ -11,6 +11,48 @@ import streamlit as st
 GAMMA = "https://gamma-api.polymarket.com"
 
 
+def summarize_probability_quality(outcome_prices) -> dict:
+    """Describe outcome-price distribution without treating it as a calibrated forecast."""
+    if isinstance(outcome_prices, str):
+        try:
+            outcome_prices = json.loads(outcome_prices)
+        except (TypeError, ValueError):
+            raise ValueError("Outcome prices must be a numeric list or JSON list.")
+    if not isinstance(outcome_prices, (list, tuple)):
+        raise TypeError("Outcome prices must be a list or tuple.")
+    values = []
+    for value in outcome_prices:
+        if value is None or value == "":
+            continue
+        if isinstance(value, bool):
+            raise ValueError("Outcome probabilities cannot be booleans.")
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ValueError("Outcome probabilities must be numeric.")
+        if not pd.notna(number) or number < 0 or number > 1:
+            raise ValueError("Outcome probabilities must be finite and between zero and one.")
+        values.append(number)
+    if len(values) < 2:
+        return {"Outcome count": len(values), "Probability sum (%)": None,
+                "Probability entropy (bits)": None, "Probability HHI": None,
+                "Probability spread (pp)": None, "Probability quality": "Insufficient outcomes"}
+    total = sum(values)
+    if total <= 0:
+        return {"Outcome count": len(values), "Probability sum (%)": 0.0,
+                "Probability entropy (bits)": None, "Probability HHI": None,
+                "Probability spread (pp)": max(values) * 100,
+                "Probability quality": "Zero probability mass"}
+    import math
+    normalized = [value / total for value in values]
+    entropy = -sum(p * math.log2(p) for p in normalized if p > 0)
+    hhi = sum(p * p for p in normalized)
+    return {"Outcome count": len(values), "Probability sum (%)": total * 100,
+            "Probability entropy (bits)": entropy, "Probability HHI": hhi,
+            "Probability spread (pp)": (max(values) - min(values)) * 100,
+            "Probability quality": "Complete" if len(values) == len(outcome_prices) else "Partial"}
+
+
 @st.cache_data(ttl=120, show_spinner=False)
 def load_polymarket_markets(limit: int = 100) -> pd.DataFrame:
     response = requests.get(
@@ -51,6 +93,7 @@ def load_polymarket_markets(limit: int = 100) -> pd.DataFrame:
             "Category": item.get("category") or "Unclassified",
             "Outcomes": " | ".join(str(x) for x in outcomes) if isinstance(outcomes, list) else "",
             "Outcome probabilities (%)": " | ".join(f"{x:.1f}" if x is not None else "—" for x in probabilities),
+            **summarize_probability_quality(prices if isinstance(prices, list) else []),
             "24h volume (USD)": volume,
             "Liquidity (USD)": liquidity,
             "End date": item.get("endDate") or "",
