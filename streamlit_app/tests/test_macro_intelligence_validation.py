@@ -172,8 +172,8 @@ class MacroIntelligenceValidationTests(unittest.TestCase):
             {"Country": "Indonesia", "Indicator": "GDP growth (%)", "Year": 2023, "Value": 4.0},
             {"Country": "Indonesia", "Indicator": "GDP growth (%)", "Year": 2024, "Value": 5.0},
         ])
-        panel.loc[0, "Value"] = True
         panel["Value"] = panel["Value"].astype(object)
+        panel.loc[0, "Value"] = True
         with self.assertRaisesRegex(ValueError, "boolean"):
             build_growth_inflation_regimes(panel)
         panel.loc[0, "Value"] = 4.0
@@ -185,7 +185,7 @@ class MacroIntelligenceValidationTests(unittest.TestCase):
         import numpy as np
         from streamlit_app.macro_intelligence import build_growth_inflation_regimes
         with self.assertRaisesRegex(ValueError, "threshold"):
-            build_growth_inflation_regimes(pd.DataFrame(), np.bool_(True))
+            build_growth_inflation_regimes(pd.DataFrame([{"Country": "Indonesia", "Indicator": "GDP growth (%)", "Year": 2024, "Value": 5.0}]), np.bool_(True))
 
 if __name__ == "__main__":
     unittest.main()
