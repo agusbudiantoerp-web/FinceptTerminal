@@ -474,6 +474,68 @@ def summarize_execution_timing(fills: pd.DataFrame, bucket: str = "Hour") -> pd.
     return result
 
 
+
+def validate_pretrade_orders(orders: pd.DataFrame, max_order_notional: float = 1_000_000_000,
+                             price_collar_bps: float = 500.0) -> pd.DataFrame:
+    """Apply transparent, local pre-trade controls to an uploaded parent-order blotter."""
+    if not isinstance(orders, pd.DataFrame) or orders.empty:
+        raise ValueError("A non-empty parent-order blotter is required.")
+    required = {"OrderID", "Symbol", "Side", "Quantity", "ReferencePrice", "LimitPrice"}
+    missing = required.difference(orders.columns)
+    if missing:
+        raise ValueError("Pre-trade blotter missing columns: " + ", ".join(sorted(missing)))
+    if orders[list(required)].isna().any().any():
+        raise ValueError("Pre-trade order identifiers, side, quantity and prices must be populated.")
+    frame = orders.copy()
+    for col in ("OrderID", "Symbol", "Side"):
+        frame[col] = frame[col].astype(str).str.strip()
+    frame["Symbol"] = frame["Symbol"].str.upper()
+    frame["Side"] = frame["Side"].str.upper()
+    if (frame["OrderID"].eq("") | frame["Symbol"].eq("")).any():
+        raise ValueError("OrderID and Symbol must be non-empty.")
+    if frame["OrderID"].duplicated().any():
+        raise ValueError("OrderID values must be unique in the parent-order blotter.")
+    if not frame["Side"].isin(["BUY", "SELL"]).all():
+        raise ValueError("Side must be BUY or SELL.")
+    raw = frame[["Quantity", "ReferencePrice", "LimitPrice"]].to_numpy(dtype=object)
+    if any(isinstance(v, (bool, np.bool_)) for row in raw for v in row):
+        raise ValueError("Pre-trade numeric values cannot be boolean.")
+    for col in ("Quantity", "ReferencePrice", "LimitPrice"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    values = frame[["Quantity", "ReferencePrice", "LimitPrice"]].to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (frame[["Quantity", "ReferencePrice", "LimitPrice"]] <= 0).any().any():
+        raise ValueError("Quantity and order prices must be finite and positive.")
+    max_notional = _numeric_parameter(max_order_notional, "Maximum order notional")
+    collar = _numeric_parameter(price_collar_bps, "Price collar")
+    if max_notional <= 0 or collar < 0:
+        raise ValueError("Maximum order notional must be positive and price collar non-negative.")
+    frame["Estimated Notional"] = frame["Quantity"] * frame["ReferencePrice"]
+    if not np.isfinite(frame["Estimated Notional"].to_numpy(dtype=float)).all():
+        raise ValueError("Estimated order notional overflowed.")
+    frame["Limit Deviation (bps)"] = (
+        (frame["LimitPrice"] / frame["ReferencePrice"] - 1.0)
+        * np.where(frame["Side"].eq("BUY"), 1.0, -1.0) * 10000.0
+    )
+    if not np.isfinite(frame["Limit Deviation (bps)"].to_numpy(dtype=float)).all():
+        raise ValueError("Limit-price deviation is non-finite.")
+    frame["Notional Check"] = np.where(frame["Estimated Notional"] <= max_notional, "PASS", "BLOCK")
+    frame["Price Collar Check"] = np.where(
+        frame["Limit Deviation (bps)"].abs() <= collar, "PASS", "BLOCK"
+    )
+    frame["Pre-trade Status"] = np.where(
+        (frame["Notional Check"] == "PASS") & (frame["Price Collar Check"] == "PASS"),
+        "APPROVED FOR REVIEW", "BLOCKED"
+    )
+    frame["Control Reasons"] = frame.apply(
+        lambda row: "; ".join(
+            reason for condition, reason in (
+                (row["Notional Check"] != "PASS", "ORDER_NOTIONAL_LIMIT"),
+                (row["Price Collar Check"] != "PASS", "PRICE_COLLAR_BREACH"),
+            ) if condition
+        ) or "NONE", axis=1
+    )
+    return frame
+
 def build_rebalance_execution_preview(rebalance_result: dict) -> pd.DataFrame:
     """Convert a rebalancer result into a read-only, value-based execution preview."""
     if not isinstance(rebalance_result, dict) or not isinstance(rebalance_result.get("trades"), pd.DataFrame):
