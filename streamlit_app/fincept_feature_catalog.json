@@ -1045,6 +1045,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Bilateral lender and borrower balance confirmation against the internal intercompany loan ledger; explicit legal-entity identities, loan/agreement/currency/date matching; separate principal and accrued-interest tolerances; missing-side, non-confirmed and amount-break detection; exception queue, evidence references, CSV templates and audit exports. Uploaded-data reconciliation only; no external confirmation delivery/authentication, legal enforceability assessment, settlement, tax determination or accounting posting."
+    },
+    {
+      "name": "Intercompany Netting & Settlement Optimization",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Bilateral, same-currency intercompany obligation netting keyed by explicit debtor and creditor legal entities, netting set, agreement reference and due date; agreement effective-period, enforceability, legal, tax and active-status gates; gross reciprocal payable aggregation, net payer/receiver determination, proposal-only settlement output, obligation audit, exception queue and CSV templates/exports. User-supplied obligations and approval evidence only; no legal opinion, multilateral or cross-currency netting, tax determination, bank connectivity, payment execution or accounting posting."
     }
   ]
 }
