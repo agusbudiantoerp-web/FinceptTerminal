@@ -16,6 +16,7 @@ from streamlit_app.settlement_custody import (
     analyze_correlated_default_risk,
     analyze_credit_rating_migration,
     analyze_credit_portfolio_stress,
+    analyze_sector_credit_contagion,
     analyze_wrong_way_risk,
 )
 
