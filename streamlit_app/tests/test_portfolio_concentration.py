@@ -297,3 +297,34 @@ class ConcentrationLimitMonitorTests(unittest.TestCase):
         })
         with self.assertRaises(ValueError):
             evaluate_concentration_history_limits(frame, {})
+
+    def test_deleveraging_reports_reallocation_and_external_capital(self):
+        from streamlit_app.portfolio_concentration import calculate_concentration_deleveraging
+        report = calculate_concentration_deleveraging(
+            self.result, {"top1_weight": 40, "sector": 50, "top5_weight": 100}
+        )
+        top1 = report.loc[report["Metric"].eq("Top 1 holdings")].iloc[0]
+        sector = report.loc[report["Metric"].eq("Maximum Sector weight")].iloc[0]
+        top5 = report.loc[report["Metric"].eq("Top 5 holdings")].iloc[0]
+        self.assertAlmostEqual(top1["Required Reallocation"], 10.0)
+        self.assertAlmostEqual(top1["Required External Capital"], 25.0)
+        self.assertAlmostEqual(sector["Current Weight %"], 65.0)
+        self.assertAlmostEqual(sector["Required Reallocation"], 15.0)
+        self.assertAlmostEqual(sector["Required External Capital"], 30.0)
+        self.assertEqual(top5["Status"], "WITHIN LIMIT")
+        self.assertAlmostEqual(top5["Required Reallocation"], 0.0)
+        self.assertAlmostEqual(top5["Required External Capital"], 0.0)
+
+    def test_deleveraging_zero_limit_requires_full_divestment(self):
+        from streamlit_app.portfolio_concentration import calculate_concentration_deleveraging
+        report = calculate_concentration_deleveraging(self.result, {"top1_weight": 0})
+        self.assertEqual(report.iloc[0]["Status"], "BREACH")
+        self.assertAlmostEqual(report.iloc[0]["Required Reallocation"], 50.0)
+        self.assertTrue(np.isnan(report.iloc[0]["Required External Capital"]))
+
+    def test_deleveraging_rejects_invalid_limits(self):
+        from streamlit_app.portfolio_concentration import calculate_concentration_deleveraging
+        for invalid in (True, np.nan, np.inf, -1, 101, "bad"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    calculate_concentration_deleveraging(self.result, {"top1_weight": invalid})
