@@ -1039,6 +1039,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Explicit intercompany loan register keyed by lender and borrower legal entities; agreement, currency, tenor, principal, benchmark and user-supplied arm's-length pricing range; legal/tax/treasury approval gates; dated principal repayment roll-forward; simple ACT/365 accrued-interest estimate; benchmark spread in basis points; loan-level and entity/currency funding summaries; payment evidence audit and CSV templates/exports. Indicative monitoring only: benchmark and pricing ranges are user inputs, not a transfer-pricing opinion; no compounding, tax-law validation, FX translation, loan booking, payment, cash transfer or accounting entry."
+    },
+    {
+      "name": "Intercompany Loan Balance Confirmation & Reconciliation",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Bilateral lender and borrower balance confirmation against the internal intercompany loan ledger; explicit legal-entity identities, loan/agreement/currency/date matching; separate principal and accrued-interest tolerances; missing-side, non-confirmed and amount-break detection; exception queue, evidence references, CSV templates and audit exports. Uploaded-data reconciliation only; no external confirmation delivery/authentication, legal enforceability assessment, settlement, tax determination or accounting posting."
     }
   ]
 }
