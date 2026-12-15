@@ -104,7 +104,7 @@ def analyze_payment_repair_cases(cases, events=None, as_of=None):
         is_overdue = current > due.iloc[idx] and state not in TERMINAL and state != "CANCELLED"
         enriched.append({**case.to_dict(), "Current State": state, "SLA Overdue": bool(is_overdue), "Hours to SLA": round((due.iloc[idx] - current).total_seconds()/3600, 2), "Approval Controls Passed": bool(approval_valid), "Actionable": bool(state == "RESUBMISSION_READY" and approval_valid)})
     result = pd.DataFrame(enriched)
-    summary = result.groupby(["Entity", "Currency", "Priority", "Current State"], dropna=False).agg(Case Count=("Case ID", "count"), Open Amount=("Amount", "sum"), SLA Overdue=("SLA Overdue", "sum")).reset_index()
+    summary = result.groupby(["Entity", "Currency", "Priority", "Current State"], dropna=False).agg(**{"Case Count": ("Case ID", "count"), "Open Amount": ("Amount", "sum"), "SLA Overdue": ("SLA Overdue", "sum")}).reset_index()
     return {"cases": result, "event_audit": pd.DataFrame(audit_rows, columns=["Case ID", "Event ID", "Control Result", "Detail"]), "summary": summary}
 
 
