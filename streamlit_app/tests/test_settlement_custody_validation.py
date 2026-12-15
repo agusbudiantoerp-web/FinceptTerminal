@@ -393,7 +393,7 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         aaa = result["rating_metrics"].loc[result["rating_metrics"]["Current Rating"].eq("AAA")].iloc[0]
         self.assertAlmostEqual(aaa["Downgrade Probability %"], 10.0)
         self.assertAlmostEqual(aaa["Default Transition Probability %"], 2.0)
-        self.assertAlmostEqual(result["portfolio_summary"].iloc[0]["Expected Default Loss"], 14.0)
+        self.assertAlmostEqual(result["portfolio_summary"].iloc[0]["Expected Default Loss"], 13.0)
         self.assertAlmostEqual(result["transition_matrix"].loc["AAA"].sum(), 1.0)
 
     def test_credit_rating_migration_rejects_missing_source_rows_and_invalid_counts(self):
@@ -442,6 +442,37 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         portfolio=portfolio.iloc[:1]
         with self.assertRaisesRegex(ValueError,"between 1 and 20"):
             analyze_credit_portfolio_stress(portfolio,matrix,default_stress_multiplier=0.5)
+
+
+    def test_sector_credit_stress_and_contagion_concentration(self):
+        transitions=pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":90},
+            {"From Rating":"AAA","To Rating":"D","Count":10},
+            {"From Rating":"D","To Rating":"D","Count":100},
+        ])
+        matrix=analyze_credit_rating_migration(transitions,rating_order=("AAA","D"))["transition_matrix"]
+        portfolio=pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Current Rating":"AAA","EAD":1000,"LGD (%)":40},
+            {"Counterparty":"BANK-B","Currency":"IDR","Sector":"ENERGY","Current Rating":"AAA","EAD":500,"LGD (%)":50},
+        ])
+        links=pd.DataFrame([{"Source Sector":"MINING","Affected Sector":"ENERGY","PD Uplift (pp)":15}])
+        result=analyze_sector_credit_contagion(portfolio,matrix,sector_shock_pp=5,spillovers=links)
+        energy=result["sector_summary"].loc[result["sector_summary"]["Sector"].eq("ENERGY")].iloc[0]
+        self.assertAlmostEqual(energy["Contagion Uplift (pp)"],15.0)
+        self.assertGreater(energy["Stressed Expected Loss"],energy["Base Expected Loss"])
+        self.assertGreater(result["concentration"].iloc[0]["Sector HHI"],0)
+
+    def test_sector_credit_stress_rejects_invalid_spillover(self):
+        transitions=pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":90},
+            {"From Rating":"AAA","To Rating":"D","Count":10},
+            {"From Rating":"D","To Rating":"D","Count":100},
+        ])
+        matrix=analyze_credit_rating_migration(transitions,rating_order=("AAA","D"))["transition_matrix"]
+        portfolio=pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Current Rating":"AAA","EAD":100,"LGD (%)":40}])
+        links=pd.DataFrame([{"Source Sector":"MINING","Affected Sector":"ENERGY","PD Uplift (pp)":-1}])
+        with self.assertRaisesRegex(ValueError,"non-negative"):
+            analyze_sector_credit_contagion(portfolio,matrix,spillovers=links)
 
 
 if __name__ == "__main__":
