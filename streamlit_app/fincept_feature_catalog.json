@@ -997,6 +997,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Exception case register with explicit payment/message/transaction references, entity, currency, counterparty, amount, priority, owner and SLA due time; case-state transition audit, maker-checker approval with separate proposer/approver and evidence reference, overdue queue, entity/currency/priority/state summaries and CSV templates/exports. Approved resubmission-ready cases are flagged for controlled downstream handling only; no payment repair writeback, transmission, retry or release."
+    },
+    {
+      "name": "Treasury Operations & Cash Position Control",
+      "category": "Treasury",
+      "status": "partial",
+      "scope": "Bank account register with explicit legal entity and currency ownership; account-level ledger/available/reserved balance integrity checks; active, inactive, blocked and closed account flags; dated inflow/outflow forecast with confirmed and settled cash flows separated from pending/forecast-only items; entity-by-currency cash summaries and CSV exports. User-uploaded data only; no live bank connectivity, automatic pooling, payment initiation, or settlement execution."
     }
   ]
 }
