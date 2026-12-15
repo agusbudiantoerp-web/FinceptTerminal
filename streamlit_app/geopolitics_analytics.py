@@ -169,6 +169,76 @@ def summarize_media_attention_trends(frame: pd.DataFrame, window_days: int = 7) 
         "prior_period": f"{prior_start.date()} to {(recent_start - pd.Timedelta(days=1)).date()}",
     }
 
+
+def cluster_cross_source_headlines(
+    frame: pd.DataFrame, similarity_threshold: float = 0.55
+) -> pd.DataFrame:
+    """Group near-duplicate headline titles across publishers; not event verification."""
+    if isinstance(similarity_threshold, bool) or not isinstance(similarity_threshold, (int, float)):
+        raise ValueError("Similarity threshold must be a number from 0.25 to 1.0.")
+    threshold = float(similarity_threshold)
+    if not 0.25 <= threshold <= 1.0:
+        raise ValueError("Similarity threshold must be from 0.25 to 1.0.")
+    articles = normalize_gdelt_articles(frame)
+    stop_words = {
+        "a", "an", "and", "are", "as", "at", "by", "for", "from", "in", "into",
+        "is", "of", "on", "or", "the", "to", "with", "after", "amid", "over",
+        "new", "says", "said", "update", "latest",
+    }
+
+    def tokens(title: object) -> set[str]:
+        import re
+        words = set(re.findall(r"[a-z0-9]+", str(title).casefold()))
+        return words - stop_words
+
+    records = []
+    for idx, row in articles.iterrows():
+        words = tokens(row["Title"])
+        if len(words) >= 3:
+            records.append((idx, row, words))
+    clusters: list[list[tuple]] = []
+    for record in records:
+        best_index, best_score = None, 0.0
+        for cluster_index, cluster in enumerate(clusters):
+            representative_words = cluster[0][2]
+            union = record[2] | representative_words
+            score = len(record[2] & representative_words) / len(union) if union else 0.0
+            if score > best_score:
+                best_index, best_score = cluster_index, score
+        if best_index is not None and best_score >= threshold:
+            clusters[best_index].append(record)
+        else:
+            clusters.append([record])
+
+    rows = []
+    for cluster_number, cluster in enumerate(clusters, start=1):
+        if len(cluster) < 2:
+            continue
+        members = pd.DataFrame([item[1] for item in cluster])
+        sources = sorted({value for value in members["Source"] if value})
+        countries = sorted({value for value in members["Country"] if value})
+        dates = members["Published"].dropna()
+        rows.append({
+            "Cluster": f"STORY-{cluster_number:03d}",
+            "Representative headline": str(cluster[0][1]["Title"]),
+            "Headlines": int(len(members)),
+            "Unique sources": int(len(sources)),
+            "Sources": ", ".join(sources),
+            "Publisher countries": ", ".join(countries),
+            "First published (UTC)": dates.min() if not dates.empty else pd.NaT,
+            "Last published (UTC)": dates.max() if not dates.empty else pd.NaT,
+            "Original URLs": " | ".join(members["URL"].tolist()),
+        })
+    columns = [
+        "Cluster", "Representative headline", "Headlines", "Unique sources",
+        "Sources", "Publisher countries", "First published (UTC)",
+        "Last published (UTC)", "Original URLs",
+    ]
+    return pd.DataFrame(rows, columns=columns).sort_values(
+        ["Unique sources", "Headlines", "Cluster"], ascending=[False, False, True]
+    ).reset_index(drop=True)
+
+
 def geopolitics_analytics_page(search_fn) -> None:
     st.title("GEOPOLITICS & MARITIME INTELLIGENCE")
     st.caption("GDELT open-source media discovery with transparent topic, country, source-diversity and publication-time diagnostics.")
@@ -218,7 +288,7 @@ def geopolitics_analytics_page(search_fn) -> None:
     d.metric("DATED HEADLINES", f"{result['dated_share_pct']:.1f}%")
     st.caption(f"Source concentration HHI: {result['source_hhi']:.0f} (descriptive media-source concentration, not market concentration or event severity).")
 
-    overview, trends, themes, geography, evidence = st.tabs(["Attention Overview", "Attention Shifts", "Topic Classification", "Countries & Sources", "Evidence Register"])
+    overview, trends, themes, geography, stories, evidence = st.tabs(["Attention Overview", "Attention Shifts", "Topic Classification", "Countries & Sources", "Cross-source Stories", "Evidence Register"])
     with overview:
         if not result["daily_counts"].empty:
             fig = px.line(result["daily_counts"], x="Date", y="Articles", markers=True, title="Headline publication volume by UTC date")
@@ -265,6 +335,20 @@ def geopolitics_analytics_page(search_fn) -> None:
         st.dataframe(result["country_topic_mix"], use_container_width=True, hide_index=True)
         st.download_button("EXPORT COUNTRY-TOPIC MATRIX CSV", result["country_topic_mix"].to_csv(index=False).encode("utf-8"),
                            "ulil_geopolitics_country_topic.csv", "text/csv", key="geo_country_topic_export")
+    with stories:
+        st.caption("Near-duplicate title matching groups similar headlines across publishers. It does not establish that reports describe the same verified event.")
+        similarity = st.slider("Minimum title similarity (Jaccard)", 0.25, 1.0, 0.55, 0.05, key="geo_story_similarity")
+        clusters = cluster_cross_source_headlines(raw, float(similarity))
+        if clusters.empty:
+            st.info("No cross-source headline clusters met the selected similarity threshold.")
+        else:
+            s1, s2, s3 = st.columns(3)
+            s1.metric("STORY CLUSTERS", f"{len(clusters):,}")
+            s2.metric("HEADLINES IN CLUSTERS", f"{int(clusters['Headlines'].sum()):,}")
+            s3.metric("MAXIMUM SOURCE COUNT", f"{int(clusters['Unique sources'].max()):,}")
+            st.dataframe(clusters.drop(columns=["Original URLs"]), use_container_width=True, hide_index=True)
+            st.download_button("EXPORT CROSS-SOURCE STORY CLUSTERS CSV", clusters.to_csv(index=False).encode("utf-8"),
+                               "ulil_cross_source_story_clusters.csv", "text/csv", key="geo_story_cluster_export")
     with evidence:
         st.dataframe(articles, use_container_width=True, hide_index=True,
                      column_config={"URL": st.column_config.LinkColumn("Original article", display_text="Open")})
