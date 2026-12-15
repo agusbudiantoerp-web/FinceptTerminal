@@ -3,6 +3,7 @@ import pytest
 
 from collateral_settlement_control import (
     analyze_margin_call_disputes,
+    analyze_settlement_receipt_liquidity,
     optimize_settlement_queue,
     reconcile_collateral_movements,
 )
@@ -68,3 +69,62 @@ def test_settlement_queue_rejects_duplicate_obligations_and_missing_cash():
     cash = pd.DataFrame([{"Entity":"A","Currency":"IDR","Available Cash":100}])
     with pytest.raises(ValueError, match="requires an available cash"):
         optimize_settlement_queue(obligations, cash)
+
+
+
+def test_receipt_liquidity_credits_only_confirmed_receipts_at_available_time():
+    obligations = pd.DataFrame([
+        {"Obligation ID":"P1","Entity":"A","Currency":"USD","Counterparty":"BANK-A","Direction":"PAY",
+         "Amount":80000,"Payment Cutoff":"2026-01-01 10:00","Receipt Status":"N/A",
+         "Receipt Available At":"2026-01-01 09:00","Priority":1},
+        {"Obligation ID":"R1","Entity":"A","Currency":"USD","Counterparty":"BANK-B","Direction":"RECEIVE",
+         "Amount":50000,"Payment Cutoff":"2026-01-01 12:00","Receipt Status":"CONFIRMED",
+         "Receipt Available At":"2026-01-01 11:00","Priority":1},
+        {"Obligation ID":"R2","Entity":"A","Currency":"USD","Counterparty":"BANK-C","Direction":"RECEIVE",
+         "Amount":40000,"Payment Cutoff":"2026-01-01 13:00","Receipt Status":"PENDING",
+         "Receipt Available At":"2026-01-01 09:30","Priority":2},
+    ])
+    opening = pd.DataFrame([{"Entity":"A","Currency":"USD","Opening Cash":60000}])
+    result = analyze_settlement_receipt_liquidity(obligations, opening)
+    events = result["events"].set_index("Obligation ID")
+    assert events.loc["P1", "Closing Cash"] == pytest.approx(-20000)
+    assert events.loc["R1", "Closing Cash"] == pytest.approx(30000)
+    assert events.loc["R2", "Closing Cash"] == pytest.approx(30000)
+    assert result["total_peak_funding_shortfall"] == pytest.approx(20000)
+    assert result["confirmed_receipt_count"] == 1
+    assert result["pending_receipt_count"] == 1
+
+
+def test_receipt_liquidity_keeps_entity_and_currency_silos():
+    obligations = pd.DataFrame([
+        {"Obligation ID":"P-USD","Entity":"A","Currency":"USD","Counterparty":"BANK-A","Direction":"PAY",
+         "Amount":100,"Payment Cutoff":"2026-01-01 10:00","Receipt Status":"N/A",
+         "Receipt Available At":"2026-01-01 09:00","Priority":1},
+        {"Obligation ID":"R-IDR","Entity":"A","Currency":"IDR","Counterparty":"BANK-B","Direction":"RECEIVE",
+         "Amount":1000,"Payment Cutoff":"2026-01-01 11:00","Receipt Status":"SETTLED",
+         "Receipt Available At":"2026-01-01 09:00","Priority":1},
+    ])
+    opening = pd.DataFrame([
+        {"Entity":"A","Currency":"USD","Opening Cash":50},
+        {"Entity":"A","Currency":"IDR","Opening Cash":0},
+    ])
+    result = analyze_settlement_receipt_liquidity(obligations, opening)
+    summary = result["summary"].set_index("Currency")
+    assert summary.loc["USD", "Peak Funding Shortfall"] == pytest.approx(50)
+    assert summary.loc["IDR", "Ending Cash"] == pytest.approx(1000)
+
+
+def test_receipt_liquidity_rejects_duplicate_ids_invalid_status_fields_and_missing_opening():
+    base = {"Obligation ID":"P1","Entity":"A","Currency":"USD","Counterparty":"BANK-A","Direction":"PAY",
+            "Amount":100,"Payment Cutoff":"2026-01-01 10:00","Receipt Status":"N/A",
+            "Receipt Available At":"2026-01-01 09:00","Priority":1}
+    opening = pd.DataFrame([{"Entity":"A","Currency":"USD","Opening Cash":100}])
+    duplicate = pd.DataFrame([base, base])
+    with pytest.raises(ValueError, match="unique"):
+        analyze_settlement_receipt_liquidity(duplicate, opening)
+    invalid = pd.DataFrame([{**base, "Direction":"IN"}])
+    with pytest.raises(ValueError, match="Direction"):
+        analyze_settlement_receipt_liquidity(invalid, opening)
+    missing_cash = pd.DataFrame([{"Entity":"A","Currency":"IDR","Opening Cash":100}])
+    with pytest.raises(ValueError, match="opening cash"):
+        analyze_settlement_receipt_liquidity(pd.DataFrame([base]), missing_cash)
