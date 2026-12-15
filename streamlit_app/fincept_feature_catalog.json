@@ -491,7 +491,7 @@
     {
       "name": "Multi-Provider Market Data Reconciliation & Exchange Calendar",
       "category": "Markets & Data Infrastructure",
-      "scope": "Cross-provider quote normalization and median-reference price divergence, timestamp skew and stale-feed flags; configurable timezone-aware weekday session calendar with user-supplied holidays, UTC conversion and CSV exports; no official consolidated tape or exchange-authorized holiday feed",
+      "scope": "Cross-provider quote normalization and median-reference price divergence, timestamp skew and stale-feed flags; configurable timezone-aware weekday session calendar with user-supplied holidays, UTC conversion and CSV exports; no official consolidated tape or exchange-authorized holiday feed; provider reliability diagnostics by snapshot with symbol coverage, clean-row rate, price-outlier/stale/future-timestamp/skew counts, median and maximum absolute divergence, median quote age and CSV export; descriptive sample quality, not an independent provider rating",
       "status": "partial"
     },
     {
