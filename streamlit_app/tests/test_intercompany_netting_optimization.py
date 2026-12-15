@@ -75,6 +75,12 @@ class IntercompanyNettingTests(unittest.TestCase):
         self.assertTrue(result["netting_proposals"].empty)
         self.assertIn("INVALID_DUE_DATE", set(result["exceptions"]["Reason"]))
 
+    def test_missing_agreement_is_reported_without_crashing(self):
+        data = obligations([{"Agreement Reference": "MISSING"}])
+        result = optimize_intercompany_netting(data, agreements(), AS_OF)
+        self.assertTrue(result["netting_proposals"].empty)
+        self.assertIn("AGREEMENT_NOT_FOUND", set(result["exceptions"]["Reason"]))
+
     def test_duplicate_obligation_ids_are_excluded_from_netting(self):
         result = optimize_intercompany_netting(obligations([{"Obligation ID": "O-1"}, {"Obligation ID": "O-1"}]), agreements(), AS_OF)
         self.assertTrue(result["netting_proposals"].empty)

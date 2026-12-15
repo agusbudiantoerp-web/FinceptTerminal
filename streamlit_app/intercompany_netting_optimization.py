@@ -48,12 +48,10 @@ def optimize_intercompany_netting(obligations: pd.DataFrame, agreements: pd.Data
             a[col] = None
 
     exceptions = []
-    duplicate_obligations = set(o.loc[o["Obligation ID"].notna(), "Obligation ID"].astype(str).str.strip().loc[
-        o.loc[o["Obligation ID"].notna(), "Obligation ID"].astype(str).str.strip().duplicated(keep=False)
-    ])
-    duplicate_agreements = set(a.loc[a["Agreement Reference"].notna(), "Agreement Reference"].astype(str).str.strip().loc[
-        a.loc[a["Agreement Reference"].notna(), "Agreement Reference"].astype(str).str.strip().duplicated(keep=False)
-    ])
+    obligation_ids = o["Obligation ID"].dropna().astype(str).str.strip()
+    agreement_refs = a["Agreement Reference"].dropna().astype(str).str.strip()
+    duplicate_obligations = set(obligation_ids[obligation_ids.duplicated(keep=False)])
+    duplicate_agreements = set(agreement_refs[agreement_refs.duplicated(keep=False)])
     for duplicate_id in sorted(duplicate_obligations):
         exceptions.append({"Record Type": "OBLIGATION", "Record ID": duplicate_id, "Reason": "DUPLICATE_OBLIGATION_ID"})
     for duplicate_ref in sorted(duplicate_agreements):
@@ -87,7 +85,7 @@ def optimize_intercompany_netting(obligations: pd.DataFrame, agreements: pd.Data
         elif reason is None and due is None: reason = "INVALID_DUE_DATE"
         elif reason is None and status not in {"OPEN", "APPROVED", "DUE"}: reason = "OBLIGATION_NOT_OPEN"
         elif reason is None and agreement is None: reason = "AGREEMENT_NOT_FOUND"
-        else:
+        elif reason is None:
             pair = {debtor, creditor}
             agreement_pair = {_text(agreement["Entity A"]), _text(agreement["Entity B"])}
             start, end = _date(agreement["Effective From"]), _date(agreement["Effective To"])
