@@ -13,6 +13,7 @@ from streamlit_app.settlement_custody import (
     analyze_counterparty_credit_stress,
     analyze_counterparty_cva,
     analyze_counterparty_portfolio_risk,
+    analyze_correlated_default_risk,
     analyze_wrong_way_risk,
 )
 
@@ -330,6 +331,43 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         self.assertEqual(analyze_wrong_way_risk(data)["detail"].iloc[0]["Diagnostic"], "INSUFFICIENT_HISTORY")
         with self.assertRaisesRegex(ValueError, "must be unique"):
             analyze_wrong_way_risk(pd.concat([data, data.iloc[[0]]], ignore_index=True))
+
+
+    def test_gaussian_copula_default_simulation_is_reproducible_and_currency_separated(self):
+        data = pd.DataFrame([
+            {"Counterparty":"BANK-A","Currency":"IDR","EAD":800,"PD (%)":20,"LGD (%)":50,"Maturity (Years)":1,"Discount Rate (%)":5},
+            {"Counterparty":"BANK-B","Currency":"IDR","EAD":200,"PD (%)":10,"LGD (%)":40,"Maturity (Years)":1,"Discount Rate (%)":5},
+            {"Counterparty":"BANK-C","Currency":"USD","EAD":500,"PD (%)":5,"LGD (%)":30,"Maturity (Years)":1,"Discount Rate (%)":5},
+        ])
+        a = analyze_correlated_default_risk(data, simulations=5000, seed=19, asset_correlation=0.25, lgd_addon_pct=10)
+        b = analyze_correlated_default_risk(data, simulations=5000, seed=19, asset_correlation=0.25, lgd_addon_pct=10)
+        self.assertEqual(a["summary"].to_dict("records"), b["summary"].to_dict("records"))
+        self.assertEqual(set(a["summary"]["Currency"]), {"IDR", "USD"})
+        self.assertIn("IDR Simulated Loss", a["loss_distribution"])
+        self.assertIn("USD Simulated Loss", a["loss_distribution"])
+        self.assertTrue((a["summary"]["Expected Shortfall"] >= a["summary"]["VaR"]).all())
+        self.assertEqual(a["controls"]["lgd_addon_pct"], 10.0)
+
+    def test_gaussian_copula_rejects_invalid_correlation_and_recovery_stress(self):
+        data = pd.DataFrame([{"Counterparty":"BANK-A","Currency":"IDR","EAD":100,"PD (%)":2,"LGD (%)":40,"Maturity (Years)":1,"Discount Rate (%)":5}])
+        for rho in [-0.1, 1.0, float("inf"), True]:
+            with self.subTest(rho=rho):
+                with self.assertRaisesRegex(ValueError, "Asset correlation"):
+                    analyze_correlated_default_risk(data, asset_correlation=rho)
+        with self.assertRaisesRegex(ValueError, "LGD add-on"):
+            analyze_correlated_default_risk(data, lgd_addon_pct=101)
+        with self.assertRaisesRegex(ValueError, "Systemic stress Z"):
+            analyze_correlated_default_risk(data, systemic_stress_z=-6)
+
+    def test_gaussian_copula_systemic_stress_increases_expected_loss_with_negative_factor(self):
+        data = pd.DataFrame([
+            {"Counterparty":f"BANK-{i}","Currency":"IDR","EAD":1000,"PD (%)":5,"LGD (%)":50,"Maturity (Years)":1,"Discount Rate (%)":5}
+            for i in range(8)
+        ])
+        result = analyze_correlated_default_risk(data, simulations=30000, seed=8, asset_correlation=0.35, systemic_stress_z=-2)
+        row = result["summary"].iloc[0]
+        self.assertGreater(row["Systemic Stress Expected Loss"], row["Expected Loss"])
+        self.assertGreaterEqual(row["Probability Multiple Defaults %"], 0)
 
 
 if __name__ == "__main__":
