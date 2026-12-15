@@ -103,6 +103,72 @@ def futures_curve_metrics(frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values("Annualized Curve Slope (%)", ascending=False)
 
 
+
+def summarize_futures_curve_history(frame: pd.DataFrame) -> pd.DataFrame:
+    """Track dated front/back curve slope and contango/backwardation transitions."""
+    if not isinstance(frame, pd.DataFrame):
+        raise TypeError("Futures observations must be supplied as a DataFrame.")
+    required = {"Date", "Commodity", "Contract", "Expiry", "Price"}
+    if not required.issubset(frame.columns):
+        raise ValueError("Futures observations are missing required contract fields.")
+    if frame.empty:
+        return pd.DataFrame(columns=[
+            "Date", "Commodity", "Front Contract", "Back Contract",
+            "Front Price", "Back Price", "Spread (%)",
+            "Annualized Curve Slope (%)", "Structure",
+            "Prior Structure", "Structure Transition",
+        ])
+    data = frame.copy()
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce")
+    data["Expiry"] = pd.to_datetime(data["Expiry"], errors="coerce")
+    if data[["Date", "Expiry"]].isna().any().any():
+        raise ValueError("Futures dates and expiries must be valid.")
+    if data.duplicated(["Date", "Commodity", "Contract"]).any():
+        raise ValueError("Futures history contains duplicate Date/Commodity/Contract observations.")
+    if data["Price"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Futures prices cannot contain booleans.")
+    data["Price"] = pd.to_numeric(data["Price"], errors="coerce")
+    if not np.isfinite(data["Price"].to_numpy(dtype=float)).all() or (data["Price"] <= 0).any():
+        raise ValueError("Futures prices must be finite and positive.")
+    if (data["Expiry"] < data["Date"]).any():
+        raise ValueError("Contract expiry cannot precede the observation date.")
+    if data["Commodity"].isna().any() or data["Contract"].isna().any():
+        raise ValueError("Commodity and contract identifiers are required.")
+    rows = []
+    for date in sorted(data["Date"].unique()):
+        snapshot = data[data["Date"] == date]
+        try:
+            metrics = futures_curve_metrics(snapshot)
+        except ValueError:
+            continue
+        for row in metrics.to_dict("records"):
+            rows.append({
+                "Date": date, "Commodity": row["Commodity"],
+                "Front Contract": row["Front Contract"],
+                "Back Contract": row["Back Contract"],
+                "Front Price": row["Front Price"],
+                "Back Price": row["Back Price"],
+                "Spread (%)": row["Spread (%)"],
+                "Annualized Curve Slope (%)": row["Annualized Curve Slope (%)"],
+                "Structure": row["Structure"],
+            })
+    columns = [
+        "Date", "Commodity", "Front Contract", "Back Contract",
+        "Front Price", "Back Price", "Spread (%)",
+        "Annualized Curve Slope (%)", "Structure",
+        "Prior Structure", "Structure Transition",
+    ]
+    if not rows:
+        return pd.DataFrame(columns=columns)
+    result = pd.DataFrame(rows).sort_values(["Commodity", "Date"]).reset_index(drop=True)
+    result["Prior Structure"] = result.groupby("Commodity")["Structure"].shift(1)
+    result["Structure Transition"] = (
+        result["Prior Structure"].notna()
+        & result["Structure"].ne(result["Prior Structure"])
+    )
+    return result[columns].sort_values(["Date", "Commodity"]).reset_index(drop=True)
+
+
 def calculate_calendar_spread(front_price: float, back_price: float, multiplier: float = 1.0) -> dict:
     values = (front_price, back_price, multiplier)
     if any(isinstance(value, (bool, np.bool_)) for value in values):
@@ -240,6 +306,17 @@ def global_commodities_page() -> None:
                 fig = px.bar(metrics, x="Commodity", y="Annualized Curve Slope (%)", color="Structure", title="Annualized futures curve slope", template="plotly_dark")
                 st.plotly_chart(fig, use_container_width=True)
                 st.download_button("EXPORT TERM STRUCTURE", metrics.to_csv(index=False).encode(), "ulil_futures_term_structure.csv", "text/csv")
+                history_metrics = summarize_futures_curve_history(chain)
+                if not history_metrics.empty:
+                    st.subheader("Historical curve regime & transitions")
+                    history_choice = st.selectbox("Historical curve commodity", sorted(history_metrics["Commodity"].unique()), key="commodity_curve_history_choice")
+                    history_view = history_metrics[history_metrics["Commodity"] == history_choice]
+                    fig_history = px.line(history_view, x="Date", y="Annualized Curve Slope (%)", color="Structure", markers=True, title=f"{history_choice}: dated annualized curve slope", template="plotly_dark")
+                    st.plotly_chart(fig_history, use_container_width=True)
+                    st.dataframe(history_view, use_container_width=True, hide_index=True)
+                    st.metric("Structure transitions", int(history_view["Structure Transition"].sum()))
+                    st.download_button("EXPORT HISTORICAL CURVE REGIMES", history_view.to_csv(index=False).encode(), "ulil_futures_curve_history.csv", "text/csv")
+
                 chosen = st.selectbox("Commodity curve", sorted(chain["Commodity"].unique()), key="commodity_curve_choice")
                 curve = chain[(chain["Commodity"] == chosen) & (chain["Date"] == chain["Date"].max())].sort_values("Expiry")
                 st.plotly_chart(px.line(curve, x="Expiry", y="Price", markers=True, title=f"{chosen} futures curve", template="plotly_dark"), use_container_width=True)
