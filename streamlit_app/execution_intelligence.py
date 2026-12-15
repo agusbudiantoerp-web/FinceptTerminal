@@ -643,6 +643,18 @@ def execution_intelligence_page():
                         if dimension in fills.columns and fills[dimension].fillna("").astype(str).str.strip().ne("").any():
                             attribution = summarize_execution_quality(fills, dimension)
                             st.markdown(f"**By {dimension.lower()}**")
+                            st.plotly_chart(
+                                px.bar(attribution, x=dimension, y="Executed Notional Share (%)",
+                                       title=f"Executed notional share by {dimension.lower()}",
+                                       template="plotly_dark"),
+                                use_container_width=True,
+                            )
+                            st.plotly_chart(
+                                px.bar(attribution, x=dimension, y="All-in Shortfall (bps)",
+                                       title=f"All-in execution cost by {dimension.lower()} (bps)",
+                                       template="plotly_dark"),
+                                use_container_width=True,
+                            )
                             st.dataframe(attribution, use_container_width=True, hide_index=True)
                             st.download_button(
                                 f"EXPORT {dimension.upper()} ATTRIBUTION CSV",
