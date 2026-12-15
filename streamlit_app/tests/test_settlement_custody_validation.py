@@ -17,6 +17,7 @@ from streamlit_app.settlement_custody import (
     analyze_credit_rating_migration,
     analyze_credit_portfolio_stress,
     analyze_sector_credit_contagion,
+    analyze_credit_early_warning,
     analyze_wrong_way_risk,
 )
 
@@ -474,6 +475,39 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         links=pd.DataFrame([{"Source Sector":"MINING","Affected Sector":"ENERGY","PD Uplift (pp)":-1}])
         with self.assertRaisesRegex(ValueError,"non-negative"):
             analyze_sector_credit_contagion(portfolio,matrix,spillovers=links)
+
+
+    def test_credit_early_warning_detects_downgrade_pd_jump_and_sector_breach(self):
+        transitions=pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":98},
+            {"From Rating":"AAA","To Rating":"D","Count":2},
+            {"From Rating":"BBB","To Rating":"BBB","Count":90},
+            {"From Rating":"BBB","To Rating":"D","Count":10},
+            {"From Rating":"D","To Rating":"D","Count":100},
+        ])
+        matrix=analyze_credit_rating_migration(transitions,rating_order=("AAA","BBB","D"))["transition_matrix"]
+        history=pd.DataFrame([
+            {"Snapshot Date":"2026-11-30","Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Rating":"AAA","EAD":100},
+            {"Snapshot Date":"2026-11-30","Counterparty":"BANK-B","Currency":"IDR","Sector":"ENERGY","Rating":"AAA","EAD":50},
+            {"Snapshot Date":"2026-12-15","Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Rating":"BBB","EAD":120},
+            {"Snapshot Date":"2026-12-15","Counterparty":"BANK-B","Currency":"IDR","Sector":"ENERGY","Rating":"AAA","EAD":50},
+        ])
+        result=analyze_credit_early_warning(history,matrix,pd_increase_threshold_pp=1,sector_limit_pct=40)
+        bank=result["watchlist"].loc[result["watchlist"]["Counterparty"].eq("BANK-A")].iloc[0]
+        self.assertTrue(bank["Rating Downgrade"])
+        self.assertIn("PD_INCREASE",bank["Alert Reasons"])
+        self.assertTrue(result["sector_limits"]["Limit Status"].eq("LIMIT_BREACH").any())
+
+    def test_credit_early_warning_requires_two_snapshots_and_unique_keys(self):
+        transitions=pd.DataFrame([
+            {"From Rating":"AAA","To Rating":"AAA","Count":99},
+            {"From Rating":"AAA","To Rating":"D","Count":1},
+            {"From Rating":"D","To Rating":"D","Count":100},
+        ])
+        matrix=analyze_credit_rating_migration(transitions,rating_order=("AAA","D"))["transition_matrix"]
+        history=pd.DataFrame([{"Snapshot Date":"2026-12-15","Counterparty":"BANK-A","Currency":"IDR","Sector":"MINING","Rating":"AAA","EAD":100}])
+        with self.assertRaisesRegex(ValueError,"two distinct"):
+            analyze_credit_early_warning(history,matrix)
 
 
 if __name__ == "__main__":
