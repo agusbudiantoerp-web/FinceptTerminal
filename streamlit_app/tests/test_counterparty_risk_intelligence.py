@@ -11,6 +11,7 @@ from streamlit_app.counterparty_risk_intelligence import (
     evaluate_counterparty_concentration_limits,
     xva_sensitivity_analysis,
     summarize_wrong_way_stress_attribution,
+    summarize_xva_term_structure,
 )
 
 
@@ -325,3 +326,48 @@ class CounterpartyRiskTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class XvaTermStructureTests(unittest.TestCase):
+    def setUp(self):
+        self.profile = pd.DataFrame([
+            {"year": 1, "cva_contribution": 10.0, "dva_contribution": 2.0, "fva_contribution": 1.0},
+            {"year": 1, "cva_contribution": 5.0, "dva_contribution": 1.0, "fva_contribution": 0.5},
+            {"year": 3, "cva_contribution": 20.0, "dva_contribution": 4.0, "fva_contribution": 2.0},
+        ])
+
+    def test_aggregates_annual_and_cumulative_xva_without_filling_gaps(self):
+        result = summarize_xva_term_structure(self.profile)
+        self.assertEqual(result.Year.tolist(), [1, 3])
+        self.assertEqual(result.Profile_Rows.tolist(), [2, 1])
+        self.assertAlmostEqual(result.iloc[0].CVA, 15.0)
+        self.assertAlmostEqual(result.iloc[1].CVA, 20.0)
+        self.assertAlmostEqual(result.iloc[1].Cumulative_CVA, 35.0)
+        self.assertAlmostEqual(result.iloc[1].Cumulative_Net_XVA, 31.5)
+        self.assertAlmostEqual(result.CVA_Share_Pct.sum(), 100.0)
+
+    def test_term_structure_rejects_empty_missing_duplicate_and_invalid_inputs(self):
+        with self.assertRaisesRegex(ValueError, "cannot be empty"):
+            summarize_xva_term_structure(pd.DataFrame())
+        with self.assertRaisesRegex(ValueError, "missing"):
+            summarize_xva_term_structure(pd.DataFrame([{"year": 1}]))
+        duplicate = self.profile.copy()
+        duplicate.columns = ["year", "cva_contribution", "cva_contribution", "fva_contribution"]
+        with self.assertRaisesRegex(ValueError, "unique"):
+            summarize_xva_term_structure(duplicate)
+        for column, value in [("year", 1.5), ("cva_contribution", float("inf")),
+                              ("dva_contribution", -1.0), ("fva_contribution", True)]:
+            invalid = self.profile.copy()
+            invalid[column] = invalid[column].astype(object)
+            invalid.loc[0, column] = value
+            with self.subTest(column=column, value=value):
+                with self.assertRaises(ValueError):
+                    summarize_xva_term_structure(invalid)
+
+    def test_term_structure_rejects_aggregation_overflow(self):
+        frame = pd.DataFrame([
+            {"year": 1, "cva_contribution": 1e308, "dva_contribution": 0.0, "fva_contribution": 0.0},
+            {"year": 1, "cva_contribution": 1e308, "dva_contribution": 0.0, "fva_contribution": 0.0},
+        ])
+        with self.assertRaisesRegex(ValueError, "overflowed|not finite"):
+            summarize_xva_term_structure(frame)
