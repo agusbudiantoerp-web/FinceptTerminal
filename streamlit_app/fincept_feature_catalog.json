@@ -1003,6 +1003,12 @@
       "category": "Treasury",
       "status": "partial",
       "scope": "Bank account register with explicit legal entity and currency ownership; account-level ledger/available/reserved balance integrity checks; active, inactive, blocked and closed account flags; dated inflow/outflow forecast with confirmed and settled cash flows separated from pending/forecast-only items; entity-by-currency cash summaries and CSV exports. User-uploaded data only; no live bank connectivity, automatic pooling, payment initiation, or settlement execution."
+    },
+    {
+      "name": "Treasury Forecast Scenarios & Cash Pool Visibility",
+      "category": "Portfolio & Risk",
+      "status": "partial",
+      "scope": "Entity- and currency-segregated base/downside/severe cash forecasts; confidence-weighted receipts, delayed inflows and stressed outflows; explicit legal cash-pool register with effective-date and entity/currency controls; pool balance visibility only, no implied netting, sweep or transfer execution; CSV templates and exports."
     }
   ]
 }
