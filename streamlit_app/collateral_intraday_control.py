@@ -69,11 +69,11 @@ def optimize_collateral_allocation(assets: pd.DataFrame, calls: pd.DataFrame) ->
     a["Remaining Credit Capacity"] = a["Available Credit Capacity"]
     allocations = []
     c = c.sort_values(["Deadline", "Entity", "Currency", "Margin Call ID"], kind="stable")
-    for call in c.itertuples(index=False):
-        remaining = float(call._4)  # Required Credit after the three identity fields
+    for _, call in c.iterrows():
+        remaining = float(call["Required Credit"])
         candidates = a[
-            (a["Entity"] == call.Entity) & (a["Currency"] == call.Currency)
-            & (a["Available At"] <= call.Deadline)
+            (a["Entity"] == call["Entity"]) & (a["Currency"] == call["Currency"])
+            & (a["Available At"] <= call["Deadline"])
             & (a["Remaining Credit Capacity"] > 1e-9)
         ].sort_values(["Transfer Cost bps", "Haircut %", "Available At", "Asset ID"], kind="stable")
         for idx, asset in candidates.iterrows():
@@ -84,8 +84,8 @@ def optimize_collateral_allocation(assets: pd.DataFrame, calls: pd.DataFrame) ->
             market_value_used = credit / haircut_factor
             transfer_cost = market_value_used * float(asset["Transfer Cost bps"]) / 10000
             allocations.append({
-                "Entity": call.Entity, "Currency": call.Currency, "Margin Call ID": call._3,
-                "Deadline": call._2, "Asset ID": asset["Asset ID"], "Asset Class": asset["Asset Class"],
+                "Entity": call["Entity"], "Currency": call["Currency"], "Margin Call ID": call["Margin Call ID"],
+                "Deadline": call["Deadline"], "Asset ID": asset["Asset ID"], "Asset Class": asset["Asset Class"],
                 "Allocated Market Value": market_value_used, "Allocated Credit": credit,
                 "Haircut %": float(asset["Haircut %"]), "Transfer Cost bps": float(asset["Transfer Cost bps"]),
                 "Estimated Transfer Cost": transfer_cost, "Available At": asset["Available At"],
