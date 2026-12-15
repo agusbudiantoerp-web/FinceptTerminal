@@ -955,6 +955,72 @@ def reconcile_corporate_action_custody(internal: pd.DataFrame, custodian: pd.Dat
         rows.append({"Event ID":x["Event ID"],"Account":x["Account"],"Symbol":x["Symbol"],"Event Type":x["Event Type"],"Reconciliation Status":status,"Exception":reason,"Internal Quantity":x.get("Entitled Quantity_Internal"),"Custodian Quantity":x.get("Entitled Quantity_Custodian"),"Internal Cash":x.get("Cash Entitlement_Internal"),"Custodian Cash":x.get("Cash Entitlement_Custodian")})
     return pd.DataFrame(rows)
 
+
+def analyze_sector_credit_contagion(portfolio: pd.DataFrame, transition_matrix: pd.DataFrame,
+                                    sector_shock_pp: float = 5.0,
+                                    spillovers: pd.DataFrame | None = None) -> dict:
+    """Sector concentration and transparent one-step sector-to-sector PD spillover stress."""
+    cols=["Counterparty","Currency","Sector","Current Rating","EAD","LGD (%)"]
+    if not isinstance(portfolio,pd.DataFrame) or portfolio.empty or not set(cols).issubset(portfolio.columns):
+        raise ValueError("Sector credit portfolio requires: "+", ".join(cols))
+    if not isinstance(transition_matrix,pd.DataFrame) or "D" not in transition_matrix.columns:
+        raise ValueError("Transition matrix must include D default probability.")
+    if isinstance(sector_shock_pp,(bool,np.bool_)) or not np.isfinite(sector_shock_pp) or not 0<=float(sector_shock_pp)<=100:
+        raise ValueError("Sector PD shock must be between 0 and 100 percentage points.")
+    p=portfolio[cols].copy()
+    for col in ["Counterparty","Currency","Sector","Current Rating"]:
+        p[col]=p[col].astype("string").str.strip().str.upper()
+        if p[col].isna().any() or p[col].eq("").any(): raise ValueError(f"{col} cannot be blank.")
+    if p.duplicated(["Counterparty","Currency"]).any(): raise ValueError("Counterparty × Currency keys must be unique.")
+    for col in ["EAD","LGD (%)"]: p[col]=pd.to_numeric(p[col],errors="coerce")
+    if p[["EAD","LGD (%)"]].isna().any().any() or not np.isfinite(p[["EAD","LGD (%)"]].to_numpy(dtype=float)).all():
+        raise ValueError("EAD and LGD must be finite numeric values.")
+    if (p["EAD"]<0).any() or ((p["LGD (%)"]<0)|(p["LGD (%)"]>100)).any(): raise ValueError("EAD must be non-negative and LGD 0–100%.")
+    if (~p["Current Rating"].isin(transition_matrix.index)).any(): raise ValueError("Portfolio rating missing from transition matrix.")
+    active=set(p["Sector"])
+    links=pd.DataFrame(columns=["Source Sector","Affected Sector","PD Uplift (pp)"])
+    if spillovers is not None:
+        req=["Source Sector","Affected Sector","PD Uplift (pp)"]
+        if not isinstance(spillovers,pd.DataFrame) or not set(req).issubset(spillovers.columns):
+            raise ValueError("Spillover map requires: "+", ".join(req))
+        links=spillovers[req].copy()
+        for col in ["Source Sector","Affected Sector"]:
+            links[col]=links[col].astype("string").str.strip().str.upper()
+            if links[col].isna().any() or links[col].eq("").any(): raise ValueError("Spillover sector names cannot be blank.")
+        links["PD Uplift (pp)"]=pd.to_numeric(links["PD Uplift (pp)"],errors="coerce")
+        if links["PD Uplift (pp)"].isna().any() or not np.isfinite(links["PD Uplift (pp)"].to_numpy(dtype=float)).all():
+            raise ValueError("Spillover uplift must be finite.")
+        if (links["PD Uplift (pp)"]<0).any(): raise ValueError("Spillover uplift must be non-negative.")
+        if links.duplicated(["Source Sector","Affected Sector"]).any(): raise ValueError("Duplicate sector spillover edges are not allowed.")
+        if (~links["Source Sector"].isin(active)).any() or (~links["Affected Sector"].isin(active)).any():
+            raise ValueError("Spillover edges must connect sectors present in the portfolio.")
+    incoming=links.loc[links["Source Sector"].isin(active)].groupby("Affected Sector")["PD Uplift (pp)"].sum().to_dict()
+    p["Base PD %"]=p["Current Rating"].map(transition_matrix["D"]).to_numpy(dtype=float)*100.0
+    p["Contagion Uplift (pp)"]=p["Sector"].map(incoming).fillna(0.0)
+    p["Total PD Shock (pp)"]=float(sector_shock_pp)+p["Contagion Uplift (pp)"]
+    p["Stressed PD %"]=np.minimum(100.0,p["Base PD %"]+p["Total PD Shock (pp)"])
+    p["Base Expected Loss"]=p["EAD"]*p["Base PD %"]/100.0*p["LGD (%)"]/100.0
+    p["Stressed Expected Loss"]=p["EAD"]*p["Stressed PD %"]/100.0*p["LGD (%)"]/100.0
+    p["Incremental Stress Loss"]=p["Stressed Expected Loss"]-p["Base Expected Loss"]
+    if not np.isfinite(p[["Base Expected Loss","Stressed Expected Loss","Incremental Stress Loss"]].to_numpy(dtype=float)).all():
+        raise ValueError("Sector credit stress calculation overflowed.")
+    sector=p.groupby(["Currency","Sector"],as_index=False).agg(
+        **{"Total EAD":("EAD","sum"),"Base Expected Loss":("Base Expected Loss","sum"),
+           "Stressed Expected Loss":("Stressed Expected Loss","sum"),
+           "Incremental Stress Loss":("Incremental Stress Loss","sum"),
+           "Contagion Uplift (pp)":("Contagion Uplift (pp)","max"),
+           "Stressed PD %":("Stressed PD %","mean"),"Counterparty Count":("Counterparty","nunique")})
+    sector["Currency EAD Share %"]=sector["Total EAD"]/sector.groupby("Currency")["Total EAD"].transform("sum")*100.0
+    concentration=sector.groupby("Currency",as_index=False).agg(
+        **{"Total EAD":("Total EAD","sum"),"Sector HHI":("Currency EAD Share %",lambda z:float(np.square(z/100.0).sum()*10000)),
+           "Largest Sector Share %":("Currency EAD Share %","max"),"Sector Count":("Sector","nunique")})
+    if not np.isfinite(sector.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all() or not np.isfinite(concentration.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Sector aggregation overflowed.")
+    return {"detail":p.sort_values(["Currency","Sector","Stressed Expected Loss"],ascending=[True,True,False]),
+            "sector_summary":sector.sort_values(["Currency","Stressed Expected Loss"],ascending=[True,False]),
+            "concentration":concentration,"spillovers":links,
+            "methodology":"One-step sector stress: stressed PD = min(100%, base one-period rating transition PD + common sector shock + sum of explicitly supplied incoming spillover uplifts). Sector HHI is calculated from EAD shares within each currency. No iterative contagion cascade, endogenous default feedback, cross-currency conversion, macro calibration, collateral/netting or regulatory capital interpretation."}
+
 def settlement_custody_page() -> None:
     st.title("Settlement & Custody Operations")
     st.caption("Trade settlement matching, failed-settlement monitoring and independent custody position reconciliation.")
