@@ -4,7 +4,7 @@ import unittest
 
 import pandas as pd
 
-from streamlit_app.trade_reconciliation import normalize_trades, reconcile_trades
+from streamlit_app.trade_reconciliation import normalize_trades, reconcile_trades, summarize_reconciliation
 
 
 class TradeReconciliationNumericSafetyTests(unittest.TestCase):
@@ -41,6 +41,28 @@ class TradeReconciliationNumericSafetyTests(unittest.TestCase):
         result = reconcile_trades(frame, frame.copy())
         self.assertEqual(result.iloc[0]["Status"], "MATCHED")
         self.assertEqual(result.iloc[0]["Qty Difference"], 0.0)
+
+
+    def test_summary_reconciles_notional_and_exception_exposure(self):
+        broker = self.frame()
+        ledger = self.frame()
+        ledger.loc[0, "Price"] = 99.0
+        result = reconcile_trades(broker, ledger, price_tolerance_bps=1.0)
+        summary = summarize_reconciliation(result)
+        self.assertEqual(summary["rows_checked"], 1)
+        self.assertEqual(summary["exceptions"], 1)
+        self.assertAlmostEqual(summary["broker_notional"], 1000.0)
+        self.assertAlmostEqual(summary["ledger_notional"], 990.0)
+        self.assertAlmostEqual(summary["exception_notional"], 1990.0)
+        self.assertAlmostEqual(summary["absolute_notional_difference"], 10.0)
+
+    def test_summary_handles_empty_result_and_rejects_nonfinite_totals(self):
+        empty = pd.DataFrame(columns=["Status", "Broker Notional", "Ledger Notional", "Qty Difference"])
+        self.assertEqual(summarize_reconciliation(empty)["rows_checked"], 0)
+        invalid = empty.copy()
+        invalid.loc[0] = ["MATCHED", float("inf"), 10.0, 0.0]
+        with self.assertRaisesRegex(ValueError, "finite"):
+            summarize_reconciliation(invalid)
 
 
 if __name__ == "__main__":
