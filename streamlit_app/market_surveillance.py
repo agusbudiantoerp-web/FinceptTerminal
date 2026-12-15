@@ -164,19 +164,17 @@ def summarize_anomaly_episodes(result: pd.DataFrame) -> pd.DataFrame:
         data[col] = pd.to_numeric(data[col], errors="coerce")
     records = []
     for symbol, group in data.sort_values(["Symbol", "Date"]).groupby("Symbol", sort=True):
-        active = []
-        for _, row in group.iterrows():
-            flags = set(str(row["Alert"]).split("|")) - {"", "NORMAL"}
-            current_types = sorted(flags)
-            for anomaly_type in current_types:
-                active.append((row, anomaly_type))
+        group = group.reset_index(drop=True)
         # Build episodes independently by anomaly type; only adjacent observations
         # in that symbol's supplied chronology are considered continuous.
-        for anomaly_type in sorted({item[1] for item in active}):
+        all_types = sorted({
+            flag for value in group["Alert"].astype(str)
+            for flag in value.split("|") if flag not in {"", "NORMAL"}
+        })
+        for anomaly_type in all_types:
             selected = group[group["Alert"].astype(str).str.split("|").apply(lambda flags: anomaly_type in flags)].copy()
             if selected.empty:
                 continue
-            selected = selected.sort_values("Date").reset_index(drop=True)
             run_id = 0
             for _, run in selected.groupby((selected.index.to_series().diff().fillna(1) > 1).cumsum()):
                 run_id += 1
