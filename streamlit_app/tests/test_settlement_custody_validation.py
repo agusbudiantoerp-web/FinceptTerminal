@@ -390,7 +390,7 @@ class SettlementCustodyValidationTests(unittest.TestCase):
             {"Counterparty":"BANK-B","Currency":"IDR","Current Rating":"AA","EAD":500,"LGD (%)":50},
         ])
         result = analyze_credit_rating_migration(transitions, portfolio, rating_order=("AAA","AA","BBB","D"))
-        aaa = result["rating_metrics"].query("Current Rating == 'AAA'").iloc[0]
+        aaa = result["rating_metrics"].loc[result["rating_metrics"]["Current Rating"].eq("AAA")].iloc[0]
         self.assertAlmostEqual(aaa["Downgrade Probability %"], 10.0)
         self.assertAlmostEqual(aaa["Default Transition Probability %"], 2.0)
         self.assertAlmostEqual(result["portfolio_summary"].iloc[0]["Expected Default Loss"], 14.0)
