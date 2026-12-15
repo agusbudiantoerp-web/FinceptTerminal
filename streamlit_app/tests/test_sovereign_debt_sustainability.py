@@ -17,6 +17,20 @@ class SovereignDebtSustainabilityTests(unittest.TestCase):
         self.assertLess(surplus["Closing debt (% GDP)"].iloc[-1], 60)
         self.assertGreater(deficit["Closing debt (% GDP)"].iloc[-1], 60)
 
+    def test_debt_change_reconciles_snowball_and_primary_balance_effects(self):
+        result = build_sovereign_debt_sustainability(60, 4, 6, 1.5, years=4)
+        self.assertTrue(
+            (result["Debt dynamics reconciliation (pp GDP)"] -
+             result["Debt change (pp GDP)"]).abs().lt(1e-10).all()
+        )
+        self.assertTrue(
+            (result["Snowball effect (pp GDP)"] -
+             result["Stabilizing primary balance (% GDP)"]).abs().lt(1e-12).all()
+        )
+        self.assertTrue(
+            (result["Primary balance contribution (pp GDP)"] == -1.5).all()
+        )
+
     def test_shocks_are_applied_to_each_projection_year(self):
         base = build_sovereign_debt_sustainability(60, 5, 5, 0, years=1)
         shocked = build_sovereign_debt_sustainability(
