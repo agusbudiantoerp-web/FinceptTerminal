@@ -358,9 +358,12 @@ def summarize_execution_quality(fills: pd.DataFrame, dimension: str) -> pd.DataF
     labels = frame[dimension].fillna("").astype(str).str.strip()
     frame["Attribution"] = labels.mask(labels.eq(""), "UNSPECIFIED")
     numeric_columns = ["ArrivalPrice", "FilledQuantity", "Shortfall", "Fees", "FillPrice"]
-    numeric = frame[numeric_columns].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-    if not np.isfinite(numeric).all() or (frame["ArrivalPrice"] <= 0).any() or (frame["FilledQuantity"] <= 0).any():
-        raise ValueError("Execution quality inputs must be finite with positive prices and fill quantities.")
+    frame[numeric_columns] = frame[numeric_columns].apply(pd.to_numeric, errors="coerce")
+    numeric = frame[numeric_columns].to_numpy(dtype=float)
+    if (frame["OrderID"].isna().any() or frame["OrderID"].astype(str).str.strip().eq("").any()
+            or not np.isfinite(numeric).all() or (frame["ArrivalPrice"] <= 0).any()
+            or (frame["FilledQuantity"] <= 0).any() or (frame["Fees"] < 0).any()):
+        raise ValueError("Execution quality inputs must have valid order IDs, finite values, positive prices/fills and non-negative fees.")
     rows = []
     for label, group in frame.groupby("Attribution", sort=True):
         filled = group["FilledQuantity"].to_numpy(dtype=float)
