@@ -19,7 +19,7 @@ class SovereignRefinancingRateSensitivityTests(unittest.TestCase):
         self.assertAlmostEqual(idr.loc[1, "Total repriced principal"], 150.0)
         self.assertAlmostEqual(idr.loc[2, "Total repriced principal"], 150.0)
         self.assertAlmostEqual(idr.loc[3, "Total repriced principal"], 350.0)
-        self.assertAlmostEqual(idr.loc[3, "Incremental annual interest run-rate"], 7000000.0)
+        self.assertAlmostEqual(idr.loc[3, "Incremental annual interest run-rate"], 7.0)
 
     def test_currency_exposure_is_never_combined(self):
         result = build_sovereign_refinancing_rate_sensitivity(self.frame, "2026-01-01", 100, 2)
@@ -27,7 +27,7 @@ class SovereignRefinancingRateSensitivityTests(unittest.TestCase):
         self.assertEqual(len(result), 4)
         usd = result[result["Currency"] == "USD"].iloc[-1]
         self.assertAlmostEqual(usd["Total repriced principal"], 25.0)
-        self.assertAlmostEqual(usd["Incremental annual interest run-rate"], 250000.0)
+        self.assertAlmostEqual(usd["Incremental annual interest run-rate"], 0.25)
 
     def test_negative_shock_produces_negative_incremental_run_rate(self):
         result = build_sovereign_refinancing_rate_sensitivity(self.frame, "2026-01-01", -100, 1)
