@@ -395,7 +395,7 @@
     {
       "name": "Sovereign Risk & Country Intelligence",
       "category": "Macro & Research",
-      "scope": "World Bank annual macro fundamentals for 15 countries; GDP growth, inflation, unemployment, current account, external debt, import-cover reserves, government debt and GDP per capita; historical trend charts, peer comparison, CSV exports and a transparent heuristic screening score (not an agency rating or probability of default)",
+      "scope": "World Bank annual macro fundamentals for 15 countries; GDP growth, inflation, unemployment, current account, external debt, import-cover reserves, government debt and GDP per capita; historical trend charts, peer comparison, CSV exports and a transparent heuristic screening score (not an agency rating or probability of default); gap-aware annual macro momentum diagnostics with adjacent-year YoY change, exact three-year change, five-consecutive-year change volatility, explicit observation gaps, missing-value preservation and CSV audit; no interpolation or look-ahead",
       "status": "partial"
     },
     {
