@@ -203,7 +203,7 @@
     {
       "name": "Prediction Markets",
       "category": "Geopolitics",
-      "scope": "Read-only public event-market snapshots with market-implied probabilities, volume filters, source links and CSV export",
+      "scope": "Read-only public event-market snapshots with market-implied probabilities, volume filters, source links and CSV export; outcome-probability quality diagnostics including completeness, probability-mass sum, normalized Shannon entropy, HHI concentration and max-min spread; selected-market diagnostics and CSV snapshot export; descriptive market-implied measures, not calibrated forecasts",
       "status": "partial"
     },
     {
