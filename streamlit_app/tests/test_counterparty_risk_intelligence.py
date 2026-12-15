@@ -371,3 +371,35 @@ class XvaTermStructureTests(unittest.TestCase):
         ])
         with self.assertRaisesRegex(ValueError, "overflowed|not finite"):
             summarize_xva_term_structure(frame)
+
+
+class XvaCoverageReconciliationTests(unittest.TestCase):
+    def test_reconciles_trade_inventory_to_xva_profile_and_flags_orphans(self):
+        from streamlit_app.counterparty_risk_intelligence import reconcile_xva_profile_coverage
+        net = pd.DataFrame([
+            {"counterparty":"CP1","netting_set":"N1","trade_count":2,"current_exposure":100,"pfe_proxy":150},
+            {"counterparty":"CP2","netting_set":"N2","trade_count":1,"current_exposure":50,"pfe_proxy":80},
+        ])
+        profile = pd.DataFrame([
+            {"counterparty":"CP1","netting_set":"N1","year":1,"ee":90,"ene":20},
+            {"counterparty":"CP1","netting_set":"N1","year":2,"ee":110,"ene":25},
+            {"counterparty":"CP3","netting_set":"N3","year":1,"ee":30,"ene":5},
+        ])
+        result = reconcile_xva_profile_coverage(net, profile)
+        status = dict(zip(result.Counterparty, result["Coverage Status"]))
+        self.assertEqual(status, {"CP1":"MATCHED","CP2":"MISSING_XVA_PROFILE","CP3":"PROFILE_WITHOUT_TRADE"})
+        matched = result[result.Counterparty.eq("CP1")].iloc[0]
+        self.assertEqual(matched["Profile Periods"], 2)
+        self.assertAlmostEqual(matched["Peak EE"], 110.0)
+
+    def test_coverage_reconciliation_rejects_duplicate_keys_and_bad_horizons(self):
+        from streamlit_app.counterparty_risk_intelligence import reconcile_xva_profile_coverage
+        net = pd.DataFrame([{"counterparty":"CP1","netting_set":"N1","trade_count":1,
+                             "current_exposure":10,"pfe_proxy":15}])
+        profile = pd.DataFrame([{"counterparty":"CP1","netting_set":"N1","year":1,"ee":9,"ene":2}])
+        with self.assertRaisesRegex(ValueError, "unique"):
+            reconcile_xva_profile_coverage(net, pd.concat([profile, profile], ignore_index=True))
+        bad = profile.copy()
+        bad["year"] = 0
+        with self.assertRaisesRegex(ValueError, "positive whole"):
+            reconcile_xva_profile_coverage(net, bad)
