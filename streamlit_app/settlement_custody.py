@@ -703,6 +703,66 @@ def analyze_credit_rating_migration(transitions: pd.DataFrame, portfolio: pd.Dat
             "portfolio_summary": portfolio_summary,
             "methodology": "Observed one-period transition frequencies normalized by source rating. Rating order is best-to-worst; downgrade means movement to a later grade and D is treated as default. Portfolio expected default loss = EAD × observed one-period transition probability to D × LGD. No multi-period matrix powers, rating calibration, external agency mapping, macro conditioning, recovery timing or regulatory capital model."}
 
+
+def analyze_credit_portfolio_stress(portfolio: pd.DataFrame, transition_matrix: pd.DataFrame,
+                                    default_stress_multiplier: float = 2.0,
+                                    lgd_addon_pct: float = 0.0,
+                                    confidence: float = 0.99) -> dict:
+    """Deterministic rating-default stress and independent-obligor economic-capital proxy by currency."""
+    cols = ["Counterparty", "Currency", "Current Rating", "EAD", "LGD (%)"]
+    if not isinstance(portfolio, pd.DataFrame) or portfolio.empty or not set(cols).issubset(portfolio.columns):
+        raise ValueError("Portfolio requires: " + ", ".join(cols))
+    if not isinstance(transition_matrix, pd.DataFrame) or transition_matrix.empty or "D" not in transition_matrix.columns:
+        raise ValueError("A transition probability matrix with a D default column is required.")
+    if isinstance(default_stress_multiplier, (bool, np.bool_)) or not np.isfinite(default_stress_multiplier) or not 1 <= float(default_stress_multiplier) <= 20:
+        raise ValueError("Default stress multiplier must be between 1 and 20.")
+    if isinstance(lgd_addon_pct, (bool, np.bool_)) or not np.isfinite(lgd_addon_pct) or not 0 <= float(lgd_addon_pct) <= 100:
+        raise ValueError("LGD add-on must be between 0 and 100 percentage points.")
+    if isinstance(confidence, (bool, np.bool_)) or not np.isfinite(confidence) or not 0.5 < float(confidence) < 1:
+        raise ValueError("Confidence must be greater than 50% and less than 100%.")
+    p = portfolio[cols].copy()
+    for col in ["Counterparty", "Currency", "Current Rating"]:
+        p[col] = p[col].astype("string").str.strip().str.upper()
+        if p[col].isna().any() or p[col].eq("").any():
+            raise ValueError(f"{col} cannot be blank.")
+    if p.duplicated(["Counterparty", "Currency"]).any():
+        raise ValueError("Counterparty × Currency portfolio keys must be unique.")
+    p["EAD"] = pd.to_numeric(p["EAD"], errors="coerce")
+    p["LGD (%)"] = pd.to_numeric(p["LGD (%)"], errors="coerce")
+    if p[["EAD", "LGD (%)"]].isna().any().any() or not np.isfinite(p[["EAD", "LGD (%)"]].to_numpy(dtype=float)).all():
+        raise ValueError("EAD and LGD must be finite numeric values.")
+    if (p["EAD"] < 0).any() or ((p["LGD (%)"] < 0) | (p["LGD (%)"] > 100)).any():
+        raise ValueError("EAD must be non-negative and LGD must be 0–100%.")
+    if (~p["Current Rating"].isin(transition_matrix.index)).any():
+        raise ValueError("Portfolio contains a rating missing from the transition matrix.")
+    base_pd = p["Current Rating"].map(transition_matrix["D"]).to_numpy(dtype=float)
+    stress_pd = np.minimum(1.0, base_pd * float(default_stress_multiplier))
+    lgd = np.minimum(100.0, p["LGD (%)"].to_numpy(dtype=float) + float(lgd_addon_pct))/100.0
+    ead = p["EAD"].to_numpy(dtype=float)
+    base_loss = ead * base_pd * lgd
+    stress_loss = ead * stress_pd * lgd
+    unexpected = np.sqrt(np.maximum(0.0, ead*ead*stress_pd*(1.0-stress_pd)*lgd*lgd))
+    p["Base Default Probability %"] = base_pd*100.0
+    p["Stressed Default Probability %"] = stress_pd*100.0
+    p["Stressed LGD %"] = lgd*100.0
+    p["Base Expected Loss"] = base_loss
+    p["Stressed Expected Loss"] = stress_loss
+    p["Incremental Stress Loss"] = stress_loss-base_loss
+    p["Independent Credit Risk Capital Proxy"] = unexpected
+    if not np.isfinite(p[["Base Expected Loss","Stressed Expected Loss","Incremental Stress Loss","Independent Credit Risk Capital Proxy"]].to_numpy(dtype=float)).all():
+        raise ValueError("Credit stress calculation overflowed.")
+    summary=p.groupby("Currency",as_index=False).agg(
+        **{"Total EAD":("EAD","sum"),"Base Expected Loss":("Base Expected Loss","sum"),
+           "Stressed Expected Loss":("Stressed Expected Loss","sum"),
+           "Incremental Stress Loss":("Incremental Stress Loss","sum"),
+           "Independent Credit Risk Capital Proxy":("Independent Credit Risk Capital Proxy",lambda x: float(np.sqrt(np.square(x).sum())))})
+    if not np.isfinite(summary.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Credit stress currency aggregation overflowed.")
+    return {"detail":p.sort_values(["Currency","Stressed Expected Loss"],ascending=[True,False]),
+            "summary":summary,"controls":{"default_stress_multiplier":float(default_stress_multiplier),
+            "lgd_addon_pct":float(lgd_addon_pct),"confidence":float(confidence)},
+            "methodology":"Default probability stress = min(100%, observed one-period transition probability to D × stress multiplier); stressed LGD adds percentage points and is capped at 100%. Economic capital is an independent-obligor standard-deviation proxy sqrt(sum(EAD² × PD × (1−PD) × LGD²)); confidence is recorded for scenario governance but is not used to convert this proxy into a quantile. Currency buckets are kept separate. No default dependence, multi-period transition, diversification calibration, collateral, netting, macro calibration or regulatory capital methodology."}
+
 def analyze_wrong_way_risk(history: pd.DataFrame, warning_threshold: float = 0.30) -> dict:
     """Measure exposure correlation with adverse market-factor moves by counterparty/currency."""
     fields = ["Date", "Counterparty", "Currency", "Exposure", "Market Factor", "Factor Return"]
