@@ -1087,6 +1087,12 @@
       "category": "Portfolio & Risk",
       "scope": "Scenario-based forward covenant monitoring from explicit facility, covenant-definition and dated forecast-observation registers; supports multiple base/downside/stress scenarios, effective-date gating, operator-aware breach evaluation, absolute and threshold-relative headroom, worst-period headroom and breach-period counts, scenario summaries, validation and CSV exports. Forecast metrics are user-supplied and are not lender-certified calculations, legal interpretations, or a substitute for facility-agreement definitions.",
       "status": "partial"
+    },
+    {
+      "name": "Debt Prepayment & Refinancing Decision Engine",
+      "category": "Treasury & Funding",
+      "scope": "Compares existing loan remaining monthly level-payment cash flows against user-supplied refinancing offers using discounted present value; includes principal, current and new rates/terms, discount-rate assumptions, prepayment penalty, upfront and closing costs, PV savings, best offer ranking, currency-separated summary and CSV exports; no live lender quotes, floating-rate resets, tax/legal treatment, FX translation, irregular amortization, hedging or transaction execution.",
+      "status": "partial"
     }
   ]
 }
