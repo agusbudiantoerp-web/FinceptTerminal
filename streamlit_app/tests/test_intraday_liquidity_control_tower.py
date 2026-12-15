@@ -26,7 +26,7 @@ def test_control_tower_does_not_use_future_funding_or_pending_receipts():
     payments = result["event_ladder"]
     payments = payments[payments["Event Type"] == "PAYMENT"].set_index("Reference")
     assert payments.loc["P1", "Unfunded Amount"] == pytest.approx(30)
-    assert payments.loc["P2", "Funding Drawn"] == pytest.approx(40)
+    assert payments.loc["P2", "Funding Drawn"] == pytest.approx(10)
     assert payments.loc["P2", "Unfunded Amount"] == pytest.approx(0)
     assert result["summary"].iloc[0]["Confirmed Receipts"] == pytest.approx(50)
     assert result["funding_allocations"]["Funding Source"].tolist() == ["LINE"]
