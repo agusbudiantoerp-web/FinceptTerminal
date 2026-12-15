@@ -1027,6 +1027,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Explicit counterparty master IDs joined to exposure records and settlement obligations; validates counterparty, exposure, entity and currency references; calculates gross/net exposure after eligible collateral, exposure-limit utilization and headroom, entity-by-currency concentration shares, open payable/receivable settlements, overdue aging, failed/rejected settlement amounts and risk flags; CSV templates, validation and audit exports. User-supplied limits/collateral/settlements only; no legal netting opinion, calibrated default probabilities, live bank/custodian connectivity or payment execution."
+    },
+    {
+      "name": "Treasury Cash Pooling & Sweep Control",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Legal-gated cash pool and account member register; single-entity and multi-entity pool classification; effective-date, legal authorization, tax approval, regulatory approval and bank setup gates; one explicit header account per pool; account-level minimum reserves, maximum sweep caps and participant priorities; same-currency validation; deterministic participant-to-header concentration and header-to-participant reserve restoration proposals; pro-forma account balances, reserve shortfall diagnostics, movement audit and CSV exports. Proposals only; no bank connectivity, legal/tax opinion, interest allocation, payment initiation or execution."
     }
   ]
 }
