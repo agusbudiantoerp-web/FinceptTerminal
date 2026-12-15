@@ -98,7 +98,15 @@ def curve_pca_factors(curve: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     if not isinstance(curve, pd.DataFrame) or curve.empty:
         raise ValueError("Yield curve history is empty.")
-    data = normalize_curve(curve)
+    try:
+        data = normalize_curve(curve)
+    except ValueError as exc:
+        # An all-missing but structurally valid tenor matrix has no complete dated rows.
+        if isinstance(curve, pd.DataFrame) and not curve.empty:
+            numeric = curve.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
+            if numeric.isna().all().all():
+                raise ValueError("At least three complete dated curve observations are required for curve PCA.") from exc
+        raise
     maturities = {}
     for tenor in data.columns:
         token = str(tenor).strip().upper()
