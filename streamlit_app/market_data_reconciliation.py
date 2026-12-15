@@ -144,6 +144,64 @@ def reconcile_quotes(
     return pd.DataFrame(rows).sort_values(["Symbol", "Provider"]).reset_index(drop=True)
 
 
+def summarize_provider_reliability(reconciliation: pd.DataFrame) -> pd.DataFrame:
+    """Summarize observable quote-quality outcomes by provider; not a predictive score."""
+    required = {"Symbol", "Provider", "Divergence (bps)", "Age (sec)", "Quality"}
+    if not isinstance(reconciliation, pd.DataFrame):
+        raise ValueError("Reconciliation input must be a pandas DataFrame.")
+    if reconciliation.columns.has_duplicates:
+        raise ValueError("Reconciliation columns must be unique.")
+    if reconciliation.empty:
+        raise ValueError("Reconciliation input cannot be empty.")
+    missing = required - set(reconciliation.columns)
+    if missing:
+        raise ValueError("Reconciliation input missing: " + ", ".join(sorted(missing)))
+    frame = reconciliation.copy()
+    for column in ("Symbol", "Provider", "Quality"):
+        frame[column] = frame[column].astype("string").str.strip()
+        if frame[column].isna().any() or frame[column].eq("").any():
+            raise ValueError(f"{column} must contain non-empty values.")
+    for column in ("Divergence (bps)", "Age (sec)"):
+        raw = frame[column]
+        if raw.map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{column} cannot contain boolean values.")
+        parsed = pd.to_numeric(raw, errors="coerce")
+        if parsed.isna().any() or not np.isfinite(parsed.to_numpy(dtype=float)).all():
+            raise ValueError(f"{column} must contain finite numeric values.")
+        if column == "Age (sec)" and (parsed < 0).any():
+            raise ValueError("Age (sec) cannot be negative.")
+        frame[column] = parsed.astype(float)
+    rows = []
+    for provider, group in frame.groupby("Provider", sort=True):
+        flags = group["Quality"].fillna("").astype(str)
+        tokens = flags.map(lambda value: set(filter(None, value.split("|"))))
+        clean = flags.eq("OK")
+        divergence = group["Divergence (bps)"].abs()
+        rows.append({
+            "Provider": provider,
+            "Quote_Rows": int(len(group)),
+            "Symbol_Coverage": int(group["Symbol"].nunique()),
+            "Clean_Rows": int(clean.sum()),
+            "Flagged_Rows": int((~clean).sum()),
+            "Clean_Rate_Pct": float(clean.mean() * 100.0),
+            "Price_Outlier_Rows": int(tokens.map(lambda value: "PRICE_OUTLIER" in value).sum()),
+            "Stale_Rows": int(tokens.map(lambda value: "STALE" in value).sum()),
+            "Future_Timestamp_Rows": int(tokens.map(lambda value: "FUTURE_TIMESTAMP" in value).sum()),
+            "Timestamp_Skew_Rows": int(tokens.map(lambda value: "TIMESTAMP_SKEW" in value).sum()),
+            "Median_Abs_Divergence_Bps": float(divergence.median()),
+            "Max_Abs_Divergence_Bps": float(divergence.max()),
+            "Median_Age_Seconds": float(group["Age (sec)"].median()),
+        })
+    result = pd.DataFrame(rows)
+    numeric = result.select_dtypes(include=[np.number]).to_numpy(dtype=float)
+    if not np.isfinite(numeric).all():
+        raise ValueError("Provider reliability summary contains non-finite values.")
+    return result.sort_values(
+        ["Clean_Rate_Pct", "Symbol_Coverage", "Quote_Rows", "Provider"],
+        ascending=[False, False, False, True],
+    ).reset_index(drop=True)
+
+
 def build_session_calendar(
     start_date: date,
     end_date: date,
@@ -236,6 +294,11 @@ def market_data_reconciliation_page() -> None:
                 c2.metric("Symbols", f"{result['Symbol'].nunique():,}")
                 c3.metric("Flagged rows", f"{int(result['Quality'].ne('OK').sum()):,}")
                 st.dataframe(result, use_container_width=True, hide_index=True)
+                provider_summary = summarize_provider_reliability(result)
+                st.subheader("Provider reliability diagnostics")
+                st.caption("Descriptive quality outcomes for this uploaded snapshot; coverage and clean rate are not independent provider ratings.")
+                st.dataframe(provider_summary, use_container_width=True, hide_index=True)
+                st.download_button("Download provider diagnostics CSV", provider_summary.to_csv(index=False).encode("utf-8"), "provider_reliability_diagnostics.csv", "text/csv")
                 st.download_button("Download reconciliation CSV", result.to_csv(index=False).encode("utf-8"), "market_data_reconciliation.csv", "text/csv")
             except Exception as exc:
                 st.error(str(exc))
