@@ -199,6 +199,25 @@ def sovereign_risk_page():
         st.plotly_chart(fig, use_container_width=True)
     else:
         st.info("No historical observations are available for the selected indicators.")
+
+    diagnostic_frames = []
+    for indicator_name in chosen_indicators:
+        series = _world_bank_series(COUNTRIES[selected], INDICATORS[indicator_name][0]).copy()
+        if not series.empty:
+            diagnostic = build_sovereign_macro_diagnostics(series)
+            diagnostic.insert(1, "Indicator", indicator_name)
+            diagnostic_frames.append(diagnostic)
+    st.subheader("Annual macro momentum diagnostics")
+    st.caption("Year-over-year and three-year changes require exact prior calendar-year observations. Five-year change volatility is shown only when five consecutive annual changes exist; gaps are never interpolated.")
+    if diagnostic_frames:
+        diagnostics = pd.concat(diagnostic_frames, ignore_index=True)
+        st.dataframe(diagnostics, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT MACRO MOMENTUM AUDIT CSV",
+                           diagnostics.to_csv(index=False).encode("utf-8"),
+                           f"{COUNTRIES[selected].lower()}_sovereign_macro_momentum.csv", "text/csv")
+    else:
+        st.info("No macro observations are available for momentum diagnostics.")
+
     st.subheader("Peer-country screening comparison")
     comparison = []
     for name in [selected, *peers]:
