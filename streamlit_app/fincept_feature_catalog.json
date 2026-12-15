@@ -1075,6 +1075,12 @@
       "category": "Treasury & Intercompany",
       "scope": "Facility-level benchmark reset calendar with explicit borrower/lender legal entities, currency and agreement references; current and previous benchmark fixing, contractual margin, rate floor/cap, reset frequency validation, all-in rate calculation, repricing basis-point movement, annual interest run-rate and annualized sensitivity, overdue and upcoming reset queue, currency/benchmark-separated summary and CSV export; inputs are user-supplied and indicative, without external fixing verification, tax or transfer-pricing opinion, lender confirmation, accounting posting or payment execution",
       "status": "partial"
+    },
+    {
+      "name": "Intercompany Debt Service & Amortization Forecast",
+      "category": "Treasury & Operations",
+      "scope": "Facility-level future principal and interest installment schedule using explicit borrower/lender legal entities, currency, agreement, opening principal, maturity, next payment date, payment frequency, bullet or equal-principal amortization and ACT/360 or ACT/365 simple interest; validates facility identity, dates, schedule frequency, status and amounts; produces installment-level opening/closing balance, principal, interest and total debt service, entity/lender/currency summaries and CSV exports; excludes unrecorded prepayments, refinancing, defaults, rate resets, fees, external lender confirmation and payment execution",
+      "status": "partial"
     }
   ]
 }
