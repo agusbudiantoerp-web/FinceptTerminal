@@ -1051,6 +1051,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Bilateral, same-currency intercompany obligation netting keyed by explicit debtor and creditor legal entities, netting set, agreement reference and due date; agreement effective-period, enforceability, legal, tax and active-status gates; gross reciprocal payable aggregation, net payer/receiver determination, proposal-only settlement output, obligation audit, exception queue and CSV templates/exports. User-supplied obligations and approval evidence only; no legal opinion, multilateral or cross-currency netting, tax determination, bank connectivity, payment execution or accounting posting."
+    },
+    {
+      "name": "Bank Account Mandate & Signatory Control",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Explicit bank account register, legal entity and currency linkage, effective-dated signatory mandates, maker/checker/BOTH roles, per-signatory approval limits, KYC and board-resolution evidence gates, single/dual approval policy checks, duplicate identity detection, payment request exception queue and CSV templates/exports. User-supplied data only; no bank mandate verification, bank API, payment authorization or payment execution."
     }
   ]
 }
