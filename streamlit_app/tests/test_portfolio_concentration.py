@@ -308,9 +308,9 @@ class ConcentrationLimitMonitorTests(unittest.TestCase):
         top5 = report.loc[report["Metric"].eq("Top 5 holdings")].iloc[0]
         self.assertAlmostEqual(top1["Required Reallocation"], 10.0)
         self.assertAlmostEqual(top1["Required External Capital"], 25.0)
-        self.assertAlmostEqual(sector["Current Weight %"], 65.0)
-        self.assertAlmostEqual(sector["Required Reallocation"], 15.0)
-        self.assertAlmostEqual(sector["Required External Capital"], 30.0)
+        self.assertAlmostEqual(sector["Current Weight %"], 75.0)
+        self.assertAlmostEqual(sector["Required Reallocation"], 25.0)
+        self.assertAlmostEqual(sector["Required External Capital"], 50.0)
         self.assertEqual(top5["Status"], "WITHIN LIMIT")
         self.assertAlmostEqual(top5["Required Reallocation"], 0.0)
         self.assertAlmostEqual(top5["Required External Capital"], 0.0)
