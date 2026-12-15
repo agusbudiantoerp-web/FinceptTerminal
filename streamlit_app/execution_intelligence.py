@@ -374,7 +374,7 @@ def summarize_execution_quality(fills: pd.DataFrame, dimension: str) -> pd.DataF
         denominator = float(np.sum(arrival * filled))
         notional = float(np.sum(fill_price * filled))
         if not np.isfinite([shortfall, fees, denominator, notional]).all() or denominator <= 0:
-            raise ValueError(f"Execution quality aggregation overflowed or is invalid: {label}.")
+            raise ValueError(f"Execution quality aggregation produced non-finite or invalid totals: {label}.")
         all_in = shortfall + fees
         rows.append({
             dimension: label,
@@ -392,7 +392,7 @@ def summarize_execution_quality(fills: pd.DataFrame, dimension: str) -> pd.DataF
     result = pd.DataFrame(rows)
     if not result.empty and not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
         raise ValueError("Execution quality output contains non-finite metrics.")
-    return result.sort_values(["All-in Shortfall (bps)", "Parent Orders"], ascending=[False, False]).reset_index(drop=True)
+    return result.sort_values(["Slippage (bps)", "Parent Orders"], ascending=[False, False]).reset_index(drop=True)
 
 def build_rebalance_execution_preview(rebalance_result: dict) -> pd.DataFrame:
     """Convert a rebalancer result into a read-only, value-based execution preview."""
