@@ -461,7 +461,7 @@ def analyze_counterparty_credit_stress(
                                 ascending=[True, False, True], na_position="last")
     return {
         "detail": result,
-        "base_breaches": int(result["Limit Status"].isin(["BASE_BREACH", "STRESS_BREACH"]).sum()),
+        "base_breaches": int(result["Limit Status"].eq("BASE_BREACH").sum()),
         "stress_breaches": int(result["Limit Status"].eq("STRESS_BREACH").sum()),
         "missing_limits": int(result["Limit Status"].eq("NO_LIMIT_CONFIGURED").sum()),
         "stressed_funding_total_by_currency": result.groupby("Currency", as_index=False).agg(
