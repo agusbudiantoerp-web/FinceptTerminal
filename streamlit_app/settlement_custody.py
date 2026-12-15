@@ -47,20 +47,22 @@ def _normalize(frame: pd.DataFrame, required: list[str], label: str) -> pd.DataF
 
 def reconcile_settlements(internal: pd.DataFrame, custodian: pd.DataFrame,
                           quantity_tolerance: float = 1e-6,
-                          amount_tolerance: float = 1.0) -> pd.DataFrame:
+                          amount_tolerance: float = 1.0,
+                          price_tolerance_bps: float = 0.01) -> pd.DataFrame:
     left = _normalize(internal, TRADE_FIELDS, "Internal trade blotter")
     right = _normalize(custodian, CUSTODY_FIELDS, "Custodian settlement file")
     if left["Trade Ref"].duplicated().any() or right["Trade Ref"].duplicated().any():
         raise ValueError("Trade Ref harus unik pada masing-masing file.")
-    if isinstance(quantity_tolerance, (bool, np.bool_)) or isinstance(amount_tolerance, (bool, np.bool_)):
+    tolerances = [quantity_tolerance, amount_tolerance, price_tolerance_bps]
+    if any(isinstance(value, (bool, np.bool_)) for value in tolerances):
         raise ValueError("Tolerances must be numeric, not boolean.")
     try:
-        quantity_tolerance = float(quantity_tolerance)
-        amount_tolerance = float(amount_tolerance)
+        quantity_tolerance, amount_tolerance, price_tolerance_bps = map(float, tolerances)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Toleransi harus numerik dan finite.") from exc
     if (not np.isfinite(quantity_tolerance) or not np.isfinite(amount_tolerance)
-            or quantity_tolerance < 0 or amount_tolerance < 0):
+            or not np.isfinite(price_tolerance_bps) or quantity_tolerance < 0
+            or amount_tolerance < 0 or price_tolerance_bps < 0):
         raise ValueError("Toleransi harus finite dan tidak boleh negatif.")
     merged = left.merge(right, on="Trade Ref", how="outer", suffixes=("_Internal", "_Custodian"), indicator=True)
     rows = []
@@ -78,7 +80,10 @@ def reconcile_settlements(internal: pd.DataFrame, custodian: pd.DataFrame,
                 checks.append("Quantity")
             if abs(r["Net Amount_Internal"] - r["Net Amount_Custodian"]) > amount_tolerance:
                 checks.append("Net Amount")
-            if abs(r["Price_Internal"] - r["Price_Custodian"]) > 1e-8:
+            price_difference_bps = (r["Price_Custodian"] - r["Price_Internal"]) / r["Price_Internal"] * 10000.0
+            if not np.isfinite(price_difference_bps):
+                raise ValueError("Price difference bps overflowed.")
+            if abs(price_difference_bps) > price_tolerance_bps:
                 checks.append("Price")
             status_column = "Settlement Status_Custodian" if "Settlement Status_Custodian" in r.index else "Settlement Status"
             settlement_status = str(r.get(status_column, "")).upper()
@@ -94,7 +99,8 @@ def reconcile_settlements(internal: pd.DataFrame, custodian: pd.DataFrame,
                      "Symbol": r.get("Symbol_Internal", r.get("Symbol_Custodian")),
                      "Settle Date": r.get("Settle Date_Internal", r.get("Settle Date_Custodian")),
                      "Internal Net Amount": r.get("Net Amount_Internal"),
-                     "Custodian Net Amount": r.get("Net Amount_Custodian")})
+                     "Custodian Net Amount": r.get("Net Amount_Custodian"),
+                     "Price Difference (bps)": price_difference_bps if r["_merge"] == "both" else np.nan})
     return pd.DataFrame(rows)
 
 
