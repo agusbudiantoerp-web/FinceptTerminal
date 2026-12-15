@@ -380,6 +380,9 @@ class SettlementCustodyValidationTests(unittest.TestCase):
             {"From Rating":"AA","To Rating":"AA","Count":80},
             {"From Rating":"AA","To Rating":"BBB","Count":8},
             {"From Rating":"AA","To Rating":"D","Count":2},
+            {"From Rating":"BBB","To Rating":"BBB","Count":95},
+            {"From Rating":"BBB","To Rating":"D","Count":5},
+            {"From Rating":"D","To Rating":"D","Count":100},
         ])
         portfolio = pd.DataFrame([
             {"Counterparty":"BANK-A","Currency":"IDR","Current Rating":"AAA","EAD":1000,"LGD (%)":40},
