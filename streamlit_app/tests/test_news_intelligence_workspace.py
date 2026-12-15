@@ -78,5 +78,30 @@ class NewsIntelligenceWorkspaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             news.build_news_event_impact(pd.DataFrame(), {}, pd.Series(dtype=float), 5)
 
+
+    def test_event_impact_summary_aggregates_ticker_outcomes(self):
+        frame = pd.DataFrame([
+            {"Ticker": "TEST", "Ticker return %": 4.0, "Benchmark return %": 1.0, "Active return (pp)": 3.0},
+            {"Ticker": "TEST", "Ticker return %": -2.0, "Benchmark return %": 0.0, "Active return (pp)": -2.0},
+            {"Ticker": "ABC", "Ticker return %": 1.0, "Benchmark return %": 2.0, "Active return (pp)": -1.0},
+        ])
+        result = news.summarize_news_event_impact(frame).set_index("Ticker")
+        self.assertEqual(int(result.loc["TEST", "Events"]), 2)
+        self.assertAlmostEqual(result.loc["TEST", "Mean ticker return %"], 1.0)
+        self.assertAlmostEqual(result.loc["TEST", "Positive event rate %"], 50.0)
+        self.assertAlmostEqual(result.loc["TEST", "Benchmark outperformance rate %"], 50.0)
+        self.assertAlmostEqual(result.loc["ABC", "Mean active return (pp)"], -1.0)
+
+    def test_event_impact_summary_empty_and_invalid_values(self):
+        self.assertTrue(news.summarize_news_event_impact(pd.DataFrame(columns=[
+            "Ticker", "Ticker return %", "Benchmark return %", "Active return (pp)"
+        ])).empty)
+        bad = pd.DataFrame([{"Ticker": "X", "Ticker return %": float("inf"),
+                             "Benchmark return %": 0.0, "Active return (pp)": 0.0}])
+        with self.assertRaises(ValueError):
+            news.summarize_news_event_impact(bad)
+        with self.assertRaises(ValueError):
+            news.summarize_news_event_impact(pd.DataFrame())
+
 if __name__ == "__main__":
     unittest.main()
