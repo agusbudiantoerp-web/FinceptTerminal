@@ -1123,6 +1123,12 @@
       "category": "Treasury & Funding",
       "status": "partial",
       "scope": "Explicit asset/liability register with currency, business unit, repricing and maturity dates, fixed/floating classification and benchmark; overnight through >365-day repricing buckets, asset/liability and cumulative gap, currency-specific user-defined parallel rate shocks, horizon-limited simple NII impact, validation, exception queue and CSV exports. Static-balance indicative analysis only; excludes behavioral assumptions, prepayments, basis/curve-shape risk, optionality, compounding, taxes, regulatory IRRBB certification, accounting posting and external curve feeds."
+    },
+    {
+      "name": "Basel Liquidity Ratios & HQLA Control",
+      "category": "Treasury & Funding",
+      "status": "partial",
+      "scope": "Position-level currency-specific indicative LCR and NSFR; Level 1/2A/2B HQLA classification and haircuts; configurable Level 2 and Level 2B caps; 30-day cash outflow/inflow factors with 75% inflow cap; user-supplied ASF/RSF factors; eligibility validation, currency silos, ratio dashboard and CSV exports. Management analytics only, not regulatory reporting or local supervisory eligibility determination; no live bank data or regulatory filing."
     }
   ]
 }
