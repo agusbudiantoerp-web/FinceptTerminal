@@ -14,6 +14,7 @@ from counterparty_risk_intelligence import (
     summarize_wrong_way_stress_attribution,
     convert_cumulative_pd_to_marginal,
     summarize_xva_term_structure,
+    reconcile_xva_profile_coverage,
 )
 
 
@@ -122,18 +123,19 @@ def counterparty_risk_intelligence_page():
             wrong_way = wrong_way_risk_stress(xva_input_profile, ee_multiplier, pd_multiplier, lgd_uplift)
             wrong_way_attribution = summarize_wrong_way_stress_attribution(wrong_way)
             counterparty_summary = summarize_counterparty_exposure(netting)
+            coverage_audit = reconcile_xva_profile_coverage(netting, xva_input_profile)
             stress_scenarios = build_xva_stress_scenarios(profile)
             sensitivity = xva_sensitivity_analysis(profile)
             st.session_state["ulil_cpty_results"] = (
                 netting, xva_profile, xva_summary, wrong_way,
-                counterparty_summary, stress_scenarios, sensitivity, wrong_way_attribution
+                counterparty_summary, stress_scenarios, sensitivity, wrong_way_attribution, coverage_audit
             )
             st.success("Counterparty and XVA analysis completed.")
         except Exception as exc:
             st.error(f"Analysis failed: {type(exc).__name__}: {exc}")
 
     if "ulil_cpty_results" in st.session_state:
-        netting, xva_profile, summary, wrong_way, counterparty_summary, stress_scenarios, sensitivity, wrong_way_attribution = st.session_state["ulil_cpty_results"]
+        netting, xva_profile, summary, wrong_way, counterparty_summary, stress_scenarios, sensitivity, wrong_way_attribution, coverage_audit = st.session_state["ulil_cpty_results"]
         st.subheader("Counterparty exposure dashboard")
         cols = st.columns(4)
         cols[0].metric("Current exposure", f"{netting.current_exposure.sum():,.0f}")
@@ -160,6 +162,11 @@ def counterparty_risk_intelligence_page():
         st.download_button("EXPORT COUNTERPARTY LIMIT AUDIT CSV",
                            concentration_limits.to_csv(index=False).encode(),
                            "ulil_counterparty_concentration_limits.csv", "text/csv")
+        st.subheader("Trade-to-XVA profile coverage control")
+        st.caption("Exact counterparty and netting-set key reconciliation. This is a completeness control; current exposure and expected exposure are different measures and are not forced to match.")
+        st.dataframe(coverage_audit, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT XVA COVERAGE AUDIT CSV", coverage_audit.to_csv(index=False).encode(),
+                           "ulil_xva_coverage_audit.csv", "text/csv")
         st.subheader("XVA valuation summary")
         cols = st.columns(4)
         cols[0].metric("CVA", f"{summary['CVA']:,.2f}")
