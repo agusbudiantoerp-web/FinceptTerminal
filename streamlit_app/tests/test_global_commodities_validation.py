@@ -92,7 +92,7 @@ class GlobalCommoditiesValidationTests(unittest.TestCase):
             summarize_commodity_history(invalid_dates)
 
     def test_history_summary_rejects_boolean_prices_and_duplicate_dates(self):
-        history = pd.DataFrame({"Gold": pd.Series([100.0, True], dtype=object)}, index=pd.date_range("2025-01-01", periods=2))
+        history = pd.DataFrame({"Gold": pd.array([100.0, True], dtype=object)}, index=pd.date_range("2025-01-01", periods=2))
         with self.assertRaisesRegex(ValueError, "booleans"):
             summarize_commodity_history(history)
         duplicate_dates = pd.DataFrame({"Gold": [100.0, 101.0]}, index=pd.to_datetime(["2025-01-01", "2025-01-01"]))
