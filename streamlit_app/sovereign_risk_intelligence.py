@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import numpy as np
 import requests
 import pandas as pd
 import plotly.express as px
@@ -343,7 +344,7 @@ def build_sovereign_debt_maturity_profile(instruments: pd.DataFrame, as_of: str 
     summary = {
         "Total principal": total,
         "Weighted average maturity (days)": float((frame["Days to Maturity"] * frame["Principal"]).sum() / total),
-        "Principal due within 1Y (%)": float(frame.loc[frame["Days to Maturity"] <= 365, "Principal"].sum() / total * 100.0),
+        "Principal due within 1Y (%)": float(frame.loc[frame["Days to Maturity"] < 365, "Principal"].sum() / total * 100.0),
         "Floating-rate principal share (%)": float(frame.loc[frame["Coupon Type"].str.casefold().eq("floating"), "Principal"].sum() / total * 100.0),
         "Largest currency exposure (%)": float(currency["Principal share (%)"].max()),
     }
