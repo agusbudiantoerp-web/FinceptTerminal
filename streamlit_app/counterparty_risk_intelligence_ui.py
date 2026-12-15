@@ -12,6 +12,7 @@ from counterparty_risk_intelligence import (
     evaluate_counterparty_concentration_limits,
     xva_sensitivity_analysis,
     summarize_wrong_way_stress_attribution,
+    convert_cumulative_pd_to_marginal,
 )
 
 
@@ -42,6 +43,16 @@ PROFILE_SAMPLE = pd.DataFrame([
 ])
 
 
+PD_CURVE_SAMPLE = pd.DataFrame([
+    {"counterparty":"BANK-A","netting_set":"CSA-001","year":1,"cumulative_pd":0.008},
+    {"counterparty":"BANK-A","netting_set":"CSA-001","year":2,"cumulative_pd":0.018},
+    {"counterparty":"BANK-A","netting_set":"CSA-001","year":3,"cumulative_pd":0.030},
+    {"counterparty":"BANK-B","netting_set":"CSA-002","year":1,"cumulative_pd":0.006},
+    {"counterparty":"BANK-B","netting_set":"CSA-002","year":2,"cumulative_pd":0.014},
+    {"counterparty":"BANK-B","netting_set":"CSA-002","year":3,"cumulative_pd":0.023},
+])
+
+
 def counterparty_risk_intelligence_page():
     st.title("COUNTERPARTY CREDIT RISK & XVA INTELLIGENCE")
     st.caption("Netting-set current exposure, collateral-adjusted PFE proxy, EE/ENE profile, simplified CVA/DVA/FVA and deterministic wrong-way risk stress. Supply legally validated netting sets and calibrated exposure profiles.")
@@ -58,6 +69,29 @@ def counterparty_risk_intelligence_page():
     st.dataframe(trades, use_container_width=True, hide_index=True)
     st.subheader("Exposure profile")
     st.dataframe(profile, use_container_width=True, hide_index=True)
+
+    st.subheader("Cumulative PD curve conversion")
+    st.caption("Upload cumulative default probabilities by counterparty, netting set and horizon. The engine derives unconditional marginal PD for period CVA weighting and conditional forward PD; it does not infer or calibrate a credit curve.")
+    st.download_button("DOWNLOAD CUMULATIVE PD CURVE TEMPLATE",
+                       PD_CURVE_SAMPLE.to_csv(index=False).encode(),
+                       "ulil_cumulative_pd_curve_template.csv", "text/csv")
+    pd_curve_file = st.file_uploader("Cumulative PD curve CSV", type=["csv"], key="ulil_cpty_pd_curve")
+    pd_curve = pd.read_csv(pd_curve_file) if pd_curve_file is not None else PD_CURVE_SAMPLE.copy()
+    try:
+        converted_pd = convert_cumulative_pd_to_marginal(pd_curve)
+        st.dataframe(converted_pd, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT CONVERTED MARGINAL PD CSV",
+                           converted_pd.to_csv(index=False).encode(),
+                           "ulil_converted_marginal_pd.csv", "text/csv")
+        use_converted_pd = st.checkbox(
+            "Use converted marginal PD in XVA (match counterparty / netting set / year)",
+            value=False, key="ulil_cpty_use_converted_pd"
+        )
+    except Exception as exc:
+        converted_pd = None
+        use_converted_pd = False
+        st.error(f"PD curve conversion failed: {type(exc).__name__}: {exc}")
+
     a, b, c = st.columns(3)
     with a:
         pfe_multiplier = st.number_input("PFE add-on multiplier", min_value=0.0, max_value=10.0, value=2.33, step=0.1)
@@ -72,8 +106,19 @@ def counterparty_risk_intelligence_page():
     if st.button("RUN COUNTERPARTY & XVA ANALYSIS", type="primary", use_container_width=True):
         try:
             netting = calculate_netting_exposure(trades, pfe_multiplier)
-            xva_profile, xva_summary = calculate_xva(profile)
-            wrong_way = wrong_way_risk_stress(profile, ee_multiplier, pd_multiplier, lgd_uplift)
+            xva_input_profile = profile.copy()
+            if use_converted_pd:
+                if converted_pd is None:
+                    raise ValueError("A valid cumulative PD curve is required when conversion is enabled.")
+                keys = ["counterparty", "netting_set", "year"]
+                mapped = converted_pd[keys + ["marginal_pd"]]
+                xva_input_profile = xva_input_profile.drop(columns=["marginal_pd"]).merge(
+                    mapped, on=keys, how="left", validate="one_to_one"
+                )
+                if xva_input_profile["marginal_pd"].isna().any():
+                    raise ValueError("Cumulative PD curve does not cover every XVA profile row.")
+            xva_profile, xva_summary = calculate_xva(xva_input_profile)
+            wrong_way = wrong_way_risk_stress(xva_input_profile, ee_multiplier, pd_multiplier, lgd_uplift)
             wrong_way_attribution = summarize_wrong_way_stress_attribution(wrong_way)
             counterparty_summary = summarize_counterparty_exposure(netting)
             stress_scenarios = build_xva_stress_scenarios(profile)
