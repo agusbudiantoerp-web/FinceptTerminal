@@ -249,6 +249,51 @@ def simulate_cashflow_at_risk(balances: pd.DataFrame, events: pd.DataFrame, as_o
             "seed": seed, "horizon_days": int(horizon_days)}
 
 
+
+def reverse_stress_cash_forecast(balances: pd.DataFrame, events: pd.DataFrame, as_of: str | pd.Timestamp,
+                                horizon_days: int = 30, inflow_realization_levels: tuple[float, ...] = (1.0, 0.9, 0.75, 0.5),
+                                max_outflow_uplift: float = 5.0, iterations: int = 60) -> pd.DataFrame:
+    """Solve the smallest proportional outflow uplift that creates a cash deficit."""
+    if isinstance(max_outflow_uplift, (bool, np.bool_)) or not np.isfinite(max_outflow_uplift) or max_outflow_uplift < 0:
+        raise ValueError("Maximum outflow uplift must be finite and non-negative.")
+    if isinstance(iterations, (bool, np.bool_)) or not isinstance(iterations, (int, np.integer)) or not 1 <= iterations <= 100:
+        raise ValueError("Iterations must be a whole number from 1 to 100.")
+    levels = list(inflow_realization_levels)
+    if not levels or any(isinstance(x, (bool, np.bool_)) for x in levels):
+        raise ValueError("At least one numeric inflow realization level is required.")
+    levels = [float(x) for x in levels]
+    if not np.isfinite(levels).all() or any(x < 0 or x > 1 for x in levels) or len(set(levels)) != len(levels):
+        raise ValueError("Inflow realization levels must be unique values from 0 to 1.")
+    baseline = build_cash_forecast(balances, events, as_of, horizon_days, 0.0, 1.0)
+    rows = []
+    for realization in levels:
+        def has_deficit(uplift: float, currency: str) -> bool:
+            forecast = build_cash_forecast(balances, events, as_of, horizon_days, uplift, realization)
+            return bool(forecast.loc[forecast["Currency"].eq(currency), "Projected Closing Balance"].lt(0).any())
+        for currency in baseline["Currency"].unique():
+            base_breach = has_deficit(0.0, currency)
+            max_breach = has_deficit(float(max_outflow_uplift), currency)
+            if base_breach:
+                threshold, status = 0.0, "ALREADY IN DEFICIT"
+            elif not max_breach:
+                threshold, status = np.nan, "NO BREACH WITHIN SEARCH RANGE"
+            else:
+                low, high = 0.0, float(max_outflow_uplift)
+                for _ in range(int(iterations)):
+                    mid = (low + high) / 2.0
+                    if has_deficit(mid, currency):
+                        high = mid
+                    else:
+                        low = mid
+                threshold, status = high, "BREACH THRESHOLD FOUND"
+            rows.append({"Currency": currency, "Inflow Realization %": realization * 100.0,
+                         "Minimum Outflow Uplift %": threshold * 100.0 if np.isfinite(threshold) else np.nan,
+                         "Search Maximum Uplift %": float(max_outflow_uplift) * 100.0,
+                         "Status": status})
+    return pd.DataFrame(rows)
+
+
+
 def treasury_cash_forecast_page() -> None:
     st.title("Fund Treasury & Cash Forecasting")
     st.caption("Multi-currency daily cash ladder, dated inflows/outflows, liquidity deficits and stress scenarios. Forecasts are only as reliable as user-supplied balances and obligations.")
@@ -366,5 +411,27 @@ def treasury_cash_forecast_page() -> None:
         st.area_chart(mc_view[["Probability of Deficit %"]])
         st.download_button("EXPORT MONTE CARLO CASH RISK",mc_result["daily_percentiles"].to_csv(index=False).encode(),"ulil_treasury_cashflow_at_risk.csv","text/csv")
         st.download_button("EXPORT PEAK FUNDING GAP SUMMARY",mc_result["summary"].to_csv(index=False).encode(),"ulil_treasury_peak_funding_gap.csv","text/csv")
+
+
+    st.divider()
+    st.subheader("REVERSE STRESS: CASH DEFICIT BREAKPOINT")
+    st.caption("Find the minimum additional outflow uplift that first drives each currency below zero, under alternative inflow-realization assumptions. This is a deterministic sensitivity, not a forecast probability.")
+    rv1, rv2 = st.columns(2)
+    reverse_max = rv1.slider("Maximum outflow uplift searched (%)", 0, 500, 200, 10, key="treasury_reverse_max")
+    reverse_iterations = rv2.slider("Bisection precision iterations", 10, 80, 50, 5, key="treasury_reverse_iterations")
+    reverse_levels = st.multiselect("Inflow realization scenarios (%)", [100, 90, 75, 50, 25, 0], default=[100, 90, 75, 50], key="treasury_reverse_inflows")
+    if st.button("SOLVE CASH DEFICIT BREAKPOINTS", key="treasury_reverse_solve"):
+        try:
+            reverse = reverse_stress_cash_forecast(balances, events, as_of, horizon, tuple(x / 100 for x in reverse_levels), reverse_max / 100, reverse_iterations)
+            st.session_state["treasury_reverse_result"] = reverse
+            st.session_state.pop("treasury_reverse_error", None)
+        except (ValueError, TypeError, KeyError) as exc:
+            st.session_state["treasury_reverse_error"] = str(exc)
+            st.session_state.pop("treasury_reverse_result", None)
+    if st.session_state.get("treasury_reverse_error"): st.error(st.session_state["treasury_reverse_error"])
+    reverse_result = st.session_state.get("treasury_reverse_result")
+    if reverse_result is not None:
+        st.dataframe(reverse_result, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT REVERSE STRESS BREAKPOINTS", reverse_result.to_csv(index=False).encode(), "ulil_treasury_reverse_stress.csv", "text/csv")
 
     st.caption("Cash events remain forecast independently by currency; consolidation is a reporting translation, not cash pooling, intercompany netting, facility drawdown, settlement-calendar adjustment or payment execution.")
