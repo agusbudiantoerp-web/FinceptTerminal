@@ -531,3 +531,75 @@ def summarize_xva_term_structure(xva_profile):
     if not np.isfinite(numeric_output).all():
         raise ValueError("XVA term-structure output is not finite.")
     return output
+
+
+
+def reconcile_xva_profile_coverage(netting_exposure, exposure_profile):
+    """Audit exact counterparty/netting-set coverage between live trade inventory and XVA profiles."""
+    net = pd.DataFrame(netting_exposure).copy()
+    profile = pd.DataFrame(exposure_profile).copy()
+    net_required = {"counterparty", "netting_set", "trade_count", "current_exposure", "pfe_proxy"}
+    profile_required = {"counterparty", "netting_set", "year", "ee", "ene"}
+    for frame, required, label in ((net, net_required, "Netting exposure"),
+                                   (profile, profile_required, "XVA profile")):
+        if frame.columns.has_duplicates:
+            raise ValueError(f"{label} columns must be unique.")
+        missing = required - set(frame.columns)
+        if missing:
+            raise ValueError(f"{label} missing: " + ", ".join(sorted(missing)))
+        if frame.empty:
+            raise ValueError(f"{label} cannot be empty.")
+        for column in ("counterparty", "netting_set"):
+            frame[column] = frame[column].astype("string").str.strip()
+            if frame[column].isna().any() or frame[column].eq("").any():
+                raise ValueError(f"{label} {column} cannot be blank.")
+    net = _numeric(net, ["trade_count", "current_exposure", "pfe_proxy"], "Netting exposure")
+    profile = _numeric(profile, ["year", "ee", "ene"], "XVA profile")
+    if (net[["trade_count", "current_exposure", "pfe_proxy"]] < 0).any().any():
+        raise ValueError("Netting counts and exposures cannot be negative.")
+    if (profile[["year", "ee", "ene"]] < 0).any().any():
+        raise ValueError("XVA year, EE and ENE cannot be negative.")
+    if (profile.year <= 0).any() or not np.equal(profile.year.to_numpy(dtype=float),
+                                                   np.floor(profile.year.to_numpy(dtype=float))).all():
+        raise ValueError("XVA profile year must be a positive whole number.")
+    keys = ["counterparty", "netting_set"]
+    if net.duplicated(keys).any():
+        raise ValueError("Netting exposure must have one row per counterparty/netting set.")
+    if profile.duplicated(keys + ["year"]).any():
+        raise ValueError("XVA profile must have unique counterparty/netting-set/year rows.")
+    net_keys = set(map(tuple, net[keys].itertuples(index=False, name=None)))
+    profile_keys = set(map(tuple, profile[keys].drop_duplicates().itertuples(index=False, name=None)))
+    all_keys = sorted(net_keys | profile_keys)
+    rows = []
+    net_index = net.set_index(keys)
+    grouped = profile.groupby(keys, sort=True)
+    for cp, ns in all_keys:
+        in_net = (cp, ns) in net_keys
+        in_profile = (cp, ns) in profile_keys
+        trade_count = float(net_index.loc[(cp, ns), "trade_count"]) if in_net else 0.0
+        current = float(net_index.loc[(cp, ns), "current_exposure"]) if in_net else 0.0
+        pfe = float(net_index.loc[(cp, ns), "pfe_proxy"]) if in_net else 0.0
+        if in_profile:
+            g = grouped.get_group((cp, ns))
+            periods = int(g.year.nunique())
+            first_year = int(g.year.min())
+            last_year = int(g.year.max())
+            avg_ee = float(g.ee.mean())
+            peak_ee = float(g.ee.max())
+            avg_ene = float(g.ene.mean())
+        else:
+            periods = first_year = last_year = 0
+            avg_ee = peak_ee = avg_ene = 0.0
+        status = "MATCHED" if in_net and in_profile else (
+            "MISSING_XVA_PROFILE" if in_net else "PROFILE_WITHOUT_TRADE")
+        rows.append({
+            "Counterparty": cp, "Netting Set": ns, "Trade Count": trade_count,
+            "Current Exposure": current, "PFE Proxy": pfe,
+            "Profile Periods": periods, "First Profile Year": first_year,
+            "Last Profile Year": last_year, "Average EE": avg_ee,
+            "Peak EE": peak_ee, "Average ENE": avg_ene, "Coverage Status": status,
+        })
+    result = pd.DataFrame(rows)
+    if not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("XVA coverage audit produced non-finite values.")
+    return result.sort_values(["Coverage Status", "Counterparty", "Netting Set"]).reset_index(drop=True)
