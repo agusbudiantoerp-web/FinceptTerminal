@@ -979,6 +979,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Three-way reconciliation of expected payment instruction, bank statement line and explicit settlement confirmation; matches payment/transaction IDs and validates entity, currency, counterparty, amount, value date and bank status; detects missing and unexpected bank lines, identity/amount/date breaks, pending/rejected/returned/reversed statuses; confirmation register requires unique confirmation ID, explicit evidence reference and confirmer; confirmation is reported as reconciled only when the bank line matches; configurable amount and date tolerances, CSV templates and audit export. Upload-based workflow only; no direct bank API, SWIFT/ISO 20022 gateway, custody connection or movement of funds."
+    },
+    {
+      "name": "SWIFT / ISO 20022 Message Validation & Payment Lifecycle",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Upload-based XML validation and normalization for pain.001, pacs.008, pacs.002 and camt.053 message families; namespace-aware Document and Message ID checks, transaction reference uniqueness, positive amount and ISO currency-code structure checks, DTD/entity declaration rejection, batch duplicate-message detection and transaction export; explicit lifecycle event register validates legal state transitions, event identity, timestamp, actor and evidence reference. Supports local file validation only; no SWIFT gateway, bank connectivity, BIC/IBAN directory verification, network acknowledgement, payment release or message transmission."
     }
   ]
 }
