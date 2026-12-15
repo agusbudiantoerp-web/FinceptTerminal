@@ -477,6 +477,49 @@ def analyze_counterparty_credit_stress(
     }
 
 
+
+def analyze_counterparty_cva(default_risk: pd.DataFrame) -> dict:
+    """Calculate transparent single-horizon expected loss and discounted CVA proxy."""
+    fields = ["Counterparty", "Currency", "EAD", "PD (%)", "LGD (%)", "Maturity (Years)", "Discount Rate (%)"]
+    if not isinstance(default_risk, pd.DataFrame) or not set(fields).issubset(default_risk.columns):
+        raise ValueError("Default-risk input requires: " + ", ".join(fields))
+    data = default_risk[fields].copy()
+    for col in ["Counterparty", "Currency"]:
+        data[col] = data[col].astype("string").str.strip().str.upper()
+        if data[col].isna().any() or data[col].eq("").any():
+            raise ValueError("Counterparty and Currency identifiers cannot be blank.")
+    if data.duplicated(["Counterparty", "Currency"]).any():
+        raise ValueError("Default-risk key Counterparty × Currency must be unique.")
+    numeric = ["EAD", "PD (%)", "LGD (%)", "Maturity (Years)", "Discount Rate (%)"]
+    for col in numeric:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    if data[numeric].isna().any().any() or not np.isfinite(data[numeric].to_numpy(dtype=float)).all():
+        raise ValueError("Default-risk parameters must be finite numeric values.")
+    if (data["EAD"] < 0).any() or (data["Maturity (Years)"] <= 0).any():
+        raise ValueError("EAD must be non-negative and maturity must be positive.")
+    if ((data["PD (%)"] < 0) | (data["PD (%)"] > 100)).any() or ((data["LGD (%)"] < 0) | (data["LGD (%)"] > 100)).any():
+        raise ValueError("PD and LGD must be between 0 and 100 percent.")
+    if ((data["Discount Rate (%)"] <= -99.9) | (data["Discount Rate (%)"] > 1000)).any():
+        raise ValueError("Discount rate must be greater than -99.9% and no more than 1000%.")
+    data["PD Decimal"] = data["PD (%)"] / 100.0
+    data["LGD Decimal"] = data["LGD (%)"] / 100.0
+    data["Expected Loss"] = data["EAD"] * data["PD Decimal"] * data["LGD Decimal"]
+    data["Discount Factor"] = (1.0 + data["Discount Rate (%)"] / 100.0) ** data["Maturity (Years)"]
+    data["CVA Proxy"] = data["Expected Loss"] / data["Discount Factor"]
+    data["Expected Loss Rate %"] = np.where(data["EAD"] > 0, data["Expected Loss"] / data["EAD"] * 100.0, 0.0)
+    if not np.isfinite(data[["Expected Loss", "Discount Factor", "CVA Proxy", "Expected Loss Rate %"]].to_numpy(dtype=float)).all():
+        raise ValueError("Expected loss or CVA calculation overflowed.")
+    currency = data.groupby("Currency", as_index=False).agg(**{"Total EAD": ("EAD", "sum"),
+        "Expected Loss": ("Expected Loss", "sum"), "CVA Proxy": ("CVA Proxy", "sum"),
+        "Counterparty Count": ("Counterparty", "nunique")})
+    if not np.isfinite(currency[["Total EAD", "Expected Loss", "CVA Proxy"]].to_numpy(dtype=float)).all():
+        raise ValueError("Currency-level CVA aggregation overflowed.")
+    return {"detail": data.sort_values(["Currency", "CVA Proxy", "Counterparty"], ascending=[True, False, True]),
+            "currency_summary": currency, "total_counterparties": int(data["Counterparty"].nunique()),
+            "total_expected_loss": float(data["Expected Loss"].sum()), "total_cva_proxy": float(data["CVA Proxy"].sum()),
+            "methodology": "Single-horizon expected loss = EAD × cumulative PD at stated horizon × LGD. CVA proxy discounts expected loss at supplied rate over stated maturity. No exposure profile, survival curve, recovery timing, wrong-way risk, netting set, collateral, CVA capital, market-implied PD or regulatory CVA model is included."}
+
+
 def analyze_prime_brokerage(accounts: pd.DataFrame) -> dict:
     cols=["Account","Currency","Gross Long Market Value","Gross Short Market Value",
           "Debit Balance","Credit Balance","Financing Rate %","Short Rebate %","Initial Margin %","Maintenance Margin %"]
