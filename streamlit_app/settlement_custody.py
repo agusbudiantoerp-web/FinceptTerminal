@@ -1021,6 +1021,66 @@ def analyze_sector_credit_contagion(portfolio: pd.DataFrame, transition_matrix: 
             "concentration":concentration,"spillovers":links,
             "methodology":"One-step sector stress: stressed PD = min(100%, base one-period rating transition PD + common sector shock + sum of explicitly supplied incoming spillover uplifts). Sector HHI is calculated from EAD shares within each currency. No iterative contagion cascade, endogenous default feedback, cross-currency conversion, macro calibration, collateral/netting or regulatory capital interpretation."}
 
+
+def analyze_credit_early_warning(history: pd.DataFrame, transition_matrix: pd.DataFrame,
+                                 pd_increase_threshold_pp: float = 1.0,
+                                 sector_limit_pct: float = 30.0) -> dict:
+    """Compare latest two portfolio snapshots and produce transparent rating/exposure watchlist alerts."""
+    cols=["Snapshot Date","Counterparty","Currency","Sector","Rating","EAD"]
+    if not isinstance(history,pd.DataFrame) or history.empty or not set(cols).issubset(history.columns):
+        raise ValueError("Credit history requires: "+", ".join(cols))
+    if not isinstance(transition_matrix,pd.DataFrame) or "D" not in transition_matrix.columns:
+        raise ValueError("A rating transition matrix with D default probability is required.")
+    for name,value,low,high in [("PD increase threshold",pd_increase_threshold_pp,0,100),("Sector limit",sector_limit_pct,0,100)]:
+        if isinstance(value,(bool,np.bool_)) or not np.isfinite(value) or not low<=float(value)<=high:
+            raise ValueError(f"{name} must be between {low} and {high}.")
+    d=history[cols].copy()
+    d["Snapshot Date"]=pd.to_datetime(d["Snapshot Date"],errors="coerce").dt.normalize()
+    for col in ["Counterparty","Currency","Sector","Rating"]:
+        d[col]=d[col].astype("string").str.strip().str.upper()
+        if d[col].isna().any() or d[col].eq("").any(): raise ValueError(f"{col} cannot be blank.")
+    d["EAD"]=pd.to_numeric(d["EAD"],errors="coerce")
+    if d["Snapshot Date"].isna().any() or d["EAD"].isna().any() or not np.isfinite(d["EAD"].to_numpy(dtype=float)).all() or (d["EAD"]<0).any():
+        raise ValueError("Snapshot dates and EAD must be valid; EAD must be finite and non-negative.")
+    if d.duplicated(["Snapshot Date","Counterparty","Currency"]).any():
+        raise ValueError("Duplicate snapshot/counterparty/currency observations.")
+    if (~d["Rating"].isin(transition_matrix.index)).any():
+        raise ValueError("History contains a rating absent from the transition matrix.")
+    dates=sorted(d["Snapshot Date"].unique())
+    if len(dates)<2: raise ValueError("At least two distinct snapshot dates are required.")
+    previous=d.loc[d["Snapshot Date"].eq(dates[-2])].drop(columns="Snapshot Date")
+    latest=d.loc[d["Snapshot Date"].eq(dates[-1])].drop(columns="Snapshot Date")
+    keys=["Counterparty","Currency"]
+    merged=latest.merge(previous[keys+["Rating","EAD"]],on=keys,how="left",suffixes=("_Current","_Previous"),indicator=True)
+    order=list(transition_matrix.index); rank={rating:i for i,rating in enumerate(order)}
+    merged["Previous Rating"]=merged["Rating_Previous"].fillna("NEW")
+    merged["Rating Downgrade"]=merged.apply(lambda z: bool(z["_merge"]=="both" and rank[z["Rating_Current"]]>rank[z["Rating_Previous"]]),axis=1)
+    pd_map=transition_matrix["D"].astype(float)*100.0
+    merged["Current Default Transition PD %"]=merged["Rating_Current"].map(pd_map)
+    merged["Previous Default Transition PD %"]=merged["Rating_Previous"].map(pd_map)
+    merged["PD Increase (pp)"]=(merged["Current Default Transition PD %"]-merged["Previous Default Transition PD %"]).fillna(merged["Current Default Transition PD %"])
+    merged["EAD Change"]=merged["EAD_Current"]-merged["EAD_Previous"].fillna(0.0)
+    merged["New Exposure"]=merged["_merge"].eq("left_only")
+    merged["Alert Reasons"]=merged.apply(lambda z:"; ".join([reason for reason,hit in [
+        ("RATING_DOWNGRADE",z["Rating Downgrade"]),("PD_INCREASE",z["PD Increase (pp)"]>=float(pd_increase_threshold_pp)),
+        ("NEW_EXPOSURE",z["New Exposure"]),("EAD_INCREASE",z["EAD Change"]>0)] if hit]),axis=1)
+    merged["Alert Status"]=np.where(merged["Alert Reasons"].eq(""),"NORMAL","REVIEW")
+    sector=latest.groupby(["Currency","Sector"],as_index=False).agg(**{"Sector EAD":("EAD","sum"),"Counterparty Count":("Counterparty","nunique")})
+    sector["Sector Share %"]=sector["Sector EAD"]/sector.groupby("Currency")["Sector EAD"].transform("sum")*100.0
+    sector["Sector Limit %"]=float(sector_limit_pct)
+    sector["Limit Status"]=np.where(sector["Sector Share %"]>float(sector_limit_pct),"LIMIT_BREACH","WITHIN_LIMIT")
+    breach=sector.loc[sector["Limit Status"].eq("LIMIT_BREACH"),["Currency","Sector","Sector Share %"]]
+    if not breach.empty:
+        breached=set(zip(breach["Currency"],breach["Sector"]))
+        mask=merged.apply(lambda z:(z["Currency"],z["Sector"]) in breached,axis=1)
+        merged.loc[mask,"Alert Reasons"]=merged.loc[mask,"Alert Reasons"].map(lambda s:(s+"; " if s else "")+"SECTOR_CONCENTRATION_BREACH")
+        merged.loc[mask,"Alert Status"]="REVIEW"
+    alerts=merged.loc[merged["Alert Status"].eq("REVIEW")].copy()
+    return {"watchlist":alerts.sort_values(["Alert Status","PD Increase (pp)","EAD_Current"],ascending=[True,False,False]),
+            "snapshot_comparison":merged.drop(columns="_merge"),"sector_limits":sector.sort_values(["Currency","Sector Share %"],ascending=[True,False]),
+            "snapshot_dates":[str(pd.Timestamp(dates[-2]).date()),str(pd.Timestamp(dates[-1]).date())],
+            "methodology":"Latest two supplied snapshots are compared by Counterparty × Currency. Downgrade uses the supplied transition-matrix index order; PD change is the difference in one-period transition probability to D. Sector share uses latest-snapshot EAD within each currency. Alerts are deterministic review triggers, not predicted defaults or calibrated credit events. Missing counterparties in the latest snapshot are not interpreted as defaults."}
+
 def settlement_custody_page() -> None:
     st.title("Settlement & Custody Operations")
     st.caption("Trade settlement matching, failed-settlement monitoring and independent custody position reconciliation.")
