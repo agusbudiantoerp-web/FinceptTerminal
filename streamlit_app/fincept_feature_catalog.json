@@ -1111,6 +1111,12 @@
       "category": "Treasury & Funding",
       "status": "partial",
       "scope": "Facility-level annualized funding cost build-up from principal interest, undrawn commitment fees, recurring charges and amortized upfront fees; controlled allocation of facility cost and principal to explicit cost centers with 100% reconciliation; entity/currency-separated weighted cost-of-funds basis points, non-active facility exception handling and CSV exports. User-supplied rates and balances; no live lender quotes, FX translation, derivative valuation, accounting posting or payment execution."
+    },
+    {
+      "name": "Funds Transfer Pricing & Liquidity Premium Analytics",
+      "category": "Treasury & Funding",
+      "status": "partial",
+      "scope": "Matched currency and tenor internal funding curves; explicit base rate, liquidity premium, credit spread, capital charge and reserve cost; asset FTP credits and liability FTP charges; business-unit contribution margin; tenor coverage and overlap controls; currency-siloed summaries and CSV exports. User-supplied curves and positions; no market curve feed, regulatory capital determination, accounting posting or external transfer pricing opinion."
     }
   ]
 }
