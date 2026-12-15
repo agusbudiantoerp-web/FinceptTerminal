@@ -293,6 +293,7 @@ def run_walk_forward_factor_discovery(
         "predictions": prediction_frame,
         "signal_metrics": {name: {key: value for key, value in result.items() if key != "equity_curve"} for name, result in signal_results.items()},
         "signal_curves": {name: result["equity_curve"] for name, result in signal_results.items()},
+        "oos_volatility_regimes": regime_diagnostics,
         "transaction_cost_bps": float(transaction_cost_bps),
         "feature_importance": pd.DataFrame(
             [{"feature": key, "importance": value} for key, value in
