@@ -62,7 +62,7 @@ class MarketSurveillanceSeverityTests(unittest.TestCase):
         self.assertEqual(row["Price Return Alerts"], 1)
         self.assertEqual(row["Episodes"], len(episodes))
         self.assertEqual(row["Peak Severity Score"], 100.0)
-        self.assertEqual(row["Alert Rate (%)"], 100.0 / 12)
+        self.assertAlmostEqual(row["Alert Rate (%)"], 100.0 / 12, places=12)
 
     def test_symbol_scorecard_rejects_duplicate_symbol_dates(self):
         result = detect_market_anomalies(flat_market_with_shock(), lookback=10, min_history=8)
