@@ -8,6 +8,7 @@ from streamlit_app.settlement_custody import (
     reconcile_custody_positions,
     reconcile_settlements,
     build_settlement_obligation_aging,
+    build_settlement_liquidity_exposure,
 )
 
 
@@ -119,6 +120,36 @@ class SettlementCustodyValidationTests(unittest.TestCase):
         result.loc[0, "Internal Net Amount"] = float("inf")
         with self.assertRaisesRegex(ValueError, "finite"):
             build_settlement_obligation_aging(result, "2026-12-15")
+
+
+    def test_settlement_liquidity_exposure_nets_only_within_account_date_currency(self):
+        internal = pd.DataFrame([
+            {"Trade Ref":"B1","Account":"A1","Settle Date":"2026-12-15","Symbol":"AAA","Side":"BUY","Quantity":10,"Price":100,"Currency":"IDR","Net Amount":1000},
+            {"Trade Ref":"S1","Account":"A1","Settle Date":"2026-12-15","Symbol":"BBB","Side":"SELL","Quantity":5,"Price":100,"Currency":"IDR","Net Amount":700},
+            {"Trade Ref":"B2","Account":"A2","Settle Date":"2026-12-15","Symbol":"CCC","Side":"BUY","Quantity":2,"Price":100,"Currency":"IDR","Net Amount":200},
+            {"Trade Ref":"B3","Account":"A1","Settle Date":"2026-12-16","Symbol":"DDD","Side":"BUY","Quantity":1,"Price":100,"Currency":"USD","Net Amount":100},
+        ])
+        custodian = internal.copy()
+        custodian["Settlement Status"] = "SETTLED"
+        result = build_settlement_liquidity_exposure(internal, custodian)
+        self.assertEqual(len(result["exposure"]), 3)
+        a1 = result["exposure"].query("Account == 'A1' and Currency == 'IDR'").iloc[0]
+        self.assertEqual(a1["Buy Funding"], 1000)
+        self.assertEqual(a1["Sell Receipts"], 700)
+        self.assertEqual(a1["Net Settlement Cash"], -300)
+        self.assertEqual(a1["Gross-to-Net Funding Reduction"], 1400)
+        self.assertEqual(set(result["currency_summary"]["Currency"]), {"IDR", "USD"})
+        self.assertIn("not confirmation", result["netting_scope"])
+
+    def test_settlement_liquidity_exposure_rejects_aggregation_overflow(self):
+        internal = pd.DataFrame([
+            {"Trade Ref":"B1","Account":"A1","Settle Date":"2026-12-15","Symbol":"AAA","Side":"BUY","Quantity":1,"Price":1,"Currency":"IDR","Net Amount":1e308},
+            {"Trade Ref":"B2","Account":"A1","Settle Date":"2026-12-15","Symbol":"BBB","Side":"BUY","Quantity":1,"Price":1,"Currency":"IDR","Net Amount":1e308},
+        ])
+        custodian = internal.copy()
+        custodian["Settlement Status"] = "SETTLED"
+        with self.assertRaisesRegex(ValueError, "overflowed"):
+            build_settlement_liquidity_exposure(internal, custodian)
 
 
 if __name__ == "__main__":
