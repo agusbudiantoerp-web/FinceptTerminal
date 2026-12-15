@@ -77,10 +77,12 @@ class LiquidityRedemptionTests(unittest.TestCase):
         self.assertGreaterEqual(var99["historical_var_amount"], var90["historical_var_amount"])
         self.assertGreaterEqual(var99["historical_es_amount"], var90["historical_es_amount"])
         self.assertIn("es_liquidation_plan", var99)
+        es_plan = var99["es_liquidation_plan"]
         self.assertAlmostEqual(
-            var99["es_liquidation_plan"]["Redemption Allocation"].sum(),
-            var99["es_liquidation_plan"]["Redemption Allocation"].sum()
+            float(es_plan["Redemption Allocation"].sum()) + var99["es_liquidation_funding_gap"],
+            var99["historical_es_amount"]
         )
+        self.assertGreaterEqual(var99["liquidity_adjusted_es_amount"], var99["historical_es_amount"])
 
     def test_lvar_rejects_missing_asset_return_columns(self):
         returns = pd.DataFrame({
