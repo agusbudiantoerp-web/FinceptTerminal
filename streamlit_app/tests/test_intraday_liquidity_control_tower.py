@@ -51,9 +51,9 @@ def test_control_tower_preserves_entity_and_currency_silos():
     obligations = pd.concat([obligations, pd.DataFrame([
         {"Obligation ID":"P-IDR","Entity":"B","Currency":"IDR","Counterparty":"BANK-X","Direction":"PAY","Amount":500,"Event At":"2026-01-01 10:00","Priority":1,"Status":"CONFIRMED"}
     ])], ignore_index=True)
-    cash = pd.concat([cash, pd.DataFrame([{"Entity":"B","Currency":"IDR","Opening Cash":100}])], ignore_index=True)
+    cash = pd.concat([cash, pd.DataFrame([{"Entity":"B","Currency":"IDR","Opening Cash":100},{"Entity":"A","Currency":"EUR","Opening Cash":0}])], ignore_index=True)
     funding = pd.concat([funding, pd.DataFrame([
-        {"Entity":"A","Currency":"USD","Funding Source":"OTHER-CURRENCY","Capacity":1000,"Available At":"2026-01-01 09:00","Cost (bps)":0,"Confirmed":"YES","Available":"YES"}
+        {"Entity":"A","Currency":"EUR","Funding Source":"OTHER-CURRENCY","Capacity":1000,"Available At":"2026-01-01 09:00","Cost (bps)":0,"Confirmed":"YES","Available":"YES"}
     ])], ignore_index=True)
     result = build_intraday_liquidity_control_tower(obligations, cash, funding)
     summary = result["summary"].set_index(["Entity", "Currency"])
