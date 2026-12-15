@@ -78,8 +78,10 @@ def analyze_payment_failure_incidents(incidents: pd.DataFrame, as_of=None) -> di
         "open_amount": float(open_rows["Amount"].sum()),
         "critical_open": int((active & d["Severity"].eq("CRITICAL")).sum()),
     }
-    return {"incidents": d.sort_values(["Escalation Required", "Severity", "Response Due"],
-                                        ascending=[False, True, True], kind="stable"),
+    d["_Severity Rank"] = d["Severity"].map({"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3})
+    ordered = d.sort_values(["Escalation Required", "_Severity Rank", "Response Due"],
+                            ascending=[False, True, True], kind="stable").drop(columns=["_Severity Rank"])
+    return {"incidents": ordered,
             "counterparty_exposure": counterparty, "summary": summary}
 
 
