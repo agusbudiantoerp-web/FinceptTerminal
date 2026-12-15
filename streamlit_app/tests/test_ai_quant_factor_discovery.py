@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from ai_quant_factor_discovery import build_factor_dataset, run_walk_forward_factor_discovery, evaluate_long_flat_signal
+from ai_quant_factor_discovery import build_factor_dataset, run_walk_forward_factor_discovery, evaluate_long_flat_signal, summarize_oos_volatility_regimes
 
 
 class AIFactorDiscoveryTests(unittest.TestCase):
@@ -86,6 +86,38 @@ class AIFactorDiscoveryTests(unittest.TestCase):
             with self.subTest(actual=actual, predicted=predicted, cost=cost), self.assertRaises(ValueError):
                 evaluate_long_flat_signal(actual, predicted, cost)
 
+
+
+    def test_oos_volatility_regime_attribution_uses_prior_returns(self):
+        result = run_walk_forward_factor_discovery(
+            self.data, train_fraction=0.65, refit_every=20, min_train_size=200,
+            random_seed=3, transaction_cost_bps=12
+        )
+        regimes = result["oos_volatility_regimes"]
+        self.assertEqual(set(regimes["Model"]), {"Ridge", "Random Forest"})
+        self.assertTrue(set(regimes["Volatility_Regime"]).issubset(
+            {"Low volatility", "Medium volatility", "High volatility"}
+        ))
+        self.assertTrue((regimes["Observations"] > 0).all())
+        self.assertTrue(np.isfinite(regimes["Net_Return_Pct"]).all())
+
+    def test_oos_volatility_regime_rejects_bad_inputs(self):
+        predictions = pd.DataFrame({
+            "actual_next_return": [0.01] * 30,
+            "ridge_prediction": [0.02] * 30,
+            "random_forest_prediction": [0.01] * 30,
+        }, index=pd.date_range("2025-01-01", periods=30, freq="B"))
+        train = pd.Series(np.linspace(-0.02, 0.02, 40))
+        with self.assertRaises(ValueError):
+            summarize_oos_volatility_regimes(predictions.iloc[:0], train)
+        with self.assertRaises(ValueError):
+            summarize_oos_volatility_regimes(predictions, train.iloc[:3])
+        with self.assertRaises(ValueError):
+            summarize_oos_volatility_regimes(predictions, train, cost_bps=True)
+        with self.assertRaises(ValueError):
+            summarize_oos_volatility_regimes(predictions.rename(
+                columns={"ridge_prediction": "missing"}
+            ), train)
 
 if __name__ == "__main__":
     unittest.main()
