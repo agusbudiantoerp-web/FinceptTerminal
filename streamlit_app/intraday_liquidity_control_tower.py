@@ -76,10 +76,10 @@ def build_intraday_liquidity_control_tower(obligations: pd.DataFrame, opening_ca
         f[col + " Flag"] = flags.isin({"true", "yes", "1"})
     f["Eligible"] = f["Confirmed Flag"] & f["Available Flag"]
 
-    opening = {(r.Entity, r.Currency): float(r._asdict()["Opening Cash"]) for r in c.itertuples(index=False)}
+    opening = {(row["Entity"], row["Currency"]): float(row["Opening Cash"]) for _, row in c.iterrows()}
     balances = dict(opening)
-    source_remaining = {(r.Entity, r.Currency, r._asdict()["Funding Source"]): float(r.Capacity)
-                        for r in f.itertuples(index=False)}
+    source_remaining = {(row["Entity"], row["Currency"], row["Funding Source"]): float(row["Capacity"])
+                        for _, row in f.iterrows()}
     event_rows, allocations = [], []
     groups = sorted(set(zip(o["Entity"], o["Currency"])) | set(opening) | set(zip(f["Entity"], f["Currency"])))
     confirmed_receipts = {"CONFIRMED", "SETTLED", "RECEIVED"}
@@ -126,7 +126,6 @@ def build_intraday_liquidity_control_tower(obligations: pd.DataFrame, opening_ca
                                             "Cost (bps)": float(source["Cost (bps)"]), "Estimated Cost": cost})
                     if remaining <= 1e-9:
                         break
-                from_facility = min(balance, remaining + facility_alloc) if facility_alloc else 0.0
                 # Facility draws are cash-in before payment; preserve the cash balance after the payment.
                 paid_from_facility = facility_alloc
                 paid = from_cash + paid_from_facility
