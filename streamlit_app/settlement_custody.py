@@ -396,6 +396,84 @@ def analyze_counterparty_settlement_exposure(internal: pd.DataFrame, custodian: 
     }
 
 
+
+def analyze_counterparty_credit_stress(
+    counterparty_exposure: pd.DataFrame,
+    credit_limits: pd.DataFrame,
+    credit_stress_pct: float = 0.0,
+    funding_stress_pct: float = 0.0,
+    delay_days: int = 0,
+) -> dict:
+    """Apply explicit counterparty/currency limits and transparent settlement stress assumptions."""
+    required_exposure = {"Counterparty", "Currency", "Unsettled Net Cash",
+                         "Unsettled Buy Funding", "Unsettled Sell Receipts"}
+    required_limits = {"Counterparty", "Currency", "Credit Limit"}
+    if not isinstance(counterparty_exposure, pd.DataFrame) or not required_exposure.issubset(counterparty_exposure.columns):
+        raise ValueError("Counterparty exposure is missing required explicit identity or unsettled amount fields.")
+    if not isinstance(credit_limits, pd.DataFrame) or not required_limits.issubset(credit_limits.columns):
+        raise ValueError("Credit limit file requires Counterparty, Currency and Credit Limit columns.")
+    for name, value in [("credit stress", credit_stress_pct), ("funding stress", funding_stress_pct)]:
+        if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)) or not np.isfinite(value) or value < 0 or value > 1000:
+            raise ValueError(f"{name} percentage must be finite and between 0 and 1000.")
+    if isinstance(delay_days, bool) or not isinstance(delay_days, (int, np.integer)) or delay_days < 0 or delay_days > 365:
+        raise ValueError("Settlement delay days must be an integer between 0 and 365.")
+    exp = counterparty_exposure[list(required_exposure)].copy()
+    lim = credit_limits[["Counterparty", "Currency", "Credit Limit"]].copy()
+    for frame in (exp, lim):
+        for col in ("Counterparty", "Currency"):
+            frame[col] = frame[col].astype("string").str.strip().str.upper()
+            if frame[col].isna().any() or frame[col].eq("").any():
+                raise ValueError("Counterparty and Currency identifiers cannot be blank.")
+    for col in ("Unsettled Net Cash", "Unsettled Buy Funding", "Unsettled Sell Receipts"):
+        exp[col] = pd.to_numeric(exp[col], errors="coerce")
+        if exp[col].isna().any() or not np.isfinite(exp[col].to_numpy(dtype=float)).all() or (exp[col] < 0).any() and col != "Unsettled Net Cash":
+            raise ValueError(f"{col} must contain finite, valid amounts.")
+    lim["Credit Limit"] = pd.to_numeric(lim["Credit Limit"], errors="coerce")
+    if lim["Credit Limit"].isna().any() or not np.isfinite(lim["Credit Limit"].to_numpy(dtype=float)).all() or (lim["Credit Limit"] <= 0).any():
+        raise ValueError("Credit limits must be finite positive amounts.")
+    keys = ["Counterparty", "Currency"]
+    if lim.duplicated(keys).any():
+        raise ValueError("Credit limit key Counterparty × Currency must be unique.")
+    if exp.duplicated(keys).any():
+        raise ValueError("Counterparty exposure must be unique by Counterparty × Currency.")
+    result = exp.merge(lim, on=keys, how="left", validate="one_to_one")
+    result["Base Credit Exposure"] = result["Unsettled Net Cash"].abs()
+    result["Stressed Credit Exposure"] = result["Base Credit Exposure"] * (1 + float(credit_stress_pct) / 100)
+    result["Credit Limit Utilization %"] = result["Base Credit Exposure"] / result["Credit Limit"] * 100
+    result["Stressed Limit Utilization %"] = result["Stressed Credit Exposure"] / result["Credit Limit"] * 100
+    result["Limit Status"] = np.select(
+        [result["Credit Limit"].isna(),
+         result["Stressed Credit Exposure"] > result["Credit Limit"],
+         result["Base Credit Exposure"] > result["Credit Limit"]],
+        ["NO_LIMIT_CONFIGURED", "STRESS_BREACH", "BASE_BREACH"], default="WITHIN_LIMIT")
+    result["Settlement Delay Days"] = int(delay_days)
+    result["Delayed Sell Receipts at Risk"] = result["Unsettled Sell Receipts"]
+    result["Stressed Gross Funding Requirement"] = result["Unsettled Buy Funding"] * (1 + float(funding_stress_pct) / 100)
+    result["Incremental Funding Buffer"] = result["Stressed Gross Funding Requirement"] - result["Unsettled Buy Funding"]
+    if not np.isfinite(result[["Base Credit Exposure", "Stressed Credit Exposure",
+                              "Credit Limit Utilization %", "Stressed Limit Utilization %",
+                              "Stressed Gross Funding Requirement", "Incremental Funding Buffer"]].to_numpy(dtype=float)).all():
+        raise ValueError("Credit or settlement stress calculation overflowed.")
+    result = result.sort_values(["Currency", "Stressed Limit Utilization %", "Counterparty"],
+                                ascending=[True, False, True], na_position="last")
+    return {
+        "detail": result,
+        "base_breaches": int(result["Limit Status"].isin(["BASE_BREACH", "STRESS_BREACH"]).sum()),
+        "stress_breaches": int(result["Limit Status"].eq("STRESS_BREACH").sum()),
+        "missing_limits": int(result["Limit Status"].eq("NO_LIMIT_CONFIGURED").sum()),
+        "stressed_funding_total_by_currency": result.groupby("Currency", as_index=False).agg(
+            **{"Stressed Gross Funding Requirement": ("Stressed Gross Funding Requirement", "sum"),
+               "Incremental Funding Buffer": ("Incremental Funding Buffer", "sum"),
+               "Delayed Sell Receipts at Risk": ("Delayed Sell Receipts at Risk", "sum")}),
+        "assumptions": (
+            f"Credit exposure is absolute unsettled net cash, stressed by {credit_stress_pct:.2f}%; "
+            f"gross buy funding is stressed by {funding_stress_pct:.2f}%; "
+            f"sell receipts are assumed unavailable for {delay_days} delay days. "
+            "These are user-defined what-if assumptions, not calibrated PD/LGD, legal credit exposure or live limits."
+        ),
+    }
+
+
 def analyze_prime_brokerage(accounts: pd.DataFrame) -> dict:
     cols=["Account","Currency","Gross Long Market Value","Gross Short Market Value",
           "Debit Balance","Credit Balance","Financing Rate %","Short Rebate %","Initial Margin %","Maintenance Margin %"]
@@ -604,6 +682,27 @@ def settlement_custody_page() -> None:
                 st.dataframe(cp["by_settlement_date"],use_container_width=True,hide_index=True)
                 st.download_button("Export counterparty exposure",cp["by_counterparty"].to_csv(index=False).encode(),"ulil_counterparty_settlement_exposure.csv","text/csv")
                 st.download_button("Export counterparty settlement detail",cp["trade_detail"].to_csv(index=False).encode(),"ulil_counterparty_settlement_detail.csv","text/csv")
+                st.markdown("**Counterparty credit limits & settlement stress**")
+                limit_file=st.file_uploader("Counterparty credit limit CSV",type=["csv"],key="counterparty_credit_limits")
+                limit_template=pd.DataFrame(columns=["Counterparty","Currency","Credit Limit"])
+                st.download_button("Credit limit template",limit_template.to_csv(index=False).encode(),"ulil_counterparty_credit_limits_template.csv","text/csv")
+                s1,s2,s3=st.columns(3)
+                credit_shock=s1.number_input("Credit exposure stress (%)",min_value=0.0,max_value=1000.0,value=20.0,step=5.0,key="cp_credit_shock")
+                funding_shock=s2.number_input("Gross funding stress (%)",min_value=0.0,max_value=1000.0,value=15.0,step=5.0,key="cp_funding_shock")
+                delay_days=s3.number_input("Settlement delay (days)",min_value=0,max_value=365,value=2,step=1,key="cp_delay_days")
+                if limit_file is not None:
+                    stress=analyze_counterparty_credit_stress(cp["by_counterparty"],pd.read_csv(limit_file),
+                        credit_stress_pct=credit_shock,funding_stress_pct=funding_shock,delay_days=delay_days)
+                    q1,q2,q3=st.columns(3)
+                    q1.metric("Base limit breaches",stress["base_breaches"])
+                    q2.metric("Stress limit breaches",stress["stress_breaches"])
+                    q3.metric("Counterparties without limits",stress["missing_limits"])
+                    st.caption(stress["assumptions"])
+                    st.dataframe(stress["stressed_funding_total_by_currency"],use_container_width=True,hide_index=True)
+                    st.dataframe(stress["detail"],use_container_width=True,hide_index=True)
+                    st.download_button("Export counterparty credit stress",stress["detail"].to_csv(index=False).encode(),"ulil_counterparty_credit_stress.csv","text/csv")
+                else:
+                    st.info("Upload a Counterparty × Currency credit-limit file to calculate utilization and breach alerts.")
             else:
                 st.warning("Counterparty analytics require an explicit Counterparty column in the internal trade blotter. Account names are not used as substitutes.")
         except (ValueError,TypeError) as exc:
