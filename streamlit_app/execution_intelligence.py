@@ -394,6 +394,62 @@ def summarize_execution_quality(fills: pd.DataFrame, dimension: str) -> pd.DataF
         raise ValueError("Execution quality output contains non-finite metrics.")
     return result.sort_values(["Slippage (bps)", "Parent Orders"], ascending=[False, False]).reset_index(drop=True)
 
+
+def summarize_execution_timing(fills: pd.DataFrame, bucket: str = "Hour") -> pd.DataFrame:
+    """Summarize fill quality by UTC execution-time bucket; requires source timestamps."""
+    if bucket not in {"Hour", "Weekday", "Date"}:
+        raise ValueError("Timing bucket must be Hour, Weekday or Date.")
+    required = {"Timestamp", "OrderID", "Side", "ArrivalPrice", "FilledQuantity", "Shortfall", "Fees"}
+    missing = required.difference(fills.columns)
+    if missing:
+        raise ValueError("Missing execution timing columns: " + ", ".join(sorted(missing)))
+    frame = fills.copy()
+    frame["Timestamp"] = pd.to_datetime(frame["Timestamp"], errors="coerce", utc=True)
+    if frame["Timestamp"].isna().any():
+        raise ValueError("Execution timestamps must be valid; values are interpreted in UTC.")
+    if not frame["Side"].isin(["BUY", "SELL"]).all():
+        raise ValueError("Execution timing Side must be BUY or SELL.")
+    numeric_cols = ["ArrivalPrice", "FilledQuantity", "Shortfall", "Fees"]
+    frame[numeric_cols] = frame[numeric_cols].apply(pd.to_numeric, errors="coerce")
+    values = frame[numeric_cols].to_numpy(dtype=float)
+    if (not np.isfinite(values).all() or (frame["ArrivalPrice"] <= 0).any()
+            or (frame["FilledQuantity"] <= 0).any() or (frame["Fees"] < 0).any()):
+        raise ValueError("Execution timing prices, quantities and costs must be finite and valid.")
+    if bucket == "Hour":
+        frame["Time Bucket"] = frame["Timestamp"].dt.strftime("%H:00 UTC")
+        order = [f"{hour:02d}:00 UTC" for hour in range(24)]
+    elif bucket == "Weekday":
+        frame["Time Bucket"] = frame["Timestamp"].dt.day_name()
+        order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    else:
+        frame["Time Bucket"] = frame["Timestamp"].dt.strftime("%Y-%m-%d")
+        order = sorted(frame["Time Bucket"].unique())
+    frame["Arrival Notional"] = frame["ArrivalPrice"] * frame["FilledQuantity"]
+    frame["Executed Notional"] = frame["FillPrice"] * frame["FilledQuantity"] if "FillPrice" in frame else frame["Arrival Notional"] + frame["Shortfall"] * np.where(frame["Side"].eq("BUY"), 1.0, -1.0)
+    rows = []
+    for (period, side), group in frame.groupby(["Time Bucket", "Side"], sort=False):
+        denominator = float(group["Arrival Notional"].sum())
+        filled = float(group["FilledQuantity"].sum())
+        shortfall = float(group["Shortfall"].sum())
+        fees = float(group["Fees"].sum())
+        notional = float(group["Executed Notional"].sum())
+        metrics = [denominator, filled, shortfall, fees, notional]
+        if not np.isfinite(metrics).all() or denominator <= 0 or filled <= 0:
+            raise ValueError(f"Execution timing aggregation is invalid for {period} {side}.")
+        rows.append({"Time Bucket": period, "Side": side, "Parent Orders": int(group["OrderID"].nunique()),
+                     "Fill Records": int(len(group)), "Filled Quantity": filled, "Executed Notional": notional,
+                     "Implementation Shortfall": shortfall, "Slippage (bps)": shortfall / denominator * 10000,
+                     "Fees": fees, "Fee Rate (bps)": fees / denominator * 10000,
+                     "All-in Cost (bps)": (shortfall + fees) / denominator * 10000})
+    result = pd.DataFrame(rows)
+    if not result.empty:
+        result["_period_order"] = result["Time Bucket"].map({value: i for i, value in enumerate(order)})
+        result = result.sort_values(["_period_order", "Side"]).drop(columns="_period_order").reset_index(drop=True)
+        if not np.isfinite(result.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+            raise ValueError("Execution timing output contains non-finite metrics.")
+    return result
+
+
 def build_rebalance_execution_preview(rebalance_result: dict) -> pd.DataFrame:
     """Convert a rebalancer result into a read-only, value-based execution preview."""
     if not isinstance(rebalance_result, dict) or not isinstance(rebalance_result.get("trades"), pd.DataFrame):
