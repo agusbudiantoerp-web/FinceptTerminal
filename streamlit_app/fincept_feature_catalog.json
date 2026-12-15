@@ -1057,6 +1057,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Explicit bank account register, legal entity and currency linkage, effective-dated signatory mandates, maker/checker/BOTH roles, per-signatory approval limits, KYC and board-resolution evidence gates, single/dual approval policy checks, duplicate identity detection, payment request exception queue and CSV templates/exports. User-supplied data only; no bank mandate verification, bank API, payment authorization or payment execution."
+    },
+    {
+      "name": "Intercompany Interest Accrual & Settlement Reconciliation",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Explicit intercompany loan register with lender/borrower legal entities, agreement, currency, tenor, principal, annual rate and ACT/360, ACT/365 or 30/360 day-count basis; event-dated principal and interest payments; simple-interest accrual, principal roll-forward, accrued-interest settlement reduction, maturity status, entity/currency summaries, duplicate/reference/date/amount validation, exception queue, CSV templates and exports. Indicative user-supplied data only; no compounding, tax or transfer-pricing opinion, FX translation, bank confirmation, accounting ledger posting or payment execution."
     }
   ]
 }
