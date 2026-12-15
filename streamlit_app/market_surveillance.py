@@ -111,7 +111,11 @@ def detect_market_anomalies(
             "Volume": g["Volume Robust Z"] / volume_z_threshold,
             "Range": g["Range (%) Robust Z"] / range_z_threshold,
             "Gap": g["Gap (%)"].abs() / gap_threshold_pct,
-        }, index=g.index).replace([np.inf, -np.inf], np.nan)
+        }, index=g.index)
+        # Infinite robust-Z values are intentional when a previously constant
+        # baseline is shocked. Preserve them through prioritization so a valid
+        # outlier cannot be mislabeled NORMAL merely because its baseline MAD
+        # and standard deviation were both zero.
         g["Maximum Threshold Multiple"] = severity_components.max(axis=1).fillna(0).clip(lower=0)
         g["Anomaly Severity Score"] = (g["Maximum Threshold Multiple"] * 40).clip(upper=100)
         g["Severity Tier"] = np.select(
