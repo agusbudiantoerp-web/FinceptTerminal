@@ -66,7 +66,11 @@ def parse_iso20022_message(xml_text: str) -> dict:
         raise ValueError("GroupHeader MsgId is required.")
     transactions = []
     for tx in (node for node in root.iter() if _local(node.tag) == tx_tag):
-        amount_node = _first_node(tx, "InstdAmt") or _first_node(tx, "IntrBkSttlmAmt") or _first_node(tx, "Amt")
+        amount_node = _first_node(tx, "InstdAmt")
+        if amount_node is None:
+            amount_node = _first_node(tx, "IntrBkSttlmAmt")
+        if amount_node is None:
+            amount_node = _first_node(tx, "Amt")
         amount = None
         currency = ""
         if amount_node is not None:
