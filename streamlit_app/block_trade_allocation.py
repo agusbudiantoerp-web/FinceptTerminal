@@ -129,7 +129,9 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
                 "Trade Ref": fill["Trade Ref"], "Symbol": fill["Symbol"], "Side": fill["Side"],
                 "Account": instruction["Account"], "Allocation %": float(instruction["Allocation %"]),
                 "Allocated Quantity": int(allocated_qty[n]), "Average Price": float(fill["Average Price"]),
-                "Allocated Notional": float(notionals[n]), "Allocated Commission": float(commissions[n]),
+                "Allocated Notional": float(notionals[n]),
+                "Expected Allocation Notional": float(gross_notional * float(instruction["Allocation %"]) / total_pct),
+                "Allocated Commission": float(commissions[n]),
                 "Currency": fill["Currency"], "Priority": int(instruction["Priority"]),
                 "Lot Size": int(lots[n]), "Allocation Method": "PRO-RATA / LARGEST REMAINDER",
             })
@@ -144,6 +146,13 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
     detail, summary = pd.DataFrame(rows), pd.DataFrame(summaries)
     if not detail.empty:
         detail["Allocation Weight Actual %"] = detail.groupby("Trade Ref")["Allocated Notional"].transform(lambda x: x/x.sum()*100)
+        detail["Allocation Deviation (pp)"] = (
+            detail["Allocation Weight Actual %"] - detail["Allocation %"]
+        )
+        detail["Fairness Status"] = np.where(
+            detail["Allocation Deviation (pp)"].abs() > 1.0 + 1e-9,
+            "REVIEW", "WITHIN 1 PP"
+        )
     currency_summary = (
         summary.groupby("Currency", as_index=False, sort=True)
         .agg(blocks=("Trade Ref", "count"),
@@ -163,10 +172,18 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
         .agg(blocks=("Trade Ref", "nunique"),
              allocated_quantity=("Allocated Quantity", "sum"),
              allocated_notional=("Allocated Notional", "sum"),
+             expected_allocation_notional=("Expected Allocation Notional", "sum"),
              allocated_commission=("Allocated Commission", "sum"))
     )
     account_summary["weighted_average_price"] = (
         account_summary["allocated_notional"] / account_summary["allocated_quantity"]
+    )
+    account_summary["allocation_vs_mandate_deviation_pct"] = (
+        account_summary["allocated_notional"] / account_summary["expected_allocation_notional"] - 1
+    ) * 100
+    account_summary["allocation_fairness_status"] = np.where(
+        account_summary["allocation_vs_mandate_deviation_pct"].abs() > 1.0,
+        "REVIEW", "WITHIN 1%"
     )
     # Compare each account's realized allocation price with the VWAP of the
     # complete executed block population for the same instrument/side/currency.
@@ -216,7 +233,8 @@ def allocate_block_fills(fills: pd.DataFrame, instructions: pd.DataFrame,
     if not np.isfinite(account_summary[[
         "weighted_average_price", "instrument_vwap", "execution_price_deviation_bps",
         "commission_bps", "allocated_notional_share_pct", "execution_cost_bps",
-        "execution_cost_notional"
+        "execution_cost_notional", "expected_allocation_notional",
+        "allocation_vs_mandate_deviation_pct"
     ]].to_numpy(dtype=float)).all():
         raise ValueError("Account execution-quality attribution contains non-finite values.")
     for table, label in ((currency_summary, "Currency"), (instrument_summary, "Instrument"), (account_summary, "Account")):
