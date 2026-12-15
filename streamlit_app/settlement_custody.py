@@ -1081,6 +1081,42 @@ def analyze_credit_early_warning(history: pd.DataFrame, transition_matrix: pd.Da
             "snapshot_dates":[str(pd.Timestamp(dates[-2]).date()),str(pd.Timestamp(dates[-1]).date())],
             "methodology":"Latest two supplied snapshots are compared by Counterparty × Currency. Downgrade uses the supplied transition-matrix index order; PD change is the difference in one-period transition probability to D. Sector share uses latest-snapshot EAD within each currency. Alerts are deterministic review triggers, not predicted defaults or calibrated credit events. Missing counterparties in the latest snapshot are not interpreted as defaults."}
 
+
+def analyze_institutional_credit_dashboard(portfolio: pd.DataFrame, transition_matrix: pd.DataFrame,
+                                           spillovers: pd.DataFrame | None = None,
+                                           history: pd.DataFrame | None = None,
+                                           sector_shock_pp: float = 5.0,
+                                           default_stress_multiplier: float = 2.0,
+                                           lgd_addon_pct: float = 0.0,
+                                           pd_increase_threshold_pp: float = 1.0,
+                                           sector_limit_pct: float = 30.0) -> dict:
+    """Consolidate credit stress, sector contagion, concentration and optional snapshot alerts."""
+    required={"Counterparty","Currency","Sector","Current Rating","EAD","LGD (%)"}
+    if not isinstance(portfolio,pd.DataFrame) or portfolio.empty or not required.issubset(portfolio.columns):
+        raise ValueError("Institutional credit dashboard requires: "+", ".join(sorted(required)))
+    stress=analyze_credit_portfolio_stress(portfolio,transition_matrix,default_stress_multiplier,lgd_addon_pct)
+    sector=analyze_sector_credit_contagion(portfolio,transition_matrix,sector_shock_pp,spillovers)
+    detail=stress["detail"].copy()
+    detail["Sector"]=portfolio.set_index(["Counterparty","Currency"])["Sector"].reindex(
+        pd.MultiIndex.from_frame(detail[["Counterparty","Currency"]])).to_numpy()
+    concentration=detail.groupby(["Currency","Counterparty"],as_index=False).agg(**{"Counterparty EAD":("EAD","sum")})
+    concentration["Currency EAD Share %"]=concentration["Counterparty EAD"]/concentration.groupby("Currency")["Counterparty EAD"].transform("sum")*100.0
+    cp_summary=concentration.groupby("Currency",as_index=False).agg(
+        **{"Counterparty HHI":("Currency EAD Share %",lambda z:float(np.square(z/100.0).sum()*10000)),
+           "Largest Counterparty Share %":("Currency EAD Share %","max"),
+           "Counterparty Count":("Counterparty","nunique")})
+    dashboard=stress["summary"].merge(sector["concentration"][["Currency","Sector HHI","Largest Sector Share %","Sector Count"]],on="Currency",how="left").merge(cp_summary,on="Currency",how="left")
+    dashboard["Stressed EL / EAD %"]=np.where(dashboard["Total EAD"]>0,dashboard["Stressed Expected Loss"]/dashboard["Total EAD"]*100.0,0.0)
+    watchlist=None
+    if history is not None:
+        watchlist=analyze_credit_early_warning(history,transition_matrix,pd_increase_threshold_pp,sector_limit_pct)
+    if not np.isfinite(dashboard.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Institutional credit dashboard aggregation overflowed.")
+    return {"currency_dashboard":dashboard.sort_values("Currency"),
+            "counterparty_concentration":concentration.sort_values(["Currency","Counterparty EAD"],ascending=[True,False]),
+            "credit_stress":stress,"sector_contagion":sector,"early_warning":watchlist,
+            "methodology":"Consolidates deterministic one-period rating-transition expected-loss stress, one-step sector PD spillover stress, currency-separated counterparty and sector EAD HHI, and optional latest-two-snapshot rule-based watchlist. Metrics are scenario diagnostics, not calibrated default forecasts, regulatory capital, or investment recommendations. No cross-currency aggregation, legal netting, collateral, iterative contagion or default dependence."}
+
 def settlement_custody_page() -> None:
     st.title("Settlement & Custody Operations")
     st.caption("Trade settlement matching, failed-settlement monitoring and independent custody position reconciliation.")
