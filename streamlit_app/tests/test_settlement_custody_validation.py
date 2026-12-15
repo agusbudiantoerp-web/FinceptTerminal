@@ -7,6 +7,7 @@ import pandas as pd
 from streamlit_app.settlement_custody import (
     reconcile_custody_positions,
     reconcile_settlements,
+    build_settlement_obligation_aging,
 )
 
 
@@ -90,6 +91,34 @@ class SettlementCustodyValidationTests(unittest.TestCase):
             with self.subTest(tolerance=tolerance):
                 with self.assertRaises(ValueError):
                     reconcile_settlements(internal, custodian, price_tolerance_bps=tolerance)
+
+
+    def test_settlement_aging_separates_overdue_today_and_future_by_currency(self):
+        internal, custodian = self.trade_frames()
+        internal = pd.concat([internal] * 3, ignore_index=True)
+        internal["Trade Ref"] = ["OLD", "TODAY", "FUTURE"]
+        internal["Settle Date"] = ["2026-12-10", "2026-12-15", "2026-12-17"]
+        internal["Currency"] = ["IDR", "IDR", "USD"]
+        custodian = internal.copy()
+        custodian["Settlement Status"] = "PENDING"
+        result = reconcile_settlements(internal, custodian)
+        aging = build_settlement_obligation_aging(result, "2026-12-15")
+        self.assertEqual(aging["unsettled_count"], 3)
+        self.assertEqual(aging["overdue_count"], 1)
+        self.assertEqual(aging["due_today_count"], 1)
+        self.assertEqual(aging["future_due_count"], 1)
+        self.assertEqual(set(aging["summary"]["Currency"]), {"IDR", "USD"})
+        self.assertEqual(aging["obligations"].set_index("Trade Ref").loc["OLD", "Aging Bucket"], "3–5D OVERDUE")
+        self.assertEqual(aging["obligations"].set_index("Trade Ref").loc["FUTURE", "Aging Bucket"], "DUE IN 1–2D")
+
+    def test_settlement_aging_excludes_matched_and_rejects_invalid_amounts(self):
+        internal, custodian = self.trade_frames()
+        result = reconcile_settlements(internal, custodian)
+        aging = build_settlement_obligation_aging(result, "2026-12-15")
+        self.assertEqual(aging["unsettled_count"], 0)
+        result.loc[0, "Internal Net Amount"] = float("inf")
+        with self.assertRaisesRegex(ValueError, "finite"):
+            build_settlement_obligation_aging(result, "2026-12-15")
 
 
 if __name__ == "__main__":
