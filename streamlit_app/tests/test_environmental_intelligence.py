@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from environmental_intelligence import build_environmental_performance
+from environmental_intelligence import build_environmental_performance, model_carbon_transition_scenarios
 
 
 def sample():
@@ -42,3 +42,40 @@ def test_invalid_environmental_inputs_are_rejected(mutation):
 def test_invalid_carbon_price_is_rejected():
     with pytest.raises(ValueError):
         build_environmental_performance(sample(), -1)
+
+
+
+def test_carbon_transition_scenarios_reconcile_emissions_and_cost():
+    scenarios = pd.DataFrame([
+        {"Scenario": "Base", "Carbon_Price_per_tCO2e": 50, "Reduction_pct": 20},
+        {"Scenario": "Net Zero", "Carbon_Price_per_tCO2e": 100, "Reduction_pct": 100},
+    ])
+    result = model_carbon_transition_scenarios(200, scenarios).set_index("Scenario")
+    assert result.loc["Base", "Avoided_Emissions_tCO2e"] == 40
+    assert result.loc["Base", "Residual_Emissions_tCO2e"] == 160
+    assert result.loc["Base", "Baseline_Carbon_Cost"] == 10000
+    assert result.loc["Base", "Residual_Carbon_Cost"] == 8000
+    assert result.loc["Net Zero", "Residual_Emissions_tCO2e"] == 0
+
+
+@pytest.mark.parametrize("bad", [
+    pd.DataFrame([{"Scenario": "A", "Carbon_Price_per_tCO2e": -1, "Reduction_pct": 10}]),
+    pd.DataFrame([{"Scenario": "A", "Carbon_Price_per_tCO2e": 10, "Reduction_pct": 101}]),
+    pd.DataFrame([{"Scenario": "A", "Carbon_Price_per_tCO2e": True, "Reduction_pct": 10}]),
+    pd.DataFrame([{"Scenario": "", "Carbon_Price_per_tCO2e": 10, "Reduction_pct": 10}]),
+    pd.DataFrame([{"Scenario": "A", "Carbon_Price_per_tCO2e": 10, "Reduction_pct": float("inf")}]),
+])
+def test_invalid_carbon_transition_scenarios_are_rejected(bad):
+    with pytest.raises(ValueError):
+        model_carbon_transition_scenarios(100, bad)
+
+
+def test_carbon_transition_rejects_invalid_baseline_and_duplicate_names():
+    duplicate = pd.DataFrame([
+        {"Scenario": "A", "Carbon_Price_per_tCO2e": 10, "Reduction_pct": 10},
+        {"Scenario": "A", "Carbon_Price_per_tCO2e": 20, "Reduction_pct": 20},
+    ])
+    with pytest.raises(ValueError):
+        model_carbon_transition_scenarios(-1, duplicate)
+    with pytest.raises(ValueError):
+        model_carbon_transition_scenarios(100, duplicate)
