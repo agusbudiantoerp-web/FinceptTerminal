@@ -14,7 +14,14 @@ def _truth(value) -> bool:
 
 
 def _date(value):
-    return pd.to_datetime(value, errors="coerce").date() if pd.notna(value) else None
+    if value is None or pd.isna(value):
+        return None
+    parsed = pd.to_datetime(value, errors="coerce")
+    return None if pd.isna(parsed) else parsed.date()
+
+
+def _text(value) -> str:
+    return "" if value is None or pd.isna(value) else str(value).strip()
 
 
 def _money(value):
@@ -41,48 +48,54 @@ def optimize_intercompany_netting(obligations: pd.DataFrame, agreements: pd.Data
             a[col] = None
 
     exceptions = []
-    if o["Obligation ID"].dropna().astype(str).duplicated().any():
-        exceptions.append({"Record Type": "OBLIGATION", "Record ID": "MULTIPLE", "Reason": "DUPLICATE_OBLIGATION_ID"})
-    if a["Agreement Reference"].dropna().astype(str).duplicated().any():
-        exceptions.append({"Record Type": "AGREEMENT", "Record ID": "MULTIPLE", "Reason": "DUPLICATE_AGREEMENT_REFERENCE"})
+    duplicate_obligations = set(o.loc[o["Obligation ID"].notna(), "Obligation ID"].astype(str).str.strip().loc[
+        o.loc[o["Obligation ID"].notna(), "Obligation ID"].astype(str).str.strip().duplicated(keep=False)
+    ])
+    duplicate_agreements = set(a.loc[a["Agreement Reference"].notna(), "Agreement Reference"].astype(str).str.strip().loc[
+        a.loc[a["Agreement Reference"].notna(), "Agreement Reference"].astype(str).str.strip().duplicated(keep=False)
+    ])
+    for duplicate_id in sorted(duplicate_obligations):
+        exceptions.append({"Record Type": "OBLIGATION", "Record ID": duplicate_id, "Reason": "DUPLICATE_OBLIGATION_ID"})
+    for duplicate_ref in sorted(duplicate_agreements):
+        exceptions.append({"Record Type": "AGREEMENT", "Record ID": duplicate_ref, "Reason": "DUPLICATE_AGREEMENT_REFERENCE"})
 
     agreement_map = {}
     for _, row in a.iterrows():
-        ref = str(row["Agreement Reference"]).strip()
-        if not ref or ref.lower() == "none":
+        ref = _text(row["Agreement Reference"])
+        if not ref or ref in duplicate_agreements:
             continue
         agreement_map[ref] = row
 
     eligible = []
     for _, row in o.iterrows():
-        oid = str(row["Obligation ID"]).strip()
-        reason = None
-        debtor = str(row["Debtor Entity"]).strip()
-        creditor = str(row["Creditor Entity"]).strip()
-        currency = str(row["Currency"]).strip().upper()
-        netting_set = str(row["Netting Set ID"]).strip()
-        agreement_ref = str(row["Agreement Reference"]).strip()
-        status = str(row["Status"]).strip().upper()
+        oid = _text(row["Obligation ID"])
+        reason = "DUPLICATE_OBLIGATION_ID" if oid in duplicate_obligations else None
+        debtor = _text(row["Debtor Entity"])
+        creditor = _text(row["Creditor Entity"])
+        currency = _text(row["Currency"]).upper()
+        netting_set = _text(row["Netting Set ID"])
+        agreement_ref = _text(row["Agreement Reference"])
+        status = _text(row["Status"]).upper()
         amount = _money(row["Amount"])
         due = _date(row["Due Date"])
         agreement = agreement_map.get(agreement_ref)
-        if not oid or oid.lower() == "none": reason = "MISSING_OBLIGATION_ID"
-        elif not debtor or not creditor or debtor == creditor: reason = "INVALID_ENTITY_PAIR"
-        elif not currency or currency.lower() == "none": reason = "MISSING_CURRENCY"
-        elif not netting_set or netting_set.lower() == "none": reason = "MISSING_NETTING_SET"
-        elif amount is None or amount <= 0: reason = "INVALID_AMOUNT"
-        elif due is None: reason = "INVALID_DUE_DATE"
-        elif status not in {"OPEN", "APPROVED", "DUE"}: reason = "OBLIGATION_NOT_OPEN"
-        elif agreement is None: reason = "AGREEMENT_NOT_FOUND"
+        if reason is None and not oid: reason = "MISSING_OBLIGATION_ID"
+        elif reason is None and (not debtor or not creditor or debtor == creditor): reason = "INVALID_ENTITY_PAIR"
+        elif reason is None and not currency: reason = "MISSING_CURRENCY"
+        elif reason is None and not netting_set: reason = "MISSING_NETTING_SET"
+        elif reason is None and (amount is None or amount <= 0): reason = "INVALID_AMOUNT"
+        elif reason is None and due is None: reason = "INVALID_DUE_DATE"
+        elif reason is None and status not in {"OPEN", "APPROVED", "DUE"}: reason = "OBLIGATION_NOT_OPEN"
+        elif reason is None and agreement is None: reason = "AGREEMENT_NOT_FOUND"
         else:
             pair = {debtor, creditor}
-            agreement_pair = {str(agreement["Entity A"]).strip(), str(agreement["Entity B"]).strip()}
+            agreement_pair = {_text(agreement["Entity A"]), _text(agreement["Entity B"])}
             start, end = _date(agreement["Effective From"]), _date(agreement["Effective To"])
             if pair != agreement_pair: reason = "ENTITY_PAIR_MISMATCH"
-            elif str(agreement["Netting Set ID"]).strip() != netting_set: reason = "NETTING_SET_MISMATCH"
-            elif str(agreement["Currency"]).strip().upper() != currency: reason = "AGREEMENT_CURRENCY_MISMATCH"
+            elif _text(agreement["Netting Set ID"]) != netting_set: reason = "NETTING_SET_MISMATCH"
+            elif _text(agreement["Currency"]).upper() != currency: reason = "AGREEMENT_CURRENCY_MISMATCH"
             elif not (_truth(agreement["Enforceable"]) and _truth(agreement["Legal Approval"]) and _truth(agreement["Tax Approval"])): reason = "AGREEMENT_APPROVAL_GATE_FAILED"
-            elif str(agreement["Status"]).strip().upper() != "ACTIVE": reason = "AGREEMENT_NOT_ACTIVE"
+            elif _text(agreement["Status"]).upper() != "ACTIVE": reason = "AGREEMENT_NOT_ACTIVE"
             elif start is None or start > as_of or (end is not None and end < as_of): reason = "AGREEMENT_OUTSIDE_EFFECTIVE_PERIOD"
         if reason:
             exceptions.append({"Record Type": "OBLIGATION", "Record ID": oid or "UNKNOWN", "Reason": reason})

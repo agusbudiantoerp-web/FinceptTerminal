@@ -70,6 +70,16 @@ class IntercompanyNettingTests(unittest.TestCase):
         self.assertIn("INVALID_ENTITY_PAIR", reasons)
         self.assertIn("INVALID_AMOUNT", reasons)
 
+    def test_blank_due_date_is_reported_as_invalid_not_counted(self):
+        result = optimize_intercompany_netting(obligations([{"Due Date": ""}]), agreements(), AS_OF)
+        self.assertTrue(result["netting_proposals"].empty)
+        self.assertIn("INVALID_DUE_DATE", set(result["exceptions"]["Reason"]))
+
+    def test_duplicate_obligation_ids_are_excluded_from_netting(self):
+        result = optimize_intercompany_netting(obligations([{"Obligation ID": "O-1"}, {"Obligation ID": "O-1"}]), agreements(), AS_OF)
+        self.assertTrue(result["netting_proposals"].empty)
+        self.assertEqual((result["exceptions"]["Reason"] == "DUPLICATE_OBLIGATION_ID").sum(), 2)
+
     def test_non_open_obligation_is_excluded(self):
         result = optimize_intercompany_netting(obligations([{"Status": "SETTLED"}]), agreements(), AS_OF)
         self.assertTrue(result["netting_proposals"].empty)
