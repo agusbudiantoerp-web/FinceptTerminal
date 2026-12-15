@@ -9,7 +9,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from execution_intelligence import parse_fills, summarize_fills, summarize_execution_quality, summarize_execution_timing, build_execution_schedule, execution_summary, build_rebalance_execution_preview
+from execution_intelligence import parse_fills, summarize_fills, summarize_execution_quality, summarize_execution_timing, build_execution_schedule, execution_summary, build_rebalance_execution_preview, validate_pretrade_orders
 
 
 class ExecutionTcaTests(unittest.TestCase):
@@ -338,3 +338,55 @@ class ExecutionTimingAnalyticsTests(unittest.TestCase):
             summarize_execution_timing(fills, "Month")
         with self.assertRaisesRegex(ValueError, "timestamps"):
             summarize_execution_timing(fills, "Hour")
+
+
+
+class PreTradeOrderControlTests(unittest.TestCase):
+    def test_approves_orders_within_notional_and_price_collar(self):
+        orders = pd.DataFrame([
+            {"OrderID": "P-1", "Symbol": "bbca.jk", "Side": "BUY", "Quantity": 100,
+             "ReferencePrice": 100, "LimitPrice": 100.2},
+            {"OrderID": "P-2", "Symbol": "tlkm.jk", "Side": "SELL", "Quantity": 50,
+             "ReferencePrice": 50, "LimitPrice": 49.9},
+        ])
+        result = validate_pretrade_orders(orders, max_order_notional=20000, price_collar_bps=50)
+        self.assertEqual(result["Symbol"].tolist(), ["BBCA.JK", "TLKM.JK"])
+        self.assertTrue((result["Pre-trade Status"] == "APPROVED FOR REVIEW").all())
+        self.assertTrue((result["Control Reasons"] == "NONE").all())
+
+    def test_blocks_notional_and_price_collar_breaches_with_reasons(self):
+        orders = pd.DataFrame([
+            {"OrderID": "P-1", "Symbol": "AAA", "Side": "BUY", "Quantity": 100,
+             "ReferencePrice": 100, "LimitPrice": 102},
+        ])
+        result = validate_pretrade_orders(orders, max_order_notional=5000, price_collar_bps=50)
+        self.assertEqual(result.iloc[0]["Pre-trade Status"], "BLOCKED")
+        self.assertEqual(result.iloc[0]["Control Reasons"], "ORDER_NOTIONAL_LIMIT; PRICE_COLLAR_BREACH")
+
+    def test_rejects_duplicate_ids_invalid_sides_and_boolean_numeric_values(self):
+        duplicate = pd.DataFrame([
+            {"OrderID": "P-1", "Symbol": "AAA", "Side": "BUY", "Quantity": 1, "ReferencePrice": 1, "LimitPrice": 1},
+            {"OrderID": "P-1", "Symbol": "BBB", "Side": "SELL", "Quantity": 1, "ReferencePrice": 1, "LimitPrice": 1},
+        ])
+        with self.assertRaisesRegex(ValueError, "unique"):
+            validate_pretrade_orders(duplicate)
+        invalid = pd.DataFrame([
+            {"OrderID": "P-1", "Symbol": "AAA", "Side": "HOLD", "Quantity": 1, "ReferencePrice": 1, "LimitPrice": 1},
+        ])
+        with self.assertRaisesRegex(ValueError, "BUY or SELL"):
+            validate_pretrade_orders(invalid)
+        boolean = pd.DataFrame([
+            {"OrderID": "P-1", "Symbol": "AAA", "Side": "BUY", "Quantity": True, "ReferencePrice": 1, "LimitPrice": 1},
+        ])
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            validate_pretrade_orders(boolean)
+
+    def test_rejects_nonfinite_prices_and_invalid_control_parameters(self):
+        orders = pd.DataFrame([
+            {"OrderID": "P-1", "Symbol": "AAA", "Side": "BUY", "Quantity": 1, "ReferencePrice": float("inf"), "LimitPrice": 1},
+        ])
+        with self.assertRaisesRegex(ValueError, "finite and positive"):
+            validate_pretrade_orders(orders)
+        orders["ReferencePrice"] = 1
+        with self.assertRaisesRegex(ValueError, "positive and price collar"):
+            validate_pretrade_orders(orders, max_order_notional=0)
