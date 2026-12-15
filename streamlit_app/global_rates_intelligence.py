@@ -90,6 +90,70 @@ def curve_spread_history(curve: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+def curve_pca_factors(curve: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Extract descriptive level/slope/curvature factors from complete par-yield observations.
+
+    PCA is fitted to centered tenor yields (percentage-point units). Component signs
+    are mathematically arbitrary; loadings are returned explicitly for interpretation.
+    """
+    if not isinstance(curve, pd.DataFrame) or curve.empty:
+        raise ValueError("Yield curve history is empty.")
+    data = normalize_curve(curve)
+    maturities = {}
+    for tenor in data.columns:
+        token = str(tenor).strip().upper()
+        try:
+            if token.endswith("M"):
+                maturity = float(token[:-1]) / 12.0
+            elif token.endswith("Y"):
+                maturity = float(token[:-1])
+            else:
+                continue
+        except (TypeError, ValueError):
+            continue
+        if np.isfinite(maturity) and maturity > 0:
+            maturities[tenor] = maturity
+    if len(maturities) < 3:
+        raise ValueError("At least three numeric maturity tenors are required for curve PCA.")
+    selected = data[list(maturities)].dropna(axis=0, how="any")
+    if len(selected) < 3:
+        raise ValueError("At least three complete dated curve observations are required for curve PCA.")
+    if selected.columns.duplicated().any():
+        raise ValueError("Curve PCA tenor columns must be unique.")
+    values = selected.to_numpy(dtype=float)
+    centered = values - values.mean(axis=0, keepdims=True)
+    covariance = np.cov(centered, rowvar=False, ddof=1)
+    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+    order = np.argsort(eigenvalues)[::-1]
+    eigenvalues = np.maximum(eigenvalues[order], 0.0)
+    eigenvectors = eigenvectors[:, order]
+    total = float(eigenvalues.sum())
+    if not np.isfinite(total) or total <= 0:
+        raise ValueError("Curve history has no cross-date yield variation for PCA.")
+    count = min(3, len(maturities))
+    loadings = eigenvectors[:, :count].copy()
+    # Fix a deterministic orientation for reproducible reports; signs remain conventions.
+    for component in range(count):
+        anchor = int(np.argmax(np.abs(loadings[:, component])))
+        if loadings[anchor, component] < 0:
+            loadings[:, component] *= -1.0
+    scores = centered @ loadings
+    names = [f"PC{i + 1}" for i in range(count)]
+    factor_history = pd.DataFrame(scores, index=selected.index, columns=names)
+    factor_history.index.name = "Date"
+    loading_table = pd.DataFrame({
+        "Tenor": list(maturities),
+        "Maturity (years)": list(maturities.values()),
+        **{name: loadings[:, i] for i, name in enumerate(names)},
+    })
+    loading_table = loading_table.sort_values("Maturity (years)").reset_index(drop=True)
+    explained = eigenvalues[:count] / total * 100.0
+    loading_table.attrs["explained_variance_pct"] = {
+        name: float(explained[i]) for i, name in enumerate(names)
+    }
+    return factor_history, loading_table
+
+
 def classify_curve_regime(snapshot: pd.DataFrame) -> dict[str, object]:
     """Classify the observed 10Y–2Y par-yield slope and calculate 2s10s30s curvature."""
     values = dict(zip(snapshot["Tenor"], snapshot["Yield (%)"]))
@@ -199,6 +263,31 @@ def _render_curve(curve: pd.DataFrame, title: str) -> None:
         st.plotly_chart(spread_fig, use_container_width=True)
     st.download_button("EXPORT HISTORICAL CURVE SPREADS CSV", spread_history.reset_index().to_csv(index=False).encode("utf-8"),
                        "ulil_historical_curve_spreads.csv", "text/csv")
+    st.subheader("Yield-curve PCA · level / slope / curvature diagnostics")
+    try:
+        factor_history, factor_loadings = curve_pca_factors(curve)
+        explained = factor_loadings.attrs.get("explained_variance_pct", {})
+        metrics = st.columns(len(explained))
+        for col, (factor, share) in zip(metrics, explained.items()):
+            with col:
+                st.metric(f"{factor} variance explained", f"{share:.1f}%")
+        st.caption("PCA uses centered complete-case par-yield observations. Component signs are orientation conventions, not directional forecasts.")
+        load_col, score_col = st.columns([1, 1])
+        with load_col:
+            st.markdown("**Tenor loadings**")
+            st.dataframe(factor_loadings, use_container_width=True, hide_index=True)
+        with score_col:
+            st.markdown("**Historical factor scores**")
+            score_long = factor_history.reset_index().melt(id_vars="Date", var_name="Factor", value_name="Score (percentage points)")
+            factor_fig = px.line(score_long, x="Date", y="Score (percentage points)", color="Factor", title="Yield curve principal components")
+            factor_fig.update_layout(template="plotly_dark", height=360)
+            st.plotly_chart(factor_fig, use_container_width=True)
+        st.download_button("EXPORT CURVE PCA FACTORS CSV", factor_history.reset_index().to_csv(index=False).encode("utf-8"),
+                           "ulil_yield_curve_pca_factors.csv", "text/csv")
+        st.download_button("EXPORT CURVE PCA LOADINGS CSV", factor_loadings.to_csv(index=False).encode("utf-8"),
+                           "ulil_yield_curve_pca_loadings.csv", "text/csv")
+    except ValueError as exc:
+        st.info(f"Curve PCA unavailable: {exc}")
     st.subheader("Tenor monitor")
     st.dataframe(snapshot, use_container_width=True, hide_index=True)
     st.download_button("EXPORT CURVE SNAPSHOT CSV", snapshot.to_csv(index=False).encode("utf-8"),
