@@ -180,19 +180,39 @@ def build_growth_inflation_regimes(panel: pd.DataFrame, threshold: float = 0.2) 
     required = {"Country", "Indicator", "Year", "Value"}
     if not isinstance(panel, pd.DataFrame) or not required.issubset(panel.columns):
         raise ValueError("Macro panel must include Country, Indicator, Year and Value.")
-    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not math.isfinite(float(threshold)) or threshold < 0:
+    if panel.columns.has_duplicates:
+        raise ValueError("Macro panel columns must be unique.")
+    if isinstance(threshold, (bool, np.bool_)) or not isinstance(threshold, (int, float, np.number)) or not math.isfinite(float(threshold)) or threshold < 0:
         raise ValueError("Momentum threshold must be a finite non-negative number.")
+    if panel.empty:
+        return pd.DataFrame(columns=[
+            "Country", "GDP latest year", "GDP growth (%)", "GDP change (pp)",
+            "Growth momentum", "Inflation latest year", "Inflation (%)",
+            "Inflation change (pp)", "Inflation momentum", "Descriptive regime"
+        ])
+    data = panel[["Country", "Indicator", "Year", "Value"]].copy()
+    if data[["Year", "Value"]].apply(
+        lambda column: column.map(lambda value: isinstance(value, (bool, np.bool_)))
+    ).any().any():
+        raise ValueError("Macro year and value fields cannot contain boolean values.")
+    data["Year"] = pd.to_numeric(data["Year"], errors="coerce")
+    data["Value"] = pd.to_numeric(data["Value"], errors="coerce")
+    if data[["Year", "Value"]].isna().any().any() or not np.isfinite(data[["Year", "Value"]].to_numpy(dtype=float)).all():
+        raise ValueError("Macro panel contains missing or non-finite years or values.")
+    if ((data["Year"] % 1 != 0) | (data["Year"] < 1800) | (data["Year"] > 2200)).any():
+        raise ValueError("Macro observation years must be whole numbers between 1800 and 2200.")
+    if data[["Country", "Indicator"]].isna().any().any():
+        raise ValueError("Macro country and indicator labels cannot be missing.")
+    if data.duplicated(["Country", "Indicator", "Year"]).any():
+        raise ValueError("Macro panel contains duplicate country-indicator-year observations.")
     rows = []
-    for country, group in panel.groupby("Country", sort=True):
+    for country, group in data.groupby("Country", sort=True):
         def series_momentum(indicator):
-            data = group[group["Indicator"].eq(indicator)].copy()
-            data["Year"] = pd.to_numeric(data["Year"], errors="coerce")
-            data["Value"] = pd.to_numeric(data["Value"], errors="coerce")
-            data = data.dropna(subset=["Year", "Value"]).sort_values("Year")
-            if data.empty:
+            observations = group[group["Indicator"].eq(indicator)].sort_values("Year")
+            if observations.empty:
                 return None
-            latest = data.iloc[-1]
-            prior = data.iloc[-2] if len(data) > 1 else None
+            latest = observations.iloc[-1]
+            prior = observations.iloc[-2] if len(observations) > 1 else None
             change = float(latest["Value"] - prior["Value"]) if prior is not None else np.nan
             if not np.isfinite(change):
                 momentum = "INSUFFICIENT HISTORY"
@@ -234,6 +254,7 @@ def build_growth_inflation_regimes(panel: pd.DataFrame, threshold: float = 0.2) 
             "Descriptive regime": regime,
         })
     return pd.DataFrame(rows)
+
 def macro_intelligence_page():
     st.title("GLOBAL MACRO INTELLIGENCE")
     st.caption("Cross-country macro regime monitor · World Bank Open Data · Annual observations, not live market quotes")
