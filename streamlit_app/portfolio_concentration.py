@@ -237,6 +237,82 @@ def evaluate_concentration_history_limits(
     return history_report
 
 
+
+def calculate_concentration_deleveraging(
+    result: dict, limits: dict[str, float]
+) -> pd.DataFrame:
+    """Quantify dilution capital or diversified reallocation needed to meet limits.
+
+    Reallocation assumes proceeds remain inside the portfolio and are moved to
+    exposures outside the measured group. External capital is assumed to be
+    invested outside that group. Neither scenario is an execution instruction.
+    """
+    if not isinstance(result, dict) or not isinstance(limits, dict) or not limits:
+        raise ValueError("Concentration result and non-empty limits mapping are required.")
+    allowed = {"top1_weight", "top5_weight", "top10_weight", "sector", "industry", "issuer", "account"}
+    unknown = set(limits) - allowed
+    if unknown:
+        raise ValueError("Unknown concentration limit keys: " + ", ".join(sorted(unknown)))
+    total = float(result.get("total_market_value", np.nan))
+    currency = str(result.get("currency", ""))
+    if not np.isfinite(total) or total <= 0 or not currency:
+        raise ValueError("A finite positive portfolio value and base currency are required.")
+    holdings = result.get("holdings")
+    if not isinstance(holdings, pd.DataFrame) or holdings.empty or not {"Symbol", "Market Value"}.issubset(holdings):
+        raise ValueError("Position-level holdings are required for dilution analysis.")
+    rows = []
+    group_columns = {"sector": "Sector", "industry": "Industry", "issuer": "Issuer", "account": "Account"}
+    for key, raw_limit in limits.items():
+        if isinstance(raw_limit, (bool, np.bool_)):
+            raise ValueError(f"Limit for {key} must be numeric, not boolean.")
+        try:
+            target_pct = float(raw_limit)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"Limit for {key} must be numeric.") from exc
+        if not np.isfinite(target_pct) or not 0 <= target_pct <= 100:
+            raise ValueError(f"Limit for {key} must be finite and between 0 and 100 percent.")
+        if key in {"top1_weight", "top5_weight", "top10_weight"}:
+            count = {"top1_weight": 1, "top5_weight": 5, "top10_weight": 10}[key]
+            selected = holdings.sort_values("Market Value", ascending=False).head(count)
+            group_name = f"Top {count} holdings"
+            metric_name = group_name
+        else:
+            column = group_columns[key]
+            groups = result.get(key)
+            if not isinstance(groups, pd.DataFrame) or groups.empty or not {"Weight %", column}.issubset(groups):
+                raise ValueError(f"Missing concentration group data for {key}.")
+            largest = groups.sort_values("Weight %", ascending=False).iloc[0]
+            group_name = str(largest[column])
+            selected = holdings.loc[holdings[column].astype(str).eq(group_name)]
+            metric_name = f"Maximum {key.title()} weight"
+        exposure = float(pd.to_numeric(selected["Market Value"], errors="coerce").sum())
+        if not np.isfinite(exposure) or exposure < 0 or exposure > total + max(1e-8, total * 1e-10):
+            raise ValueError(f"Measured exposure for {key} is invalid.")
+        target = target_pct / 100.0
+        current_pct = exposure / total * 100.0
+        breach = current_pct > target_pct + 1e-9
+        reallocation = max(0.0, exposure - target * total)
+        injection = (
+            np.nan if target == 0 and exposure > 0
+            else max(0.0, exposure / target - total) if target > 0
+            else 0.0
+        )
+        rows.append({
+            "Metric": metric_name,
+            "Largest Group": group_name,
+            "Current Exposure": exposure,
+            "Current Weight %": current_pct,
+            "Target Limit %": target_pct,
+            "Required Reallocation": reallocation,
+            "Required External Capital": injection,
+            "Currency": currency,
+            "Status": "BREACH" if breach else "WITHIN LIMIT",
+            "Assumption": "Reallocate within portfolio / invest new capital outside measured group",
+        })
+    return pd.DataFrame(rows)
+
+
+
 def portfolio_concentration_page() -> None:
     st.title("PORTFOLIO CONCENTRATION INTELLIGENCE")
     st.caption("Position, issuer, sector, industry and account concentration using actual user-supplied market values. Latest snapshot date is analyzed.")
@@ -346,6 +422,14 @@ def portfolio_concentration_page() -> None:
     st.download_button("EXPORT HISTORICAL LIMIT SURVEILLANCE CSV",
                        historical_limit_report.to_csv(index=False).encode(),
                        "ulil_historical_concentration_limit_surveillance.csv", "text/csv")
+
+    st.subheader("Concentration remediation & capital dilution")
+    st.caption("Quantifies the amount to reallocate away from the measured exposure while keeping proceeds inside the portfolio, or the new capital required if invested outside that exposure. Indicative sizing only; no trades or funding actions are created.")
+    remediation = calculate_concentration_deleveraging(result, configured_limits)
+    st.dataframe(remediation, use_container_width=True, hide_index=True)
+    st.download_button("EXPORT CONCENTRATION REMEDIATION PLAN CSV",
+                       remediation.to_csv(index=False).encode(),
+                       "ulil_concentration_remediation_plan.csv", "text/csv")
 
     st.subheader("Concentration-driven portfolio stress scenarios")
     st.caption("Apply signed shocks by sector, industry, issuer and/or account. Multiple dimensions are added at position level and capped at a total -100% shock; dimension-level rows are isolated sensitivities and can overlap.")
