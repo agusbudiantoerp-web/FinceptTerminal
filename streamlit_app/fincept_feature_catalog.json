@@ -1009,6 +1009,12 @@
       "category": "Portfolio & Risk",
       "status": "partial",
       "scope": "Entity- and currency-segregated base/downside/severe cash forecasts; confidence-weighted receipts, delayed inflows and stressed outflows; explicit legal cash-pool register with effective-date and entity/currency controls; pool balance visibility only, no implied netting, sweep or transfer execution; CSV templates and exports."
+    },
+    {
+      "name": "Bank Fee & Cash Account Cost Analytics",
+      "category": "Portfolio & Risk",
+      "status": "partial",
+      "scope": "Reconciles user-provided bank account register, fee schedules and bank charges by account, service, currency and billing period; calculates expected versus actual fee amounts, missing/unscheduled charges, variance, entity/currency summaries and CSV exports; no live bank feed, contractual legal interpretation or automated fee recovery."
     }
   ]
 }
