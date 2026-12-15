@@ -164,6 +164,19 @@ def native_quant_lab_page(history_fn):
                     st.subheader("Out-of-sample long/flat signal diagnostics")
                     signal_rows = [{"model": name, **metrics} for name, metrics in factor_result["signal_metrics"].items()]
                     st.dataframe(pd.DataFrame(signal_rows), use_container_width=True, hide_index=True)
+                    st.subheader("Out-of-sample performance by volatility regime")
+                    regime_df = factor_result["oos_volatility_regimes"]
+                    if regime_df.empty:
+                        st.info("No OOS observations had a complete prior volatility window for regime attribution.")
+                    else:
+                        st.dataframe(regime_df, use_container_width=True, hide_index=True)
+                        st.download_button(
+                            "EXPORT VOLATILITY REGIME ATTRIBUTION CSV",
+                            regime_df.to_csv(index=False).encode(),
+                            "ulil_ai_quant_oos_volatility_regimes.csv",
+                            "text/csv",
+                        )
+                    st.caption("Regime thresholds are calibrated from training-period volatility only; each OOS classification uses strictly prior returns. Net returns include the configured one-way turnover cost.")
                     st.caption(f"Paper-signal assumptions: long when predicted next-session return is positive, otherwise cash; one-way turnover cost {factor_result['transaction_cost_bps']:.1f} bps. No leverage, shorting, borrow, taxes, market impact or capacity model.")
                     signal_tabs = st.tabs(list(factor_result["signal_curves"]))
                     for signal_tab, (model_name, curve) in zip(signal_tabs, factor_result["signal_curves"].items()):
