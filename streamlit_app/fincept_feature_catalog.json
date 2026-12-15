@@ -961,6 +961,12 @@
       "category": "Treasury & Operations",
       "scope": "Time-aware intraday liquidity control tower combining opening cash, confirmed receipt events, payment cutoff scheduling, explicit payment priority, and confirmed/available contingency funding sources; processes events chronologically, sequences same-time payments by priority then obligation ID, draws funding only at or after its stated availability timestamp, reports paid and unfunded obligations, event-level cash ladder, funding draw/cost allocation and entity-by-currency summary; excludes pending/forecast receipts, unconfirmed or unavailable facilities, and cancelled obligations; no cross-entity or cross-currency pooling; deterministic user-input analysis only, no bank/custodian/payment-rail connectivity or automatic payment release.",
       "status": "partial"
+    },
+    {
+      "name": "Liquidity Incident Management & Payment Failure Recovery",
+      "category": "Treasury & Operations",
+      "scope": "Structured payment failure incident register with unique incident and obligation IDs, explicit entity/currency/counterparty identity, failure type, severity, named owner, next action, response SLA, age, breach detection, escalation state, resolution timestamp, open amount and counterparty exposure roll-up; user-maintained operational workflow without live payment-rail connectivity or automatic recovery execution.",
+      "status": "partial"
     }
   ]
 }
