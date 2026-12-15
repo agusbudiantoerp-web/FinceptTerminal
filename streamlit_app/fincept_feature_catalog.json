@@ -943,6 +943,12 @@
       "category": "Portfolio & Risk",
       "status": "partial",
       "scope": "Scenario-based contingency funding waterfall per entity and currency. Allocates cash, collateral credit and undrawn facility before available contingency actions ranked by priority, activation days and cost; reports funding coverage, residual gap, estimated action cost, activation timing and CSV exports. Uses user-entered resource capacities and availability; no live facility verification, collateral eligibility confirmation, executable market capacity or regulatory liquidity ratio."
+    },
+    {
+      "name": "Collateral Optimization & Intraday Liquidity Control",
+      "category": "Portfolio & Risk",
+      "status": "partial",
+      "scope": "Entity- and currency-segregated collateral allocation across margin calls; eligibility and encumbrance controls; haircut-adjusted credit capacity; asset availability deadlines; allocation priority by transfer cost, haircut and availability; no double allocation; estimated transfer cost and residual margin shortfall; timestamped intraday cash ladder by entity/currency with opening cash, inflow/outflow, closing/minimum cash, cutoff breaches and peak funding gap; CSV templates and exports. User-supplied inventory and schedules only; no live bank, custodian, CCP, CSD, payment-rail or collateral eligibility confirmation; not a regulatory liquidity or margin model."
     }
   ]
 }
