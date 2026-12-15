@@ -279,15 +279,47 @@ def analyze_repo_financing(trades: pd.DataFrame) -> dict:
 
 
 def build_settlement_liquidity_exposure(internal: pd.DataFrame, custodian: pd.DataFrame) -> dict:
-    result=reconcile_settlements(internal,custodian)
-    left=_normalize(internal,TRADE_FIELDS,"Internal trade blotter")
-    left["Signed Settlement Cash"]=np.where(left["Side"].eq("BUY"),-left["Net Amount"],left["Net Amount"])
-    exposure=left.groupby(["Settle Date","Currency"],as_index=False).agg(
-        **{"Net Settlement Cash":("Signed Settlement Cash","sum"),"Gross Settlement Amount":("Net Amount","sum"),"Trade Count":("Trade Ref","count")})
-    statuses=result[["Trade Ref","Reconciliation Status","Exception","Settle Date"]].copy()
-    return {"exposure":exposure,"exceptions":statuses,"total_buy_funding":float(left.loc[left["Side"].eq("BUY"),"Net Amount"].sum()),
-            "total_sell_receipts":float(left.loc[left["Side"].eq("SELL"),"Net Amount"].sum()),
-            "failed_or_unmatched":int((~result["Reconciliation Status"].eq("MATCHED_SETTLED")).sum())}
+    """Summarize settlement funding by account, value date and currency; not legal counterparty netting."""
+    result = reconcile_settlements(internal, custodian)
+    left = _normalize(internal, TRADE_FIELDS, "Internal trade blotter")
+    left["Buy Funding"] = np.where(left["Side"].eq("BUY"), left["Net Amount"], 0.0)
+    left["Sell Receipts"] = np.where(left["Side"].eq("SELL"), left["Net Amount"], 0.0)
+    left["Signed Settlement Cash"] = left["Sell Receipts"] - left["Buy Funding"]
+    group_cols = ["Account", "Settle Date", "Currency"]
+    exposure = left.groupby(group_cols, as_index=False, sort=True).agg(
+        **{"Buy Funding": ("Buy Funding", "sum"),
+           "Sell Receipts": ("Sell Receipts", "sum"),
+           "Net Settlement Cash": ("Signed Settlement Cash", "sum"),
+           "Gross Settlement Amount": ("Net Amount", "sum"),
+           "Trade Count": ("Trade Ref", "count")}
+    )
+    exposure["Gross-to-Net Funding Reduction"] = (
+        exposure["Gross Settlement Amount"] - exposure["Net Settlement Cash"].abs()
+    ).clip(lower=0)
+    if not np.isfinite(exposure[["Buy Funding", "Sell Receipts", "Net Settlement Cash",
+                                "Gross Settlement Amount", "Gross-to-Net Funding Reduction"]]
+                       .to_numpy(dtype=float)).all():
+        raise ValueError("Settlement funding aggregation overflowed.")
+    currency_summary = exposure.groupby("Currency", as_index=False, sort=True).agg(
+        **{"Buy Funding": ("Buy Funding", "sum"),
+           "Sell Receipts": ("Sell Receipts", "sum"),
+           "Net Settlement Cash": ("Net Settlement Cash", "sum"),
+           "Gross Settlement Amount": ("Gross Settlement Amount", "sum"),
+           "Gross-to-Net Funding Reduction": ("Gross-to-Net Funding Reduction", "sum"),
+           "Account-Date Buckets": ("Account", "count")}
+    )
+    if not np.isfinite(currency_summary.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
+        raise ValueError("Currency-level settlement funding aggregation overflowed.")
+    statuses = result[["Trade Ref", "Reconciliation Status", "Exception", "Settle Date"]].copy()
+    return {
+        "exposure": exposure,
+        "currency_summary": currency_summary,
+        "exceptions": statuses,
+        "total_buy_funding": float(left.loc[left["Side"].eq("BUY"), "Net Amount"].sum()),
+        "total_sell_receipts": float(left.loc[left["Side"].eq("SELL"), "Net Amount"].sum()),
+        "failed_or_unmatched": int((~result["Reconciliation Status"].eq("MATCHED_SETTLED")).sum()),
+        "netting_scope": "Analytical account/date/currency aggregation only; not confirmation of legal counterparty netting or settlement instructions.",
+    }
 
 
 def analyze_prime_brokerage(accounts: pd.DataFrame) -> dict:
@@ -481,6 +513,12 @@ def settlement_custody_page() -> None:
             st.dataframe(aging["summary"],use_container_width=True,hide_index=True)
             st.dataframe(aging["obligations"],use_container_width=True,hide_index=True)
             st.download_button("Export settlement aging",aging["obligations"].to_csv(index=False).encode(),"ulil_settlement_obligation_aging.csv","text/csv")
+            st.markdown("**Settlement funding & liquidity exposure**")
+            liquidity = build_settlement_liquidity_exposure(pd.read_csv(internal_file), pd.read_csv(custodian_file))
+            st.caption(liquidity["netting_scope"])
+            st.dataframe(liquidity["currency_summary"],use_container_width=True,hide_index=True)
+            st.dataframe(liquidity["exposure"],use_container_width=True,hide_index=True)
+            st.download_button("Export account/date funding exposure",liquidity["exposure"].to_csv(index=False).encode(),"ulil_settlement_funding_exposure.csv","text/csv")
         except (ValueError,TypeError) as exc:
             st.error(str(exc))
     st.divider()
