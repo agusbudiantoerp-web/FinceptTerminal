@@ -248,3 +248,36 @@ def test_adverse_execution_cost_has_positive_sign_for_buy_and_sell():
     assert sell.loc["A", "execution_quality"] == "FAVORABLE"
     assert sell.loc["B", "execution_cost_bps"] > 0
     assert sell.loc["B", "execution_quality"] == "ADVERSE"
+
+
+def test_allocation_fairness_deviation_reconciles_to_instruction():
+    fills, instructions = sample()
+    # 1,000 shares split by 60/40 in exact 100-share lots: no mandate deviation.
+    result = allocate_block_fills(fills, instructions)
+    detail = result["allocations"].set_index("Account")
+    assert detail.loc["A", "Allocation Weight Actual %"] == pytest.approx(60.0)
+    assert detail.loc["B", "Allocation Weight Actual %"] == pytest.approx(40.0)
+    assert detail["Allocation Deviation (pp)"].abs().max() == pytest.approx(0.0)
+    assert set(detail["Fairness Status"]) == {"WITHIN 1 PP"}
+
+
+def test_account_level_fairness_uses_expected_notional_across_blocks():
+    fills, instructions = sample()
+    second_fill = fills.iloc[0].copy()
+    second_fill["Trade Ref"] = "T2"
+    second_fill["Average Price"] = 10000
+    second_instructions = instructions.copy()
+    second_instructions["Trade Ref"] = "T2"
+    second_instructions["Allocation %"] = [40, 60]
+    result = allocate_block_fills(
+        pd.concat([fills, second_fill.to_frame().T], ignore_index=True),
+        pd.concat([instructions, second_instructions], ignore_index=True),
+    )
+    accounts = result["account_summary"].set_index("Account")
+    assert accounts.loc["A", "expected_allocation_notional"] == pytest.approx(
+        0.6 * 9_000_000 + 0.4 * 10_000_000
+    )
+    assert accounts.loc["B", "expected_allocation_notional"] == pytest.approx(
+        0.4 * 9_000_000 + 0.6 * 10_000_000
+    )
+    assert accounts["allocation_vs_mandate_deviation_pct"].abs().max() < 1e-9
