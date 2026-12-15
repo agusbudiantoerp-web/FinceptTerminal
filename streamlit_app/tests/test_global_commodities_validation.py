@@ -111,7 +111,7 @@ class GlobalCommoditiesValidationTests(unittest.TestCase):
         })
         result = summarize_futures_curve_history(frame)
         self.assertEqual(result["Structure"].tolist(), ["Contango", "Backwardation"])
-        self.assertEqual(result["Prior Structure"].iloc[0], None if pd.isna(result["Prior Structure"].iloc[0]) else result["Prior Structure"].iloc[0])
+        self.assertTrue(pd.isna(result["Prior Structure"].iloc[0]))
         self.assertFalse(bool(result["Structure Transition"].iloc[0]))
         self.assertTrue(bool(result["Structure Transition"].iloc[1]))
         self.assertEqual(int(result["Structure Transition"].sum()), 1)
