@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from global_rates_intelligence import classify_curve_regime, curve_pca_factors, curve_spread_history, curve_snapshot
+from global_rates_intelligence import (classify_curve_regime, curve_pca_factors, curve_shape_history, curve_spread_history, curve_snapshot)
 
 
 class GlobalRatesCurveAnalyticsTests(unittest.TestCase):
@@ -34,6 +34,25 @@ class GlobalRatesCurveAnalyticsTests(unittest.TestCase):
         self.assertEqual(result["regime"], "Steep")
         self.assertAlmostEqual(result["10y_2y_bps"], 50.0)
         self.assertAlmostEqual(result["2s10s30s_butterfly_bps"], 30.0)
+
+    def test_curve_shape_history_calculates_butterfly_and_regimes(self):
+        result = curve_shape_history(self.curve)
+        self.assertAlmostEqual(result.iloc[0]["10Y–2Y slope (bps)"], -60.0)
+        self.assertAlmostEqual(result.iloc[0]["2s10s30s butterfly (bps)"], -10.0)
+        self.assertEqual(result.iloc[0]["Curve regime"], "Inverted")
+        self.assertEqual(result.iloc[-1]["Curve regime"], "Steep")
+        self.assertTrue(result["Regime transition"].any())
+
+    def test_curve_shape_history_preserves_missing_values_and_validates_thresholds(self):
+        frame = self.curve.copy()
+        frame.loc[frame.index[1], ["2Y", "10Y", "30Y"]] = np.nan
+        result = curve_shape_history(frame)
+        self.assertEqual(result.iloc[1]["Curve regime"], "Unavailable")
+        self.assertTrue(np.isnan(result.iloc[1]["2s10s30s butterfly (bps)"]))
+        with self.assertRaisesRegex(ValueError, "below steepening"):
+            curve_shape_history(self.curve, inversion_threshold_bps=30, steep_threshold_bps=20)
+        with self.assertRaisesRegex(ValueError, "requires 2Y"):
+            curve_shape_history(self.curve[["3M", "10Y"]])
 
     def test_curve_pca_returns_three_factors_and_variance_shares(self):
         factors, loadings = curve_pca_factors(self.curve)
