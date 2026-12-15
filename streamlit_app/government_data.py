@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import requests
@@ -134,6 +135,41 @@ def world_bank_series(country: str, indicator: str, per_page: int = 100) -> pd.D
     return frame.sort_values("Year") if not frame.empty else frame
 
 
+def build_world_bank_comparison(country_series: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Align country indicator observations by year without filling missing values."""
+    if not isinstance(country_series, dict):
+        raise TypeError("Country series must be supplied as a dictionary.")
+    if not country_series:
+        return pd.DataFrame(columns=["Year"])
+    aligned = []
+    for country, frame in country_series.items():
+        label = str(country).strip()
+        if not label:
+            raise ValueError("Country labels cannot be empty.")
+        if not isinstance(frame, pd.DataFrame):
+            raise TypeError(f"Series for {label} must be a DataFrame.")
+        if frame.empty:
+            continue
+        if not {"Year", "Value"}.issubset(frame.columns):
+            raise ValueError(f"Series for {label} must contain Year and Value columns.")
+        years = pd.to_numeric(frame["Year"], errors="coerce")
+        if years.isna().any() or not np.isfinite(years.to_numpy(dtype=float)).all() or (years % 1 != 0).any():
+            raise ValueError(f"Years for {label} must be finite whole numbers.")
+        values = pd.to_numeric(frame["Value"], errors="coerce")
+        if values.notna().any() and not np.isfinite(values.dropna().to_numpy(dtype=float)).all():
+            raise ValueError(f"Values for {label} must be finite when present.")
+        normalized = pd.DataFrame({"Year": years.astype(int), label: values})
+        if normalized["Year"].duplicated().any():
+            raise ValueError(f"Series for {label} contains duplicate years.")
+        aligned.append(normalized)
+    if not aligned:
+        return pd.DataFrame(columns=["Year"])
+    result = aligned[0]
+    for frame in aligned[1:]:
+        result = result.merge(frame, on="Year", how="outer", validate="one_to_one")
+    return result.sort_values("Year").reset_index(drop=True)
+
+
 def government_data_page() -> None:
     st.title("GOVERNMENT OPEN DATA")
     st.caption("Official public-data catalogues and fiscal/statistical series. Coverage and update frequency depend on each government publisher.")
@@ -240,24 +276,37 @@ def government_data_page() -> None:
         }
         a, b = st.columns(2)
         with a:
-            country_name = st.selectbox("Country", list(countries), key="gov_wb_country")
+            country_names = st.multiselect("Countries to compare", list(countries), default=["Indonesia", "United States", "China"], key="gov_wb_countries")
         with b:
             indicator_name = st.selectbox("Indicator", list(indicators), key="gov_wb_indicator")
-        if st.button("LOAD WORLD BANK SERIES", type="primary"):
-            st.session_state["gov_wb_request"] = [countries[country_name], indicators[indicator_name], country_name, indicator_name]
+        if st.button("LOAD WORLD BANK COMPARISON", type="primary"):
+            st.session_state["gov_wb_request"] = [country_names, indicators[indicator_name], indicator_name]
         request = st.session_state.get("gov_wb_request")
         if request:
-            try:
-                frame = world_bank_series(request[0], request[1])
-            except Exception as exc:
-                st.error(f"World Bank unavailable: {type(exc).__name__}: {exc}")
-                frame = pd.DataFrame()
-            if not frame.empty:
-                fig = px.line(frame, x="Year", y="Value", markers=True, title=f"{request[2]} · {request[3]}")
-                fig.update_layout(template="plotly_dark", height=420)
-                st.plotly_chart(fig, use_container_width=True)
-                st.dataframe(frame.sort_values("Year", ascending=False), use_container_width=True, hide_index=True)
-                st.download_button("EXPORT WORLD BANK CSV", frame.to_csv(index=False).encode("utf-8"), "world_bank_indicator.csv", "text/csv")
-                st.caption(f"Source: World Bank Open Data API · Retrieved {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}.")
+            country_list, indicator_code, selected_indicator = request
+            if not country_list:
+                st.warning("Select at least one country.")
             else:
-                st.info("No observations returned for the selected country and indicator.")
+                country_series = {}
+                for selected_country in country_list:
+                    try:
+                        country_series[selected_country] = world_bank_series(countries[selected_country], indicator_code)
+                    except Exception as exc:
+                        st.warning(f"{selected_country} unavailable: {type(exc).__name__}: {exc}")
+                try:
+                    comparison = build_world_bank_comparison(country_series)
+                except (TypeError, ValueError) as exc:
+                    st.error(f"World Bank data validation failed: {exc}")
+                    comparison = pd.DataFrame()
+                if not comparison.empty and len(comparison.columns) > 1:
+                    long_frame = comparison.melt(id_vars="Year", var_name="Country", value_name="Value").dropna(subset=["Value"])
+                    fig = px.line(long_frame, x="Year", y="Value", color="Country", markers=True,
+                                  title=f"Country comparison · {selected_indicator}")
+                    fig.update_layout(template="plotly_dark", height=420)
+                    st.plotly_chart(fig, use_container_width=True)
+                    st.dataframe(comparison.sort_values("Year", ascending=False), use_container_width=True, hide_index=True)
+                    st.download_button("EXPORT WORLD BANK COMPARISON CSV", comparison.to_csv(index=False).encode("utf-8"),
+                                       "world_bank_country_comparison.csv", "text/csv")
+                    st.caption(f"Source: World Bank Open Data API · Retrieved {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}. Missing country-years remain blank; series are not interpolated.")
+                else:
+                    st.info("No comparable observations returned for the selected countries and indicator.")
