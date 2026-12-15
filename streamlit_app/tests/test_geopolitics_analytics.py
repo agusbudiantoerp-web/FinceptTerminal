@@ -78,6 +78,10 @@ class GeopoliticsAnalyticsTests(unittest.TestCase):
         self.assertIn("a.example", result.iloc[0]["Sources"])
         self.assertIn("b.example", result.iloc[0]["Sources"])
         self.assertIn("https://a.example/1", result.iloc[0]["Original URLs"])
+        self.assertAlmostEqual(result.iloc[0]["Source diversity %"], 100.0)
+        self.assertGreaterEqual(result.iloc[0]["Mean pairwise title similarity %"], 45.0)
+        self.assertLessEqual(result.iloc[0]["Minimum pairwise title similarity %"], result.iloc[0]["Mean pairwise title similarity %"])
+        self.assertGreater(result.iloc[0]["Minimum pairwise title similarity %"], 0.0)
 
     def test_cross_source_story_clusters_validate_threshold_and_empty_input(self):
         self.assertTrue(cluster_cross_source_headlines(pd.DataFrame()).empty)
