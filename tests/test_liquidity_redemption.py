@@ -41,7 +41,7 @@ def test_duplicate_symbol_rejected():
 
 
 def test_liquidity_rejects_boolean_inputs_and_duplicate_columns():
-    bad = sample(); bad.loc[0, "Market Value"] = True
+    bad = sample(); bad["Market Value"] = bad["Market Value"].astype(object); bad.loc[0, "Market Value"] = True
     with pytest.raises(ValueError, match="boolean"):
         analyze_liquidity(bad)
     with pytest.raises(ValueError, match="boolean"):
