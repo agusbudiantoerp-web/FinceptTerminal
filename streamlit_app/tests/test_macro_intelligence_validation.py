@@ -177,6 +177,7 @@ class MacroIntelligenceValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "boolean"):
             build_growth_inflation_regimes(panel)
         panel.loc[0, "Value"] = 4.0
+        panel["Year"] = panel["Year"].astype(float)
         panel.loc[1, "Year"] = 2024.5
         with self.assertRaisesRegex(ValueError, "whole numbers"):
             build_growth_inflation_regimes(panel)
