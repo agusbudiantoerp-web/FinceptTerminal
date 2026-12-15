@@ -8,16 +8,16 @@ class IntercompanyInterestTests(unittest.TestCase):
         x.update(kw); return x
     def test_simple_interest_act365(self):
         r=calculate_intercompany_interest([self.loan()],as_of="2026-01-11")
-        self.assertAlmostEqual(r["detail"].iloc[0]["Net Accrued Interest"],100.0,places=6)
+        self.assertAlmostEqual(r["detail"].iloc[0]["Net Accrued Interest"],1000.0,places=6)
     def test_principal_payment_reduces_future_accrual(self):
         p=[{"Payment ID":"P1","Loan ID":"L1","Payment Date":"2026-01-06","Payment Type":"PRINCIPAL","Amount":182500,"Reference":"R"}]
         r=calculate_intercompany_interest([self.loan()],p,"2026-01-11")
-        self.assertAlmostEqual(r["detail"].iloc[0]["Net Accrued Interest"],75.0,places=6)
+        self.assertAlmostEqual(r["detail"].iloc[0]["Net Accrued Interest"],750.0,places=6)
         self.assertAlmostEqual(r["detail"].iloc[0]["Outstanding Principal"],182500)
     def test_interest_payment_reduces_net_accrual(self):
         p=[{"Payment ID":"P1","Loan ID":"L1","Payment Date":"2026-01-06","Payment Type":"INTEREST","Amount":5,"Reference":"R"}]
         r=calculate_intercompany_interest([self.loan()],p,"2026-01-11")
-        self.assertAlmostEqual(r["detail"].iloc[0]["Net Accrued Interest"],5.0,places=6)
+        self.assertAlmostEqual(r["detail"].iloc[0]["Net Accrued Interest"],995.0,places=6)
     def test_rejects_duplicate_loan_id(self):
         r=calculate_intercompany_interest([self.loan(),self.loan()],as_of="2026-01-11")
         self.assertTrue((r["exceptions"]["Reason"]=="DUPLICATE_LOAN_ID").any())
@@ -27,7 +27,7 @@ class IntercompanyInterestTests(unittest.TestCase):
         r=calculate_intercompany_interest([self.loan()],p,"2026-01-11")
         self.assertTrue((r["exceptions"]["Reason"]=="FUTURE_PAYMENT").any())
     def test_rejects_payment_over_accrued_interest(self):
-        p=[{"Payment ID":"P1","Loan ID":"L1","Payment Date":"2026-01-06","Payment Type":"INTEREST","Amount":100,"Reference":"R"}]
+        p=[{"Payment ID":"P1","Loan ID":"L1","Payment Date":"2026-01-06","Payment Type":"INTEREST","Amount":1000,"Reference":"R"}]
         r=calculate_intercompany_interest([self.loan()],p,"2026-01-11")
         self.assertTrue((r["exceptions"]["Reason"]=="INTEREST_PAYMENT_EXCEEDS_ACCRUED").any())
     def test_day_count_30_360(self):
