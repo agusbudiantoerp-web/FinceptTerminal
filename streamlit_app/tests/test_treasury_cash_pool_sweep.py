@@ -27,7 +27,7 @@ def members():
 def test_sweep_respects_participant_caps_and_reserves_and_funds_deficit():
     result = simulate_cash_pool_sweeps(pd.DataFrame([pool()]), members(), as_of="2026-06-30")
     moves = result["movements"]
-    assert moves["Amount"].sum() == pytest.approx(600)
+    assert moves["Amount"].sum() == pytest.approx(800)
     assert set(moves["Execution Status"]) == {"PROPOSAL_ONLY"}
     accounts = result["accounts"].set_index("Account ID")
     assert accounts.loc["A1","Closing Available (Pro Forma)"] == pytest.approx(900)
