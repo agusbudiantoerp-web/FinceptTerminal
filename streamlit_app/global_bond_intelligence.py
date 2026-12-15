@@ -56,6 +56,52 @@ def credit_spread_snapshot(history: pd.DataFrame) -> pd.DataFrame:
 
 
 
+
+def credit_spread_risk_diagnostics(history: pd.DataFrame, lookback: int = 252) -> pd.DataFrame:
+    """Summarize current spread percentile, changes and realized spread volatility.
+
+    Percentiles use each series' available observations in the trailing lookback;
+    no missing observations are filled or synchronized across providers.
+    """
+    if isinstance(lookback, bool) or not isinstance(lookback, (int, np.integer)) or lookback < 20:
+        raise ValueError("Lookback must be an integer of at least 20 observations.")
+    clean = parse_credit_history(history)
+    rows = []
+    for name in clean.columns:
+        values = clean[name].dropna().astype(float)
+        if values.empty:
+            continue
+        trailing = values.tail(int(lookback))
+        latest = float(trailing.iloc[-1])
+        changes = values.diff().dropna() * 100.0
+        row = {
+            "Spread": name,
+            "Latest (%)": latest,
+            "Trailing Percentile (%)": float((trailing <= latest).mean() * 100.0),
+            "Trailing Min (%)": float(trailing.min()),
+            "Trailing Max (%)": float(trailing.max()),
+            "Observations": int(len(trailing)),
+            "Daily Change Volatility (bps)": (
+                float(changes.tail(int(lookback) - 1).std(ddof=1) * np.sqrt(252.0))
+                if len(changes.tail(int(lookback) - 1)) >= 2 else np.nan
+            ),
+            "21-Obs Change (bps)": (
+                float((values.iloc[-1] - values.iloc[-22]) * 100.0) if len(values) >= 22 else np.nan
+            ),
+            "63-Obs Change (bps)": (
+                float((values.iloc[-1] - values.iloc[-64]) * 100.0) if len(values) >= 64 else np.nan
+            ),
+            "252-Obs Change (bps)": (
+                float((values.iloc[-1] - values.iloc[-253]) * 100.0) if len(values) >= 253 else np.nan
+            ),
+        }
+        rows.append(row)
+    if not rows:
+        raise ValueError("No usable credit-spread series for risk diagnostics.")
+    return pd.DataFrame(rows).sort_values(
+        "Trailing Percentile (%)", ascending=False
+    ).reset_index(drop=True)
+
 def credit_history_long_frame(history: pd.DataFrame) -> pd.DataFrame:
     """Convert date-indexed credit history to a stable Date/Spread/value long table."""
     clean = parse_credit_history(history)
@@ -237,6 +283,16 @@ def global_bond_market_page() -> None:
             fig = px.line(long, x="Date", y="Spread (%)", color="Spread", title="US corporate credit spread indicators", template="plotly_dark")
             fig.update_layout(height=430)
             st.plotly_chart(fig, use_container_width=True)
+
+            risk_diag = credit_spread_risk_diagnostics(history)
+            st.subheader("Credit spread risk & historical positioning")
+            st.caption("Percentiles compare each series with its own trailing observations. Changes use available observations, not calendar-aligned or forward-filled values.")
+            st.dataframe(risk_diag, use_container_width=True, hide_index=True)
+            st.download_button(
+                "EXPORT CREDIT SPREAD RISK DIAGNOSTICS",
+                risk_diag.to_csv(index=False).encode("utf-8"),
+                "ulil_credit_spread_risk_diagnostics.csv", "text/csv"
+            )
             st.dataframe(snap, use_container_width=True, hide_index=True)
             st.download_button("EXPORT CREDIT SPREAD SNAPSHOT", snap.to_csv(index=False).encode(), "ulil_credit_spread_snapshot.csv", "text/csv")
             st.caption("FRED series: Baa/Aaa corporate yield spreads over 10Y Treasury and ICE BofA US corporate OAS series. Some series may be delayed or unavailable.")
