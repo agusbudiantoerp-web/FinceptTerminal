@@ -259,5 +259,69 @@ class CounterpartyRiskTests(unittest.TestCase):
             summarize_wrong_way_stress_attribution(invalid)
 
 
+    def test_cumulative_pd_conversion_produces_unconditional_and_conditional_pd(self):
+        from streamlit_app.counterparty_risk_intelligence import convert_cumulative_pd_to_marginal
+        curve = pd.DataFrame([
+            {"counterparty":"CP1","netting_set":"N1","year":1,"cumulative_pd":0.10},
+            {"counterparty":"CP1","netting_set":"N1","year":2,"cumulative_pd":0.19},
+            {"counterparty":"CP1","netting_set":"N1","year":3,"cumulative_pd":0.28},
+        ])
+        result = convert_cumulative_pd_to_marginal(curve)
+        self.assertAlmostEqual(result.marginal_pd.sum(), 0.28)
+        self.assertAlmostEqual(result.iloc[0].marginal_pd, 0.10)
+        self.assertAlmostEqual(result.iloc[1].marginal_pd, 0.09)
+        self.assertAlmostEqual(result.iloc[1].conditional_forward_pd, 0.10)
+        self.assertAlmostEqual(result.iloc[2].survival_start, 0.81)
+        pd.testing.assert_frame_equal(curve, pd.DataFrame([
+            {"counterparty":"CP1","netting_set":"N1","year":1,"cumulative_pd":0.10},
+            {"counterparty":"CP1","netting_set":"N1","year":2,"cumulative_pd":0.19},
+            {"counterparty":"CP1","netting_set":"N1","year":3,"cumulative_pd":0.28},
+        ]))
+
+    def test_cumulative_pd_conversion_groups_curves_independently(self):
+        from streamlit_app.counterparty_risk_intelligence import convert_cumulative_pd_to_marginal
+        curve = pd.DataFrame([
+            {"counterparty":"CP1","netting_set":"N1","year":1,"cumulative_pd":0.10},
+            {"counterparty":"CP2","netting_set":"N2","year":1,"cumulative_pd":0.20},
+            {"counterparty":"CP1","netting_set":"N1","year":2,"cumulative_pd":0.25},
+            {"counterparty":"CP2","netting_set":"N2","year":2,"cumulative_pd":0.30},
+        ])
+        result = convert_cumulative_pd_to_marginal(curve)
+        self.assertAlmostEqual(result.loc[result.counterparty.eq("CP1"), "marginal_pd"].sum(), 0.25)
+        self.assertAlmostEqual(result.loc[result.counterparty.eq("CP2"), "marginal_pd"].sum(), 0.30)
+        self.assertAlmostEqual(result.loc[(result.counterparty.eq("CP2")) & (result.year.eq(2)), "conditional_forward_pd"].iloc[0], 0.125)
+
+    def test_cumulative_pd_conversion_allows_total_default_only_at_last_horizon(self):
+        from streamlit_app.counterparty_risk_intelligence import convert_cumulative_pd_to_marginal
+        curve = pd.DataFrame([
+            {"counterparty":"CP1","netting_set":"N1","year":1,"cumulative_pd":0.5},
+            {"counterparty":"CP1","netting_set":"N1","year":2,"cumulative_pd":1.0},
+        ])
+        result = convert_cumulative_pd_to_marginal(curve)
+        self.assertAlmostEqual(result.iloc[-1].conditional_forward_pd, 1.0)
+
+    def test_cumulative_pd_conversion_rejects_nonmonotonic_and_duplicate_curves(self):
+        from streamlit_app.counterparty_risk_intelligence import convert_cumulative_pd_to_marginal
+        curve = pd.DataFrame([
+            {"counterparty":"CP1","netting_set":"N1","year":1,"cumulative_pd":0.2},
+            {"counterparty":"CP1","netting_set":"N1","year":2,"cumulative_pd":0.1},
+        ])
+        with self.assertRaisesRegex(ValueError, "non-decreasing"):
+            convert_cumulative_pd_to_marginal(curve)
+        duplicate = pd.concat([curve.iloc[[0]], curve.iloc[[0]]], ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "unique"):
+            convert_cumulative_pd_to_marginal(duplicate)
+
+    def test_cumulative_pd_conversion_rejects_invalid_numeric_values(self):
+        from streamlit_app.counterparty_risk_intelligence import convert_cumulative_pd_to_marginal
+        for value in (True, float("nan"), float("inf"), -0.01, 1.01):
+            curve = pd.DataFrame([
+                {"counterparty":"CP1","netting_set":"N1","year":1,"cumulative_pd":value},
+            ])
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    convert_cumulative_pd_to_marginal(curve)
+
+
 if __name__ == "__main__":
     unittest.main()
