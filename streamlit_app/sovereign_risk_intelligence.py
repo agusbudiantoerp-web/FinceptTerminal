@@ -202,14 +202,21 @@ def build_sovereign_debt_sustainability(
         opening = debt
         debt = opening * (1.0 + interest / 100.0) / (1.0 + growth / 100.0) - primary
         stabilizing_primary = opening * (interest - growth) / (100.0 + growth)
+        snowball_effect = stabilizing_primary
+        primary_balance_contribution = -primary
+        debt_change = debt - opening
         rows.append({
             "Year": year,
             "Opening debt (% GDP)": opening,
             "Nominal GDP growth (%)": growth,
             "Effective interest rate (%)": interest,
+            "Interest-growth differential (pp)": interest - growth,
             "Primary balance (% GDP)": primary,
             "Stabilizing primary balance (% GDP)": stabilizing_primary,
-            "Debt change (pp GDP)": debt - opening,
+            "Snowball effect (pp GDP)": snowball_effect,
+            "Primary balance contribution (pp GDP)": primary_balance_contribution,
+            "Debt change (pp GDP)": debt_change,
+            "Debt dynamics reconciliation (pp GDP)": snowball_effect + primary_balance_contribution,
             "Closing debt (% GDP)": debt,
             "Debt direction": "Rising" if debt > opening else "Falling" if debt < opening else "Stable",
         })
