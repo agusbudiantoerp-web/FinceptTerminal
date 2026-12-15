@@ -13,6 +13,7 @@ from counterparty_risk_intelligence import (
     xva_sensitivity_analysis,
     summarize_wrong_way_stress_attribution,
     convert_cumulative_pd_to_marginal,
+    summarize_xva_term_structure,
 )
 
 
@@ -168,6 +169,16 @@ def counterparty_risk_intelligence_page():
         st.write(summary)
         st.subheader("Exposure and XVA contributions")
         st.dataframe(xva_profile, use_container_width=True, hide_index=True)
+        st.subheader("XVA term structure and cumulative valuation")
+        xva_term_structure = summarize_xva_term_structure(xva_profile)
+        st.caption("Annual contributions are aggregated across supplied counterparties and netting sets. Cumulative values sum observed horizon years only; missing years are not interpolated.")
+        st.line_chart(xva_term_structure.set_index("Year")[[
+            "Cumulative_CVA", "Cumulative_DVA", "Cumulative_FVA", "Cumulative_Net_XVA"
+        ]])
+        st.dataframe(xva_term_structure, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT XVA TERM STRUCTURE CSV",
+                           xva_term_structure.to_csv(index=False).encode(),
+                           "ulil_xva_term_structure.csv", "text/csv")
         st.subheader("XVA wrong-way scenario ladder")
         st.dataframe(stress_scenarios, use_container_width=True, hide_index=True)
         st.download_button("EXPORT XVA SCENARIO LADDER CSV",
