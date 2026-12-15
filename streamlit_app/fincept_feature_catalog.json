@@ -937,6 +937,12 @@
       "category": "Portfolio & Risk",
       "status": "partial",
       "scope": "User-supplied contractual cash-flow maturity ladder with overdue/same-day/1–7D/8–30D/31–90D/91–180D/181–365D/>365D buckets; entity × currency gross inflow/outflow, net and cumulative gaps; funding source concentration HHI and largest-source share; funding runoff and eligible liquid-resource diagnostics; configurable additional runoff stress scenarios and CSV exports. Currency silos are preserved; no cross-currency netting. Coverage values are analytical proxies, not Basel LCR/NSFR, regulatory capital, calibrated survival horizon, confirmed facility availability or bank connectivity."
+    },
+    {
+      "name": "Institutional Contingency Funding Plan",
+      "category": "Portfolio & Risk",
+      "status": "partial",
+      "scope": "Scenario-based contingency funding waterfall per entity and currency. Allocates cash, collateral credit and undrawn facility before available contingency actions ranked by priority, activation days and cost; reports funding coverage, residual gap, estimated action cost, activation timing and CSV exports. Uses user-entered resource capacities and availability; no live facility verification, collateral eligibility confirmation, executable market capacity or regulatory liquidity ratio."
     }
   ]
 }
