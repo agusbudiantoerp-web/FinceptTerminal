@@ -319,10 +319,10 @@ class ExecutionQualityAttributionTests(unittest.TestCase):
 class ExecutionTimingAnalyticsTests(unittest.TestCase):
     def test_execution_timing_groups_utc_hours_and_side_with_notional_weights(self):
         fills = parse_fills(io.StringIO(
-            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,Fees,Timestamp\\n"
-            "O-1,AAA,BUY,100,100,101,50,1,2026-01-05T09:10:00Z\\n"
-            "O-1,AAA,BUY,100,100,102,50,2,2026-01-05T09:45:00Z\\n"
-            "O-2,BBB,SELL,50,50,49,50,1,2026-01-05T10:15:00Z\\n"
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,Fees,Timestamp\n"
+            "O-1,AAA,BUY,100,100,101,50,1,2026-01-05T09:10:00Z\n"
+            "O-1,AAA,BUY,100,100,102,50,2,2026-01-05T09:45:00Z\n"
+            "O-2,BBB,SELL,50,50,49,50,1,2026-01-05T10:15:00Z\n"
         ))
         result = summarize_execution_timing(fills, "Hour").set_index(["Time Bucket", "Side"])
         self.assertEqual(result.loc[("09:00 UTC", "BUY"), "Parent Orders"], 1)
