@@ -487,3 +487,47 @@ def convert_cumulative_pd_to_marginal(pd_curve):
     if not np.isfinite(output.select_dtypes(include=[np.number]).to_numpy(dtype=float)).all():
         raise ValueError("PD curve conversion produced non-finite output.")
     return output
+
+
+def summarize_xva_term_structure(xva_profile):
+    """Aggregate period XVA contributions and cumulative valuation by horizon year."""
+    frame = pd.DataFrame(xva_profile).copy()
+    required = {"year", "cva_contribution", "dva_contribution", "fva_contribution"}
+    if frame.columns.has_duplicates:
+        raise ValueError("XVA profile columns must be unique.")
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError("XVA profile missing: " + ", ".join(sorted(missing)))
+    if frame.empty:
+        raise ValueError("XVA profile cannot be empty.")
+    numeric = ["year", "cva_contribution", "dva_contribution", "fva_contribution"]
+    frame = _numeric(frame, numeric, "XVA term structure")
+    years = frame.year.to_numpy(dtype=float)
+    if ((years <= 0) | (years != np.floor(years))).any():
+        raise ValueError("XVA term-structure years must be positive whole numbers.")
+    contributions = ["cva_contribution", "dva_contribution", "fva_contribution"]
+    if (frame[contributions] < 0).any().any():
+        raise ValueError("XVA contributions must be non-negative.")
+    annual = (
+        frame.groupby("year", as_index=False, sort=True)
+        .agg(CVA=("cva_contribution", "sum"),
+             DVA=("dva_contribution", "sum"),
+             FVA=("fva_contribution", "sum"),
+             Profile_Rows=("year", "size"))
+    )
+    totals = annual[["CVA", "DVA", "FVA"]].sum()
+    if not np.isfinite(totals.to_numpy(dtype=float)).all():
+        raise ValueError("XVA term-structure aggregation overflowed.")
+    annual["Net_XVA"] = annual.CVA - annual.DVA + annual.FVA
+    annual["Cumulative_CVA"] = annual.CVA.cumsum()
+    annual["Cumulative_DVA"] = annual.DVA.cumsum()
+    annual["Cumulative_FVA"] = annual.FVA.cumsum()
+    annual["Cumulative_Net_XVA"] = annual.Net_XVA.cumsum()
+    for component in ("CVA", "DVA", "FVA"):
+        total = float(totals[component])
+        annual[f"{component}_Share_Pct"] = annual[component] / total * 100 if total > 0 else 0.0
+    output = annual.rename(columns={"year": "Year"})
+    numeric_output = output.select_dtypes(include=[np.number]).to_numpy(dtype=float)
+    if not np.isfinite(numeric_output).all():
+        raise ValueError("XVA term-structure output is not finite.")
+    return output
