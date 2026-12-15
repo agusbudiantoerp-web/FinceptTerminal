@@ -153,12 +153,16 @@ def summarize_futures_curve_history(frame: pd.DataFrame) -> pd.DataFrame:
                 "Back Price": row["Back Price"],
                 "Spread (%)": row["Spread (%)"],
                 "Annualized Curve Slope (%)": row["Annualized Curve Slope (%)"],
+                "Annualized Roll Yield Proxy (%)": row["Annualized Roll Yield Proxy (%)"],
+                "Monthly Roll Yield Proxy (%)": row["Monthly Roll Yield Proxy (%)"],
+                "Curve Carry per Front Unit": row["Curve Carry per Front Unit"],
                 "Structure": row["Structure"],
             })
     columns = [
         "Date", "Commodity", "Front Contract", "Back Contract",
         "Front Price", "Back Price", "Spread (%)",
-        "Annualized Curve Slope (%)", "Structure",
+        "Annualized Curve Slope (%)", "Annualized Roll Yield Proxy (%)",
+        "Monthly Roll Yield Proxy (%)", "Curve Carry per Front Unit", "Structure",
         "Prior Structure", "Structure Transition",
     ]
     if not rows:
