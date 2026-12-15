@@ -8,6 +8,7 @@ import pandas as pd
 from streamlit_app.native_portfolio_risk import (
     build_common_close_matrix,
     calculate_aligned_returns,
+    calculate_scenario_loss_attribution,
 )
 
 
@@ -52,6 +53,44 @@ class NativePortfolioRiskAlignmentTests(unittest.TestCase):
             with self.subTest(frame=frame), self.assertRaises(ValueError):
                 calculate_aligned_returns(frame)
 
+
+
+    def test_scenario_loss_attribution_reconciles_to_portfolio_loss(self):
+        scenarios = pd.DataFrame({
+            "Scenario": ["IDX selloff", "Rates shock"],
+            "AAA": [-0.20, -0.05],
+            "BBB": [-0.10, -0.15],
+        })
+        result = calculate_scenario_loss_attribution(
+            scenarios, {"AAA": 0.6, "BBB": 0.4}, 1_000_000
+        )
+        self.assertAlmostEqual(result.loc[0, "AAA loss contribution"], 120_000)
+        self.assertAlmostEqual(result.loc[0, "BBB loss contribution"], 40_000)
+        self.assertAlmostEqual(result.loc[0, "Portfolio loss"], 160_000)
+        self.assertAlmostEqual(result.loc[1, "Portfolio loss"], 90_000)
+        self.assertTrue(np.allclose(result["Reconciliation difference"], 0))
+
+    def test_scenario_loss_attribution_normalizes_weights_and_gains_are_negative_losses(self):
+        scenarios = pd.DataFrame({"Scenario": ["Recovery"], "AAA": [0.10], "BBB": [0.0]})
+        result = calculate_scenario_loss_attribution(scenarios, {"AAA": 3, "BBB": 1}, 400)
+        self.assertAlmostEqual(result.loc[0, "Portfolio loss"], -30)
+        self.assertAlmostEqual(result.loc[0, "Portfolio loss %"], -7.5)
+
+    def test_scenario_loss_attribution_rejects_invalid_inputs(self):
+        good = pd.DataFrame({"Scenario": ["Stress"], "AAA": [-0.1], "BBB": [-0.2]})
+        cases = [
+            (good.iloc[:0], {"AAA": 0.5, "BBB": 0.5}, 100),
+            (good, {"AAA": 1.0}, 100),
+            (good.assign(AAA=[True]), {"AAA": 0.5, "BBB": 0.5}, 100),
+            (good.assign(AAA=[float("inf")]), {"AAA": 0.5, "BBB": 0.5}, 100),
+            (good.assign(AAA=[-1.1]), {"AAA": 0.5, "BBB": 0.5}, 100),
+            (good, {"AAA": 0.5, "BBB": 0.5}, 0),
+            (good.assign(Scenario=[""]), {"AAA": 0.5, "BBB": 0.5}, 100),
+            (pd.DataFrame({"Scenario": ["Stress", "Stress"], "AAA": [-0.1, -0.2], "BBB": [-0.1, -0.2]}), {"AAA": 0.5, "BBB": 0.5}, 100),
+        ]
+        for scenarios, weights, value in cases:
+            with self.subTest(scenarios=scenarios, weights=weights, value=value), self.assertRaises(ValueError):
+                calculate_scenario_loss_attribution(scenarios, weights, value)
 
 if __name__ == "__main__":
     unittest.main()
