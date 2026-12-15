@@ -749,6 +749,20 @@ def settlement_custody_page() -> None:
                     st.download_button("Export counterparty credit stress",stress["detail"].to_csv(index=False).encode(),"ulil_counterparty_credit_stress.csv","text/csv")
                 else:
                     st.info("Upload a Counterparty × Currency credit-limit file to calculate utilization and breach alerts.")
+                st.markdown("**Counterparty default risk & CVA**")
+                cva_file=st.file_uploader("Counterparty PD / LGD / EAD CSV",type=["csv"],key="counterparty_cva_input")
+                cva_template=pd.DataFrame(columns=["Counterparty","Currency","EAD","PD (%)","LGD (%)","Maturity (Years)","Discount Rate (%)"])
+                st.download_button("Default risk / CVA template",cva_template.to_csv(index=False).encode(),"ulil_counterparty_cva_template.csv","text/csv")
+                if cva_file is not None:
+                    cva=analyze_counterparty_cva(pd.read_csv(cva_file))
+                    r1,r2,r3=st.columns(3)
+                    r1.metric("Counterparties",cva["total_counterparties"])
+                    r2.metric("Expected loss",format(cva["total_expected_loss"],",.2f"))
+                    r3.metric("CVA proxy",format(cva["total_cva_proxy"],",.2f"))
+                    st.caption(cva["methodology"])
+                    st.dataframe(cva["currency_summary"],use_container_width=True,hide_index=True)
+                    st.dataframe(cva["detail"],use_container_width=True,hide_index=True)
+                    st.download_button("Export counterparty CVA",cva["detail"].to_csv(index=False).encode(),"ulil_counterparty_cva.csv","text/csv")
             else:
                 st.warning("Counterparty analytics require an explicit Counterparty column in the internal trade blotter. Account names are not used as substitutes.")
         except (ValueError,TypeError) as exc:
