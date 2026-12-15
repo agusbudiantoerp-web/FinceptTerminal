@@ -204,6 +204,53 @@ def calculate_component_risk_contributions(returns: pd.DataFrame, weights: dict[
             "expected_shortfall_reconciliation_difference": float(component_es.sum() - portfolio_es)}
 
 
+
+def calculate_scenario_loss_attribution(
+    scenario_returns: pd.DataFrame,
+    weights: dict[str, float],
+    portfolio_value: float,
+) -> pd.DataFrame:
+    """Translate user-supplied asset shock returns into additive portfolio loss attribution."""
+    if not isinstance(scenario_returns, pd.DataFrame) or scenario_returns.empty:
+        raise ValueError("Provide at least one scenario row.")
+    if scenario_returns.columns.has_duplicates or "Scenario" not in scenario_returns.columns:
+        raise ValueError("Scenario data must have a unique Scenario column.")
+    assets = [column for column in scenario_returns.columns if column != "Scenario"]
+    if not assets or not isinstance(weights, dict) or set(assets) != set(weights):
+        raise ValueError("Scenario asset columns must exactly match the supplied portfolio weights.")
+    if scenario_returns["Scenario"].isna().any() or scenario_returns["Scenario"].astype(str).str.strip().eq("").any():
+        raise ValueError("Scenario names must be non-empty.")
+    if scenario_returns["Scenario"].astype(str).duplicated().any():
+        raise ValueError("Scenario names must be unique.")
+    if scenario_returns[assets].apply(lambda col: col.map(lambda v: isinstance(v, (bool, np.bool_))).any()).any():
+        raise ValueError("Scenario shocks must be numeric returns, not boolean values.")
+    try:
+        shocks = scenario_returns[assets].apply(pd.to_numeric, errors="raise").astype(float)
+        value = float(portfolio_value)
+        raw_weights = np.asarray([weights[name] for name in assets], dtype=float)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Scenario shocks, weights and portfolio value must be numeric.") from None
+    if not np.isfinite(shocks.to_numpy()).all() or (shocks.to_numpy() < -1).any():
+        raise ValueError("Scenario shocks must be finite simple returns greater than or equal to -100%.")
+    if not np.isfinite(value) or value <= 0:
+        raise ValueError("Portfolio value must be finite and positive.")
+    if not np.isfinite(raw_weights).all() or (raw_weights < 0).any() or raw_weights.sum() <= 0:
+        raise ValueError("Weights must be finite, non-negative and have a positive total.")
+    normalized = raw_weights / raw_weights.sum()
+    weighted = shocks.mul(normalized, axis=1)
+    contribution = -weighted * value
+    result = pd.DataFrame({"Scenario": scenario_returns["Scenario"].astype(str)})
+    for asset in assets:
+        result[f"{asset} loss contribution"] = contribution[asset].to_numpy(dtype=float)
+    result["Portfolio loss"] = contribution.sum(axis=1).to_numpy(dtype=float)
+    result["Portfolio loss %"] = (result["Portfolio loss"] / value) * 100
+    result["Reconciliation difference"] = (
+        result[[f"{asset} loss contribution" for asset in assets]].sum(axis=1)
+        - result["Portfolio loss"]
+    )
+    return result
+
+
 def native_portfolio_risk_page(history_fn):
     st.title("NATIVE FINCEPT PORTFOLIO & RISK WORKBENCH")
     st.caption("Runs Fincept's original portfolio_analytics.py and risk_management.py engines. Historical performance assumes daily rebalancing to target weights; benchmark comparison is shown when aligned benchmark returns are available. Market prices use Yahoo Finance and depend on provider coverage and timestamps.")
