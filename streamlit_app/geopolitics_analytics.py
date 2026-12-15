@@ -65,10 +65,8 @@ def build_geopolitical_attention(frame: pd.DataFrame) -> dict:
     total = len(articles)
     sources = articles.loc[articles["Source"] != "", "Source"]
     source_counts = sources.value_counts().rename_axis("Source").reset_index(name="Articles")
-    country_counts = (
-        articles.loc[articles["Country"] != "", "Country"]
-        .value_counts().rename_axis("Country").reset_index(name="Articles")
-    )
+    geography = summarize_geopolitical_geography(articles)
+    country_counts = geography["country_counts"]
     topic_counts = articles["Topic"].value_counts().rename_axis("Topic").reset_index(name="Articles")
     dated = articles.dropna(subset=["Published"]).copy()
     daily_counts = (
@@ -89,8 +87,45 @@ def build_geopolitical_attention(frame: pd.DataFrame) -> dict:
         "source_hhi": source_hhi,
         "source_counts": source_counts,
         "country_counts": country_counts,
+        "country_topic_mix": geography["topic_mix"],
+        "country_hhi": geography["country_hhi"],
+        "top_three_country_share_pct": geography["top_three_country_share_pct"],
+        "tagged_country_articles": geography["tagged_articles"],
+        "untagged_country_articles": geography["untagged_articles"],
         "topic_counts": topic_counts,
         "daily_counts": daily_counts,
+    }
+
+
+def summarize_geopolitical_geography(frame: pd.DataFrame) -> dict:
+    """Summarize publisher-country tags and their topic mix; not event geography."""
+    articles = normalize_gdelt_articles(frame)
+    tagged = articles.loc[articles["Country"] != ""].copy()
+    counts = tagged["Country"].value_counts().rename_axis("Country").reset_index(name="Articles")
+    total = int(counts["Articles"].sum())
+    if total:
+        counts["Share (%)"] = counts["Articles"] / total * 100
+        counts["Cumulative share (%)"] = counts["Share (%)"].cumsum()
+        shares = counts["Articles"] / total
+        hhi = float(shares.pow(2).sum() * 10000)
+        top_three_share = float(counts.head(3)["Articles"].sum() / total * 100)
+    else:
+        counts["Share (%)"] = pd.Series(dtype=float)
+        counts["Cumulative share (%)"] = pd.Series(dtype=float)
+        hhi, top_three_share = 0.0, 0.0
+    topic_mix = (
+        pd.crosstab(tagged["Country"], tagged["Topic"])
+        .rename_axis(index="Country", columns="Topic")
+        .reset_index()
+    )
+    return {
+        "country_counts": counts,
+        "topic_mix": topic_mix,
+        "tagged_articles": total,
+        "untagged_articles": int(len(articles) - total),
+        "country_hhi": hhi,
+        "top_three_country_share_pct": top_three_share,
+        "unique_countries": int(tagged["Country"].nunique()),
     }
 
 
@@ -216,11 +251,20 @@ def geopolitics_analytics_page(search_fn) -> None:
     with geography:
         g1, g2 = st.columns(2)
         with g1:
-            st.subheader("Source-country tags")
+            st.subheader("Publisher-country attention")
             st.dataframe(result["country_counts"], use_container_width=True, hide_index=True)
+            st.caption("Country tags describe publisher metadata, not necessarily the event location.")
         with g2:
+            st.subheader("Country-tag concentration")
+            st.metric("TOP-3 COUNTRY SHARE", f"{result['top_three_country_share_pct']:.1f}%")
+            st.metric("COUNTRY TAG HHI", f"{result['country_hhi']:.0f}")
+            st.metric("UNTAGGED HEADLINES", f"{result['untagged_country_articles']:,}")
             st.subheader("Media sources")
             st.dataframe(result["source_counts"].head(25), use_container_width=True, hide_index=True)
+        st.subheader("Publisher-country × topic matrix")
+        st.dataframe(result["country_topic_mix"], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT COUNTRY-TOPIC MATRIX CSV", result["country_topic_mix"].to_csv(index=False).encode("utf-8"),
+                           "ulil_geopolitics_country_topic.csv", "text/csv", key="geo_country_topic_export")
     with evidence:
         st.dataframe(articles, use_container_width=True, hide_index=True,
                      column_config={"URL": st.column_config.LinkColumn("Original article", display_text="Open")})
