@@ -9,7 +9,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from execution_intelligence import parse_fills, summarize_fills, build_execution_schedule, execution_summary, build_rebalance_execution_preview
+from execution_intelligence import parse_fills, summarize_fills, summarize_execution_quality, build_execution_schedule, execution_summary, build_rebalance_execution_preview
 
 
 class ExecutionTcaTests(unittest.TestCase):
@@ -273,3 +273,44 @@ class RebalancingExecutionHandoffTests(unittest.TestCase):
         })}
         with self.assertRaisesRegex(ValueError, "boolean"):
             build_rebalance_execution_preview(boolean)
+
+
+class ExecutionQualityAttributionTests(unittest.TestCase):
+    def test_attributes_fills_by_venue_and_algorithm_with_filled_notional_weights(self):
+        raw = io.StringIO(
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,Fees,Venue,Algo\\n"
+            "O-1,AAA,BUY,100,100,101,25,1,XIDX,VWAP\\n"
+            "O-1,AAA,BUY,100,100,102,25,2,XIDX,TWAP\\n"
+            "O-2,BBB,SELL,50,50,49,50,1,NYSE,VWAP\\n"
+        )
+        fills = parse_fills(raw)
+        venue = summarize_execution_quality(fills, "Venue").set_index("Venue")
+        self.assertEqual(venue.loc["XIDX", "Parent Orders"], 1)
+        self.assertEqual(venue.loc["XIDX", "Fill Records"], 2)
+        self.assertEqual(venue.loc["XIDX", "Filled Quantity"], 50)
+        self.assertAlmostEqual(venue.loc["XIDX", "Slippage (bps)"], 150.0)
+        algo = summarize_execution_quality(fills, "Algo").set_index("Algo")
+        self.assertEqual(algo.loc["VWAP", "Parent Orders"], 2)
+        self.assertEqual(algo.loc["VWAP", "Filled Quantity"], 75)
+        self.assertAlmostEqual(algo.loc["VWAP", "Fees"], 2.0)
+
+    def test_missing_attribution_is_reported_and_invalid_dimensions_rejected(self):
+        fills = parse_fills(io.StringIO(
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity\\n"
+            "O-1,AAA,BUY,10,100,101,10\\n"
+        ))
+        fills["Venue"] = ""
+        result = summarize_execution_quality(fills, "Venue")
+        self.assertEqual(result.iloc[0]["Venue"], "UNSPECIFIED")
+        with self.assertRaisesRegex(ValueError, "dimension"):
+            summarize_execution_quality(fills, "Symbol")
+
+    def test_rejects_missing_columns_and_numeric_overflow(self):
+        with self.assertRaisesRegex(ValueError, "Missing execution quality columns"):
+            summarize_execution_quality(pd.DataFrame(), "Venue")
+        fills = pd.DataFrame([{
+            "OrderID": "O-1", "ArrivalPrice": 1e308, "FilledQuantity": 1e308,
+            "Shortfall": 1.0, "Fees": 0.0, "FillPrice": 1.0, "Venue": "X",
+        }])
+        with self.assertRaisesRegex(ValueError, "finite"):
+            summarize_execution_quality(fills, "Venue")
