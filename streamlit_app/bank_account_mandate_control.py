@@ -90,43 +90,44 @@ def evaluate_bank_account_mandates(accounts: pd.DataFrame, mandates: pd.DataFram
         if policy not in {"SINGLE", "DUAL"}: reasons.append("INVALID_APPROVAL_POLICY")
 
         def validate_signatory(signatory_id, required_role):
+            errors = []
             if not signatory_id:
-                return "MISSING_" + required_role + "_SIGNATORY"
+                return ["MISSING_" + required_role + "_SIGNATORY"]
             rows = mandate_map.get(signatory_id, [])
             if len(rows) != 1:
-                return "SIGNATORY_NOT_FOUND_OR_DUPLICATE"
+                return ["SIGNATORY_NOT_FOUND_OR_DUPLICATE"]
             mandate = rows[0]
             if _text(mandate["Account ID"]) != account_id:
-                return "SIGNATORY_ACCOUNT_MISMATCH"
+                errors.append("SIGNATORY_ACCOUNT_MISMATCH")
             if _text(mandate["Mandate Status"]).upper() != "ACTIVE":
-                return "MANDATE_NOT_ACTIVE"
+                errors.append("MANDATE_NOT_ACTIVE")
             if _text(mandate["Currency"]).upper() != currency:
-                return "MANDATE_CURRENCY_MISMATCH"
+                errors.append("MANDATE_CURRENCY_MISMATCH")
             start, end = _date(mandate["Valid From"]), _date(mandate["Valid To"])
             if start is None or start > as_of or (end is not None and end < as_of):
-                return "MANDATE_OUTSIDE_VALIDITY"
+                errors.append("MANDATE_OUTSIDE_VALIDITY")
             if _text(mandate["KYC Verified"]).upper() not in {"YES", "TRUE", "Y", "1"}:
-                return "SIGNATORY_KYC_NOT_VERIFIED"
+                errors.append("SIGNATORY_KYC_NOT_VERIFIED")
             if not _text(mandate["Board Approval Reference"]):
-                return "MISSING_BOARD_APPROVAL_REFERENCE"
+                errors.append("MISSING_BOARD_APPROVAL_REFERENCE")
             role = _text(mandate["Approval Role"]).upper()
             if role not in {required_role, "BOTH"}:
-                return "SIGNATORY_ROLE_NOT_AUTHORIZED"
+                errors.append("SIGNATORY_ROLE_NOT_AUTHORIZED")
             limit = _number(mandate["Approval Limit"])
             if limit is None or limit < 0:
-                return "INVALID_SIGNATORY_LIMIT"
-            if amount is not None and amount > limit:
-                return "SIGNATORY_LIMIT_EXCEEDED"
-            return None
+                errors.append("INVALID_SIGNATORY_LIMIT")
+            elif amount is not None and amount > limit:
+                errors.append("SIGNATORY_LIMIT_EXCEEDED")
+            return errors
 
-        maker_error = validate_signatory(maker_id, "MAKER")
-        if maker_error: reasons.append("MAKER_" + maker_error)
+        maker_errors = validate_signatory(maker_id, "MAKER")
+        reasons.extend("MAKER_" + error for error in maker_errors)
         if policy == "DUAL":
             if not checker_id: reasons.append("MISSING_CHECKER_SIGNATORY")
             elif checker_id == maker_id: reasons.append("MAKER_CHECKER_NOT_INDEPENDENT")
             else:
-                checker_error = validate_signatory(checker_id, "CHECKER")
-                if checker_error: reasons.append("CHECKER_" + checker_error)
+                checker_errors = validate_signatory(checker_id, "CHECKER")
+                reasons.extend("CHECKER_" + error for error in checker_errors)
         elif policy == "SINGLE" and checker_id:
             reasons.append("CHECKER_NOT_EXPECTED_FOR_SINGLE_POLICY")
         decision = "ELIGIBLE_FOR_MANUAL_RELEASE_REVIEW" if not reasons else "BLOCKED"
