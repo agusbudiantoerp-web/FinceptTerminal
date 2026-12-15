@@ -610,7 +610,7 @@ def analyze_correlated_default_risk(default_risk: pd.DataFrame, simulations: int
             "Expected Loss": float(np.mean(currency_losses)), "VaR": var,
             "Expected Shortfall": float(tail.mean()) if len(tail) else var,
             "Probability Any Default %": float((defaults[:, mask].any(axis=1).mean())*100.0),
-            "Probability Multiple Defaults %": float((defaults[:, mask].sum(axis=1).gt(1).mean())*100.0),
+            "Probability Multiple Defaults %": float(((defaults[:, mask].sum(axis=1) > 1).mean())*100.0),
             "Systemic Stress Expected Loss": float(np.sum(
                 norm.cdf((thresholds[mask] - root_rho*float(systemic_stress_z))/root_idio)
                 * loss_given_default[mask])),
