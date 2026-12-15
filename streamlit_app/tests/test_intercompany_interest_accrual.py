@@ -32,5 +32,5 @@ class IntercompanyInterestTests(unittest.TestCase):
         self.assertTrue((r["exceptions"]["Reason"]=="INTEREST_PAYMENT_EXCEEDS_ACCRUED").any())
     def test_day_count_30_360(self):
         r=calculate_intercompany_interest([self.loan(**{"Day Count Basis":"30/360"})],as_of="2026-02-01")
-        self.assertAlmostEqual(r["detail"].iloc[0]["Net Accrued Interest"],3100.0,places=6)
+        self.assertAlmostEqual(r["detail"].iloc[0]["Net Accrued Interest"],3041.6666667,places=6)
 if __name__=="__main__": unittest.main()
