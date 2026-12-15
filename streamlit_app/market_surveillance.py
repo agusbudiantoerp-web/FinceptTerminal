@@ -116,7 +116,9 @@ def detect_market_anomalies(
         # baseline is shocked. Preserve them through prioritization so a valid
         # outlier cannot be mislabeled NORMAL merely because its baseline MAD
         # and standard deviation were both zero.
-        g["Maximum Threshold Multiple"] = severity_components.max(axis=1).fillna(0).clip(lower=0)
+        # Bound the exported multiplier while retaining an explicit extreme
+        # score for zero-dispersion shocks; the severity tier remains CRITICAL.
+        g["Maximum Threshold Multiple"] = severity_components.max(axis=1).fillna(0).clip(lower=0, upper=1000)
         g["Anomaly Severity Score"] = (g["Maximum Threshold Multiple"] * 40).clip(upper=100)
         g["Severity Tier"] = np.select(
             [g["Maximum Threshold Multiple"] >= 2.5,
