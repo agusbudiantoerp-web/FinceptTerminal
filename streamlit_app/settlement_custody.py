@@ -558,6 +558,77 @@ def analyze_counterparty_portfolio_risk(default_risk: pd.DataFrame, simulations:
             "methodology": "Independent Bernoulli defaults using supplied cumulative PD at each counterparty horizon; loss = EAD × LGD on default. No default dependence, wrong-way adjustment, netting, collateral, recovery timing or cross-currency conversion. Results are scenario diagnostics, not regulatory capital or a calibrated portfolio model."}
 
 
+
+def analyze_correlated_default_risk(default_risk: pd.DataFrame, simulations: int = 20000,
+                                    seed: int = 42, confidence: float = 0.99,
+                                    asset_correlation: float = 0.20,
+                                    lgd_addon_pct: float = 0.0,
+                                    systemic_stress_z: float = -2.0) -> dict:
+    """One-factor Gaussian-copula credit loss simulation, reported separately by currency."""
+    from scipy.stats import norm
+
+    cva = analyze_counterparty_cva(default_risk)
+    if isinstance(simulations, (bool, np.bool_)) or not isinstance(simulations, (int, np.integer)) or not 100 <= simulations <= 500000:
+        raise ValueError("Simulations must be an integer between 100 and 500000.")
+    if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, (int, np.integer)) or seed < 0:
+        raise ValueError("Seed must be a non-negative integer.")
+    if isinstance(confidence, (bool, np.bool_)) or not np.isfinite(confidence) or not 0.5 < float(confidence) < 1:
+        raise ValueError("Confidence must be greater than 50% and less than 100%.")
+    if isinstance(asset_correlation, (bool, np.bool_)) or not np.isfinite(asset_correlation) or not 0 <= float(asset_correlation) < 1:
+        raise ValueError("Asset correlation must be in [0, 1).")
+    if isinstance(lgd_addon_pct, (bool, np.bool_)) or not np.isfinite(lgd_addon_pct) or not 0 <= float(lgd_addon_pct) <= 100:
+        raise ValueError("LGD add-on must be between 0 and 100 percentage points.")
+    if isinstance(systemic_stress_z, (bool, np.bool_)) or not np.isfinite(systemic_stress_z) or not -5 <= float(systemic_stress_z) <= 5:
+        raise ValueError("Systemic stress Z must be between -5 and 5.")
+    d = cva["detail"].copy().reset_index(drop=True)
+    pd_values = d["PD Decimal"].to_numpy(dtype=float)
+    lgd = np.minimum(1.0, d["LGD Decimal"].to_numpy(dtype=float) + float(lgd_addon_pct) / 100.0)
+    loss_given_default = d["EAD"].to_numpy(dtype=float) * lgd
+    rho = float(asset_correlation)
+    root_rho, root_idio = np.sqrt(rho), np.sqrt(1.0-rho)
+    rng = np.random.default_rng(int(seed))
+    systemic = rng.standard_normal(int(simulations))
+    idiosyncratic = rng.standard_normal((int(simulations), len(d)))
+    latent = root_rho * systemic[:, None] + root_idio * idiosyncratic
+    thresholds = norm.ppf(np.clip(pd_values, 1e-12, 1-1e-12))
+    defaults = latent < thresholds[None, :]
+    defaults[:, pd_values <= 0] = False
+    defaults[:, pd_values >= 1] = True
+    losses = defaults * loss_given_default[None, :]
+    if not np.isfinite(losses).all():
+        raise ValueError("Correlated portfolio default-loss simulation overflowed.")
+    currency_rows, distribution = [], pd.DataFrame({"Simulation": np.arange(1, int(simulations)+1)})
+    for currency in sorted(d["Currency"].unique()):
+        mask = d["Currency"].eq(currency).to_numpy()
+        currency_losses = losses[:, mask].sum(axis=1)
+        if not np.isfinite(currency_losses).all():
+            raise ValueError("Currency-level correlated loss aggregation overflowed.")
+        var = float(np.quantile(currency_losses, float(confidence)))
+        tail = currency_losses[currency_losses >= var]
+        currency_rows.append({
+            "Currency": currency, "Total EAD": float(d.loc[mask, "EAD"].sum()),
+            "Expected Loss": float(np.mean(currency_losses)), "VaR": var,
+            "Expected Shortfall": float(tail.mean()) if len(tail) else var,
+            "Probability Any Default %": float((defaults[:, mask].any(axis=1).mean())*100.0),
+            "Probability Multiple Defaults %": float((defaults[:, mask].sum(axis=1).gt(1).mean())*100.0),
+            "Systemic Stress Expected Loss": float(np.sum(
+                norm.cdf((thresholds[mask] - root_rho*float(systemic_stress_z))/root_idio)
+                * loss_given_default[mask])),
+        })
+        distribution[f"{currency} Simulated Loss"] = currency_losses
+    summary = pd.DataFrame(currency_rows)
+    numeric = [c for c in summary.columns if c != "Currency"]
+    if not np.isfinite(summary[numeric].to_numpy(dtype=float)).all():
+        raise ValueError("Correlated credit risk summary overflowed.")
+    return {
+        "summary": summary, "loss_distribution": distribution,
+        "controls": {"simulations": int(simulations), "seed": int(seed),
+                     "confidence": float(confidence), "asset_correlation": rho,
+                     "lgd_addon_pct": float(lgd_addon_pct),
+                     "systemic_stress_z": float(systemic_stress_z)},
+        "methodology": "One-factor Gaussian copula: latent obligor score = sqrt(rho) × common systemic factor + sqrt(1-rho) × idiosyncratic shock; default occurs below the supplied cumulative-PD quantile. LGD add-on is applied in percentage points and capped at 100%. Loss statistics are reported separately by currency; no cross-currency aggregation or conversion is performed. Systemic stress expected loss uses the selected fixed systemic Z and conditional default probabilities. Equicorrelation is an assumption, not calibrated dependence; PD horizons must be comparable. No netting, collateral, wrong-way adjustment, multi-period migration or regulatory capital calibration."
+    }
+
 def analyze_wrong_way_risk(history: pd.DataFrame, warning_threshold: float = 0.30) -> dict:
     """Measure exposure correlation with adverse market-factor moves by counterparty/currency."""
     fields = ["Date", "Counterparty", "Currency", "Exposure", "Market Factor", "Factor Return"]
