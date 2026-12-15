@@ -149,6 +149,69 @@ def build_sovereign_macro_diagnostics(history: pd.DataFrame) -> pd.DataFrame:
     return frame[ordered]
 
 
+
+def build_sovereign_debt_sustainability(
+    initial_debt_pct_gdp: float,
+    nominal_gdp_growth_pct: float,
+    effective_interest_rate_pct: float,
+    primary_balance_pct_gdp: float,
+    years: int = 10,
+    growth_shock_pp: float = 0.0,
+    interest_shock_pp: float = 0.0,
+    primary_balance_shock_pp: float = 0.0,
+) -> pd.DataFrame:
+    """Project debt/GDP using a transparent annual debt-dynamics identity.
+
+    Primary balance is positive for a surplus and negative for a deficit.
+    The projection is deterministic scenario analysis, not a fiscal forecast.
+    """
+    inputs = {
+        "initial_debt_pct_gdp": initial_debt_pct_gdp,
+        "nominal_gdp_growth_pct": nominal_gdp_growth_pct,
+        "effective_interest_rate_pct": effective_interest_rate_pct,
+        "primary_balance_pct_gdp": primary_balance_pct_gdp,
+        "growth_shock_pp": growth_shock_pp,
+        "interest_shock_pp": interest_shock_pp,
+        "primary_balance_shock_pp": primary_balance_shock_pp,
+    }
+    for name, value in inputs.items():
+        if isinstance(value, bool):
+            raise ValueError(f"{name} must be finite numeric.")
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"{name} must be finite numeric.") from exc
+        if not pd.notna(numeric) or numeric in (float("inf"), float("-inf")):
+            raise ValueError(f"{name} must be finite numeric.")
+    if initial_debt_pct_gdp < 0:
+        raise ValueError("Initial debt must be non-negative.")
+    if years not in range(1, 31) or isinstance(years, bool):
+        raise ValueError("years must be an integer from 1 to 30.")
+    growth = float(nominal_gdp_growth_pct) + float(growth_shock_pp)
+    interest = float(effective_interest_rate_pct) + float(interest_shock_pp)
+    primary = float(primary_balance_pct_gdp) + float(primary_balance_shock_pp)
+    if growth <= -100 or interest <= -100:
+        raise ValueError("Growth and interest rates must be greater than -100%.")
+    debt = float(initial_debt_pct_gdp)
+    rows = []
+    stabilizing_primary = debt * (interest - growth) / (100.0 + growth)
+    for year in range(1, int(years) + 1):
+        opening = debt
+        debt = opening * (1.0 + interest / 100.0) / (1.0 + growth / 100.0) - primary
+        stabilizing_primary = opening * (interest - growth) / (100.0 + growth)
+        rows.append({
+            "Year": year,
+            "Opening debt (% GDP)": opening,
+            "Nominal GDP growth (%)": growth,
+            "Effective interest rate (%)": interest,
+            "Primary balance (% GDP)": primary,
+            "Stabilizing primary balance (% GDP)": stabilizing_primary,
+            "Debt change (pp GDP)": debt - opening,
+            "Closing debt (% GDP)": debt,
+            "Debt direction": "Rising" if debt > opening else "Falling" if debt < opening else "Stable",
+        })
+    return pd.DataFrame(rows)
+
 def sovereign_risk_page():
     st.title("SOVEREIGN RISK & COUNTRY INTELLIGENCE")
     st.caption("Cross-country macro fundamentals · External vulnerability · Fiscal capacity · World Bank annual observations")
@@ -217,6 +280,44 @@ def sovereign_risk_page():
                            f"{COUNTRIES[selected].lower()}_sovereign_macro_momentum.csv", "text/csv")
     else:
         st.info("No macro observations are available for momentum diagnostics.")
+
+
+    st.subheader("Debt sustainability scenario laboratory")
+    st.caption("Debt-ratio identity: closing debt = opening debt × (1 + effective interest) / (1 + nominal GDP growth) − primary surplus. Positive primary balance means surplus. Scenario inputs are user assumptions, not forecasts.")
+    debt_cols = st.columns(4)
+    debt_value = snapshot["Government debt (% GDP)"]["Value"]
+    with debt_cols[0]:
+        debt_start = st.number_input("Initial public debt (% GDP)", min_value=0.0, max_value=1000.0, value=float(debt_value) if debt_value is not None else 60.0, step=1.0, key="sov_debt_start")
+    with debt_cols[1]:
+        nominal_growth = st.number_input("Nominal GDP growth (%)", min_value=-50.0, max_value=100.0, value=5.0, step=0.5, key="sov_nominal_growth")
+    with debt_cols[2]:
+        effective_rate = st.number_input("Effective interest rate (%)", min_value=-20.0, max_value=100.0, value=5.0, step=0.5, key="sov_effective_rate")
+    with debt_cols[3]:
+        primary_balance = st.number_input("Primary balance (% GDP)", min_value=-50.0, max_value=50.0, value=0.0, step=0.5, key="sov_primary_balance")
+    shock_cols = st.columns(4)
+    with shock_cols[0]:
+        projection_years = st.slider("Projection horizon", 1, 30, 10, key="sov_debt_horizon")
+    with shock_cols[1]:
+        growth_shock = st.number_input("Growth shock (pp)", min_value=-30.0, max_value=30.0, value=0.0, step=0.5, key="sov_growth_shock")
+    with shock_cols[2]:
+        interest_shock = st.number_input("Interest shock (pp)", min_value=-30.0, max_value=30.0, value=0.0, step=0.5, key="sov_interest_shock")
+    with shock_cols[3]:
+        primary_shock = st.number_input("Primary balance shock (pp)", min_value=-30.0, max_value=30.0, value=0.0, step=0.5, key="sov_primary_shock")
+    try:
+        debt_projection = build_sovereign_debt_sustainability(
+            debt_start, nominal_growth, effective_rate, primary_balance,
+            projection_years, growth_shock, interest_shock, primary_shock,
+        )
+        last_debt = float(debt_projection["Closing debt (% GDP)"].iloc[-1])
+        debt_kpis = st.columns(3)
+        debt_kpis[0].metric("PROJECTED DEBT AT HORIZON", f"{last_debt:.1f}% GDP")
+        debt_kpis[1].metric("CHANGE FROM OPENING", f"{last_debt-debt_start:+.1f} pp")
+        debt_kpis[2].metric("YEAR-1 STABILIZING PRIMARY BALANCE", f"{debt_projection['Stabilizing primary balance (% GDP)'].iloc[0]:.2f}% GDP")
+        st.dataframe(debt_projection, use_container_width=True, hide_index=True)
+        st.download_button("EXPORT DEBT SUSTAINABILITY SCENARIO", debt_projection.to_csv(index=False).encode("utf-8"),
+                           "ulil_sovereign_debt_sustainability.csv", "text/csv")
+    except (TypeError, ValueError) as exc:
+        st.error(f"Debt scenario input error: {exc}")
 
     st.subheader("Peer-country screening comparison")
     comparison = []
