@@ -1021,6 +1021,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Facility register with explicit legal entity, currency, lender, limit, drawn amount, undrawn capacity, maturity and status; facility utilization derived from drawn/limit; dated covenant register with comparator, threshold, unit and effective period; observation records require explicit facility/covenant identity and evidence reference; utilization covenant values derive from facility register while other metrics remain explicitly observed; breach/headroom monitoring, entity-by-currency facility summaries, CSV templates and exports. User-uploaded data only; no lender connectivity, legal covenant interpretation, automated compliance certification or facility drawdown."
+    },
+    {
+      "name": "Counterparty Exposure & Settlement Risk Analytics",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Explicit counterparty master IDs joined to exposure records and settlement obligations; validates counterparty, exposure, entity and currency references; calculates gross/net exposure after eligible collateral, exposure-limit utilization and headroom, entity-by-currency concentration shares, open payable/receivable settlements, overdue aging, failed/rejected settlement amounts and risk flags; CSV templates, validation and audit exports. User-supplied limits/collateral/settlements only; no legal netting opinion, calibrated default probabilities, live bank/custodian connectivity or payment execution."
     }
   ]
 }
