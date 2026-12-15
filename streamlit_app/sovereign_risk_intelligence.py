@@ -214,6 +214,77 @@ def build_sovereign_debt_sustainability(
         })
     return pd.DataFrame(rows)
 
+
+def build_sovereign_debt_sensitivity(
+    initial_debt_pct_gdp: float,
+    nominal_gdp_growth_pct: float,
+    effective_interest_rate_pct: float,
+    primary_balance_pct_gdp: float,
+    years: int,
+    growth_shocks_pp: tuple[float, ...] = (-2.0, 0.0, 2.0),
+    interest_shocks_pp: tuple[float, ...] = (0.0, 2.0, 4.0),
+    primary_balance_shocks_pp: tuple[float, ...] = (-1.0, 0.0, 1.0),
+) -> pd.DataFrame:
+    """Compare debt-ratio outcomes across explicit macro-fiscal shock combinations."""
+    dimensions = {
+        "growth_shocks_pp": growth_shocks_pp,
+        "interest_shocks_pp": interest_shocks_pp,
+        "primary_balance_shocks_pp": primary_balance_shocks_pp,
+    }
+    normalized = {}
+    for name, values in dimensions.items():
+        if isinstance(values, (str, bytes)) or not isinstance(values, (tuple, list)) or not values:
+            raise ValueError(f"{name} must be a non-empty list or tuple.")
+        if len(values) > 7:
+            raise ValueError(f"{name} cannot contain more than seven values.")
+        converted = []
+        for value in values:
+            if isinstance(value, bool):
+                raise ValueError(f"{name} values must be finite numeric.")
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"{name} values must be finite numeric.") from exc
+            if not pd.notna(number) or number in (float("inf"), float("-inf")):
+                raise ValueError(f"{name} values must be finite numeric.")
+            if number in converted:
+                raise ValueError(f"{name} values must be unique.")
+            converted.append(number)
+        normalized[name] = converted
+    combinations = (
+        len(normalized["growth_shocks_pp"])
+        * len(normalized["interest_shocks_pp"])
+        * len(normalized["primary_balance_shocks_pp"])
+    )
+    if combinations > 125:
+        raise ValueError("Sensitivity grid cannot exceed 125 scenarios.")
+    rows = []
+    for growth_shock in normalized["growth_shocks_pp"]:
+        for interest_shock in normalized["interest_shocks_pp"]:
+            for primary_shock in normalized["primary_balance_shocks_pp"]:
+                projection = build_sovereign_debt_sustainability(
+                    initial_debt_pct_gdp, nominal_gdp_growth_pct,
+                    effective_interest_rate_pct, primary_balance_pct_gdp,
+                    years=years, growth_shock_pp=growth_shock,
+                    interest_shock_pp=interest_shock,
+                    primary_balance_shock_pp=primary_shock,
+                )
+                closing = projection["Closing debt (% GDP)"]
+                rows.append({
+                    "Growth shock (pp)": growth_shock,
+                    "Interest shock (pp)": interest_shock,
+                    "Primary balance shock (pp)": primary_shock,
+                    "Horizon debt (% GDP)": float(closing.iloc[-1]),
+                    "Peak projected debt (% GDP)": float(closing.max()),
+                    "Debt change (pp GDP)": float(closing.iloc[-1] - initial_debt_pct_gdp),
+                    "Year-1 stabilizing primary balance (% GDP)": float(
+                        projection["Stabilizing primary balance (% GDP)"].iloc[0]
+                    ),
+                })
+    return pd.DataFrame(rows).sort_values(
+        ["Horizon debt (% GDP)", "Peak projected debt (% GDP)"]
+    ).reset_index(drop=True)
+
 def sovereign_risk_page():
     st.title("SOVEREIGN RISK & COUNTRY INTELLIGENCE")
     st.caption("Cross-country macro fundamentals · External vulnerability · Fiscal capacity · World Bank annual observations")
@@ -320,6 +391,36 @@ def sovereign_risk_page():
                            "ulil_sovereign_debt_sustainability.csv", "text/csv")
     except (TypeError, ValueError) as exc:
         st.error(f"Debt scenario input error: {exc}")
+
+
+    with st.expander("Multi-scenario debt sensitivity grid", expanded=False):
+        st.caption("Compares a transparent Cartesian grid of macro-fiscal shocks. Each scenario is deterministic and uses the same debt-ratio identity as the single-scenario laboratory.")
+        sensitivity_cols = st.columns(3)
+        with sensitivity_cols[0]:
+            growth_shock_grid = st.multiselect("Growth shocks (pp)", [-5.0, -3.0, -2.0, 0.0, 2.0, 3.0, 5.0], default=[-2.0, 0.0, 2.0], key="sov_growth_grid")
+        with sensitivity_cols[1]:
+            interest_shock_grid = st.multiselect("Interest shocks (pp)", [-2.0, 0.0, 2.0, 4.0, 6.0], default=[0.0, 2.0, 4.0], key="sov_interest_grid")
+        with sensitivity_cols[2]:
+            primary_shock_grid = st.multiselect("Primary balance shocks (pp)", [-3.0, -1.0, 0.0, 1.0, 3.0], default=[-1.0, 0.0, 1.0], key="sov_primary_grid")
+        if growth_shock_grid and interest_shock_grid and primary_shock_grid:
+            try:
+                sensitivity = build_sovereign_debt_sensitivity(
+                    debt_start, nominal_growth, effective_rate, primary_balance,
+                    projection_years, tuple(growth_shock_grid),
+                    tuple(interest_shock_grid), tuple(primary_shock_grid),
+                )
+                best_case = sensitivity.iloc[0]
+                worst_case = sensitivity.iloc[-1]
+                sensitivity_kpis = st.columns(2)
+                sensitivity_kpis[0].metric("LOWEST HORIZON DEBT", f"{best_case['Horizon debt (% GDP)']:.1f}% GDP")
+                sensitivity_kpis[1].metric("HIGHEST HORIZON DEBT", f"{worst_case['Horizon debt (% GDP)']:.1f}% GDP")
+                st.dataframe(sensitivity, use_container_width=True, hide_index=True)
+                st.download_button("EXPORT DEBT SENSITIVITY GRID", sensitivity.to_csv(index=False).encode("utf-8"),
+                                   "ulil_sovereign_debt_sensitivity.csv", "text/csv")
+            except (TypeError, ValueError) as exc:
+                st.error(f"Debt sensitivity input error: {exc}")
+        else:
+            st.info("Select at least one shock value in each dimension to calculate the grid.")
 
     st.subheader("Peer-country screening comparison")
     comparison = []
