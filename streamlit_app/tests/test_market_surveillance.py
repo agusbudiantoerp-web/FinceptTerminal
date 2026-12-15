@@ -32,7 +32,8 @@ class MarketSurveillanceSeverityTests(unittest.TestCase):
         self.assertIn("PRICE_RETURN_ANOMALY", shock["Alert"])
         self.assertEqual(shock["Severity Tier"], "CRITICAL")
         self.assertEqual(shock["Anomaly Severity Score"], 100.0)
-        self.assertTrue(np.isinf(shock["Maximum Threshold Multiple"]))
+        self.assertEqual(shock["Maximum Threshold Multiple"], 1000.0)
+        self.assertTrue(np.isfinite(shock["Maximum Threshold Multiple"]))
         self.assertEqual(shock["Dominant Anomaly"], "Price")
 
     def test_episode_register_preserves_peak_shock_severity(self):
