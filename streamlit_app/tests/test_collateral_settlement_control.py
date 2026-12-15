@@ -4,6 +4,7 @@ import pytest
 from collateral_settlement_control import (
     analyze_margin_call_disputes,
     analyze_settlement_receipt_liquidity,
+    simulate_intraday_liquidity_stress,
     optimize_settlement_queue,
     reconcile_collateral_movements,
 )
@@ -128,3 +129,43 @@ def test_receipt_liquidity_rejects_duplicate_ids_invalid_status_fields_and_missi
     missing_cash = pd.DataFrame([{"Entity":"A","Currency":"IDR","Opening Cash":100}])
     with pytest.raises(ValueError, match="opening cash"):
         analyze_settlement_receipt_liquidity(pd.DataFrame([base]), missing_cash)
+
+
+def test_intraday_stress_models_receipt_delay_acceleration_and_payment_shock():
+    obligations = pd.DataFrame([
+        {"Obligation ID":"PAY1","Entity":"A","Currency":"USD","Counterparty":"BANK-A","Direction":"PAY",
+         "Amount":100,"Payment Cutoff":"2026-01-01 10:00","Receipt Status":"N/A",
+         "Receipt Available At":"2026-01-01 10:00","Priority":1},
+        {"Obligation ID":"REC1","Entity":"A","Currency":"USD","Counterparty":"BANK-B","Direction":"RECEIVE",
+         "Amount":100,"Payment Cutoff":"2026-01-01 12:00","Receipt Status":"CONFIRMED",
+         "Receipt Available At":"2026-01-01 11:00","Priority":1},
+    ])
+    opening = pd.DataFrame([{"Entity":"A","Currency":"USD","Opening Cash":50}])
+    scenarios = pd.DataFrame([
+        {"Scenario":"BASE","Receipt Delay Hours":0,"Payment Acceleration Hours":0,"Receipt Failure (%)":0,"Payment Shock (%)":0},
+        {"Scenario":"DELAY","Receipt Delay Hours":3,"Payment Acceleration Hours":0,"Receipt Failure (%)":0,"Payment Shock (%)":0},
+        {"Scenario":"COMBINED","Receipt Delay Hours":3,"Payment Acceleration Hours":1,"Receipt Failure (%)":50,"Payment Shock (%)":20},
+    ])
+    result = simulate_intraday_liquidity_stress(obligations, opening, scenarios)
+    summary = result["scenario_summary"].set_index("Scenario")
+    assert summary.loc["BASE", "Peak Funding Shortfall"] == pytest.approx(50)
+    assert summary.loc["DELAY", "Peak Funding Shortfall"] == pytest.approx(50)
+    assert summary.loc["COMBINED", "Peak Funding Shortfall"] == pytest.approx(70)
+    assert result["worst_peak_funding_shortfall"] == pytest.approx(70)
+
+
+def test_intraday_stress_full_receipt_failure_excludes_receipt_and_validates_scenarios():
+    obligations = pd.DataFrame([
+        {"Obligation ID":"REC1","Entity":"A","Currency":"USD","Counterparty":"BANK-B","Direction":"RECEIVE",
+         "Amount":100,"Payment Cutoff":"2026-01-01 12:00","Receipt Status":"CONFIRMED",
+         "Receipt Available At":"2026-01-01 11:00","Priority":1},
+    ])
+    opening = pd.DataFrame([{"Entity":"A","Currency":"USD","Opening Cash":10}])
+    scenario = pd.DataFrame([
+        {"Scenario":"FAIL","Receipt Delay Hours":0,"Payment Acceleration Hours":0,"Receipt Failure (%)":100,"Payment Shock (%)":0}
+    ])
+    result = simulate_intraday_liquidity_stress(obligations, opening, scenario)
+    assert result["scenario_summary"].iloc[0]["Ending Cash"] == pytest.approx(10)
+    invalid = scenario.assign(**{"Receipt Failure (%)":101})
+    with pytest.raises(ValueError, match="between 0 and 100"):
+        simulate_intraday_liquidity_stress(obligations, opening, invalid)
