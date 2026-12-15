@@ -629,6 +629,80 @@ def analyze_correlated_default_risk(default_risk: pd.DataFrame, simulations: int
         "methodology": "One-factor Gaussian copula: latent obligor score = sqrt(rho) × common systemic factor + sqrt(1-rho) × idiosyncratic shock; default occurs below the supplied cumulative-PD quantile. LGD add-on is applied in percentage points and capped at 100%. Loss statistics are reported separately by currency; no cross-currency aggregation or conversion is performed. Systemic stress expected loss uses the selected fixed systemic Z and conditional default probabilities. Equicorrelation is an assumption, not calibrated dependence; PD horizons must be comparable. No netting, collateral, wrong-way adjustment, multi-period migration or regulatory capital calibration."
     }
 
+
+def analyze_credit_rating_migration(transitions: pd.DataFrame, portfolio: pd.DataFrame | None = None,
+                                    rating_order: tuple[str, ...] = ("AAA","AA","A","BBB","BB","B","CCC","CC","C","D")) -> dict:
+    """Build an observed one-period rating transition matrix and optional portfolio migration loss view."""
+    transition_cols = ["From Rating", "To Rating", "Count"]
+    if not isinstance(transitions, pd.DataFrame) or transitions.empty or not set(transition_cols).issubset(transitions.columns):
+        raise ValueError("Transition history requires From Rating, To Rating and Count columns.")
+    order = tuple(str(x).strip().upper() for x in rating_order)
+    if len(order) < 2 or len(set(order)) != len(order) or any(not x for x in order):
+        raise ValueError("Rating order must contain at least two unique non-blank rating grades.")
+    d = transitions[transition_cols].copy()
+    for col in ["From Rating", "To Rating"]:
+        d[col] = d[col].astype("string").str.strip().str.upper()
+        if d[col].isna().any() or d[col].eq("").any() or (~d[col].isin(order)).any():
+            raise ValueError(f"{col} contains a blank or rating outside the configured rating order.")
+    d["Count"] = pd.to_numeric(d["Count"], errors="coerce")
+    if d["Count"].isna().any() or not np.isfinite(d["Count"].to_numpy(dtype=float)).all() or (d["Count"] < 0).any():
+        raise ValueError("Transition counts must be finite and non-negative.")
+    if d.duplicated(["From Rating", "To Rating"]).any():
+        raise ValueError("Each From Rating × To Rating pair must be unique.")
+    count_matrix = d.pivot(index="From Rating", columns="To Rating", values="Count").reindex(index=order, columns=order).fillna(0.0)
+    row_totals = count_matrix.sum(axis=1)
+    if (row_totals <= 0).any():
+        missing = list(row_totals.index[row_totals <= 0])
+        raise ValueError("Every source rating needs positive observed transitions; missing: " + ", ".join(missing))
+    probability = count_matrix.div(row_totals, axis=0)
+    if not np.isfinite(probability.to_numpy(dtype=float)).all():
+        raise ValueError("Transition probability matrix contains invalid values.")
+    idx = {rating: i for i, rating in enumerate(order)}
+    downgrade = pd.Series({rating: float(probability.loc[rating, [x for x in order if idx[x] > idx[rating]]].sum()) for rating in order})
+    default = probability["D"].astype(float) if "D" in probability.columns else pd.Series(0.0, index=order)
+    upgrade = pd.Series({rating: float(probability.loc[rating, [x for x in order if idx[x] < idx[rating]]].sum()) for rating in order})
+    metrics = pd.DataFrame({"Current Rating": order,
+                            "Upgrade Probability %": upgrade.reindex(order).to_numpy()*100.0,
+                            "Downgrade Probability %": downgrade.reindex(order).to_numpy()*100.0,
+                            "Default Transition Probability %": default.reindex(order).to_numpy()*100.0,
+                            "Observed Transitions": row_totals.reindex(order).to_numpy()})
+    portfolio_detail = pd.DataFrame()
+    portfolio_summary = pd.DataFrame()
+    if portfolio is not None:
+        cols = ["Counterparty", "Currency", "Current Rating", "EAD", "LGD (%)"]
+        if not isinstance(portfolio, pd.DataFrame) or portfolio.empty or not set(cols).issubset(portfolio.columns):
+            raise ValueError("Portfolio migration view requires: " + ", ".join(cols))
+        p = portfolio[cols].copy()
+        for col in ["Counterparty", "Currency", "Current Rating"]:
+            p[col] = p[col].astype("string").str.strip().str.upper()
+            if p[col].isna().any() or p[col].eq("").any():
+                raise ValueError(f"{col} cannot be blank.")
+        if (~p["Current Rating"].isin(order)).any():
+            raise ValueError("Portfolio contains a rating outside the configured rating order.")
+        for col in ["EAD", "LGD (%)"]:
+            p[col] = pd.to_numeric(p[col], errors="coerce")
+        if p[["EAD", "LGD (%)"]].isna().any().any() or not np.isfinite(p[["EAD", "LGD (%)"]].to_numpy(dtype=float)).all():
+            raise ValueError("Portfolio EAD and LGD must be finite numeric values.")
+        if (p["EAD"] < 0).any() or ((p["LGD (%)"] < 0) | (p["LGD (%)"] > 100)).any():
+            raise ValueError("EAD must be non-negative and LGD must be 0–100%.")
+        p["Downgrade Probability %"] = p["Current Rating"].map(downgrade)*100.0
+        p["Default Transition Probability %"] = p["Current Rating"].map(default)*100.0
+        p["Expected Default Loss"] = p["EAD"] * p["Default Transition Probability %"]/100.0 * p["LGD (%)"]/100.0
+        p["Downgrade Exposure"] = p["EAD"] * p["Downgrade Probability %"]/100.0
+        if not np.isfinite(p[["Expected Default Loss", "Downgrade Exposure"]].to_numpy(dtype=float)).all():
+            raise ValueError("Portfolio migration loss aggregation overflowed.")
+        portfolio_summary = p.groupby("Currency", as_index=False).agg(
+            **{"Total EAD": ("EAD", "sum"), "Expected Default Loss": ("Expected Default Loss", "sum"),
+               "Downgrade Exposure": ("Downgrade Exposure", "sum"),
+               "Counterparty Count": ("Counterparty", "nunique")})
+        if not np.isfinite(portfolio_summary[["Total EAD", "Expected Default Loss", "Downgrade Exposure"]].to_numpy(dtype=float)).all():
+            raise ValueError("Currency migration summary overflowed.")
+        portfolio_detail = p.sort_values(["Currency", "Expected Default Loss"], ascending=[True, False])
+    return {"count_matrix": count_matrix, "transition_matrix": probability,
+            "rating_metrics": metrics, "portfolio_detail": portfolio_detail,
+            "portfolio_summary": portfolio_summary,
+            "methodology": "Observed one-period transition frequencies normalized by source rating. Rating order is best-to-worst; downgrade means movement to a later grade and D is treated as default. Portfolio expected default loss = EAD × observed one-period transition probability to D × LGD. No multi-period matrix powers, rating calibration, external agency mapping, macro conditioning, recovery timing or regulatory capital model."}
+
 def analyze_wrong_way_risk(history: pd.DataFrame, warning_threshold: float = 0.30) -> dict:
     """Measure exposure correlation with adverse market-factor moves by counterparty/currency."""
     fields = ["Date", "Counterparty", "Currency", "Exposure", "Market Factor", "Factor Return"]
