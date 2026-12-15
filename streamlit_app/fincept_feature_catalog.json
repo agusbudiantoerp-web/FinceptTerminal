@@ -1081,6 +1081,12 @@
       "category": "Treasury & Operations",
       "scope": "Facility-level future principal and interest installment schedule using explicit borrower/lender legal entities, currency, agreement, opening principal, maturity, next payment date, payment frequency, bullet or equal-principal amortization and ACT/360 or ACT/365 simple interest; validates facility identity, dates, schedule frequency, status and amounts; produces installment-level opening/closing balance, principal, interest and total debt service, entity/lender/currency summaries and CSV exports; excludes unrecorded prepayments, refinancing, defaults, rate resets, fees, external lender confirmation and payment execution",
       "status": "partial"
+    },
+    {
+      "name": "Debt Covenant Headroom & Forecast Stress",
+      "category": "Portfolio & Risk",
+      "scope": "Scenario-based forward covenant monitoring from explicit facility, covenant-definition and dated forecast-observation registers; supports multiple base/downside/stress scenarios, effective-date gating, operator-aware breach evaluation, absolute and threshold-relative headroom, worst-period headroom and breach-period counts, scenario summaries, validation and CSV exports. Forecast metrics are user-supplied and are not lender-certified calculations, legal interpretations, or a substitute for facility-agreement definitions.",
+      "status": "partial"
     }
   ]
 }
