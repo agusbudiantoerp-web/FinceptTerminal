@@ -9,7 +9,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from execution_intelligence import parse_fills, summarize_fills, summarize_execution_quality, build_execution_schedule, execution_summary, build_rebalance_execution_preview
+from execution_intelligence import parse_fills, summarize_fills, summarize_execution_quality, summarize_execution_timing, build_execution_schedule, execution_summary, build_rebalance_execution_preview
 
 
 class ExecutionTcaTests(unittest.TestCase):
@@ -314,3 +314,27 @@ class ExecutionQualityAttributionTests(unittest.TestCase):
         }])
         with self.assertRaisesRegex(ValueError, "finite"):
             summarize_execution_quality(fills, "Venue")
+
+
+class ExecutionTimingAnalyticsTests(unittest.TestCase):
+    def test_execution_timing_groups_utc_hours_and_side_with_notional_weights(self):
+        fills = parse_fills(io.StringIO(
+            "OrderID,Symbol,Side,Quantity,ArrivalPrice,FillPrice,FilledQuantity,Fees,Timestamp\\n"
+            "O-1,AAA,BUY,100,100,101,50,1,2026-01-05T09:10:00Z\\n"
+            "O-1,AAA,BUY,100,100,102,50,2,2026-01-05T09:45:00Z\\n"
+            "O-2,BBB,SELL,50,50,49,50,1,2026-01-05T10:15:00Z\\n"
+        ))
+        result = summarize_execution_timing(fills, "Hour").set_index(["Time Bucket", "Side"])
+        self.assertEqual(result.loc[("09:00 UTC", "BUY"), "Parent Orders"], 1)
+        self.assertEqual(result.loc[("09:00 UTC", "BUY"), "Fill Records"], 2)
+        self.assertAlmostEqual(result.loc[("09:00 UTC", "BUY"), "Slippage (bps)"], 150.0)
+        self.assertAlmostEqual(result.loc[("09:00 UTC", "BUY"), "Fee Rate (bps)"], 3.0)
+        self.assertIn(("10:00 UTC", "SELL"), result.index)
+
+    def test_execution_timing_rejects_invalid_bucket_and_timestamp(self):
+        fills = pd.DataFrame([{"Timestamp":"bad","OrderID":"O1","Side":"BUY","ArrivalPrice":10,
+                               "FilledQuantity":1,"Shortfall":1,"Fees":0,"FillPrice":11}])
+        with self.assertRaisesRegex(ValueError, "bucket"):
+            summarize_execution_timing(fills, "Month")
+        with self.assertRaisesRegex(ValueError, "timestamps"):
+            summarize_execution_timing(fills, "Hour")
