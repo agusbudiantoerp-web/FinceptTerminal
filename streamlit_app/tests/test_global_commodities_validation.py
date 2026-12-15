@@ -10,6 +10,7 @@ from streamlit_app.global_commodities import (
     calculate_calendar_spread,
     futures_curve_metrics,
     parse_futures_chain,
+    summarize_commodity_history,
 )
 
 
@@ -57,6 +58,46 @@ class GlobalCommoditiesValidationTests(unittest.TestCase):
         })
         with self.assertRaisesRegex(ValueError, "two different expiry"):
             futures_curve_metrics(frame)
+
+
+    def test_history_summary_calculates_return_volatility_drawdown_and_positive_rate(self):
+        history = pd.DataFrame({
+            "Gold": [100.0, 110.0, 99.0, 108.9],
+            "Silver": [20.0, 19.0, 20.9, 21.945],
+        }, index=pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03", "2025-01-04"]))
+        result = summarize_commodity_history(history).set_index("Commodity")
+        self.assertAlmostEqual(result.loc["Gold", "Period Return (%)"], 8.9, places=6)
+        self.assertAlmostEqual(result.loc["Gold", "Maximum Drawdown (%)"], -10.0, places=6)
+        self.assertAlmostEqual(result.loc["Gold", "Positive Sessions (%)"], 200 / 3, places=6)
+        self.assertGreater(result.loc["Gold", "Annualized Volatility (%)"], 0)
+        self.assertEqual(result.loc["Gold", "Observations"], 4)
+
+    def test_history_summary_filters_invalid_prices_and_handles_single_observation(self):
+        history = pd.DataFrame({"Copper": [100.0, np.nan, -1.0, np.inf]}, index=pd.date_range("2025-01-01", periods=4))
+        result = summarize_commodity_history(history).iloc[0]
+        self.assertEqual(result["Observations"], 1)
+        self.assertTrue(np.isnan(result["Period Return (%)"]))
+        self.assertTrue(np.isnan(result["Annualized Volatility (%)"]))
+
+    def test_history_summary_validates_frame_columns_dates_and_annualization(self):
+        with self.assertRaisesRegex(TypeError, "DataFrame"):
+            summarize_commodity_history([])
+        duplicate = pd.DataFrame([[1.0, 2.0]], columns=["Gold", "Gold"])
+        with self.assertRaisesRegex(ValueError, "columns must be unique"):
+            summarize_commodity_history(duplicate)
+        with self.assertRaisesRegex(ValueError, "Annualization"):
+            summarize_commodity_history(pd.DataFrame({"Gold": [1.0]}), True)
+        invalid_dates = pd.DataFrame({"Gold": [1.0]}, index=["not-a-date"])
+        with self.assertRaisesRegex(ValueError, "valid dates"):
+            summarize_commodity_history(invalid_dates)
+
+    def test_history_summary_rejects_boolean_prices_and_duplicate_dates(self):
+        history = pd.DataFrame({"Gold": pd.Series([100.0, True], dtype=object)}, index=pd.date_range("2025-01-01", periods=2))
+        with self.assertRaisesRegex(ValueError, "booleans"):
+            summarize_commodity_history(history)
+        duplicate_dates = pd.DataFrame({"Gold": [100.0, 101.0]}, index=pd.to_datetime(["2025-01-01", "2025-01-01"]))
+        with self.assertRaisesRegex(ValueError, "duplicate dates"):
+            summarize_commodity_history(duplicate_dates)
 
 
 if __name__ == "__main__":
