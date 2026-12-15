@@ -218,11 +218,20 @@ def cluster_cross_source_headlines(
         sources = sorted({value for value in members["Source"] if value})
         countries = sorted({value for value in members["Country"] if value})
         dates = members["Published"].dropna()
+        pairwise_scores = []
+        for left_pos in range(len(cluster)):
+            for right_pos in range(left_pos + 1, len(cluster)):
+                left_words, right_words = cluster[left_pos][2], cluster[right_pos][2]
+                union = left_words | right_words
+                pairwise_scores.append(len(left_words & right_words) / len(union) if union else 0.0)
         rows.append({
             "Cluster": f"STORY-{cluster_number:03d}",
             "Representative headline": str(cluster[0][1]["Title"]),
             "Headlines": int(len(members)),
             "Unique sources": int(len(sources)),
+            "Source diversity %": float(len(sources) / len(members) * 100),
+            "Mean pairwise title similarity %": float(sum(pairwise_scores) / len(pairwise_scores) * 100) if pairwise_scores else 100.0,
+            "Minimum pairwise title similarity %": float(min(pairwise_scores) * 100) if pairwise_scores else 100.0,
             "Sources": ", ".join(sources),
             "Publisher countries": ", ".join(countries),
             "First published (UTC)": dates.min() if not dates.empty else pd.NaT,
@@ -231,7 +240,8 @@ def cluster_cross_source_headlines(
         })
     columns = [
         "Cluster", "Representative headline", "Headlines", "Unique sources",
-        "Sources", "Publisher countries", "First published (UTC)",
+        "Source diversity %", "Mean pairwise title similarity %",
+        "Minimum pairwise title similarity %", "Sources", "Publisher countries", "First published (UTC)",
         "Last published (UTC)", "Original URLs",
     ]
     return pd.DataFrame(rows, columns=columns).sort_values(
