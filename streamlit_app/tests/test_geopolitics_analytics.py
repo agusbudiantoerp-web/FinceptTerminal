@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from streamlit_app.geopolitics_analytics import build_geopolitical_attention, normalize_gdelt_articles, summarize_media_attention_trends
+from streamlit_app.geopolitics_analytics import build_geopolitical_attention, normalize_gdelt_articles, summarize_geopolitical_geography, summarize_media_attention_trends
 
 
 class GeopoliticsAnalyticsTests(unittest.TestCase):
@@ -38,6 +38,31 @@ class GeopoliticsAnalyticsTests(unittest.TestCase):
         self.assertAlmostEqual(result["dated_share_pct"], 200 / 3)
         self.assertEqual(int(result["topic_counts"]["Articles"].sum()), 3)
         self.assertAlmostEqual(result["source_hhi"], (2 / 3) ** 2 * 10000 + (1 / 3) ** 2 * 10000)
+
+
+    def test_country_attention_concentration_and_topic_matrix_reconcile(self):
+        frame = pd.DataFrame([
+            {"Title": "Military security talks", "Country": "US", "URL": "https://a.example/1"},
+            {"Title": "Oil tanker shipping", "Country": "us", "URL": "https://a.example/2"},
+            {"Title": "Trade sanctions policy", "Country": "GB", "URL": "https://b.example/1"},
+            {"Title": "Energy pipeline update", "Country": "", "URL": "https://c.example/1"},
+        ])
+        result = summarize_geopolitical_geography(frame)
+        self.assertEqual(result["tagged_articles"], 3)
+        self.assertEqual(result["untagged_articles"], 1)
+        self.assertEqual(result["unique_countries"], 2)
+        self.assertAlmostEqual(result["country_hhi"], (2 / 3) ** 2 * 10000 + (1 / 3) ** 2 * 10000)
+        self.assertAlmostEqual(result["top_three_country_share_pct"], 100.0)
+        self.assertEqual(int(result["country_counts"]["Articles"].sum()), 3)
+        self.assertEqual(int(result["topic_mix"].iloc[:, 1:].to_numpy().sum()), 3)
+
+    def test_country_attention_empty_and_invalid_input(self):
+        result = summarize_geopolitical_geography(pd.DataFrame())
+        self.assertEqual(result["tagged_articles"], 0)
+        self.assertEqual(result["country_hhi"], 0.0)
+        self.assertEqual(result["top_three_country_share_pct"], 0.0)
+        with self.assertRaises(TypeError):
+            summarize_geopolitical_geography(None)
 
     def test_empty_input_returns_stable_empty_outputs(self):
         result = build_geopolitical_attention(pd.DataFrame())
