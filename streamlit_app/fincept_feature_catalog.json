@@ -1135,6 +1135,12 @@
       "category": "Treasury & Funding",
       "status": "partial",
       "scope": "Deposit product and customer-segment register with current/previous administered rates and benchmark snapshots; observed deposit beta with configurable floor/cap, all-in deposit funding cost from liquidity/reserve/servicing add-ons, asset-yield net interest margin and annual contribution, reset calendar, currency-separated segment economics, parallel benchmark shock scenarios, input validation and CSV templates/exports. User-supplied snapshot analytics only; no calibrated behavioral deposit decay, customer-level profitability, live pricing, external benchmark verification, regulatory IRRBB determination or automated pricing execution."
+    },
+    {
+      "name": "FX Forward Curve & Covered Interest Parity Analytics",
+      "category": "Global FX & Treasury",
+      "status": "partial",
+      "scope": "Currency-pair-specific forward points and outright rates; explicit spot/forward quote convention and point scale; ACT/360 or ACT/365 tenor; annualized forward premium, covered-interest-parity implied forward and indicative CIP basis; maturity status, pair-separated curve visualization, validation, CSV template and exports. User-supplied indicative quotes and rates only; no executable bid/ask, collateral/funding adjustments, calibrated cross-currency basis, settlement calendars, credit limits, arbitrage signal or trade execution."
     }
   ]
 }
