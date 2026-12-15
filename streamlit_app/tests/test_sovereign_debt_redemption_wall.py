@@ -7,8 +7,8 @@ from streamlit_app.sovereign_risk_intelligence import build_sovereign_debt_redem
 class SovereignDebtRedemptionWallTests(unittest.TestCase):
     def setUp(self):
         self.frame = pd.DataFrame([
-            {"Instrument":"A","Currency":"IDR","Principal":100.0,"Maturity Date":"2027-06-30","Coupon Type":"Fixed"},
-            {"Instrument":"B","Currency":"IDR","Principal":200.0,"Maturity Date":"2029-06-30","Coupon Type":"Floating"},
+            {"Instrument":"A","Currency":"IDR","Principal":100.0,"Maturity Date":"2026-06-30","Coupon Type":"Fixed"},
+            {"Instrument":"B","Currency":"IDR","Principal":200.0,"Maturity Date":"2028-06-30","Coupon Type":"Floating"},
             {"Instrument":"C","Currency":"USD","Principal":50.0,"Maturity Date":"2028-06-30","Coupon Type":"Fixed"},
         ])
 
