@@ -45,6 +45,42 @@ def build_environmental_performance(frame: pd.DataFrame, carbon_price_per_tonne:
     return out
 
 
+
+def model_carbon_transition_scenarios(total_emissions_tco2e: float, scenarios: pd.DataFrame) -> pd.DataFrame:
+    """Apply explicit user-defined carbon prices and emissions-reduction assumptions."""
+    required = ["Scenario", "Carbon_Price_per_tCO2e", "Reduction_pct"]
+    if not isinstance(scenarios, pd.DataFrame) or scenarios.empty:
+        raise ValueError("At least one carbon transition scenario is required.")
+    if not scenarios.columns.is_unique:
+        raise ValueError("Scenario input contains duplicate columns.")
+    missing = [column for column in required if column not in scenarios.columns]
+    if missing:
+        raise ValueError(f"Missing scenario columns: {', '.join(missing)}")
+    if isinstance(total_emissions_tco2e, (bool, np.bool_)) or not np.isfinite(total_emissions_tco2e) or total_emissions_tco2e < 0:
+        raise ValueError("Total emissions must be finite and non-negative.")
+    out = scenarios[required].copy()
+    out["Scenario"] = out["Scenario"].astype("string").str.strip()
+    if out["Scenario"].isna().any() or out["Scenario"].eq("").any() or out["Scenario"].duplicated().any():
+        raise ValueError("Scenario names must be non-empty and unique.")
+    for column in required[1:]:
+        if out[column].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"{column} must be numeric, not boolean.")
+        out[column] = pd.to_numeric(out[column], errors="coerce")
+        if out[column].isna().any() or not np.isfinite(out[column]).all():
+            raise ValueError(f"{column} must contain finite numeric values.")
+        if (out[column] < 0).any():
+            raise ValueError(f"{column} cannot be negative.")
+    if (out["Reduction_pct"] > 100).any():
+        raise ValueError("Reduction_pct cannot exceed 100.")
+    out["Baseline_Emissions_tCO2e"] = float(total_emissions_tco2e)
+    out["Avoided_Emissions_tCO2e"] = out["Baseline_Emissions_tCO2e"] * out["Reduction_pct"] / 100
+    out["Residual_Emissions_tCO2e"] = out["Baseline_Emissions_tCO2e"] - out["Avoided_Emissions_tCO2e"]
+    out["Baseline_Carbon_Cost"] = out["Baseline_Emissions_tCO2e"] * out["Carbon_Price_per_tCO2e"]
+    out["Residual_Carbon_Cost"] = out["Residual_Emissions_tCO2e"] * out["Carbon_Price_per_tCO2e"]
+    out["Avoided_Carbon_Cost"] = out["Baseline_Carbon_Cost"] - out["Residual_Carbon_Cost"]
+    return out
+
+
 def environmental_performance_page() -> None:
     import streamlit as st
 
@@ -80,3 +116,17 @@ def environmental_performance_page() -> None:
     st.dataframe(result, use_container_width=True, hide_index=True)
     st.download_button("Export environmental KPI report", result.to_csv(index=False).encode("utf-8"), "ulil_environmental_performance.csv", "text/csv")
     st.caption(f"Indicative carbon-cost exposure: {result['Indicative_Carbon_Cost'].sum():,.2f} in the same currency units as the entered carbon price. Zero revenue produces missing intensity, not an infinite value.")
+    st.subheader("Carbon transition scenario analysis")
+    st.caption("User-defined reduction assumptions and carbon prices; illustrative sensitivity, not a forecast or externally validated transition pathway.")
+    default_scenarios = pd.DataFrame([
+        {"Scenario": "Low", "Carbon_Price_per_tCO2e": 25.0, "Reduction_pct": 10.0},
+        {"Scenario": "Central", "Carbon_Price_per_tCO2e": 75.0, "Reduction_pct": 25.0},
+        {"Scenario": "High", "Carbon_Price_per_tCO2e": 150.0, "Reduction_pct": 40.0},
+    ])
+    scenario_input = st.data_editor(default_scenarios, num_rows="dynamic", use_container_width=True, key="environmental_scenarios")
+    try:
+        scenario_result = model_carbon_transition_scenarios(total_emissions, scenario_input)
+        st.dataframe(scenario_result, use_container_width=True, hide_index=True)
+        st.download_button("Export carbon transition scenarios", scenario_result.to_csv(index=False).encode("utf-8"), "ulil_carbon_transition_scenarios.csv", "text/csv")
+    except Exception as exc:
+        st.error(f"Carbon scenario validation failed: {exc}")
