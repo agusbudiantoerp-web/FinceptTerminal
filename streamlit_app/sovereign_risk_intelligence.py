@@ -285,6 +285,70 @@ def build_sovereign_debt_sensitivity(
         ["Horizon debt (% GDP)", "Peak projected debt (% GDP)"]
     ).reset_index(drop=True)
 
+
+def build_sovereign_debt_maturity_profile(instruments: pd.DataFrame, as_of: str | pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Summarize instrument-level sovereign refinancing exposure without imputing missing fields."""
+    required = {"Instrument", "Currency", "Principal", "Maturity Date", "Coupon Type", "Creditor Type"}
+    if not isinstance(instruments, pd.DataFrame):
+        raise TypeError("instruments must be a pandas DataFrame.")
+    if instruments.columns.has_duplicates:
+        raise ValueError("Instrument columns must be unique.")
+    missing = required - set(instruments.columns)
+    if missing:
+        raise ValueError("Instrument data missing: " + ", ".join(sorted(missing)))
+    if instruments.empty:
+        raise ValueError("Instrument data cannot be empty.")
+    frame = instruments[list(required)].copy()
+    for col in ("Instrument", "Currency", "Coupon Type", "Creditor Type"):
+        frame[col] = frame[col].astype("string").str.strip()
+        if frame[col].isna().any() or frame[col].eq("").any():
+            raise ValueError(f"{col} must be populated.")
+    if frame["Instrument"].duplicated().any():
+        raise ValueError("Instrument identifiers must be unique.")
+    if frame["Principal"].map(lambda x: isinstance(x, bool)).any():
+        raise ValueError("Principal must be finite and positive.")
+    principal = pd.to_numeric(frame["Principal"], errors="coerce")
+    if principal.isna().any() or not principal.map(lambda x: pd.notna(x) and abs(float(x)) != float("inf")).all() or (principal <= 0).any():
+        raise ValueError("Principal must be finite and positive.")
+    frame["Principal"] = principal.astype(float)
+    frame["Maturity Date"] = pd.to_datetime(frame["Maturity Date"], errors="coerce")
+    if frame["Maturity Date"].isna().any():
+        raise ValueError("Maturity Date must contain valid dates.")
+    if isinstance(as_of, bool):
+        raise ValueError("as_of must be a valid date.")
+    valuation_date = pd.to_datetime(as_of, errors="coerce")
+    if pd.isna(valuation_date):
+        raise ValueError("as_of must be a valid date.")
+    valuation_date = pd.Timestamp(valuation_date).normalize()
+    frame["Days to Maturity"] = (frame["Maturity Date"].dt.normalize() - valuation_date).dt.days
+    if (frame["Days to Maturity"] < 0).any():
+        raise ValueError("Maturity dates cannot precede the valuation date.")
+    frame["Maturity Year"] = frame["Maturity Date"].dt.year
+    frame["Maturity Bucket"] = pd.cut(
+        frame["Days to Maturity"], bins=[-1, 365, 3*365, 5*365, 10*365, float("inf")],
+        labels=["0-1Y", "1-3Y", "3-5Y", "5-10Y", "10Y+"], right=True,
+    ).astype("string")
+    total = float(frame["Principal"].sum())
+    frame["Principal Share (%)"] = frame["Principal"] / total * 100.0
+    maturity = frame.groupby(["Maturity Bucket"], observed=False).agg(
+        Principal=("Principal", "sum"), Instruments=("Instrument", "count"),
+        Weighted_average_days=("Days to Maturity", lambda x: float((x * frame.loc[x.index, "Principal"]).sum() / frame.loc[x.index, "Principal"].sum())),
+    ).reset_index().rename(columns={"Weighted_average_days": "Weighted average days to maturity"})
+    maturity["Principal share (%)"] = maturity["Principal"] / total * 100.0
+    currency = frame.groupby("Currency", dropna=False).agg(
+        Principal=("Principal", "sum"), Instruments=("Instrument", "count")
+    ).reset_index()
+    currency["Principal share (%)"] = currency["Principal"] / total * 100.0
+    currency = currency.sort_values("Principal", ascending=False).reset_index(drop=True)
+    summary = {
+        "Total principal": total,
+        "Weighted average maturity (days)": float((frame["Days to Maturity"] * frame["Principal"]).sum() / total),
+        "Principal due within 1Y (%)": float(frame.loc[frame["Days to Maturity"] <= 365, "Principal"].sum() / total * 100.0),
+        "Floating-rate principal share (%)": float(frame.loc[frame["Coupon Type"].str.casefold().eq("floating"), "Principal"].sum() / total * 100.0),
+        "Largest currency exposure (%)": float(currency["Principal share (%)"].max()),
+    }
+    return frame.sort_values(["Maturity Date", "Currency"]).reset_index(drop=True), maturity, {**summary, "currency_profile": currency}
+
 def sovereign_risk_page():
     st.title("SOVEREIGN RISK & COUNTRY INTELLIGENCE")
     st.caption("Cross-country macro fundamentals · External vulnerability · Fiscal capacity · World Bank annual observations")
@@ -421,6 +485,39 @@ def sovereign_risk_page():
                 st.error(f"Debt sensitivity input error: {exc}")
         else:
             st.info("Select at least one shock value in each dimension to calculate the grid.")
+
+
+    st.subheader("Sovereign debt maturity & refinancing profile")
+    st.caption("Upload instrument-level principal and maturity records. Currency amounts are not converted or aggregated as a common-currency valuation; percentages are shares of the uploaded principal total.")
+    maturity_as_of = st.date_input("Valuation date", value=pd.Timestamp.today().date(), key="sov_maturity_as_of")
+    maturity_template = pd.DataFrame([{
+        "Instrument": "GOV-BOND-001", "Currency": "IDR", "Principal": 1000000000,
+        "Maturity Date": "2030-06-15", "Coupon Type": "Fixed", "Creditor Type": "Domestic",
+    }])
+    st.download_button("DOWNLOAD MATURITY TEMPLATE CSV", maturity_template.to_csv(index=False).encode("utf-8"),
+                       "sovereign_debt_maturity_template.csv", "text/csv")
+    maturity_upload = st.file_uploader("Upload sovereign debt instrument CSV", type=["csv"], key="sov_debt_maturity_upload")
+    if maturity_upload is not None:
+        try:
+            instrument_frame, maturity_ladder, maturity_summary = build_sovereign_debt_maturity_profile(
+                pd.read_csv(maturity_upload), maturity_as_of
+            )
+            maturity_metrics = st.columns(4)
+            maturity_metrics[0].metric("TOTAL PRINCIPAL", f"{maturity_summary['Total principal']:,.0f}")
+            maturity_metrics[1].metric("WEIGHTED MATURITY", f"{maturity_summary['Weighted average maturity (days)']:.0f} days")
+            maturity_metrics[2].metric("DUE WITHIN 1 YEAR", f"{maturity_summary['Principal due within 1Y (%)']:.1f}%")
+            maturity_metrics[3].metric("FLOATING-RATE SHARE", f"{maturity_summary['Floating-rate principal share (%)']:.1f}%")
+            st.markdown("**Maturity ladder**")
+            st.dataframe(maturity_ladder, use_container_width=True, hide_index=True)
+            st.markdown("**Currency exposure (nominal principal)**")
+            st.dataframe(maturity_summary["currency_profile"], use_container_width=True, hide_index=True)
+            st.dataframe(instrument_frame, use_container_width=True, hide_index=True)
+            st.download_button("EXPORT INSTRUMENT MATURITY AUDIT CSV", instrument_frame.to_csv(index=False).encode("utf-8"),
+                               "sovereign_debt_instrument_maturity.csv", "text/csv")
+            st.download_button("EXPORT MATURITY LADDER CSV", maturity_ladder.to_csv(index=False).encode("utf-8"),
+                               "sovereign_debt_maturity_ladder.csv", "text/csv")
+        except (TypeError, ValueError, KeyError) as exc:
+            st.error(f"Sovereign maturity input error: {exc}")
 
     st.subheader("Peer-country screening comparison")
     comparison = []
