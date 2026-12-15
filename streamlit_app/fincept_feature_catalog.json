@@ -1099,6 +1099,12 @@
       "category": "Treasury & Operations",
       "scope": "Tracks covenant breach cases against facility references, breach date and cure deadline; records remediation actions, costs, evidence and verified cure status; supports pending, approved, rejected and withdrawn waiver requests, with only latest approved extension changing the effective deadline; flags overdue and near-deadline cases and closed cases without verified cure; includes currency/severity/status summaries and CSV exports; excludes legal interpretation, lender authentication, automatic notices and execution.",
       "status": "partial"
+    },
+    {
+      "name": "Debt Interest-Rate Hedging & Hedge Effectiveness",
+      "category": "Treasury & Funding",
+      "status": "partial",
+      "scope": "Loan-level hedge register linked by explicit Loan ID to debt exposures; approved and active hedge filtering, benchmark compatibility, hedge-notional coverage, loan floor/cap application, weighted hedge fixed-rate reference, multi-scenario parallel benchmark shocks, estimated annual interest sensitivity and net hedge offset, borrower/currency summary, exception queue and CSV export. User-supplied data and simplified linear sensitivity only; not IFRS 9/ASC 815 hedge-accounting effectiveness, valuation, legal confirmation or trade execution."
     }
   ]
 }
