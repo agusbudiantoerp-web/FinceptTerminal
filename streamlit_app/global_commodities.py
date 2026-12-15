@@ -125,6 +125,51 @@ def calculate_calendar_spread(front_price: float, back_price: float, multiplier:
             "structure": "Contango" if back_price > front_price else "Backwardation" if back_price < front_price else "Flat"}
 
 
+def summarize_commodity_history(history: pd.DataFrame, annualization: int = 252) -> pd.DataFrame:
+    """Summarize historical continuous-futures proxy returns and downside risk."""
+    if not isinstance(history, pd.DataFrame):
+        raise TypeError("Commodity history must be supplied as a DataFrame.")
+    if history.columns.has_duplicates:
+        raise ValueError("Commodity history columns must be unique.")
+    if isinstance(annualization, (bool, np.bool_)) or not isinstance(annualization, (int, np.integer)) or not 1 <= annualization <= 366:
+        raise ValueError("Annualization must be an integer between 1 and 366.")
+    if history.empty or history.shape[1] == 0:
+        return pd.DataFrame(columns=[
+            "Commodity", "Observations", "First Date", "Last Date", "Period Return (%)",
+            "Annualized Volatility (%)", "Maximum Drawdown (%)", "Positive Sessions (%)"
+        ])
+    frame = history.copy()
+    try:
+        frame.index = pd.to_datetime(frame.index, errors="raise")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Commodity history index must contain valid dates.") from exc
+    if frame.index.has_duplicates:
+        raise ValueError("Commodity history must not contain duplicate dates.")
+    frame = frame.sort_index()
+    rows = []
+    for name in frame.columns:
+        raw = frame[name]
+        if raw.map(lambda value: isinstance(value, (bool, np.bool_))).any():
+            raise ValueError(f"Commodity prices for {name} cannot contain booleans.")
+        prices = pd.to_numeric(raw, errors="coerce")
+        prices = prices[np.isfinite(prices) & (prices > 0)].dropna()
+        if prices.empty:
+            continue
+        returns = prices.pct_change().dropna()
+        period_return = (float(prices.iloc[-1] / prices.iloc[0]) - 1.0) * 100 if len(prices) > 1 else np.nan
+        volatility = float(returns.std(ddof=1) * np.sqrt(annualization) * 100) if len(returns) > 1 else np.nan
+        drawdown = (prices / prices.cummax() - 1.0) * 100
+        rows.append({
+            "Commodity": str(name), "Observations": int(len(prices)),
+            "First Date": prices.index[0], "Last Date": prices.index[-1],
+            "Period Return (%)": period_return,
+            "Annualized Volatility (%)": volatility,
+            "Maximum Drawdown (%)": float(drawdown.min()),
+            "Positive Sessions (%)": float((returns > 0).mean() * 100) if not returns.empty else np.nan,
+        })
+    return pd.DataFrame(rows).sort_values("Period Return (%)", ascending=False, na_position="last").reset_index(drop=True)
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_commodity_history(period: str) -> tuple[pd.DataFrame, dict[str, str]]:
     histories, errors = {}, {}
@@ -166,6 +211,10 @@ def global_commodities_page() -> None:
                 leaders = pd.DataFrame({"Commodity": latest.index, "Last Reference": latest.values, "Daily Change (%)": returns.values})
                 leaders = leaders.replace([np.inf, -np.inf], np.nan).dropna()
                 st.dataframe(leaders.sort_values("Daily Change (%)", ascending=False), use_container_width=True, hide_index=True)
+                st.subheader("Historical performance & risk diagnostics")
+                diagnostics = summarize_commodity_history(prices)
+                st.dataframe(diagnostics, use_container_width=True, hide_index=True)
+                st.download_button("EXPORT COMMODITY RISK DIAGNOSTICS", diagnostics.to_csv(index=False).encode(), "ulil_commodity_risk_diagnostics.csv", "text/csv")
                 normalized = prices / prices.ffill().iloc[0] * 100
                 long = normalized.reset_index().melt(id_vars=normalized.index.name or "Date", var_name="Commodity", value_name="Indexed Price")
                 date_col = normalized.index.name or "Date"
