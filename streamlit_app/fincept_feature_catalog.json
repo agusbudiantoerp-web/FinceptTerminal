@@ -1063,6 +1063,12 @@
       "category": "Treasury & Operations",
       "status": "partial",
       "scope": "Explicit intercompany loan register with lender/borrower legal entities, agreement, currency, tenor, principal, annual rate and ACT/360, ACT/365 or 30/360 day-count basis; event-dated principal and interest payments; simple-interest accrual, principal roll-forward, accrued-interest settlement reduction, maturity status, entity/currency summaries, duplicate/reference/date/amount validation, exception queue, CSV templates and exports. Indicative user-supplied data only; no compounding, tax or transfer-pricing opinion, FX translation, bank confirmation, accounting ledger posting or payment execution."
+    },
+    {
+      "name": "Intercompany Maturity Ladder & Refinancing Concentration",
+      "category": "Treasury & Operations",
+      "status": "partial",
+      "scope": "Facility-level maturity ladder with explicit borrower/lender legal entities, currency, agreement, maturity, outstanding principal and committed limit; overdue, 0–30, 31–90, 91–180, 181–365 and >365 day buckets; configurable warning and critical horizons; utilization, weighted maturity, currency-separated lender and borrower concentration, duplicate/reference/amount validation, exception queue and CSV template/export. No FX aggregation, lender connectivity, refinancing commitment, covenant interpretation, legal opinion or funding execution."
     }
   ]
 }
