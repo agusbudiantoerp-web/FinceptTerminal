@@ -97,6 +97,9 @@ def futures_curve_metrics(frame: pd.DataFrame) -> pd.DataFrame:
                      "Back Expiry": back["Expiry"], "Back Price": float(back["Price"]),
                      "Back-Front Spread": spread, "Spread (%)": pct,
                      "Annualized Curve Slope (%)": annualized,
+                     "Annualized Roll Yield Proxy (%)": -annualized,
+                     "Monthly Roll Yield Proxy (%)": -annualized * 30.4375 / 365.0,
+                     "Curve Carry per Front Unit": float(front["Price"]) - float(back["Price"]),
                      "Structure": "Contango" if spread > 0 else "Backwardation" if spread < 0 else "Flat"})
     if not rows:
         raise ValueError("Each commodity needs at least two different expiry contracts.")
