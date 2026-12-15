@@ -65,10 +65,10 @@ def analyze_payment_failure_incidents(incidents: pd.DataFrame, as_of=None) -> di
     d["Hours To Response Due"] = ((d["Response Due"] - now).dt.total_seconds() / 3600)
     open_rows = d[active]
     counterparty = (open_rows.groupby(["Entity", "Currency", "Counterparty"], as_index=False)
-                    .agg(Open Incidents=("Incident ID", "count"),
-                         Open Amount=("Amount", "sum"),
-                         SLA Breaches=("SLA Breached", "sum"),
-                         Escalations=("Escalation Required", "sum")))
+                    .agg(**{"Open Incidents": ("Incident ID", "count"),
+                            "Open Amount": ("Amount", "sum"),
+                            "SLA Breaches": ("SLA Breached", "sum"),
+                            "Escalations": ("Escalation Required", "sum")}))
     summary = {
         "incident_count": int(len(d)),
         "open_count": int(active.sum()),
