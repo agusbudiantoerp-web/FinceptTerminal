@@ -1141,6 +1141,12 @@
       "category": "Global FX & Treasury",
       "status": "partial",
       "scope": "Currency-pair-specific forward points and outright rates; explicit spot/forward quote convention and point scale; ACT/360 or ACT/365 tenor; annualized forward premium, covered-interest-parity implied forward and indicative CIP basis; maturity status, pair-separated curve visualization, validation, CSV template and exports. User-supplied indicative quotes and rates only; no executable bid/ask, collateral/funding adjustments, calibrated cross-currency basis, settlement calendars, credit limits, arbitrage signal or trade execution."
+    },
+    {
+      "name": "FX Swap Rollover & Funding Cost Analytics",
+      "category": "Global FX & Treasury",
+      "status": "partial",
+      "scope": "Near/far FX swap leg cash flows with explicit BUY_BASE/SELL_BASE direction, pair-specific spot convention, swap points, premium/annualized carry, quote-currency rollover cash flow, maturity queue, entity and currency-pair summaries, validation and CSV templates/exports. User-supplied trade terms only; no executable valuation, collateral/funding adjustment, settlement-calendar validation, counterparty limits, accounting or payment execution."
     }
   ]
 }
