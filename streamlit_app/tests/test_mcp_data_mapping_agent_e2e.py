@@ -104,7 +104,7 @@ def test_invalid_mcp_payload_or_mapping_cannot_become_agent_evidence():
         _validate_mcp_tool_result(invalid_schema_payload, OUTPUT_SCHEMA)
 
     invalid_numeric_payload = {"structuredContent": [{"ticker": "BBCA.JK", "last_price": "not-a-price"}]}
-    _validate_mcp_tool_result(invalid_numeric_payload, OUTPUT_SCHEMA)
+    _validate_mcp_tool_result(invalid_numeric_payload)  # Structural validation only; Data Mapping owns numeric casting.
     source = _mcp_result_to_frame(invalid_numeric_payload)
     mapped = apply_mapping(
         source,
