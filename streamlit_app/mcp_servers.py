@@ -3,6 +3,8 @@ from __future__ import annotations
 import ipaddress
 import json
 import socket
+import time
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import requests
@@ -249,6 +251,26 @@ def _validate_tool_arguments(arguments: dict, schema: dict) -> None:
 
 
 
+
+def _mcp_permission_key(endpoint, tool_name):
+    clean = _validate_endpoint(endpoint).rstrip("/").lower()
+    name = str(tool_name or "").strip()
+    if not name or len(name) > 200: raise ValueError("MCP tool name is invalid.")
+    return "{}::{}".format(clean, name)
+
+def _validate_mcp_timeout(value):
+    if isinstance(value, bool) or not isinstance(value, int) or not 5 <= value <= 120:
+        raise ValueError("MCP timeout must be an integer between 5 and 120 seconds.")
+    return value
+
+def _append_mcp_audit(audit, endpoint, tool_name, status, duration_ms, error=""):
+    if not isinstance(audit, list) or status not in {"success", "error"}: raise ValueError("Invalid MCP audit record.")
+    if isinstance(duration_ms, bool) or not isinstance(duration_ms, int) or duration_ms < 0: raise ValueError("Invalid MCP audit duration.")
+    audit.append({"timestamp": datetime.now(timezone.utc).isoformat(), "endpoint": _validate_endpoint(endpoint), "tool": str(tool_name)[:200], "status": status, "duration_ms": duration_ms, "error": str(error)[:400] if status == "error" else ""})
+    del audit[:-200]
+    return audit
+
+
 def _mcp_result_to_frame(result: dict) -> pd.DataFrame:
     """Normalize a bounded, user-selected MCP result for the Data Mapping review queue."""
     if not isinstance(result, dict):
@@ -299,6 +321,10 @@ def _mcp_result_to_frame(result: dict) -> pd.DataFrame:
 def mcp_servers_page() -> None:
     st.title("MCP SERVER CONNECTION MANAGER")
     st.caption("Connect to remote Model Context Protocol servers over HTTPS, inspect their tools and invoke a selected tool with explicit user confirmation. Local stdio processes are not available in this hosted app.")
+    if "ulil_mcp_audit" not in st.session_state:
+        st.session_state["ulil_mcp_audit"] = []
+    if "ulil_mcp_permissions" not in st.session_state:
+        st.session_state["ulil_mcp_permissions"] = []
     if "ulil_mcp_profiles" not in st.session_state:
         st.session_state["ulil_mcp_profiles"] = []
     with st.form("ulil_mcp_add"):
@@ -373,21 +399,26 @@ def mcp_servers_page() -> None:
                 st.json(schema)
             raw_args = st.text_area("Tool arguments (JSON object)", value="{}", height=150,
                                     key=f"ulil_mcp_args_{index}_{selected_name}")
-            authorize = st.checkbox("I reviewed the tool and authorize this remote MCP call.",
-                                    key=f"ulil_mcp_authorize_{index}_{selected_name}")
-            if st.button("INVOKE SELECTED MCP TOOL", type="primary",
-                          disabled=not authorize, key=f"ulil_mcp_invoke_{index}_{selected_name}"):
+            permission_key = _mcp_permission_key(endpoint, selected_name)
+            remembered = permission_key in st.session_state["ulil_mcp_permissions"]
+            authorize = st.checkbox("I reviewed the tool and authorize this remote MCP call.", value=remembered, key=f"ulil_mcp_authorize_{index}_{selected_name}")
+            remember = st.checkbox("Remember approval for this endpoint and tool in this session", value=remembered, key=f"ulil_mcp_remember_{index}_{selected_name}")
+            timeout_seconds = st.number_input("Tool timeout (seconds)", min_value=5, max_value=120, value=60, step=5, key=f"ulil_mcp_timeout_{index}_{selected_name}")
+            if st.button("INVOKE SELECTED MCP TOOL", type="primary", disabled=not authorize, key=f"ulil_mcp_invoke_{index}_{selected_name}"):
+                started = time.monotonic()
                 try:
                     arguments = json.loads(raw_args or "{}")
                     _validate_tool_arguments(arguments, schema)
-                    result, session_id = _call_remote_tool(
-                        endpoint, token, active.get("session_id"), selected_name, arguments
-                    )
+                    timeout_value = _validate_mcp_timeout(int(timeout_seconds))
+                    if remember and permission_key not in st.session_state["ulil_mcp_permissions"]: st.session_state["ulil_mcp_permissions"].append(permission_key)
+                    result, session_id = _call_remote_tool(endpoint, token, active.get("session_id"), selected_name, arguments, timeout=timeout_value)
                     active["session_id"] = session_id
                     st.session_state["ulil_mcp_active"] = active
                     st.session_state["ulil_mcp_last_tool_result"] = result
+                    _append_mcp_audit(st.session_state["ulil_mcp_audit"], endpoint, selected_name, "success", int((time.monotonic() - started) * 1000))
                     st.success("MCP tool call completed.")
                 except Exception as exc:
+                    _append_mcp_audit(st.session_state["ulil_mcp_audit"], endpoint, selected_name, "error", int((time.monotonic() - started) * 1000), "{}: {}".format(type(exc).__name__, exc))
                     st.error(f"MCP tool call failed: {type(exc).__name__}: {exc}")
         if st.session_state.get("ulil_mcp_last_tool_result") is not None:
             with st.expander("Last MCP tool result", expanded=True):
@@ -400,6 +431,12 @@ def mcp_servers_page() -> None:
                     st.success(f"Prepared {len(frame):,} row(s) and {len(frame.columns)} field(s). Open Data Mapping to review and validate before use.")
                 except (ValueError, TypeError) as exc:
                     st.error(f"MCP result handoff blocked: {exc}")
+    audit = st.session_state.get("ulil_mcp_audit", [])
+    if audit:
+        st.subheader("MCP execution audit")
+        st.caption("Metadata only; credentials, arguments and tool outputs are excluded.")
+        st.dataframe(pd.DataFrame(audit).iloc[::-1], use_container_width=True, hide_index=True)
+        st.download_button("EXPORT MCP AUDIT", json.dumps(audit, indent=2).encode("utf-8"), "ulil_mcp_audit.json", "application/json")
     safe = [{"name": p["name"], "endpoint": p["endpoint"]} for p in profiles]
     st.download_button("EXPORT CONNECTION PROFILES (NO TOKENS)",
                        json.dumps(safe, indent=2).encode("utf-8"),
