@@ -21,6 +21,7 @@ from agent_config import (DEFAULT_AGENT_PROFILES, validate_agent_profiles,
                           export_agent_profiles, import_agent_profiles)
 from agent_tools import (available_tools, execute_tool, append_tool_audit, verify_tool_audit,
                          load_tool_audit, save_tool_audit)
+from agent_dataset_context import build_agent_dataset_context
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -312,6 +313,29 @@ def ai_agents_page():
     )
     selected_tool_names = [tool_labels[label] for label in selected_tool_labels]
     st.caption("Permissions: read_context only · each invocation is logged in a session audit chain.")
+    st.markdown("#### Validated workspace dataset context")
+    use_workspace_dataset = st.checkbox(
+        "Attach latest validated Data Mapping / Excel / Report Builder dataset to agent run",
+        value=False, key="agent_use_workspace_dataset",
+        help="Only a bounded preview and lineage metadata are sent to the AI provider; the source dataset remains unchanged.",
+    )
+    workspace_destination = st.selectbox(
+        "Workspace dataset source", ["excel", "report"],
+        format_func=lambda value: "Excel Workbench" if value == "excel" else "Report Builder",
+        key="agent_workspace_dataset_source",
+        disabled=not use_workspace_dataset,
+    )
+    if use_workspace_dataset:
+        try:
+            workspace_preview = build_agent_dataset_context(st.session_state, workspace_destination)
+            st.caption(
+                f"Ready · {workspace_preview['row_count']:,} rows × {workspace_preview['column_count']:,} columns · "
+                f"preview {workspace_preview['rows_included']} rows · SHA-256 {workspace_preview['dataset_sha256'][:16]}…"
+            )
+            with st.expander("Review dataset preview and lineage", expanded=False):
+                st.json(workspace_preview)
+        except ValueError as workspace_error:
+            st.warning(f"Workspace dataset not attached: {workspace_error}")
     api_key, model, endpoint = _ai_connection_panel("agents_api_key")
     checkpoint_upload = st.file_uploader("Restore agent checkpoint (JSON)", type=["json"], key="agent_checkpoint_upload")
     try:
@@ -373,6 +397,14 @@ def ai_agents_page():
             except Exception as audit_error:
                 st.warning(f"Tool audit remains in this session but SQLite persistence failed: {audit_error}")
             context["agent_tool_outputs"] = tool_outputs
+            if use_workspace_dataset:
+                try:
+                    context["workspace_dataset"] = build_agent_dataset_context(
+                        st.session_state, workspace_destination
+                    )
+                except ValueError as workspace_error:
+                    st.error(f"Workspace dataset context rejected: {workspace_error}")
+                    return
             fingerprint = run_fingerprint(symbol, task, selected_roles, context, model, agent_dependencies)
             run = st.session_state.get("ai_agent_run")
             if checkpoint_upload is not None:
