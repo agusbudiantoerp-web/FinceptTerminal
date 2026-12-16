@@ -41,14 +41,23 @@ def load_feature_workspace_map() -> dict[str, list[str]]:
 
 
 def read_open_options(frame, picker) -> list[str]:
+    """Read the open Streamlit selectbox options in one DOM snapshot.
+
+    Avoid iterating Playwright Locator objects: Streamlit can replace or
+    virtualize option nodes between per-element calls, leaving stale nth()
+    locators that wait until the full browser timeout.
+    """
     picker.click()
-    options = [
-        item.inner_text().strip()
-        for item in frame.get_by_role("option").all()
-        if item.is_visible()
-    ]
+    options_locator = frame.get_by_role("option")
+    expect(options_locator.first).to_be_visible(timeout=TIMEOUT_MS)
+    options = options_locator.evaluate_all(
+        """nodes => nodes
+            .filter(node => node.getClientRects().length > 0)
+            .map(node => (node.innerText || node.textContent || "").trim())
+            .filter(Boolean)"""
+    )
     picker.press("Escape")
-    return options
+    return list(dict.fromkeys(options))
 
 
 def main():
