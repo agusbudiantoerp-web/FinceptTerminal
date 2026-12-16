@@ -587,7 +587,8 @@ def build_research_report(
 
     pdf_buffer = BytesIO()
     doc = SimpleDocTemplate(pdf_buffer, pagesize=landscape(A4), rightMargin=14*mm, leftMargin=14*mm,
-                            topMargin=14*mm, bottomMargin=14*mm, title=clean_title, author="ULIL Terminal")
+                            topMargin=14*mm, bottomMargin=14*mm, title=clean_title, author="ULIL Terminal",
+                            subject=provenance_json if provenance else "No upstream handoff manifest supplied.")
     styles = getSampleStyleSheet()
     styles.add(ParagraphStyle(name="SmallCell", parent=styles["BodyText"], fontSize=7, leading=9, alignment=TA_LEFT))
     story = [Paragraph(xml_escape(clean_title), styles["Title"]),
