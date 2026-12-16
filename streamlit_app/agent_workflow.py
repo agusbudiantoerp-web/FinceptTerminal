@@ -38,15 +38,64 @@ def run_fingerprint(symbol: str, task: str, roles: list[str], context: dict,
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def create_agent_run(fingerprint: str, roles: list[str]) -> dict[str, Any]:
+def _normalize_agent_dependencies(planned: list[str], dependencies: dict[str, list[str]] | None) -> dict[str, list[str]]:
+    """Validate and normalize a directed acyclic agent dependency graph."""
+    if dependencies is None:
+        dependencies = {}
+    if not isinstance(dependencies, dict):
+        raise ValueError("Agent dependencies must be an object keyed by planned role.")
+    unknown_keys = set(dependencies) - set(planned)
+    if unknown_keys:
+        raise ValueError("Agent dependencies contain an unknown role.")
+    normalized: dict[str, list[str]] = {}
+    for role in planned:
+        raw = dependencies.get(role, [])
+        if not isinstance(raw, list):
+            raise ValueError("Each agent dependency list must be an array.")
+        deps = []
+        for dependency in raw:
+            if not isinstance(dependency, str) or dependency not in planned:
+                raise ValueError("Agent dependency references an unknown role.")
+            if dependency == role:
+                raise ValueError("An agent cannot depend on itself.")
+            if dependency not in deps:
+                deps.append(dependency)
+        normalized[role] = deps
+    resolved = set()
+    while len(resolved) < len(planned):
+        ready = {role for role in planned if role not in resolved
+                 and all(dep in resolved for dep in normalized[role])}
+        if not ready:
+            raise ValueError("Agent dependencies contain a cycle.")
+        resolved.update(ready)
+    return normalized
+
+
+def ready_agents(run: dict[str, Any]) -> list[str]:
+    """Return unfinished roles whose declared prerequisites have completed."""
+    if not isinstance(run, dict):
+        raise ValueError("Agent run must be an object.")
+    planned = run.get("planned_roles", [])
+    completed = run.get("completed_roles", [])
+    if not isinstance(planned, list) or not isinstance(completed, list):
+        raise ValueError("Agent run role lists are malformed.")
+    dependencies = _normalize_agent_dependencies(planned, run.get("dependencies", {}))
+    return [role for role in planned if role not in completed
+            and all(dep in completed for dep in dependencies[role])]
+
+
+def create_agent_run(fingerprint: str, roles: list[str],
+                     dependencies: dict[str, list[str]] | None = None) -> dict[str, Any]:
     planned = list(dict.fromkeys(str(role).strip() for role in roles if str(role).strip()))
     if not fingerprint or not planned:
         raise ValueError("A run fingerprint and at least one agent role are required.")
     if len(planned) > 20:
         raise ValueError("Agent workflow is limited to 20 roles per run.")
+    normalized = _normalize_agent_dependencies(planned, dependencies)
     return {
         "fingerprint": str(fingerprint),
         "planned_roles": planned,
+        "dependencies": normalized,
         "completed_roles": [],
         "outputs": [],
         "status": "ready",
@@ -57,25 +106,17 @@ def create_agent_run(fingerprint: str, roles: list[str]) -> dict[str, Any]:
 
 
 def next_pending_agent(run: dict[str, Any]) -> str | None:
-    if not isinstance(run, dict):
-        raise ValueError("Agent run must be an object.")
-    planned = run.get("planned_roles", [])
-    completed = run.get("completed_roles", [])
-    if not isinstance(planned, list) or not isinstance(completed, list):
-        raise ValueError("Agent run role lists are malformed.")
-    for role in planned:
-        if role not in completed:
-            return role
-    return None
+    ready = ready_agents(run)
+    return ready[0] if ready else None
 
 
 def record_agent_result(run: dict[str, Any], role: str, analysis: str) -> dict[str, Any]:
     """Append one successful agent result as a durable session checkpoint."""
     if not isinstance(run, dict):
         raise ValueError("Agent run must be an object.")
-    expected = next_pending_agent(run)
-    if expected is None or role != expected:
-        raise ValueError("Agent result is out of sequence or the workflow is complete.")
+    ready = ready_agents(run)
+    if role not in ready:
+        raise ValueError("Agent result is out of sequence, blocked by dependencies, or the workflow is complete.")
     if not isinstance(analysis, str) or not analysis.strip():
         raise ValueError("Agent analysis must be a non-empty string.")
     if len(analysis) > 200_000:
@@ -143,8 +184,16 @@ def validate_agent_run(run: dict[str, Any]) -> None:
         raise ValueError("Agent checkpoint contains duplicate planned roles.")
     if not isinstance(completed, list) or not isinstance(outputs, list):
         raise ValueError("Agent checkpoint results are malformed.")
-    if completed != planned[:len(completed)] or len(completed) > len(planned):
+    if len(completed) > len(planned) or len(set(completed)) != len(completed):
         raise ValueError("Agent checkpoint completed roles are out of sequence.")
+    if any(role not in planned for role in completed):
+        raise ValueError("Agent checkpoint contains an unknown completed role.")
+    dependencies = _normalize_agent_dependencies(planned, run.get("dependencies", {}))
+    completed_so_far = set()
+    for role in completed:
+        if not all(dep in completed_so_far for dep in dependencies[role]):
+            raise ValueError("Agent checkpoint completed roles violate dependency order.")
+        completed_so_far.add(role)
     if len(outputs) != len(completed):
         raise ValueError("Agent checkpoint output count does not match completed roles.")
     for index, item in enumerate(outputs):

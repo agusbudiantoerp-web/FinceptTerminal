@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_workflow import (
     create_agent_run,
     next_pending_agent,
+    ready_agents,
     record_agent_result,
     run_fingerprint,
 )
@@ -175,3 +176,60 @@ def test_history_read_and_delete_close_database_connections(monkeypatch, tmp_pat
     assert opened[-1].closed is True
     assert agent_workflow.delete_agent_run(run["run_id"], db) is True
     assert opened[-1].closed is True
+
+
+
+def test_dependency_graph_allows_independent_agents_and_blocks_early_execution():
+    roles = ["Fundamentals", "Macro", "Risk", "Portfolio"]
+    run = create_agent_run("fingerprint", roles, {
+        "Risk": ["Fundamentals", "Macro"],
+        "Portfolio": ["Risk"],
+    })
+    assert ready_agents(run) == ["Fundamentals", "Macro"]
+    record_agent_result(run, "Macro", "Macro analysis")
+    assert ready_agents(run) == ["Fundamentals"]
+    with pytest.raises(ValueError, match="dependencies"):
+        record_agent_result(run, "Risk", "Premature risk analysis")
+    record_agent_result(run, "Fundamentals", "Fundamental analysis")
+    assert ready_agents(run) == ["Risk"]
+    record_agent_result(run, "Risk", "Risk analysis")
+    assert ready_agents(run) == ["Portfolio"]
+    record_agent_result(run, "Portfolio", "Portfolio recommendation")
+    assert next_pending_agent(run) is None
+    assert run["status"] == "completed"
+
+
+@pytest.mark.parametrize("dependencies", [
+    {"A": ["A"]},
+    {"A": ["B"], "B": ["A"]},
+    {"Unknown": ["A"]},
+    {"A": "B"},
+    {"A": ["Missing"]},
+])
+def test_dependency_graph_rejects_invalid_edges_and_cycles(dependencies):
+    with pytest.raises(ValueError):
+        create_agent_run("fingerprint", ["A", "B"], dependencies)
+
+
+def test_dependency_checkpoint_round_trip_preserves_ready_roles():
+    from agent_workflow import export_agent_run, restore_agent_run
+
+    run = create_agent_run("fingerprint", ["Fundamentals", "Macro", "Risk"],
+                           {"Risk": ["Fundamentals", "Macro"]})
+    record_agent_result(run, "Macro", "Macro note")
+    restored = restore_agent_run(export_agent_run(run))
+    assert restored["dependencies"] == {
+        "Fundamentals": [], "Macro": [], "Risk": ["Fundamentals", "Macro"]
+    }
+    assert ready_agents(restored) == ["Fundamentals"]
+
+
+def test_checkpoint_validation_rejects_dependency_order_violation():
+    from agent_workflow import validate_agent_run
+
+    run = create_agent_run("fingerprint", ["Fundamentals", "Risk"],
+                           {"Risk": ["Fundamentals"]})
+    run["completed_roles"] = ["Risk"]
+    run["outputs"] = [{"agent": "Risk", "analysis": "Invalid early result"}]
+    with pytest.raises(ValueError, match="dependency order"):
+        validate_agent_run(run)
