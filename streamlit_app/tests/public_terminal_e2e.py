@@ -50,12 +50,36 @@ def read_open_options(frame, picker) -> list[str]:
     picker.click()
     options_locator = frame.get_by_role("option")
     expect(options_locator.first).to_be_visible(timeout=TIMEOUT_MS)
-    options = options_locator.evaluate_all(
-        """nodes => nodes
-            .filter(node => node.getClientRects().length > 0)
-            .map(node => (node.innerText || node.textContent || "").trim())
-            .filter(Boolean)"""
-    )
+    # Streamlit virtualizes long selectbox menus. A single DOM snapshot only
+    # returns the currently rendered window, so walk the listbox to its bottom
+    # and accumulate each rendered option before closing the menu.
+    listbox = frame.get_by_role("listbox")
+    options = []
+    previous_signature = None
+    stagnant_rounds = 0
+    for _ in range(250):
+        visible = options_locator.evaluate_all(
+            """nodes => nodes
+                .filter(node => node.getClientRects().length > 0)
+                .map(node => (node.innerText || node.textContent || "").trim())
+                .filter(Boolean)"""
+        )
+        options.extend(visible)
+        signature = tuple(dict.fromkeys(options))
+        if signature == previous_signature:
+            stagnant_rounds += 1
+        else:
+            stagnant_rounds = 0
+            previous_signature = signature
+        at_bottom = listbox.evaluate(
+            "(node) => node.scrollTop + node.clientHeight >= node.scrollHeight - 2"
+        )
+        if at_bottom and stagnant_rounds >= 2:
+            break
+        listbox.evaluate(
+            "(node) => { node.scrollTop = Math.min(node.scrollTop + Math.max(node.clientHeight * 0.8, 200), node.scrollHeight); }"
+        )
+        frame.wait_for_timeout(80)
     picker.press("Escape")
     return list(dict.fromkeys(options))
 
