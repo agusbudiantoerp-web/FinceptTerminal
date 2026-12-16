@@ -1,0 +1,91 @@
+# ULIL Terminal — Audit Baseline 48 Fitur
+
+**Branch:** `streamlit-web-terminal`  
+**Baseline commit:** `56050736725c3d22d42d7c5e2805457912c30cef`  
+**Tanggal audit:** 16 Desember 2026
+
+## Ruang lingkup
+
+Target 48 adalah 48 komponen upstream yang dipetakan melalui `WEB_ROUTES` di `streamlit_app/parity.py`. Katalog referensi upstream yang lebih luas memuat 191 komponen; audit ini tidak mengklaim paritas penuh atas seluruh 191 komponen desktop.
+
+## Hasil pemeriksaan awal
+
+- Komponen target: **48**
+- Memiliki catatan implementasi lokal: **48/48**
+- Pemetaan route workspace valid: **48/48**
+- Status register lokal: **47 Parsial, 1 Implemented**
+- Status **Tested**: belum diberikan secara massal; perlu bukti uji penerimaan per fitur.
+- Status **Verified**: **0/48** pada baseline audit ini.
+
+Lulusnya tes navigasi hanya membuktikan route terdaftar dan diarahkan ke handler. Itu bukan bukti bahwa setiap workflow fitur setara dengan perilaku desktop Fincept. Karena itu tidak ada status yang dinaikkan menjadi Tested atau Verified hanya karena menu tersedia atau suite umum lulus.
+
+## Register fitur
+
+| ID | Fitur upstream | Workspace ULIL | Status register | Sertifikasi fungsional |
+|---|---|---|---|---|
+| dashboard | Dashboard | Advanced Market Monitor | Parsial | Belum tersertifikasi end-to-end |
+| markets | Markets | Advanced Market Monitor · Global Market Intelligence | Parsial | Belum tersertifikasi end-to-end |
+| watchlist | Watchlist | Advanced Market Monitor | Parsial | Belum tersertifikasi end-to-end |
+| news | News | News Aggregation | Parsial | Belum tersertifikasi end-to-end |
+| crypto_center | Crypto Center | Crypto & Digital Assets | Parsial | Belum tersertifikasi end-to-end |
+| crypto_trading | Crypto Trading | Crypto Trading | Parsial | Belum tersertifikasi end-to-end |
+| equity_trading | Equity Trading | Equity Trading | Parsial | Belum tersertifikasi end-to-end |
+| algo_trading | Algo Trading | Algo Strategy Lab | Parsial | Belum tersertifikasi end-to-end |
+| backtesting | Backtesting | Backtesting · Native Fincept Backtesting | Parsial | Belum tersertifikasi end-to-end |
+| trade_viz | Trade Viz | Trade Visualizer | Parsial | Belum tersertifikasi end-to-end |
+| portfolio | Portfolio | Portfolio Analytics · Portfolio Optimization Lab | Parsial | Belum tersertifikasi end-to-end |
+| equity_research | Equity Research | Equity Research | Parsial | Belum tersertifikasi end-to-end |
+| screener | Screener | Advanced Equity Screener | Parsial | Belum tersertifikasi end-to-end |
+| calendars | Calendars | Event & Corporate Calendar | Parsial | Belum tersertifikasi end-to-end |
+| derivatives | Derivatives | Derivatives & Fixed Income · Derivatives Quant Suite | Parsial | Belum tersertifikasi end-to-end |
+| fno | F&O | Native Options & Volatility Analytics | Parsial | Belum tersertifikasi end-to-end |
+| surface_analytics | Surface Analytics | Native Options & Volatility Analytics · Native Gamma Exposure & OI | Parsial | Belum tersertifikasi end-to-end |
+| ma_analytics | M&A Analytics | Corporate Finance & M&A · Native M&A Deal Structuring | Parsial | Belum tersertifikasi end-to-end |
+| alt_investments | Alt. Investments | Native Alternative Investments · Private Markets PE VC | Parsial | Belum tersertifikasi end-to-end |
+| quantlib | QuantLib Suite | Quantitative Finance Suite | Parsial | Belum tersertifikasi end-to-end |
+| ai_quant_lab | AI Quant Lab | Native AI Quant Lab · Advanced Quant Research | Parsial | Belum tersertifikasi end-to-end |
+| alpha_arena | Alpha Arena | Alpha Arena | Parsial | Belum tersertifikasi end-to-end |
+| agent_config | Agent Config | AI Agents | Implemented | Belum tersertifikasi end-to-end |
+| agent_workbench | Agent Workbench | AI Agents | Parsial | Belum tersertifikasi end-to-end |
+| mcp_servers | MCP Servers | MCP Servers | Parsial | Belum tersertifikasi end-to-end |
+| ai_chat | AI Chat | AI Research Desk | Parsial | Belum tersertifikasi end-to-end |
+| economics | Economics | Economic Dashboard | Parsial | Belum tersertifikasi end-to-end |
+| dbnomics | DBnomics | DBnomics Economic Data | Parsial | Belum tersertifikasi end-to-end |
+| akshare | AkShare Data | AkShare China Data | Parsial | Belum tersertifikasi end-to-end |
+| asia_markets | Asia Markets | Asia-Pacific Markets | Parsial | Belum tersertifikasi end-to-end |
+| geopolitics | Geopolitics | Geopolitics & Maritime | Parsial | Belum tersertifikasi end-to-end |
+| gov_data | Government Data | Government Open Data | Parsial | Belum tersertifikasi end-to-end |
+| maritime | Maritime | Geopolitics & Maritime | Parsial | Belum tersertifikasi end-to-end |
+| polymarket | Prediction Markets | Prediction Markets | Parsial | Belum tersertifikasi end-to-end |
+| relationship_map | Relationship Map | Relationship Map | Parsial | Belum tersertifikasi end-to-end |
+| node_editor | Node Editor | Visual Node Editor | Parsial | Belum tersertifikasi end-to-end |
+| code_editor | Code Editor | Code Editor | Parsial | Belum tersertifikasi end-to-end |
+| excel | Excel | Excel Workbench | Parsial | Belum tersertifikasi end-to-end |
+| report_builder | Report Builder | Research Report Builder | Parsial | Belum tersertifikasi end-to-end |
+| data_sources | Data Sources | Data Sources & Connectors · Native Data Connectors (204) | Parsial | Belum tersertifikasi end-to-end |
+| data_mapping | Data Mapping | Data Mapping Studio | Parsial | Belum tersertifikasi end-to-end |
+| file_manager | File Manager | File Manager | Parsial | Belum tersertifikasi end-to-end |
+| notes | Notes | Terminal Notes & Settings | Parsial | Belum tersertifikasi end-to-end |
+| profile | Profile | Profile | Parsial | Belum tersertifikasi end-to-end |
+| settings | Settings | Terminal Notes & Settings | Parsial | Belum tersertifikasi end-to-end |
+| support | Support | Support | Parsial | Belum tersertifikasi end-to-end |
+| docs | Docs | Terminal Documentation | Parsial | Belum tersertifikasi end-to-end |
+| about | About | About ULIL Terminal | Parsial | Belum tersertifikasi end-to-end |
+
+## Gerbang bukti
+
+1. **Route:** `streamlit_app/tests/test_parity_inventory.py`, `test_navigation_route_coverage.py`, dan `test_terminal_route_integrity.py`.
+2. **MCP → Data Mapping → Agent:** `test_mcp_data_mapping_agent_e2e.py` dan `test_mcp_result_handoff.py`.
+3. **Excel → Report Builder:** `test_excel_report_lineage_e2e.py` dan `test_report_builder.py`.
+4. **Lima jalur sekaligus:** `test_five_lane_workflow_e2e.py` menguji aliran tervalidasi MCP → Data Mapping → Excel → Report Builder → Agent Workbench, termasuk fingerprint, lineage, bounded preview, dan perlindungan data sumber.
+5. **Gerbang repository:** `.github/workflows/ulil-terminal-regression.yml` menjalankan compileall, unittest module suite, dan pytest penuh pada `streamlit_app/tests` serta `tests`; smoke test dan workflow khusus tetap diperiksa terpisah.
+
+## Aturan peningkatan status
+
+- **Belum dibuat:** fungsi utama belum tersedia.
+- **Parsial:** hanya sebagian workflow atau cakupan terbatas.
+- **Implemented:** fungsi utama tersedia, belum memenuhi seluruh bukti pengujian.
+- **Tested:** acceptance test fitur yang relevan lulus pada commit yang sama.
+- **Verified:** acceptance test, integrasi, regresi repository, kompatibilitas, dan smoke test lulus pada commit yang sama; deployment juga diverifikasi bila rilis memerlukan deployment.
+
+Status pada tabel ini adalah baseline konservatif dari register saat ini, bukan sertifikat final. Setiap perubahan status wajib disertai referensi tes/commit dan bukti yang dapat diulang.
