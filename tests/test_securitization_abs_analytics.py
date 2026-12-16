@@ -48,8 +48,11 @@ def test_losses_allocated_equity_first():
     stressed["recovery_rate"] = 0.0
     _, cash, _ = run_abs_waterfall(stressed, stack(assets.balance.sum()), years=1)
     by = cash.set_index("tranche")
-    assert by.loc["Equity", "loss_allocated"] >= by.loc["B", "loss_allocated"]
-    assert by.loc["B", "loss_allocated"] >= by.loc["A", "loss_allocated"]
+    # Losses exceed the equity and B balances in this stress. The correct
+    # reverse-seniority allocation exhausts Equity, then B, then A.
+    assert by.loc["Equity", "loss_allocated"] == pytest.approx(assets.balance.sum() * .05)
+    assert by.loc["B", "loss_allocated"] == pytest.approx(assets.balance.sum() * .15)
+    assert by.loc["A", "loss_allocated"] > by.loc["B", "loss_allocated"]
 
 
 def test_invalid_stress_rejected():
