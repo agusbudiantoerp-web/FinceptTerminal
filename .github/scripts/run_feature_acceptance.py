@@ -105,15 +105,25 @@ def main() -> int:
             stats = file_results.get(path, {
                 "tests": 0, "failures": 0, "errors": 0, "skipped": 0,
             })
-            passed = stats["tests"] > 0 and stats["failures"] == 0 and stats["errors"] == 0
-            per_file.append({"path": path, **stats, "passed": passed})
-        has_collected_tests = any(item["tests"] > 0 for item in per_file)
-        all_passed = all(item["passed"] for item in per_file) and has_collected_tests
+            route_only = Path(path).name == "test_feature_navigation_routes.py"
+            passed = (
+                stats["tests"] > 0
+                and stats["skipped"] == 0
+                and stats["failures"] == 0
+                and stats["errors"] == 0
+            )
+            per_file.append({"path": path, **stats, "passed": passed, "route_only": route_only})
+        functional_files = [item for item in per_file if not item["route_only"]]
+        route_files = [item for item in per_file if item["route_only"]]
+        has_functional_tests = any(item["tests"] > 0 for item in functional_files)
+        all_passed = bool(functional_files) and all(item["passed"] for item in functional_files)
         records.append({
             "feature_id": feature["id"],
             "group": feature.get("group", "unclassified"),
             "status": "passed" if proc.returncode == 0 and all_passed else "failed",
             "test_files": per_file,
+            "functional_tests_collected": sum(item["tests"] for item in functional_files),
+            "route_tests_collected": sum(item["tests"] for item in route_files),
             "tests_collected": sum(item["tests"] for item in per_file),
         })
 
