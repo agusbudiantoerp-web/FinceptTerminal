@@ -59,7 +59,7 @@ def validate_events(frame):
     if (x.loc[x["Action Type"]=="SPIN_OFF","Basis Allocation %"]<=0).any(): raise ValueError("Spin-off requires a positive basis allocation percentage.")
     return x.sort_values(["Effective Date","Event ID"],kind="stable").reset_index(drop=True)
 
-def process_corporate_actions(holdings, events, as_of=None, fractional_precision=6):
+def process_corporate_actions(holdings, events, as_of=None, fractional_precision=0):
     as_of=pd.Timestamp(as_of or date.today()).date()
     h=validate_holdings(holdings)
     e=validate_events(events)
@@ -135,7 +135,7 @@ def process_corporate_actions(holdings, events, as_of=None, fractional_precision
     if not journal.empty:
         totals=journal.groupby("Event ID")[["Debit Base","Credit Base"]].sum()
         if not np.allclose(totals["Debit Base"],totals["Credit Base"],atol=0.01,rtol=0): raise ValueError("Generated corporate-action journals are not balanced.")
-    return {"positions":pos.sort_values("Symbol").reset_index(drop=True),"audit":pd.DataFrame(audit),"journals":journal,"cash_flow_base":float(sum(r["Cash Flow Base"] for r in audit)),"realized_pnl_base":float(sum(r["Realized P&L Base"] for r in audit)),"total_cost_base":float(pos["Total Cost Base"].sum()) if not pos.empty else 0.0}
+    return {"positions":pos.sort_values("Symbol").reset_index(drop=True),"audit":pd.DataFrame(audit),"journals":journal,"cash_flow_base":round(float(sum(r["Cash Flow Base"] for r in audit)), 2),"realized_pnl_base":float(sum(r["Realized P&L Base"] for r in audit)),"total_cost_base":float(pos["Total Cost Base"].sum()) if not pos.empty else 0.0}
 
 def corporate_action_accounting_page():
     st.title("INSTITUTIONAL CORPORATE ACTION ACCOUNTING & RECONCILIATION")

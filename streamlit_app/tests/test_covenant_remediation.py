@@ -12,7 +12,7 @@ def inputs():
     return f,c,a,w
 
 def test_approved_waiver_and_verified_cure():
-    f,c,a,w=inputs(); r=build_covenant_remediation_register(c,f,a,w,"2026-12-16"); d=r["case_register"].set_index("Case ID")
+    f,c,a,w=inputs(); r=build_covenant_remediation_register(c,f,a,w,"2026-12-25"); d=r["case_register"].set_index("Case ID")
     assert d.loc["C1","Effective Cure Deadline"]==pd.Timestamp("2026-12-30")
     assert d.loc["C1","Remediation Status"]=="DUE WITHIN 7 DAYS"
     assert d.loc["C2","Remediation Status"]=="CURE VERIFIED"

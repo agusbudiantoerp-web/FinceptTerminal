@@ -211,7 +211,9 @@ def run_cmbs_tranche_waterfall(pool: pd.DataFrame, tranches: pd.DataFrame,
         total = float(q.principal_paid.sum())
         if total > 0:
             summary.loc[summary.tranche == name, "WAL_years"] = float((q.month*q.principal_paid).sum()/total/12)
-    _finite(summary.select_dtypes(include=[np.number]).to_numpy(dtype=float), "CMBS tranche summary")
+    _finite(summary.drop(columns=["WAL_years"]).select_dtypes(include=[np.number]).to_numpy(dtype=float), "CMBS tranche summary")
+    valid_wal = summary.loc[summary["principal_paid"] > 0, "WAL_years"].to_numpy(dtype=float)
+    _finite(valid_wal, "CMBS weighted average life")
     return detail, summary
 
 
