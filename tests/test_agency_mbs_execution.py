@@ -40,14 +40,14 @@ def test_specified_pool_rejects_duplicate_columns_and_boolean_values():
     with pytest.raises(ValueError, match="duplicate"):
         specified_pool_analysis(d, 101)
     d=sample_pools()
-    d.loc[0,"upb"]=True
+    d["upb"]=pd.Series([True, 87_000_000, 128_000_000], index=d.index, dtype=object)
     with pytest.raises(ValueError, match="booleans"):
         specified_pool_analysis(d, 101)
 
 
 def test_specified_pool_rejects_fractional_terms_and_duplicate_pool_ids():
     d=sample_pools()
-    d.loc[0,"wam_months"]=30.5
+    d["wam_months"]=pd.Series([30.5, 286.0, 330.0], index=d.index, dtype=float)
     with pytest.raises(ValueError, match="whole number"):
         specified_pool_analysis(d, 101)
     d=sample_pools()
@@ -59,7 +59,7 @@ def test_specified_pool_rejects_fractional_terms_and_duplicate_pool_ids():
 def test_tba_blotter_rejects_boolean_cash_fields_and_duplicate_ids():
     d=pd.DataFrame([{"trade_id":"B1","side":"BUY","face":100000,"price":101,"settlement_date":"2027-01-15","coupon_pct":5.5,"agency":"FNMA"}])
     bad=d.copy()
-    bad.loc[0,"face"]=True
+    bad["face"]=pd.Series([True], index=bad.index, dtype=object)
     with pytest.raises(ValueError, match="booleans"):
         tba_settlement_check(bad)
     bad=pd.concat([d,d],ignore_index=True)
