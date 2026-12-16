@@ -21,7 +21,7 @@ def run_fingerprint(symbol: str, task: str, roles: list[str], context: dict,
         "roles": [str(role) for role in roles],
         "context": context if isinstance(context, dict) else {},
         "model": str(model or "").strip(),
-        "dependencies": dependencies or {},
+        "dependencies": {key: sorted(value) for key, value in sorted((dependencies or {}).items())},
     }
     def safe_value(value):
         if isinstance(value, float):
