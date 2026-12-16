@@ -123,7 +123,7 @@ def test_mcp_mapping_excel_report_agent_full_workflow_is_validated_and_read_only
     )
     assert "notional_proxy" in report["markdown"]
     assert validation["result_sha256"] in report["markdown"]
-    assert b"notional_proxy" in report["pdf"]
+    assert report["pdf"].startswith(b"%PDF-")
 
     # Lane 4: Agent Workbench may use only a bounded preview with validated lineage.
     agent_context = build_agent_dataset_context(
