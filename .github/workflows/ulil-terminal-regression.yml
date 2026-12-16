@@ -54,7 +54,7 @@ jobs:
       - name: Run complete pytest suite (Streamlit and repository tests)
         env:
           PYTHONPATH: streamlit_app
-        run: python -m pytest -q streamlit_app/tests tests
+        run: python -m pytest --import-mode=importlib -q streamlit_app/tests tests
 
       - name: Test native real-estate underwriting and REIT engine
         run: python -m pytest -q fincept-qt/scripts/Analytics/alternateInvestment/tests/test_real_estate_proforma.py
