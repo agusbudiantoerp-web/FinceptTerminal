@@ -54,7 +54,7 @@ class SystemDiagnosticsTests(unittest.TestCase):
 
     def test_secret_presence_ignores_whitespace_only_values(self):
         self.assertEqual(configured_secret_names({
-            "GROQ_API_KEY": "  ", "GEMINI_API_KEY": "\\t", "FRED_API_KEY": " key "
+            "GROQ_API_KEY": "  ", "GEMINI_API_KEY": "\t", "FRED_API_KEY": " key "
         }), ["FRED_API_KEY"])
 
     def test_runtime_inspection_reports_missing_and_malformed_catalogs(self):
