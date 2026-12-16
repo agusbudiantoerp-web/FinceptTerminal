@@ -73,10 +73,21 @@ class ResearchReportBuilderTests(unittest.TestCase):
         pdf_streams = re.findall(rb"stream\r?\n(.*?)\r?\nendstream", artifacts["pdf"], re.S)
         decoded_streams = []
         for stream in pdf_streams:
-            try:
-                decoded_streams.append(zlib.decompress(base64.a85decode(stream, adobe=True)))
-            except (ValueError, zlib.error):
-                continue
+            candidates = [stream.strip()]
+            # ReportLab may emit ASCII85 + Flate, Flate only, or an uncompressed
+            # content stream depending on its PDF configuration/version.
+            for adobe in (False, True):
+                try:
+                    decoded = base64.a85decode(stream.strip(), adobe=adobe)
+                    if decoded not in candidates:
+                        candidates.append(decoded)
+                except (ValueError, TypeError):
+                    pass
+            for candidate in candidates:
+                try:
+                    decoded_streams.append(zlib.decompress(candidate))
+                except zlib.error:
+                    decoded_streams.append(candidate)
         self.assertTrue(any(b"abc123" in stream for stream in decoded_streams))
         self.assertEqual(artifacts["provenance"], provenance)
 
