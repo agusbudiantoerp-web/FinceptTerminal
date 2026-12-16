@@ -233,3 +233,22 @@ def test_checkpoint_validation_rejects_dependency_order_violation():
     run["outputs"] = [{"agent": "Risk", "analysis": "Invalid early result"}]
     with pytest.raises(ValueError, match="dependency order"):
         validate_agent_run(run)
+
+
+
+def test_run_fingerprint_changes_when_dependency_graph_changes():
+    from agent_workflow import run_fingerprint
+
+    context = {"ticker": "BBCA.JK", "last_price": 9000}
+    roles = ["Equity Analyst", "Macro Strategist", "Risk Analyst"]
+    first = run_fingerprint("BBCA.JK", "Assess risk", roles, context, "model",
+                            {"Equity Analyst": [], "Macro Strategist": [],
+                             "Risk Analyst": ["Equity Analyst", "Macro Strategist"]})
+    reordered = run_fingerprint("BBCA.JK", "Assess risk", roles, context, "model",
+                                {"Equity Analyst": [], "Macro Strategist": [],
+                                 "Risk Analyst": ["Macro Strategist", "Equity Analyst"]})
+    changed = run_fingerprint("BBCA.JK", "Assess risk", roles, context, "model",
+                              {"Equity Analyst": [], "Macro Strategist": [],
+                               "Risk Analyst": ["Equity Analyst"]})
+    assert first == reordered
+    assert first != changed

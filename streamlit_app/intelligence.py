@@ -15,7 +15,8 @@ import streamlit as st
 import yfinance as yf
 
 from agent_workflow import (create_agent_run, record_agent_result, run_fingerprint, next_pending_agent,
-                            export_agent_run, restore_agent_run, save_agent_run, list_agent_runs, load_agent_run)
+                            ready_agents, export_agent_run, restore_agent_run, save_agent_run,
+                            list_agent_runs, load_agent_run)
 from agent_config import (DEFAULT_AGENT_PROFILES, validate_agent_profiles,
                           export_agent_profiles, import_agent_profiles)
 from agent_tools import (available_tools, execute_tool, append_tool_audit, verify_tool_audit,
@@ -228,6 +229,22 @@ def ai_agents_page():
     selected_roles = st.multiselect("Agents to activate", list(roles),
         default=[name for name in ["Equity Analyst", "Quant Risk Analyst", "Investment Committee"] if name in roles],
         key="agent_roles")
+    st.markdown("#### Agent execution dependencies")
+    st.caption("Atur prasyarat per agen. Agen independen dapat berjalan lebih dahulu; agen yang bergantung pada hasil lain akan menunggu checkpoint prasyarat.")
+    agent_dependencies = {}
+    for dependency_role in selected_roles:
+        dependency_key = "agent_dependencies_" + dependency_role.lower().replace(" ", "_")
+        allowed_prerequisites = [name for name in selected_roles if name != dependency_role]
+        saved_prerequisites = st.session_state.get(dependency_key)
+        if saved_prerequisites is None:
+            saved_prerequisites = ([selected_roles[selected_roles.index(dependency_role) - 1]]
+                                   if selected_roles.index(dependency_role) > 0 else [])
+        agent_dependencies[dependency_role] = st.multiselect(
+            "Prerequisites · " + dependency_role,
+            allowed_prerequisites,
+            default=[name for name in saved_prerequisites if name in allowed_prerequisites],
+            key=dependency_key,
+        )
     st.markdown("#### Agent persona library")
     st.caption("Create, edit and exchange specialist personas. Profiles are validated and exported as JSON; they do not grant arbitrary code or trading permissions.")
     with st.expander("ADD CUSTOM AGENT PERSONA", expanded=False):
@@ -356,7 +373,7 @@ def ai_agents_page():
             except Exception as audit_error:
                 st.warning(f"Tool audit remains in this session but SQLite persistence failed: {audit_error}")
             context["agent_tool_outputs"] = tool_outputs
-            fingerprint = run_fingerprint(symbol, task, selected_roles, context, model)
+            fingerprint = run_fingerprint(symbol, task, selected_roles, context, model, agent_dependencies)
             run = st.session_state.get("ai_agent_run")
             if checkpoint_upload is not None:
                 try:
@@ -369,7 +386,11 @@ def ai_agents_page():
                     st.error(f"Checkpoint tidak dapat dipulihkan: {exc}")
                     run = None
             if not isinstance(run, dict) or run.get("fingerprint") != fingerprint:
-                run = create_agent_run(fingerprint, selected_roles)
+                try:
+                    run = create_agent_run(fingerprint, selected_roles, agent_dependencies)
+                except ValueError as dependency_error:
+                    st.error(f"Konfigurasi dependency agent tidak valid: {dependency_error}")
+                    return
             run["status"] = "running"
             run["last_error"] = ""
             st.session_state["ai_agent_run"] = run
@@ -387,7 +408,11 @@ def ai_agents_page():
                 text="Resuming from saved agent checkpoints…"
             )
             try:
-                for role in pending:
+                while pending:
+                    ready = ready_agents(run)
+                    if not ready:
+                        raise ValueError("Tidak ada agen yang siap; periksa siklus atau prasyarat workflow.")
+                    role = ready[0]
                     previous = run.get("outputs", [])
                     prompt = (
                         f"Role: {role}\nMandate: {role_instructions.get(role, roles[role])}\nTicker/theme: {symbol}\n"
@@ -406,6 +431,8 @@ def ai_agents_page():
                         len(run["completed_roles"]) / len(selected_roles),
                         text=f"Checkpoint saved: {role}"
                     )
+                    pending = [name for name in selected_roles
+                               if name not in run.get("completed_roles", [])]
                 run["status"] = "completed"
                 st.session_state["ai_agent_run"] = run
                 save_agent_run(run)

@@ -13,7 +13,7 @@ from typing import Any
 
 
 def run_fingerprint(symbol: str, task: str, roles: list[str], context: dict,
-                    model: str) -> str:
+                    model: str, dependencies: dict[str, list[str]] | None = None) -> str:
     """Stable identity for a specific research request and its evidence snapshot."""
     payload = {
         "symbol": str(symbol or "").strip().upper(),
@@ -21,6 +21,7 @@ def run_fingerprint(symbol: str, task: str, roles: list[str], context: dict,
         "roles": [str(role) for role in roles],
         "context": context if isinstance(context, dict) else {},
         "model": str(model or "").strip(),
+        "dependencies": dependencies or {},
     }
     def safe_value(value):
         if isinstance(value, float):
