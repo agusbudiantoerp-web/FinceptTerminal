@@ -248,11 +248,17 @@ def analyze_settlement_receipt_liquidity(obligations: pd.DataFrame,
     df = df.sort_values(["Entity", "Currency", "Event Timestamp", "Priority", "Obligation ID"],
                         kind="stable").reset_index(drop=True)
     df = df.merge(cash, on=["Entity", "Currency"], how="left", validate="many_to_one")
-    # Re-apply event ordering after merge: pandas merge is not required to preserve
-    # the prior row order, and the intraday cumulative cash path depends on it.
+    # Build the cash ladder sequentially after the final sort. This avoids relying
+    # on merge/index alignment when calculating intraday balances.
     df = df.sort_values(["Entity", "Currency", "Event Timestamp", "Priority", "Obligation ID"],
                         kind="stable").reset_index(drop=True)
-    df["Closing Cash"] = df["Opening Cash"] + df.groupby(["Entity", "Currency"])["Cash Impact"].cumsum()
+    df["Closing Cash"] = np.nan
+    for key, indexes in df.groupby(["Entity", "Currency"], sort=False).groups.items():
+        opening = float(df.loc[indexes[0], "Opening Cash"])
+        running_cash = opening
+        for index in indexes:
+            running_cash += float(df.loc[index, "Cash Impact"])
+            df.loc[index, "Closing Cash"] = running_cash
     df["Funding Shortfall"] = (-df["Closing Cash"]).clip(lower=0.0)
     df["Cash Event Type"] = np.select(
         [df["Direction"].eq("PAY"), df["Receipt Confirmed"]],

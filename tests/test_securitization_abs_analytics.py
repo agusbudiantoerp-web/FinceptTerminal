@@ -68,7 +68,7 @@ def test_assets_reject_duplicate_columns_and_boolean_numeric_values():
 
 def test_tranches_reject_boolean_and_overflowing_stack():
     assets=sample_abs_assets(); total=assets.balance.sum()
-    d=stack(total); d.loc[0,"coupon"]=True
+    d=stack(total); d["coupon"]=d["coupon"].astype(object); d.loc[0,"coupon"]=True
     with pytest.raises(ValueError): validate_tranches(d,total)
     d=stack(total); d.loc[0,"initial_balance"]=1e308; d.loc[1,"initial_balance"]=1e308
     with pytest.raises(ValueError): validate_tranches(d,1e308)

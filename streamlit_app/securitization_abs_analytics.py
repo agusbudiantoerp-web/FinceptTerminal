@@ -120,7 +120,7 @@ def run_abs_waterfall(assets: pd.DataFrame, tranches: pd.DataFrame, years: int =
         gross_pool_end = max(0.0, float(performing.sum() - prepayments.sum() - scheduled.sum()))
         debt_open = float(tranche_bal.sum())
         _finite([debt_open], "Opening tranche liabilities")
-        oc_ratio_pre = gross_pool_end / debt_open if debt_open > 0 else np.inf
+        oc_ratio_pre = gross_pool_end / debt_open if debt_open > 0 else 0.0
         oc_pass = oc_ratio_pre >= oc_trigger
         interest_due = tranche_bal * t.coupon.to_numpy()
         interest_cash = max(0.0, interest_collections - annual_servicing_fees)
@@ -142,14 +142,8 @@ def run_abs_waterfall(assets: pd.DataFrame, tranches: pd.DataFrame, years: int =
         diverted_excess = excess_spread if trigger_breach else 0.0
         equity_excess = excess_spread - diverted_excess
         principal_available = principal_collections + diverted_excess
-        # Sequential-pay principal waterfall: senior-most class amortizes first.
-        principal_paid = []
-        for i in range(len(tranche_bal)):
-            paid = min(tranche_bal[i], principal_available)
-            tranche_bal[i] -= paid
-            principal_available -= paid
-            principal_paid.append(paid)
-        # Realized collateral losses are allocated reverse seniority, equity first.
+        # Realized collateral losses are allocated against opening tranche balances,
+        # reverse seniority (equity first), before principal distributions.
         loss_remaining = float(credit_losses.sum())
         loss_allocations = np.zeros(len(tranche_bal))
         for i in range(len(tranche_bal) - 1, -1, -1):
@@ -157,6 +151,13 @@ def run_abs_waterfall(assets: pd.DataFrame, tranches: pd.DataFrame, years: int =
             tranche_bal[i] -= loss
             loss_allocations[i] = loss
             loss_remaining -= loss
+        # Sequential-pay principal waterfall: senior-most remaining class amortizes first.
+        principal_paid = []
+        for i in range(len(tranche_bal)):
+            paid = min(tranche_bal[i], principal_available)
+            tranche_bal[i] -= paid
+            principal_available -= paid
+            principal_paid.append(paid)
         # Reserve is a separate enhancement account; no double-counted pool asset.
         pool_end = gross_pool_end
         debt_end = float(tranche_bal.sum())
