@@ -61,3 +61,35 @@ class ExcelJoinReconciliationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExcelFinancialFormulaTests(unittest.TestCase):
+    def test_financial_margin_return_and_cagr_formulas(self):
+        frame = pd.DataFrame({
+            "Revenue": [150.0, 240.0],
+            "Cost": [90.0, 144.0],
+            "Investment": [100.0, 200.0],
+            "Profit": [15.0, 30.0],
+            "Beginning": [100.0, 100.0],
+            "Ending": [121.0, 146.4100],
+        })
+        margin = _calculate_formula_column(frame, "round((Revenue - Cost) / Revenue * 100, 2)", "GrossMarginPct")
+        roi = _calculate_formula_column(margin, "round(Profit / Investment * 100, 2)", "ROIPct")
+        cagr = _calculate_formula_column(roi, "round(((Ending / Beginning) ** 0.2 - 1) * 100, 2)", "CAGR5YPct")
+        self.assertEqual(cagr["GrossMarginPct"].tolist(), [40.0, 40.0])
+        self.assertEqual(cagr["ROIPct"].tolist(), [15.0, 15.0])
+        self.assertEqual(cagr["CAGR5YPct"].tolist(), [3.88, 8.0])
+
+    def test_financial_formula_rejects_zero_denominator_and_invalid_growth_base(self):
+        zero_denominator = pd.DataFrame({"Revenue": [100.0], "Equity": [0.0]})
+        with self.assertRaisesRegex(ValueError, "infinite|invalid mathematical"):
+            _calculate_formula_column(zero_denominator, "Revenue / Equity", "ROE")
+        invalid_growth = pd.DataFrame({"Beginning": [-100.0]})
+        with self.assertRaisesRegex(ValueError, "invalid mathematical"):
+            _calculate_formula_column(invalid_growth, "Beginning ** 0.5", "GrowthBase")
+
+    def test_financial_formula_preserves_missing_source_values(self):
+        frame = pd.DataFrame({"Profit": [20.0, None], "Revenue": [100.0, 200.0]})
+        result = _calculate_formula_column(frame, "Profit / Revenue * 100", "MarginPct")
+        self.assertEqual(result.loc[0, "MarginPct"], 20.0)
+        self.assertTrue(pd.isna(result.loc[1, "MarginPct"]))

@@ -103,3 +103,40 @@ def test_validated_excel_join_to_report_builder_preserves_reconciliation_evidenc
     assert "left_fingerprint" in artifacts["html"]
     assert b"d" * 64 in artifacts["pdf"]
     assert "_merge" not in report_frame.columns
+
+
+
+def test_many_to_many_join_reconciliation_survives_report_builder_handoff():
+    state = {}
+    left = pd.DataFrame({"Key": ["A", "A", "B"], "Exposure": [10, 20, 30]})
+    right = pd.DataFrame({"Key": ["A", "A", "A", "C"], "Rating": ["x", "y", "z", "w"]})
+    joined = _merge_sheets(left, right, "Key", "Key", "outer", "many_to_many")
+    reconciliation = _validate_join_output(joined, ["Key", "Exposure", "Rating"])
+    assert reconciliation == {"both": 6, "left_only": 1, "right_only": 1}
+    quality = {
+        "output_rows": len(joined),
+        "left_duplicate_key_rows": 2,
+        "right_duplicate_key_rows": 3,
+    }
+    clean = joined.drop(columns=["_merge"]).copy(deep=True)
+    provenance = {
+        "workflow": "Excel Workbench · Validated Many-to-Many Join",
+        "join_type": "outer",
+        "cardinality": "many_to_many",
+        "reconciliation": reconciliation,
+        "quality": quality,
+        "left_fingerprint": "e" * 64,
+        "right_fingerprint": "f" * 64,
+    }
+    publish_dataset_handoff(state, clean, "Many-to-many join", ("report",), provenance)
+    report_frame, label = consume_dataset_handoff(state, "report")
+    manifest = get_dataset_handoff_provenance(state, "report")
+    artifacts = build_research_report(
+        report_frame, "Many-to-Many Reconciliation", source_name=label, provenance=manifest
+    )
+    assert manifest["provenance"]["reconciliation"] == reconciliation
+    assert manifest["provenance"]["quality"]["output_rows"] == 8
+    assert "many_to_many" in artifacts["markdown"]
+    assert "right_only" in artifacts["html"]
+    assert b"eeeeeeee" in artifacts["pdf"]
+    assert "_merge" not in report_frame.columns

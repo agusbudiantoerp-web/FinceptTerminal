@@ -47,3 +47,33 @@ class ExcelJoinControlTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExcelManyToManyReconciliationTests(unittest.TestCase):
+    def test_many_to_many_outer_join_reconciles_cartesian_matches_and_unmatched_rows(self):
+        left = pd.DataFrame({"Key": ["A", "A", "B"], "Holding": [10, 20, 30]})
+        right = pd.DataFrame({"Key": ["A", "A", "A", "C"], "Sector": ["x", "y", "z", "w"]})
+        left_before, right_before = left.copy(deep=True), right.copy(deep=True)
+        result = _merge_sheets(left, right, "Key", "Key", "outer", "many_to_many")
+        classified = _validate_join_output(result, ["Key", "Holding", "Sector"])
+        quality = _join_quality_summary(left, right, "Key", "Key", result)
+        self.assertEqual(len(result), 8)
+        self.assertEqual(classified, {"both": 6, "left_only": 1, "right_only": 1})
+        self.assertEqual(sum(classified.values()), len(result))
+        self.assertEqual(quality["left_duplicate_key_rows"], 2)
+        self.assertEqual(quality["right_duplicate_key_rows"], 3)
+        self.assertEqual(quality["left_unmatched_keys"], 1)
+        self.assertEqual(quality["right_unmatched_keys"], 1)
+        self.assertEqual(quality["output_rows"], 8)
+        pd.testing.assert_frame_equal(left, left_before)
+        pd.testing.assert_frame_equal(right, right_before)
+
+    def test_reconciliation_rejects_unclassified_output_rows(self):
+        result = _merge_sheets(
+            pd.DataFrame({"Key": ["A"]}),
+            pd.DataFrame({"Key": ["B"]}),
+            "Key", "Key", "outer", "many_to_many",
+        )
+        result.loc[0, "_merge"] = "unexpected"
+        with self.assertRaisesRegex(ValueError, "counts do not equal"):
+            _validate_join_output(result, ["Key"])
