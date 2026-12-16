@@ -15,6 +15,33 @@ DEFAULTS = {
 }
 
 
+def build_profile_payload(values: dict) -> dict:
+    if not isinstance(values, dict):
+        raise ValueError("Profile settings must be an object.")
+    allowed = {
+        "role": {"Investor", "Research Analyst", "Portfolio Manager", "Trader", "Corporate Finance", "Student", "Other"},
+        "base_currency": {"IDR", "USD", "EUR", "SGD", "AUD", "GBP", "JPY"},
+        "home_market": {"IDX", "US", "Global", "Asia-Pacific"},
+        "risk_profile": {"Conservative", "Moderate", "Growth", "Aggressive"},
+        "number_format": {"International (1,234.56)", "European (1.234,56)"},
+    }
+    result = DEFAULTS.copy()
+    display_name = str(values.get("display_name", DEFAULTS["display_name"])).strip()
+    if len(display_name) > 80:
+        raise ValueError("Display name must not exceed 80 characters.")
+    result["display_name"] = display_name or DEFAULTS["display_name"]
+    for key, options in allowed.items():
+        value = values.get(key, DEFAULTS[key])
+        if value not in options:
+            raise ValueError(f"Unsupported profile value for {key}.")
+        result[key] = value
+    watchlist = str(values.get("default_watchlist", DEFAULTS["default_watchlist"]))
+    if len(watchlist) > 1000:
+        raise ValueError("Default watchlist must not exceed 1,000 characters.")
+    result["default_watchlist"] = watchlist
+    return result
+
+
 def profile_page() -> None:
     st.title("USER PROFILE & WORKSPACE PREFERENCES")
     st.caption("Configure the display identity and research defaults for this active browser session.")
@@ -37,13 +64,15 @@ def profile_page() -> None:
         watchlist = st.text_area("Default watchlist symbols", saved.get("default_watchlist", DEFAULTS["default_watchlist"]))
         save = st.form_submit_button("SAVE SESSION PROFILE", type="primary")
     if save:
-        st.session_state["ulil_user_profile"] = {
-            "display_name": display_name.strip() or DEFAULTS["display_name"],
-            "role": role, "base_currency": currency, "home_market": market,
-            "risk_profile": risk, "default_watchlist": watchlist,
-            "number_format": number_format,
-        }
-        st.success("Workspace profile updated for this session.")
+        try:
+            st.session_state["ulil_user_profile"] = build_profile_payload({
+                "display_name": display_name, "role": role, "base_currency": currency,
+                "home_market": market, "risk_profile": risk,
+                "default_watchlist": watchlist, "number_format": number_format,
+            })
+            st.success("Workspace profile updated for this session.")
+        except ValueError as exc:
+            st.error(str(exc))
     current = st.session_state.get("ulil_user_profile", saved)
     st.subheader("Active profile")
     st.json(current)

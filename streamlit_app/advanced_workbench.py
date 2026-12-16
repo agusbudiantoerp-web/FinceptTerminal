@@ -160,11 +160,19 @@ def algo_paper_page(history_fn):
     st.warning("Backtest is a simplified long/cash moving-average strategy. Signals are shifted one bar to reduce look-ahead bias. It excludes taxes, market impact, borrow costs, intraday execution, survivorship bias, and corporate-action validation. Historical results do not predict future returns.")
 
 
+def build_notes_export(notes: str) -> bytes:
+    if not isinstance(notes, str):
+        raise ValueError("Research notes must be text.")
+    if len(notes) > 500000:
+        raise ValueError("Research notes exceed the 500 KB text limit.")
+    return notes.encode("utf-8")
+
+
 def notes_settings_page():
     st.title("TERMINAL NOTES & PREFERENCES")
     st.caption("Session-scoped workspace notes and display preferences.")
     if "terminal_notes" not in st.session_state:
         st.session_state.terminal_notes = ""
     st.session_state.terminal_notes = st.text_area("Research notes (Markdown)", value=st.session_state.terminal_notes, height=300, key="terminal_notes_editor")
-    st.download_button("EXPORT NOTES MARKDOWN", st.session_state.terminal_notes.encode("utf-8"), "ulil_terminal_notes.md", "text/markdown")
+    st.download_button("EXPORT NOTES MARKDOWN", build_notes_export(st.session_state.terminal_notes), "ulil_terminal_notes.md", "text/markdown")
     st.info("Notes are stored in the current Streamlit session only. Persistent cloud storage and account synchronization are not enabled.")
