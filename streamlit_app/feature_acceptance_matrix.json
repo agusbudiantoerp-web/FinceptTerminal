@@ -418,16 +418,20 @@
     {
       "id": "notes",
       "group": "data_workspace",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_session_workspace_acceptance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "profile",
       "group": "data_workspace",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_session_workspace_acceptance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "settings",
@@ -441,23 +445,29 @@
     {
       "id": "support",
       "group": "data_workspace",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_session_workspace_acceptance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "docs",
       "group": "data_workspace",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_session_workspace_acceptance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "about",
       "group": "data_workspace",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_session_workspace_acceptance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     }
   ],
   "notes": [
