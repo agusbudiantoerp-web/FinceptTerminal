@@ -57,6 +57,16 @@ def build_agent_dataset_context(
         raise ValueError("No validated workspace dataset is available from the selected source.")
     frame, label = consumed
     manifest = get_dataset_handoff_provenance(session_state, destination)
+    upstream_mcp = manifest.get("provenance", {}).get("upstream_mcp")
+    if upstream_mcp:
+        if not isinstance(upstream_mcp, dict):
+            raise ValueError("MCP lineage metadata is malformed; dataset cannot be used as agent evidence.")
+        if upstream_mcp.get("mapping_validation_status") != "passed" or upstream_mcp.get("human_mapping_review_required") is not False:
+            raise ValueError("MCP result has not completed Data Mapping validation and human review.")
+        for fingerprint_key in ("result_sha256", "mapping_fingerprint", "mapped_output_fingerprint"):
+            fingerprint = upstream_mcp.get(fingerprint_key)
+            if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+                raise ValueError(f"MCP evidence lineage is missing a valid {fingerprint_key}.")
     columns = [str(column) for column in list(frame.columns[:max_columns])]
     preview = []
     for _, row in frame.iloc[:max_rows, :max_columns].iterrows():

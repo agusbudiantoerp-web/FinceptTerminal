@@ -331,7 +331,7 @@ def data_mapping_page():
                                              "source_fingerprint": result.get("source_fingerprint", ""),
                                              "mapping_fingerprint": result.get("mapping_fingerprint", ""),
                                              "output_fingerprint": result.get("output_fingerprint", ""),
-                                             "upstream_mcp": st.session_state.get("mapping_handoff_provenance")})
+                                             "upstream_mcp": ({**st.session_state.get("mapping_handoff_provenance", {}), "mapping_validation_status": "passed", "human_mapping_review_required": False, "mapping_fingerprint": result.get("mapping_fingerprint", ""), "mapped_output_fingerprint": result.get("output_fingerprint", "")} if st.session_state.get("mapping_handoff_provenance") else None)})
                     st.success("Validated dataset handed to Excel Workbench. Open Excel to continue editing.")
                 except ValueError as exc:
                     st.error(str(exc))
@@ -343,7 +343,7 @@ def data_mapping_page():
                                              "source_fingerprint": result.get("source_fingerprint", ""),
                                              "mapping_fingerprint": result.get("mapping_fingerprint", ""),
                                              "output_fingerprint": result.get("output_fingerprint", ""),
-                                             "upstream_mcp": st.session_state.get("mapping_handoff_provenance")})
+                                             "upstream_mcp": ({**st.session_state.get("mapping_handoff_provenance", {}), "mapping_validation_status": "passed", "human_mapping_review_required": False, "mapping_fingerprint": result.get("mapping_fingerprint", ""), "mapped_output_fingerprint": result.get("output_fingerprint", "")} if st.session_state.get("mapping_handoff_provenance") else None)})
                     st.success("Validated dataset handed to Report Builder. Open Report Builder to create Markdown, HTML and PDF outputs.")
                 except ValueError as exc:
                     st.error(str(exc))

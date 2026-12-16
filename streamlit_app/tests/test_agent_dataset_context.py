@@ -52,3 +52,20 @@ def test_agent_context_rejects_missing_source_and_unsafe_limits():
         build_agent_dataset_context(state, "excel", max_columns=0)
     with pytest.raises(ValueError, match="character"):
         build_agent_dataset_context(state, "excel", max_chars=100)
+
+
+def test_agent_context_rejects_mcp_lineage_without_mapping_validation():
+    state = {}
+    publish_dataset_handoff(state, pd.DataFrame({"price": [10]}), "MCP data", ("excel",),
+                            {"upstream_mcp": {"result_sha256": "a" * 64, "human_mapping_review_required": True}})
+    with pytest.raises(ValueError, match="Data Mapping validation"):
+        build_agent_dataset_context(state, "excel")
+
+
+def test_agent_context_accepts_only_fully_validated_mcp_lineage():
+    state = {}
+    upstream = {"result_sha256": "a" * 64, "mapping_fingerprint": "b" * 64,
+                "mapped_output_fingerprint": "c" * 64, "mapping_validation_status": "passed",
+                "human_mapping_review_required": False}
+    publish_dataset_handoff(state, pd.DataFrame({"price": [10]}), "MCP data", ("excel",), {"upstream_mcp": upstream})
+    assert build_agent_dataset_context(state, "excel")["upstream_provenance"]["upstream_mcp"]["mapping_validation_status"] == "passed"
