@@ -61,32 +61,51 @@ def read_open_options(frame, picker) -> list[str]:
     # Streamlit virtualizes long selectbox menus. A single DOM snapshot only
     # returns the currently rendered window, so walk the listbox to its bottom
     # and accumulate each rendered option before closing the menu.
-    listbox = frame.get_by_role("listbox")
     options = []
     previous_signature = None
     stagnant_rounds = 0
     for _ in range(250):
-        visible = options_locator.evaluate_all(
-            """nodes => nodes
-                .filter(node => node.getClientRects().length > 0)
-                .map(node => (node.innerText || node.textContent || "").trim())
-                .filter(Boolean)"""
+        # Streamlit/BaseWeb versions differ in whether the popup exposes a
+        # semantic [role=listbox]. Find the actual scrollable ancestor of the
+        # rendered option instead of depending on that optional ARIA wrapper.
+        snapshot = options_locator.evaluate_all(
+            """nodes => {
+                const visibleNodes = nodes.filter(node => node.getClientRects().length > 0);
+                const visible = visibleNodes
+                    .map(node => (node.innerText || node.textContent || "").trim())
+                    .filter(Boolean);
+                let scrollable = visibleNodes[0] || null;
+                while (scrollable && scrollable !== document.body) {
+                    const style = getComputedStyle(scrollable);
+                    if (scrollable.scrollHeight > scrollable.clientHeight + 2 &&
+                        /(auto|scroll)/.test(style.overflowY)) break;
+                    scrollable = scrollable.parentElement;
+                }
+                if (!scrollable || scrollable === document.body) {
+                    scrollable = visibleNodes[0]?.closest('[data-baseweb="menu"]') || null;
+                }
+                if (!scrollable) return { visible, atBottom: true, scrolled: false };
+                const atBottom = scrollable.scrollTop + scrollable.clientHeight >= scrollable.scrollHeight - 2;
+                if (!atBottom) {
+                    scrollable.scrollTop = Math.min(
+                        scrollable.scrollTop + Math.max(scrollable.clientHeight * 0.8, 200),
+                        scrollable.scrollHeight
+                    );
+                }
+                return { visible, atBottom, scrolled: !atBottom };
+            }"""
         )
-        options.extend(visible)
+        options.extend(snapshot["visible"])
         signature = tuple(dict.fromkeys(options))
         if signature == previous_signature:
             stagnant_rounds += 1
         else:
             stagnant_rounds = 0
             previous_signature = signature
-        at_bottom = listbox.evaluate(
-            "(node) => node.scrollTop + node.clientHeight >= node.scrollHeight - 2"
-        )
-        if at_bottom and stagnant_rounds >= 2:
+        if snapshot["atBottom"] and stagnant_rounds >= 2:
             break
-        listbox.evaluate(
-            "(node) => { node.scrollTop = Math.min(node.scrollTop + Math.max(node.clientHeight * 0.8, 200), node.scrollHeight); }"
-        )
+        if not snapshot["scrolled"] and snapshot["atBottom"]:
+            break
         frame.wait_for_timeout(80)
     picker.press("Escape")
     return list(dict.fromkeys(options))
