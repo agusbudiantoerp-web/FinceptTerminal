@@ -230,11 +230,18 @@ def idx_market_ticker_strip() -> None:
         refresh = st.button("↻ REFRESH IDX QUOTES", type="primary", use_container_width=True, key="refresh_idx_ticker")
         if refresh:
             fetch_idx_quotes.clear()
+            st.session_state["idx_quotes_enabled"] = True
+        # Do not block the entire Streamlit script on a multi-batch Yahoo request
+        # during the initial page render. Users can activate the live board on demand.
+        if not st.session_state.get("idx_quotes_enabled", False):
+            st.info("Papan harga IDX dimuat sesuai permintaan agar navigasi workspace tetap responsif. Tekan REFRESH IDX QUOTES untuk mengambil data Yahoo Finance.")
+            st.markdown("</div>", unsafe_allow_html=True)
+            return
         symbols = tuple(sorted(set(membership["Yahoo Symbol"].tolist())))
         with st.spinner(f"Mengambil harga {len(symbols)} saham IDX dari Yahoo Finance…"):
             quotes, refreshed = fetch_idx_quotes(symbols)
         st.caption(f"Last retrieval: {refreshed} · Cache: 45 detik · Auto refresh: setiap 60 detik")
-        st.caption("Harga diperbarui otomatis setiap 60 detik selama halaman terminal terbuka. Harga intraday Yahoo tersedia jika feed simbol tersebut aktif.")
+        st.caption("Harga diperbarui otomatis setiap 60 detik setelah papan diaktifkan. Harga intraday Yahoo tersedia jika feed simbol tersebut aktif.")
         _render_scrolling_ticker(quotes)
         if quotes.empty or quotes["Last (IDR)"].notna().sum() == 0:
             st.warning("Yahoo Finance belum mengembalikan harga untuk simbol IDX pada sesi ini. Coba refresh saat jam perdagangan.")
