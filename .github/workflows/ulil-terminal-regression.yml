@@ -6,6 +6,7 @@ on:
       - streamlit-web-terminal
     paths:
       - "streamlit_app/**"
+      - "tests/**"
       - "requirements.txt"
       - ".github/workflows/ulil-terminal-regression.yml"
   pull_request:
