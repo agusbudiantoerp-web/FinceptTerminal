@@ -61,7 +61,7 @@ def analyze_debt_hedges(loans, hedges, as_of=None, shocks_bps=None):
             shocked_benchmark=current+float(shock)/100
             shocked_loan=min(max(shocked_benchmark+float(loan["Loan Margin (%)"]),float(loan["Loan Floor (%)"])),float(loan["Loan Cap (%)"]))
             unhedged_delta=float(loan["Notional"])*(shocked_loan-loan_rate)/100
-            hedge_delta=hedge_sensitivity*float(shock)/100
+            hedge_delta=hedge_sensitivity*float(shock)/10000
             rows.append({"Loan ID":loan["Loan ID"],"Borrower Entity":loan["Borrower Entity"],"Lender Entity":loan["Lender Entity"],"Currency":loan["Currency"],"Benchmark":loan["Benchmark"],"Scenario Shock (bps)":float(shock),"Loan Notional":float(loan["Notional"]),"Approved Active Hedge Notional":hedge_notional,"Effective Covered Notional":capped,"Coverage (%)":coverage*100,"Current Loan Rate (%)":loan_rate,"Weighted Hedge Fixed Rate (%)":fixed,"Hedge Direction":direction,"Unhedged Annual Interest Change":unhedged_delta,"Estimated Hedge Offset":hedge_delta,"Net Annual Interest Change":unhedged_delta+hedge_delta,"Maturity Date":loan["Maturity Date"],"Status":loan["Status"]})
     detail=pd.DataFrame(rows)
     summary=detail[detail["Scenario Shock (bps)"]==0].groupby(["Currency","Borrower Entity"],dropna=False).agg(**{"Loan Count":("Loan ID","nunique"),"Loan Notional":("Loan Notional","sum"),"Covered Notional":("Effective Covered Notional","sum")}).reset_index()

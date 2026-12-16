@@ -3,7 +3,7 @@ from debt_interest_rate_hedging import analyze_debt_hedges
 
 def _inputs():
     loans=pd.DataFrame([["L1","Borrower","Lender","USD","SOFR",1000000,5.0,2.0,0.0,12.0,"2029-12-31","ACTIVE"]],columns=["Loan ID","Borrower Entity","Lender Entity","Currency","Benchmark","Notional","Current Benchmark Rate (%)","Loan Margin (%)","Loan Floor (%)","Loan Cap (%)","Maturity Date","Status"])
-    hedges=pd.DataFrame([["H1","L1","IRS",500000,4.0,"SOFR",0.0,"2026-01-01","2028-12-31","PAY FIXED","Bank","APPROVED"]],columns=["Hedge ID","Loan ID","Instrument","Hedge Notional","Hedge Fixed Rate (%)","Hedge Floating Benchmark","Hedge Spread (%)","Hedge Start","Hedge End","Hedge Direction","Counterparty","Approval Status"])
+    hedges=pd.DataFrame([["H1","L1","IRS",500000,4.0,"SOFR",0.0,"2026-01-01","2028-12-31","RECEIVE FIXED","Bank","APPROVED"]],columns=["Hedge ID","Loan ID","Instrument","Hedge Notional","Hedge Fixed Rate (%)","Hedge Floating Benchmark","Hedge Spread (%)","Hedge Start","Hedge End","Hedge Direction","Counterparty","Approval Status"])
     return loans,hedges
 
 def test_approved_active_hedge_coverage_and_shock():

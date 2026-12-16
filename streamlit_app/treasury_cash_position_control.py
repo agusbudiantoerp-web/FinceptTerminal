@@ -44,10 +44,11 @@ def build_treasury_cash_position(accounts: pd.DataFrame, balances: pd.DataFrame,
     if b["As Of"].isna().any(): raise ValueError("Balance As Of timestamps must be valid.")
     if (b[["Available Balance","Reserved Balance"]] < 0).any().any():
         raise ValueError("Available and reserved balances cannot be negative.")
-    if not np.allclose(b["Ledger Balance"], b["Available Balance"] + b["Reserved Balance"], atol=0.01):
-        b["Balance Check"] = "BREAK"
-    else:
-        b["Balance Check"] = "MATCHED"
+    b["Balance Check"] = np.where(
+        np.isclose(b["Ledger Balance"], b["Available Balance"] + b["Reserved Balance"],
+                   atol=0.01, rtol=0.0),
+        "MATCHED", "BREAK"
+    )
     a["Credit Limit"] = pd.to_numeric(a["Credit Limit"], errors="coerce").fillna(0.0)
     if not np.isfinite(a["Credit Limit"].to_numpy(float)).all() or (a["Credit Limit"] < 0).any():
         raise ValueError("Credit Limit must be finite and non-negative.")
