@@ -107,6 +107,9 @@ def build_financial_statements(trial: pd.DataFrame, start_date: str | date | Non
     assets = trial[trial["Account Type"].eq("ASSET")].copy()
     liabilities = trial[trial["Account Type"].eq("LIABILITY")].copy()
     equity = trial[trial["Account Type"].eq("EQUITY")].copy()
+    # Clear inherited DataFrame-valued attrs before concatenating statement sections.
+    for section in (income, expense, assets, liabilities, equity):
+        section.attrs = {}
     asset_total = float(assets["Account Balance"].sum())
     liability_total = float(liabilities["Account Balance"].sum())
     equity_before_profit = float(equity["Account Balance"].sum())
