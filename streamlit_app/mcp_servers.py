@@ -6,6 +6,7 @@ import socket
 from urllib.parse import urlparse
 
 import requests
+import pandas as pd
 import streamlit as st
 
 
@@ -247,6 +248,54 @@ def _validate_tool_arguments(arguments: dict, schema: dict) -> None:
 
 
 
+
+def _mcp_result_to_frame(result: dict) -> pd.DataFrame:
+    """Normalize a bounded, user-selected MCP result for the Data Mapping review queue."""
+    if not isinstance(result, dict):
+        raise ValueError("MCP result must be a JSON object.")
+    try:
+        encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("MCP result is not finite JSON data.") from exc
+    if len(encoded.encode("utf-8")) > 2_000_000:
+        raise ValueError("MCP result exceeds the 2 MB Data Mapping handoff limit.")
+    structured = result.get("structuredContent")
+    if isinstance(structured, dict):
+        frame = pd.json_normalize([structured], sep=".")
+    elif isinstance(structured, list):
+        if len(structured) > 10_000:
+            raise ValueError("MCP result exceeds the 10,000-row handoff limit.")
+        frame = pd.json_normalize(structured, sep=".") if structured and all(
+            isinstance(item, dict) for item in structured
+        ) else pd.DataFrame({"value": structured})
+    else:
+        blocks = result.get("content", [])
+        records = []
+        if isinstance(blocks, list):
+            for block in blocks:
+                if not isinstance(block, dict) or block.get("type") != "text":
+                    continue
+                raw = str(block.get("text", ""))
+                try:
+                    parsed = json.loads(raw)
+                except (json.JSONDecodeError, ValueError):
+                    parsed = {"text": raw}
+                if isinstance(parsed, dict):
+                    records.append(parsed)
+                elif isinstance(parsed, list):
+                    records.extend(item if isinstance(item, dict) else {"value": item} for item in parsed)
+                else:
+                    records.append({"value": parsed})
+        frame = pd.json_normalize(records, sep=".") if records else pd.json_normalize([result], sep=".")
+    if frame.empty or len(frame.columns) == 0:
+        raise ValueError("MCP result contains no tabular data to map.")
+    if len(frame) > 10_000 or len(frame.columns) > 200:
+        raise ValueError("MCP result exceeds the Data Mapping row or column safety limit.")
+    if not frame.columns.is_unique:
+        raise ValueError("MCP result produces duplicate flattened field names.")
+    return frame
+
+
 def mcp_servers_page() -> None:
     st.title("MCP SERVER CONNECTION MANAGER")
     st.caption("Connect to remote Model Context Protocol servers over HTTPS, inspect their tools and invoke a selected tool with explicit user confirmation. Local stdio processes are not available in this hosted app.")
@@ -343,6 +392,14 @@ def mcp_servers_page() -> None:
         if st.session_state.get("ulil_mcp_last_tool_result") is not None:
             with st.expander("Last MCP tool result", expanded=True):
                 st.json(st.session_state["ulil_mcp_last_tool_result"])
+            if st.button("SEND MCP RESULT TO DATA MAPPING REVIEW", key="mcp_result_to_mapping"):
+                try:
+                    frame = _mcp_result_to_frame(st.session_state["ulil_mcp_last_tool_result"])
+                    st.session_state["mapping_handoff_frame"] = frame
+                    st.session_state["mapping_handoff_label"] = f"MCP · {selected_name}"
+                    st.success(f"Prepared {len(frame):,} row(s) and {len(frame.columns)} field(s). Open Data Mapping to review and validate before use.")
+                except (ValueError, TypeError) as exc:
+                    st.error(f"MCP result handoff blocked: {exc}")
     safe = [{"name": p["name"], "endpoint": p["endpoint"]} for p in profiles]
     st.download_button("EXPORT CONNECTION PROFILES (NO TOKENS)",
                        json.dumps(safe, indent=2).encode("utf-8"),
