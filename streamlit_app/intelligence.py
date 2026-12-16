@@ -436,6 +436,20 @@ def ai_agents_page():
         export = "\n\n".join(f"# {x['agent']}\n\n{x['analysis']}" for x in run["outputs"])
         st.download_button("EXPORT AGENT DOSSIER", export.encode("utf-8"),
             "ai_agent_dossier.md", "text/markdown")
+        if st.button("SEND AGENT FINDINGS TO REPORT BUILDER", key="agent_send_report_builder"):
+            try:
+                from core_workflow_handoff import publish_dataset_handoff
+                agent_frame = pd.DataFrame([
+                    {"Sequence": index + 1, "Agent": item["agent"], "Analysis": item["analysis"]}
+                    for index, item in enumerate(run["outputs"])
+                ])
+                publish_dataset_handoff(
+                    st.session_state, agent_frame,
+                    f"AI Agent Dossier · {symbol or 'Research'}", ("report",)
+                )
+                st.success("Agent findings sent to Report Builder. Add analyst commentary and export the dossier.")
+            except (ValueError, TypeError) as exc:
+                st.error(f"Agent-to-report handoff failed: {exc}")
         try:
             checkpoint_json = export_agent_run(run)
             st.download_button("BACK UP / TRANSFER AGENT CHECKPOINT (JSON)", checkpoint_json.encode("utf-8"),
