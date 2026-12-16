@@ -59,7 +59,7 @@ def main():
         try:
             group_picker.click()
             app_frame.get_by_role("option", name="Research & Intelligence", exact=True).click()
-            expect(workspace_picker).to_have_value("Global Market Intelligence", timeout=TIMEOUT_MS)
+            expect(workspace_picker).to_have_value("News & Market Intelligence", timeout=TIMEOUT_MS)
             workspace_picker.click()
             app_frame.get_by_role("option", name="Equity Research", exact=True).click()
             expect(workspace_picker).to_have_value("Equity Research", timeout=TIMEOUT_MS)
