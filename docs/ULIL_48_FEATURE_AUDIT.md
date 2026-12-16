@@ -1,7 +1,7 @@
 # ULIL Terminal — Audit Baseline 48 Fitur
 
 **Branch:** `streamlit-web-terminal`  
-**Audit code commit:** `3e9376dc625d4fe493f27e24b47591ebe7db39e7`  
+**Audit code commit:** `03a3cb95465758400d5d8cdd6cd2c6dd5826fd5a`  
 **Tanggal audit:** 16 Desember 2026
 
 ## Ruang lingkup
@@ -16,7 +16,8 @@ Target 48 adalah 48 komponen upstream yang dipetakan melalui `WEB_ROUTES` di `st
 - Status register lokal: **47 Parsial, 1 Implemented**
 - Status **Tested**: belum diberikan secara massal; perlu bukti uji penerimaan per fitur.
 - Route/handler acceptance contract: **48/48 lulus** pada commit `3ea55ce`.
-- Status **Tested** untuk workflow bisnis masing-masing fitur: belum diberikan massal; tes route/handler tidak dianggap sebagai tes workflow penuh.
+- Peta bukti acceptance fungsional: **48/48 fitur** memiliki satu atau lebih referensi file tes dalam `streamlit_app/feature_acceptance_matrix.json`; referensi ini mencakup tes spesifik maupun tes bersama yang relevan dan bukan sertifikasi paritas desktop.
+- Semua tes yang dirujuk dijalankan sebagai bagian dari regression suite pada commit audit terbaru. Status Tested tetap diberikan konservatif per fitur setelah review cakupan workflow, bukan otomatis dari keberadaan file.
 - Status **Verified**: **0/48**.
 
 Lulusnya tes navigasi hanya membuktikan route terdaftar dan diarahkan ke handler. Itu bukan bukti bahwa setiap workflow fitur setara dengan perilaku desktop Fincept. Karena itu tidak ada status yang dinaikkan menjadi Tested atau Verified hanya karena menu tersedia atau suite umum lulus.
@@ -76,15 +77,40 @@ Lulusnya tes navigasi hanya membuktikan route terdaftar dan diarahkan ke handler
 
 ## Bukti eksekusi terbaru
 
-Pada commit kode `3ea55ce`:
-- Regression Suite: **2.412 passed, 427 subtests passed, 0 failed** (64 warnings).
+Pada commit kode `03a3cb9`:
+- Regression Suite: **2.442 passed, 489 subtests passed, 0 failed** (64 warnings).
 - Streamlit Terminal Smoke Test: **success**.
 - Market Data Hub Tests: **success**.
-- Acceptance contract 48 fitur: 3 tes lulus; pemeriksaan per fitur berjalan sebagai subtests.
+- Acceptance contract route/handler: 48/48 lulus; matrix acceptance fungsional memetakan seluruh 48 fitur ke bukti tes.
 - Provider guardrails: 7 tes lulus untuk batas Yahoo Finance dan pengamanan endpoint Groq, termasuk larangan truncation diam-diam saat ticker melebihi batas.
+- Acceptance Crypto, AkShare-compatible China Data, Node Editor, SQL Code Editor, File Manager, Profile, Notes, Support, Documentation dan About ditambahkan; validasi provider Binance/Eastmoney dan alur sesi diuji secara terisolasi.
 - Deployment publik: **belum terverifikasi**. Pemeriksaan URL Streamlit Cloud tidak dapat dijangkau dari lingkungan pemeriksaan ini; CI smoke test bukan bukti deployment Cloud.
 
 Peringatan pytest (64) tetap dicatat dan perlu ditinjau terpisah; tidak ada test failure pada run tersebut.
+
+## Audit fungsional per kelompok (16 Desember 2026)
+
+Peta bukti per fitur: `streamlit_app/feature_acceptance_matrix.json`. Lima kelompok:
+- Markets
+- Trading
+- Portfolio & Risk
+- Research & Intelligence
+- Data & Workspace
+
+Perbaikan yang baru diuji:
+- Binance Crypto snapshot dan order book: payload, level harga/kuantitas, crossed book, batas depth, simbol, dan redirect divalidasi.
+- Paper trading: input numerik boolean ditolak dan harga fill limit tidak melampaui batas order.
+- Eastmoney/AkShare-compatible: page size, sort field, struktur payload, numeric non-finite, dan redirect divalidasi. Implementasi memakai endpoint Eastmoney langsung; bukan paket Python AkShare.
+- Node Editor: urutan transformasi, validasi node, nilai filter non-finite, dan immutability sumber.
+- SQL Code Editor: SELECT/CTE diizinkan; mutasi dan multi-statement ditolak.
+- File Manager: nama file dibatasi ke basename dan ZIP mempertahankan isi file.
+- Profile, Notes, Support, Documentation, About: validasi payload sesi, batas ukuran, ekspor UTF-8, laporan reproduksi, dan disclaimer konten.
+
+Keterbatasan yang masih eksplisit:
+- Crypto, equity, dan market-feed workflows tetap bergantung pada endpoint publik/provider; bukan feed exchange terjamin atau koneksi broker privat.
+- Profile, notes, dan file workspace di deployment ini bersifat session-scoped, bukan penyimpanan akun permanen.
+- UI static seperti Documentation/About diuji pada konten disclaimer, bukan sebagai pengganti uji browser visual.
+- Status Verified tidak dinaikkan sampai uji penerimaan perilaku tiap fitur dan deployment publik dapat dibuktikan.
 
 ## Gerbang bukti
 
