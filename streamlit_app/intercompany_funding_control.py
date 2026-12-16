@@ -37,7 +37,7 @@ def analyze_intercompany_funding(loans: pd.DataFrame, payments: pd.DataFrame | N
     l["Start Date"]=pd.to_datetime(l["Start Date"],errors="coerce")
     l["Maturity Date"]=pd.to_datetime(l["Maturity Date"],errors="coerce")
     if l[["Start Date","Maturity Date"]].isna().any().any(): raise ValueError("Loan start and maturity dates must be valid.")
-    if (l["Maturity Date"]<l["Start Date"]).any(): raise ValueError("Maturity Date cannot precede Start Date.")
+    if (l["Maturity Date"]<l["Start Date"]).any(): raise ValueError("Loan maturity date cannot precede the start date.")
     date=pd.Timestamp(as_of).normalize() if as_of is not None else pd.Timestamp.now().normalize()
     if (l["Start Date"].dt.normalize()>date).any(): raise ValueError("As-of date cannot precede a loan start date.")
     p=pd.DataFrame(columns=PAYMENT_FIELDS)

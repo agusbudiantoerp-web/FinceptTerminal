@@ -94,19 +94,19 @@ def analyze_deposit_beta(products: pd.DataFrame, shocks: pd.DataFrame,
     )
     missing_ccy = sorted(set(active["Currency"]) - set(s["Currency"]))
     scenarios = []
-    for shock in s.itertuples(index=False):
-        subset = active[active["Currency"].eq(shock.Currency)]
+    for _, shock in s.iterrows():
+        subset = active[active["Currency"].eq(shock["Currency"])]
         if subset.empty:
             continue
-        new_benchmark = subset["Current Benchmark %"] + float(shock.Shock_Bps) / 100
+        new_benchmark = subset["Current Benchmark %"] + float(shock["Shock Bps"]) / 100
         new_deposit = (
             subset["Current Deposit Rate %"]
-            + subset["Applied Beta"] * (float(shock.Shock_Bps) / 100)
+            + subset["Applied Beta"] * (float(shock["Shock Bps"]) / 100)
         ).clip(lower=0)
         change_cost = subset["Balance"] * (new_deposit - subset["Current Deposit Rate %"]) / 100
         scenarios.append({
-            "Currency": shock.Currency, "Scenario": shock.Scenario,
-            "Shock Bps": float(shock.Shock_Bps),
+            "Currency": shock["Currency"], "Scenario": shock["Scenario"],
+            "Shock Bps": float(shock["Shock Bps"]),
             "Benchmark After Shock %": float(new_benchmark.mean()),
             "Deposit Rate After Shock %": float(np.average(new_deposit, weights=subset["Balance"].replace(0, 1))),
             "Annual Deposit Cost Change": float(change_cost.sum()),

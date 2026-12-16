@@ -57,7 +57,7 @@ def reconcile_collateral_movements(expected: pd.DataFrame, actual: pd.DataFrame,
         else:
             checks = [f for f in ["Entity", "Currency", "Counterparty", "Asset ID", "Value Date"]
                       if r[f"{f}_Expected"] != r[f"{f}_Actual"]]
-            diff = float(r["Received Credit_Actual"] - r["Allocated Credit_Expected"])
+            diff = float(r["Received Credit"] - r["Allocated Credit"])
             if abs(diff) > float(credit_tolerance):
                 checks.append("Received Credit")
             settlement = str(r["Settlement Status"]).strip().upper()

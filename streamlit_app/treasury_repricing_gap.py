@@ -52,17 +52,17 @@ def analyze_repricing_gap(positions:pd.DataFrame,shocks:pd.DataFrame,as_of:date|
         wide["Cumulative Gap"]=wide.groupby("Currency",observed=True)["Repricing Gap"].cumsum()
     else: wide=pd.DataFrame(columns=["Currency","Gap Bucket","ASSET","LIABILITY","Repricing Gap","Cumulative Gap"])
     horizon_end=asof+pd.Timedelta(days=int(horizon_days)); rows=[]
-    for shock in s.itertuples(index=False):
-        subset=active[active["Currency"].eq(shock.Currency)].copy()
+    for _, shock in s.iterrows():
+        subset=active[active["Currency"].eq(shock["Currency"])].copy()
         if subset.empty: continue
         effective=subset["Next Repricing Date"].where(subset["Next Repricing Date"]>=asof,asof)
         end=subset["Maturity Date"].where(subset["Maturity Date"]<horizon_end,horizon_end)
         days=(end-effective).dt.days.clip(lower=0)
         days=days.where((effective<horizon_end)&(subset["Maturity Date"]>asof),0)
         sign=np.where(subset["Side"].eq("ASSET"),1.0,-1.0)
-        bps=float(getattr(shock,"Shock_Bps"))
+        bps=float(shock["Shock Bps"])
         impact=subset["Balance"].to_numpy()*(bps/10000.0)*days.to_numpy()/365.0*sign
-        rows.append({"Currency":shock.Currency,"Scenario":shock.Scenario,"Shock Bps":bps,"Horizon Days":int(horizon_days),
+        rows.append({"Currency":shock["Currency"],"Scenario":shock["Scenario"],"Shock Bps":bps,"Horizon Days":int(horizon_days),
                      "NII Impact":float(np.sum(impact)),"Positions Repriced":int((days>0).sum()),"Exposure Days":int(days.sum())})
     sensitivity=pd.DataFrame(rows)
     summary=active.groupby(["Currency","Side"],as_index=False).agg(Positions=("Position ID","count"),Balance=("Balance","sum"))

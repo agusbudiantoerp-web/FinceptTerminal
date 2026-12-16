@@ -36,7 +36,7 @@ def analyze_bank_fees(accounts: pd.DataFrame, schedules: pd.DataFrame, charges: 
         raise ValueError("Account, fee schedule and charge IDs must be unique.")
     if not s["Account ID"].isin(a["Account ID"]).all() or not c["Account ID"].isin(a["Account ID"]).all():
         raise ValueError("Fee schedule or charge references an unknown account.")
-    account_map = a.set_index("Account ID")[["Entity", "Currency", "Bank"]]
+    account_map = a.set_index("Account ID")[["Entity", "Bank"]]
     for frame, label in [(s, "Fee schedules"), (c, "Charges")]:
         mapped = frame["Account ID"].map(account_map["Currency"])
         if not mapped.eq(frame["Currency"]).all():
