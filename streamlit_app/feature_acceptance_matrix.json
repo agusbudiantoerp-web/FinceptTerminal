@@ -47,16 +47,22 @@
     {
       "id": "crypto_center",
       "group": "markets",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_market_feed_engine.py",
+        "streamlit_app/tests/test_crypto_trading_validation.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "crypto_trading",
       "group": "trading",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_trading_desk_paper_ledger.py",
+        "streamlit_app/tests/test_crypto_trading_validation.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "equity_trading",
