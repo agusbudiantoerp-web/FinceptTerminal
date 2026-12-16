@@ -4,7 +4,7 @@ import unittest
 
 import pandas as pd
 
-from excel_workbench import _join_quality_summary, _merge_sheets
+from excel_workbench import _join_quality_summary, _merge_sheets, _validate_join_output
 
 
 class ExcelJoinControlTests(unittest.TestCase):
@@ -74,6 +74,7 @@ class ExcelManyToManyReconciliationTests(unittest.TestCase):
             pd.DataFrame({"Key": ["B"]}),
             "Key", "Key", "outer", "many_to_many",
         )
+        result["_merge"] = result["_merge"].astype(object)
         result.loc[0, "_merge"] = "unexpected"
         with self.assertRaisesRegex(ValueError, "counts do not equal"):
             _validate_join_output(result, ["Key"])

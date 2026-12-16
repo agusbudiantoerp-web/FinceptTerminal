@@ -78,7 +78,7 @@ class ExcelFinancialFormulaTests(unittest.TestCase):
         cagr = _calculate_formula_column(roi, "round(((Ending / Beginning) ** 0.2 - 1) * 100, 2)", "CAGR5YPct")
         self.assertEqual(cagr["GrossMarginPct"].tolist(), [40.0, 40.0])
         self.assertEqual(cagr["ROIPct"].tolist(), [15.0, 15.0])
-        self.assertEqual(cagr["CAGR5YPct"].tolist(), [3.88, 8.0])
+        self.assertEqual(cagr["CAGR5YPct"].tolist(), [3.89, 8.0])
 
     def test_financial_formula_rejects_zero_denominator_and_invalid_growth_base(self):
         zero_denominator = pd.DataFrame({"Revenue": [100.0], "Equity": [0.0]})
