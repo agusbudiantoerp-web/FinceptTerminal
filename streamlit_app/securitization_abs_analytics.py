@@ -160,9 +160,9 @@ def run_abs_waterfall(assets: pd.DataFrame, tranches: pd.DataFrame, years: int =
         # Reserve is a separate enhancement account; no double-counted pool asset.
         pool_end = gross_pool_end
         debt_end = float(tranche_bal.sum())
-        _finite([reserve, debt_end, pool_end, subordination, credit_enhancement, equity_excess], "ABS waterfall outputs")
         subordination = max(0.0, debt_end - tranche_bal[0]) / pool_end if pool_end > 0 else 0.0
         credit_enhancement = min(1.0, subordination + reserve / pool_end) if pool_end > 0 else 0.0
+        _finite([reserve, debt_end, pool_end, subordination, credit_enhancement, equity_excess], "ABS waterfall outputs")
         for i, row in t.iterrows():
             tranche_rows.append({
                 "year": year, "tranche": row.tranche,

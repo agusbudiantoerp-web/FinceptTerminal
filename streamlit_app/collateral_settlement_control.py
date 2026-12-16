@@ -248,6 +248,10 @@ def analyze_settlement_receipt_liquidity(obligations: pd.DataFrame,
     df = df.sort_values(["Entity", "Currency", "Event Timestamp", "Priority", "Obligation ID"],
                         kind="stable").reset_index(drop=True)
     df = df.merge(cash, on=["Entity", "Currency"], how="left", validate="many_to_one")
+    # Re-apply event ordering after merge: pandas merge is not required to preserve
+    # the prior row order, and the intraday cumulative cash path depends on it.
+    df = df.sort_values(["Entity", "Currency", "Event Timestamp", "Priority", "Obligation ID"],
+                        kind="stable").reset_index(drop=True)
     df["Closing Cash"] = df["Opening Cash"] + df.groupby(["Entity", "Currency"])["Cash Impact"].cumsum()
     df["Funding Shortfall"] = (-df["Closing Cash"]).clip(lower=0.0)
     df["Cash Event Type"] = np.select(
