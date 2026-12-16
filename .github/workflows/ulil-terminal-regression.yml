@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - "streamlit_app/**"
+      - "tests/**"
       - "requirements.txt"
       - ".github/workflows/ulil-terminal-regression.yml"
   workflow_dispatch:
