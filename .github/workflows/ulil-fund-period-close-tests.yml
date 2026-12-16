@@ -20,5 +20,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install --upgrade pip pandas numpy streamlit
+      - run: python -m pip install --upgrade pip pandas numpy streamlit pytest
       - run: PYTHONPATH=streamlit_app pytest -q tests/test_fund_period_close.py

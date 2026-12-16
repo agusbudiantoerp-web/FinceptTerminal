@@ -71,8 +71,8 @@ def test_settlement_rejects_unknown_cash_account():
 
 def test_accrual_journal_rejects_overflowed_base_amount():
     a = accruals().copy()
-    a.loc[0, "Foreign Amount"] = 1e308
-    a.loc[0, "Booking FX to Base"] = 1e308
+    a["Foreign Amount"] = pd.Series([1e308], index=a.index, dtype=float)
+    a["Booking FX to Base"] = pd.Series([1e308], index=a.index, dtype=float)
     import pytest
     with pytest.raises(ValueError, match="overflowed"):
         build_accrual_journal(a, "USD")
