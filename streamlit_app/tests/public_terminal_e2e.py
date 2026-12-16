@@ -56,27 +56,40 @@ def main():
         if initial != "Advanced Market Monitor":
             raise AssertionError(f"Unexpected initial workspace: {initial!r}")
 
+        checked_workspaces = []
         try:
-            group_picker.click()
-            app_frame.get_by_role("option", name="Research & Intelligence", exact=True).click()
-            expect(workspace_picker).to_have_value("News & Market Intelligence", timeout=TIMEOUT_MS)
-            workspace_picker.click()
-            app_frame.get_by_role("option", name="Equity Research", exact=True).click()
-            expect(workspace_picker).to_have_value("Equity Research", timeout=TIMEOUT_MS)
-            page.wait_for_timeout(1800)
+            # Exercise several independently routed feature areas through the real
+            # Streamlit navigation widgets. Each change causes a server rerun.
+            scenarios = [
+                ("Research & Intelligence", "Equity Research"),
+                ("AI & Quant Research", "Quant Research"),
+                ("Portfolio & Risk", "Portfolio Analytics"),
+                ("Crypto & Digital Assets", "Crypto & Digital Assets"),
+                ("Data & Workspace", "Data Mapping Studio"),
+            ]
+            for group_name, workspace_name in scenarios:
+                if group_picker.input_value() != group_name:
+                    group_picker.click()
+                    app_frame.get_by_role("option", name=group_name, exact=True).click()
+                    expect(group_picker).to_have_value(group_name, timeout=TIMEOUT_MS)
+                workspace_picker.click()
+                app_frame.get_by_role("option", name=workspace_name, exact=True).click()
+                expect(workspace_picker).to_have_value(workspace_name, timeout=TIMEOUT_MS)
+                page.wait_for_timeout(1400)
 
-            body = root.inner_text()
-            if "Workspace route is not registered." in body:
-                raise AssertionError("Selected workspace fell through to the unregistered route handler")
-            if app_frame.locator('[data-testid="stException"]').count():
-                raise AssertionError("Streamlit rendered an uncaught exception on Equity Research")
-            if re.search(r"ModuleNotFoundError|ImportError|KeyError:", body):
-                raise AssertionError("Public app exposed a Python import/runtime error")
+                body = root.inner_text()
+                if "Workspace route is not registered." in body:
+                    raise AssertionError(f"{workspace_name} fell through to the unregistered route handler")
+                if app_frame.locator('[data-testid="stException"]').count():
+                    raise AssertionError(f"Streamlit rendered an uncaught exception on {workspace_name}")
+                if re.search(r"ModuleNotFoundError|ImportError|KeyError:", body):
+                    raise AssertionError(f"Public app exposed a Python import/runtime error on {workspace_name}")
+                checked_workspaces.append(workspace_name)
 
             print(
                 f"PASS public HTTP {response.status}; app shell in {app_frame.url}; "
-                f"group navigation; workspace selection; no uncaught Streamlit exception. "
-                f"Initial={initial}; final=Equity Research"
+                f"five real workspace routes interacted without uncaught Streamlit exceptions. "
+                f"Initial={initial}; checked={checked_workspaces}"
             )
         finally:
             # Preserve browser evidence even when an interaction assertion fails.
