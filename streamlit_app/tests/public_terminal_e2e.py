@@ -47,9 +47,17 @@ def read_open_options(frame, picker) -> list[str]:
     virtualize option nodes between per-element calls, leaving stale nth()
     locators that wait until the full browser timeout.
     """
-    picker.click()
     options_locator = frame.get_by_role("option")
-    expect(options_locator.first).to_be_visible(timeout=TIMEOUT_MS)
+    # Streamlit's selectbox can be below the fold or retain focus after a
+    # rerun. A click is normally sufficient; use the keyboard fallback when
+    # the menu did not open instead of waiting for the full E2E timeout.
+    picker.scroll_into_view_if_needed()
+    picker.click()
+    try:
+        expect(options_locator.first).to_be_visible(timeout=min(TIMEOUT_MS, 10000))
+    except Exception:
+        picker.press("ArrowDown")
+        expect(options_locator.first).to_be_visible(timeout=min(TIMEOUT_MS, 20000))
     # Streamlit virtualizes long selectbox menus. A single DOM snapshot only
     # returns the currently rendered window, so walk the listbox to its bottom
     # and accumulate each rendered option before closing the menu.
