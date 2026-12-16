@@ -65,7 +65,7 @@ def calculate_active_return_diagnostics(portfolio_returns, benchmark_returns, an
     if portfolio.ndim != 1 or benchmark.ndim != 1 or len(portfolio) != len(benchmark):
         raise ValueError("Portfolio and benchmark returns must be one-dimensional and equally sized.")
     if len(portfolio) < 30:
-        raise ValueError("At least 30 aligned daily return observations are required.")
+        raise ValueError("at least 30 aligned daily return observations are required.")
     if not np.isfinite(portfolio).all() or not np.isfinite(benchmark).all():
         raise ValueError("Returns must contain only finite values.")
     if (portfolio <= -1).any() or (benchmark <= -1).any():

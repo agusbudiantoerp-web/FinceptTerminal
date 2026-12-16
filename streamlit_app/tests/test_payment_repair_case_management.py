@@ -22,7 +22,7 @@ def test_valid_maker_checker_approval_marks_ready_for_controlled_handling():
     out = analyze_payment_repair_cases([case("APPROVED")], events, as_of="2026-01-01T03:00:00Z")
     # Approved is a valid gate but not yet marked ready; a separate transition is required.
     assert bool(out["cases"].iloc[0]["Approval Controls Passed"]) is True
-    assert out["cases"].iloc[0]["Actionable"] is False
+    assert bool(out["cases"].iloc[0]["Actionable"]) is False
 
 
 def test_approval_by_same_actor_is_blocked():

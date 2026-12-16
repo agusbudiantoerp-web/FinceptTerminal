@@ -144,8 +144,8 @@ def build_consolidated_cash_forecast(forecast: pd.DataFrame, fx_rates: pd.DataFr
         raise ValueError("FX shocks must have one finite shock per currency.")
     if not np.isfinite(shocks["FX Shock %"].to_numpy(dtype=float)).all() or (shocks["FX Shock %"] < -100).any() or (shocks["FX Shock %"] > 500).any():
         raise ValueError("FX shocks must be between -100% and +500%.")
-    if set(shocks["Currency"]) != currencies:
-        raise ValueError("FX shocks must cover exactly the forecast currencies.")
+    if set(shocks["Currency"]) != required_currencies:
+        raise ValueError("FX shocks must cover exactly the forecast currencies and base currency.")
     if not np.isclose(float(shocks.loc[shocks["Currency"].eq(base), "FX Shock %"].iloc[0]), 0.0):
         raise ValueError("Base currency FX shock must be 0%.")
     fx = fx.merge(shocks, on="Currency", how="inner", validate="one_to_one")

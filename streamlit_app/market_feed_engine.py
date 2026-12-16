@@ -187,15 +187,15 @@ def compare_provider_quotes(
     frame = pd.DataFrame(rows)
     median = float(frame["Last"].median())
     stamps = pd.to_datetime(frame["Timestamp UTC"], utc=True)
-    skew = float((stamps.max() - stamps.min()).total_seconds()) if len(stamps) > 1 else 0.0
+    reference_stamp = stamps.median()
     frame["Consensus Median"] = median
     frame["Divergence (bps)"] = (frame["Last"] / median - 1.0) * 10000 if median else np.nan
-    frame["Timestamp Skew (sec)"] = skew
+    frame["Timestamp Skew (sec)"] = (stamps - reference_stamp).abs().dt.total_seconds()
     def quality(row):
         flags = []
         if abs(float(row["Divergence (bps)"])) > price_tolerance_bps:
             flags.append("PRICE_DIVERGENCE")
-        if skew > max_timestamp_skew_seconds:
+        if float(row["Timestamp Skew (sec)"]) > max_timestamp_skew_seconds:
             flags.append("TIMESTAMP_SKEW")
         if row["Status"] == "STALE":
             flags.append("STALE")
