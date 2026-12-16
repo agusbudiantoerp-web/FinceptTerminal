@@ -28,6 +28,13 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Resolve latest branch commit expected in Streamlit Cloud
+        id: deploy-target
+        run: |
+          expected_sha="$(git ls-remote origin "refs/heads/streamlit-web-terminal" | awk '{print $1}')"
+          test "${#expected_sha}" -eq 40
+          echo "sha=$expected_sha" >> "$GITHUB_OUTPUT"
+
       - name: Install browser test dependencies
         run: |
           python -m pip install --upgrade pip
@@ -37,7 +44,9 @@ jobs:
       - name: Verify public Streamlit deployment and workspace interactions
         env:
           ULIL_TERMINAL_URL: https://ulilabsyorterminal.streamlit.app/
-          E2E_TIMEOUT_MS: "180000"\n          EXPECTED_BUILD_SHA: ${{ github.sha }}\n          DEPLOYMENT_WAIT_SECONDS: "240"
+          E2E_TIMEOUT_MS: "180000"
+          EXPECTED_BUILD_SHA: ${{ steps.deploy-target.outputs.sha }}
+          DEPLOYMENT_WAIT_SECONDS: "240"
         run: |
           python streamlit_app/tests/public_terminal_e2e.py
 
