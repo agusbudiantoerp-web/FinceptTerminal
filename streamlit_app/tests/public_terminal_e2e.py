@@ -153,12 +153,26 @@ def main():
                 workspace_to_group[workspace_name] = group_name
 
         missing_workspaces = sorted(set(workspace_features) - set(workspace_to_group))
-        if missing_workspaces:
-            raise AssertionError(f"48-feature route map contains workspaces absent from the public app: {missing_workspaces}")
+        evidence["workspace_options_seen"] = sorted(workspace_to_group)
+        evidence["missing_workspaces"] = missing_workspaces
 
         checked_routes = []
         checked_features = set()
         try:
+            # A stale deployment can legitimately expose an older menu. Report the
+            # deployment SHA as the primary failure instead of misclassifying old
+            # menu labels as missing routes in the current branch.
+            if not evidence["deployment_sha_match"]:
+                raise AssertionError(evidence.get(
+                    "deployment_error",
+                    f"Public deployment SHA {deployed_sha or 'missing'} does not match expected {expected_sha}.",
+                ))
+            if missing_workspaces:
+                raise AssertionError(
+                    "Public app menu does not expose all route labels in the checked-out branch: "
+                    f"{missing_workspaces}"
+                )
+
             # Visit every unique workspace referenced by the 48-feature audit map.
             # Shared workspaces are exercised once and linked to each feature ID.
             for workspace_name, feature_ids in workspace_features.items():
@@ -207,6 +221,11 @@ def main():
                     "deployment_error",
                     f"Public deployment SHA {deployed_sha or 'missing'} does not match expected {expected_sha}.",
                 ))
+        except Exception as exc:
+            evidence["failures"].append(str(exc))
+            evidence["console_errors"] = console_errors[-50:]
+            evidence["failed_requests"] = failed_requests[-50:]
+            raise
         finally:
             EVIDENCE_PATH.write_text(json.dumps(evidence, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             page.screenshot(path="ulil-terminal-public-e2e.png", full_page=True)
