@@ -239,7 +239,7 @@
     {
       "name": "Data Sources",
       "category": "Tools",
-      "scope": "Provider registry for public and credentialed market/news/LLM/macro APIs; on-demand connectivity diagnostics with latency, latest-result and session-scoped per-provider check counts, pass rate, median latency and HEALTHY/DEGRADED/UNAVAILABLE grading, plus session audit export; CSV market-data quality profiler for timestamp/price validity, duplicates, gaps, OHLC consistency, return outliers and annotated CSV export; credentials remain in Streamlit secrets/environment",
+      "scope": "Expanded live connector registry with Yahoo Finance, GDELT, Google News RSS, Groq, Google Gemini, FRED, FMP and Alpha Vantage probes; secret references via Streamlit Secrets/environment, redacted diagnostics, session health history and uploaded market-data quality profiling. Provider reachability does not establish licensed data entitlement, completeness, exchange-grade uptime or persistent credential vaulting.",
       "status": "partial"
     },
     {

@@ -26,6 +26,24 @@ class ConnectorDiagnosticSecurityTests(unittest.TestCase):
         self.assertIn("HTTP 429", message)
         self.assertNotIn("rate limit", message)
 
+    def test_gemini_probe_uses_secret_parameter_and_never_returns_it(self):
+        from unittest.mock import Mock, patch
+        from data_sources import probe_gemini
+
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {"models": [{"name": "models/gemini-test"}]}
+        with patch("data_sources.requests.get", return_value=response) as get:
+            detail = probe_gemini("private-gemini-key")
+        self.assertEqual(get.call_args.kwargs["params"]["key"], "private-gemini-key")
+        self.assertNotIn("private-gemini-key", detail)
+        self.assertIn("1 model entries", detail)
+
+    def test_gemini_probe_rejects_missing_key(self):
+        from data_sources import probe_gemini
+        with self.assertRaisesRegex(ValueError, "GEMINI_API_KEY"):
+            probe_gemini("")
+
 
 class ConnectorHealthSummaryTests(unittest.TestCase):
     def test_health_summary_uses_latest_result_and_observed_history(self):

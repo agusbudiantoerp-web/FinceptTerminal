@@ -159,6 +159,23 @@ def safe_connector_error(exc: Exception) -> str:
     suffix = f" (HTTP {status_code})" if status_code is not None else ""
     return f"{type(exc).__name__}: provider check failed{suffix}; details redacted."
 
+def probe_gemini(api_key: str) -> str:
+    """Verify Gemini API-key access without logging the key or response body."""
+    key = str(api_key or "").strip()
+    if not key:
+        raise ValueError("GEMINI_API_KEY is not configured.")
+    response = requests.get(
+        "https://generativelanguage.googleapis.com/v1beta/models",
+        params={"key": key, "pageSize": 1},
+        timeout=15,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    models = payload.get("models", []) if isinstance(payload, dict) else []
+    if not isinstance(models, list):
+        raise RuntimeError("Gemini returned an unexpected model catalogue.")
+    return f"HTTP {response.status_code}; {len(models)} model entries in probe response; credentials hidden"
+
 def data_sources_page() -> None:
     import pandas as pd
     from io import BytesIO
@@ -170,6 +187,7 @@ def data_sources_page() -> None:
         ("GDELT","Global news and event discovery","No API key required"),
         ("Google News RSS","Headline discovery feeds","No API key required"),
         ("Groq","LLM research and agent workflows","GROQ_API_KEY"),
+        ("Google Gemini","LLM research and agent workflows","GEMINI_API_KEY"),
         ("FRED","US macroeconomic time series","FRED_API_KEY"),
         ("Financial Modeling Prep","Fundamentals and market data, subject to license","FMP_API_KEY"),
         ("Alpha Vantage","Market and indicator APIs, subject to quotas","ALPHA_VANTAGE_API_KEY"),
@@ -202,11 +220,13 @@ def data_sources_page() -> None:
                     if "<rss" not in response.text[:1000].lower(): raise RuntimeError("Unexpected RSS response.")
                     detail=f"HTTP {response.status_code}; {len(response.content)} bytes"
                 else:
-                    key_name={"Groq":"GROQ_API_KEY","FRED":"FRED_API_KEY","Financial Modeling Prep":"FMP_API_KEY","Alpha Vantage":"ALPHA_VANTAGE_API_KEY"}[provider]
+                    key_name={"Groq":"GROQ_API_KEY","Google Gemini":"GEMINI_API_KEY","FRED":"FRED_API_KEY","Financial Modeling Prep":"FMP_API_KEY","Alpha Vantage":"ALPHA_VANTAGE_API_KEY"}[provider]
                     key=_secret(key_name)
                     if not key: raise RuntimeError(f"{key_name} is not configured.")
                     if provider=="Groq":
                         response=requests.get("https://api.groq.com/openai/v1/models",headers={"Authorization":f"Bearer {key}"},timeout=15)
+                    elif provider=="Google Gemini":
+                        detail=probe_gemini(key)
                     elif provider=="FRED":
                         response=requests.get("https://api.stlouisfed.org/fred/series",params={"api_key":key,"file_type":"json","limit":1},timeout=15)
                     elif provider=="Financial Modeling Prep":
