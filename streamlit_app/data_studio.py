@@ -324,24 +324,26 @@ def data_mapping_page():
         from core_workflow_handoff import publish_dataset_handoff
         h1, h2 = st.columns(2)
         with h1:
-            if st.button("SEND MAPPED DATASET TO EXCEL WORKBENCH", key="mapping_send_excel"):
+            if st.button("SEND MAPPED DATASET TO EXCEL WORKBENCH", key="mapping_send_excel", disabled=not issues_frame.empty or not schema_issues.empty):
                 try:
                     publish_dataset_handoff(st.session_state, mapped, source_label, ("excel",),
                                             {"workflow": "Data Mapping", "target_schema": target_schema_name,
                                              "source_fingerprint": result.get("source_fingerprint", ""),
                                              "mapping_fingerprint": result.get("mapping_fingerprint", ""),
-                                             "output_fingerprint": result.get("output_fingerprint", "")})
+                                             "output_fingerprint": result.get("output_fingerprint", ""),
+                                             "upstream_mcp": st.session_state.get("mapping_handoff_provenance")})
                     st.success("Validated dataset handed to Excel Workbench. Open Excel to continue editing.")
                 except ValueError as exc:
                     st.error(str(exc))
         with h2:
-            if st.button("SEND MAPPED DATASET TO REPORT BUILDER", key="mapping_send_report"):
+            if st.button("SEND MAPPED DATASET TO REPORT BUILDER", key="mapping_send_report", disabled=not issues_frame.empty or not schema_issues.empty):
                 try:
                     publish_dataset_handoff(st.session_state, mapped, source_label, ("report",),
                                             {"workflow": "Data Mapping", "target_schema": target_schema_name,
                                              "source_fingerprint": result.get("source_fingerprint", ""),
                                              "mapping_fingerprint": result.get("mapping_fingerprint", ""),
-                                             "output_fingerprint": result.get("output_fingerprint", "")})
+                                             "output_fingerprint": result.get("output_fingerprint", ""),
+                                             "upstream_mcp": st.session_state.get("mapping_handoff_provenance")})
                     st.success("Validated dataset handed to Report Builder. Open Report Builder to create Markdown, HTML and PDF outputs.")
                 except ValueError as exc:
                     st.error(str(exc))

@@ -51,3 +51,29 @@ def test_tool_arguments_reject_non_json_values_even_when_schema_is_open():
 
     with pytest.raises(ValueError, match="non-JSON"):
         _validate_tool_arguments({"payload": object()}, {"type": "object"})
+
+
+def test_mcp_result_requires_structured_content_and_blocks_errors():
+    from mcp_servers import _validate_mcp_tool_result
+    with pytest.raises(ValueError, match="structuredContent"):
+        _validate_mcp_tool_result({"content": [{"type": "text", "text": "{}"}]})
+    with pytest.raises(ValueError, match="isError"):
+        _validate_mcp_tool_result({"isError": True, "structuredContent": {"price": 1}})
+
+
+def test_mcp_result_checks_advertised_output_schema_and_fingerprint():
+    from mcp_servers import _validate_mcp_tool_result
+    schema = {"type": "object", "required": ["price"], "properties": {"price": {"type": "number", "minimum": 0}}}
+    valid = _validate_mcp_tool_result({"structuredContent": {"price": 12.5}}, schema)
+    assert valid["schema_status"] == "passed"
+    assert len(valid["result_sha256"]) == 64
+    with pytest.raises(ValueError, match="price"):
+        _validate_mcp_tool_result({"structuredContent": {"price": -1}}, schema)
+
+
+def test_mcp_result_rejects_non_finite_and_oversized_payloads():
+    from mcp_servers import _validate_mcp_tool_result
+    with pytest.raises(ValueError, match="non-finite"):
+        _validate_mcp_tool_result({"structuredContent": {"price": float("nan")}})
+    with pytest.raises(ValueError, match="2 MB"):
+        _validate_mcp_tool_result({"structuredContent": {"payload": "x" * 2_000_001}})

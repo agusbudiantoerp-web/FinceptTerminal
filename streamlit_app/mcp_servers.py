@@ -293,6 +293,95 @@ def _append_mcp_audit(audit, endpoint, tool_name, status, duration_ms, error="")
     return audit
 
 
+
+def _validate_mcp_tool_result(result: dict, output_schema: dict | None = None) -> dict:
+    """Validate MCP result envelope and structured payload before Data Mapping."""
+    if not isinstance(result, dict):
+        raise ValueError("MCP tool result must be a JSON object.")
+    if result.get("isError") is True:
+        raise ValueError("MCP tool returned isError=true; result cannot be used as evidence.")
+    try:
+        encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("MCP tool result contains non-finite or non-JSON values.") from exc
+    size = len(encoded.encode("utf-8"))
+    if size > 2_000_000:
+        raise ValueError("MCP result exceeds the 2 MB validation limit.")
+    structured = result.get("structuredContent")
+    if not isinstance(structured, (dict, list)):
+        raise ValueError("MCP result has no structuredContent object or array; unstructured text cannot be promoted as evidence.")
+    if isinstance(structured, list) and len(structured) > 10_000:
+        raise ValueError("MCP result exceeds the 10,000-row validation limit.")
+    schema_status = "structural_only"
+    if output_schema is not None:
+        if not isinstance(output_schema, dict):
+            raise ValueError("MCP outputSchema is malformed.")
+        expected = output_schema.get("type", "object")
+        if expected == "object" and isinstance(structured, dict):
+            _validate_tool_arguments(structured, output_schema)
+        elif expected == "array" and isinstance(structured, list):
+            item_schema = output_schema.get("items")
+            if not isinstance(item_schema, dict):
+                raise ValueError("MCP array outputSchema must define item constraints.")
+            for index, item in enumerate(structured):
+                _validate_schema_value(item, item_schema, f"structuredContent[{index}]")
+        else:
+            raise ValueError("MCP structuredContent does not match advertised outputSchema.")
+        schema_status = "passed"
+    return {
+        "schema_status": schema_status,
+        "result_sha256": __import__("hashlib").sha256(encoded.encode("utf-8")).hexdigest(),
+        "result_bytes": size,
+        "row_count": len(structured) if isinstance(structured, list) else 1,
+    }
+
+
+def _validate_schema_value(value, rule, path):
+    if not isinstance(rule, dict):
+        raise ValueError(f"Invalid output schema at {path}.")
+    kind = rule.get("type")
+    checks = {
+        "object": lambda v: isinstance(v, dict),
+        "array": lambda v: isinstance(v, list),
+        "string": lambda v: isinstance(v, str),
+        "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+        "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v),
+        "boolean": lambda v: isinstance(v, bool),
+        "null": lambda v: v is None,
+    }
+    if kind in checks and not checks[kind](value):
+        raise ValueError(f"{path} must be {kind}.")
+    if "enum" in rule and value not in rule["enum"]:
+        raise ValueError(f"{path} must match advertised enum.")
+    if isinstance(value, dict):
+        properties, required = rule.get("properties", {}), rule.get("required", [])
+        if not isinstance(properties, dict) or not isinstance(required, list):
+            raise ValueError(f"{path} has malformed object constraints.")
+        missing = [key for key in required if key not in value]
+        if missing:
+            raise ValueError(f"{path} is missing required fields: " + ", ".join(missing))
+        if rule.get("additionalProperties") is False and set(value) - set(properties):
+            raise ValueError(f"{path} contains fields not allowed by outputSchema.")
+        for key, item in value.items():
+            if key in properties:
+                _validate_schema_value(item, properties[key], f"{path}.{key}")
+    if isinstance(value, list):
+        if "maxItems" in rule and len(value) > rule["maxItems"]:
+            raise ValueError(f"{path} exceeds outputSchema maxItems.")
+        if "minItems" in rule and len(value) < rule["minItems"]:
+            raise ValueError(f"{path} is below outputSchema minItems.")
+        if isinstance(rule.get("items"), dict):
+            for index, item in enumerate(value):
+                _validate_schema_value(item, rule["items"], f"{path}[{index}]")
+    if isinstance(value, str) and "maxLength" in rule and len(value) > rule["maxLength"]:
+        raise ValueError(f"{path} exceeds outputSchema maxLength.")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in rule and value < rule["minimum"]:
+            raise ValueError(f"{path} is below outputSchema minimum.")
+        if "maximum" in rule and value > rule["maximum"]:
+            raise ValueError(f"{path} exceeds outputSchema maximum.")
+
+
 def _mcp_result_to_frame(result: dict) -> pd.DataFrame:
     """Normalize a bounded, user-selected MCP result for the Data Mapping review queue."""
     if not isinstance(result, dict):
@@ -447,11 +536,27 @@ def mcp_servers_page() -> None:
                 st.json(st.session_state["ulil_mcp_last_tool_result"])
             if st.button("SEND MCP RESULT TO DATA MAPPING REVIEW", key="mcp_result_to_mapping"):
                 try:
-                    frame = _mcp_result_to_frame(st.session_state["ulil_mcp_last_tool_result"])
-                    st.session_state["mapping_handoff_frame"] = frame
+                    result = st.session_state["ulil_mcp_last_tool_result"]
+                    result_validation = _validate_mcp_tool_result(result, selected.get("outputSchema"))
+                    frame = _mcp_result_to_frame(result)
+                    st.session_state["mapping_handoff_frame"] = frame.copy(deep=True)
                     st.session_state["mapping_handoff_label"] = f"MCP · {selected_name}"
-                    st.success(f"Prepared {len(frame):,} row(s) and {len(frame.columns)} field(s). Open Data Mapping to review and validate before use.")
+                    st.session_state["mapping_handoff_provenance"] = {
+                        "source_type": "remote_mcp", "endpoint": endpoint,
+                        "tool_name": selected_name, "result_sha256": result_validation["result_sha256"],
+                        "result_bytes": result_validation["result_bytes"],
+                        "result_rows": result_validation["row_count"],
+                        "output_schema_status": result_validation["schema_status"],
+                        "human_mapping_review_required": True,
+                    }
+                    st.success(
+                        f"Structural validation passed ({result_validation['schema_status']}). "
+                        f"Prepared {len(frame):,} row(s) × {len(frame.columns)} field(s). "
+                        "Data Mapping schema and row diagnostics must pass before Agent Workbench can use it."
+                    )
                 except (ValueError, TypeError) as exc:
+                    st.session_state.pop("mapping_handoff_frame", None)
+                    st.session_state.pop("mapping_handoff_provenance", None)
                     st.error(f"MCP result handoff blocked: {exc}")
     audit = st.session_state.get("ulil_mcp_audit", [])
     if audit:
