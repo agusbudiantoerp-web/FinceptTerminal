@@ -37,7 +37,7 @@ jobs:
       - name: Verify public Streamlit deployment and workspace interactions
         env:
           ULIL_TERMINAL_URL: https://ulilabsyorterminal.streamlit.app/
-          E2E_TIMEOUT_MS: "90000"
+          E2E_TIMEOUT_MS: "180000"\n          EXPECTED_BUILD_SHA: ${{ github.sha }}\n          DEPLOYMENT_WAIT_SECONDS: "240"
         run: |
           python streamlit_app/tests/public_terminal_e2e.py
 
