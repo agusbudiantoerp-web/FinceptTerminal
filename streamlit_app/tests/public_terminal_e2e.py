@@ -176,7 +176,10 @@ def main():
         expect(root.get_by_text("ULIL FINANCIAL INTELLIGENCE TERMINAL", exact=True)).to_be_visible(timeout=TIMEOUT_MS)
         expect(root.get_by_text("WORKSPACE NAVIGATION", exact=True)).to_be_visible(timeout=TIMEOUT_MS)
         group_picker = app_frame.get_by_role("combobox", name="MODULE GROUP")
-        workspace_picker = app_frame.get_by_role("combobox", name="SELECT WORKSPACE")
+        # Streamlit can temporarily retain a previous combobox during reruns.
+        # Use the last rendered SELECT WORKSPACE control to avoid strict-mode
+        # failures when the DOM briefly contains both old and current inputs.
+        workspace_picker = app_frame.get_by_role("combobox", name="SELECT WORKSPACE").last
         expect(group_picker).to_be_visible(timeout=TIMEOUT_MS)
         expect(workspace_picker).to_be_visible(timeout=TIMEOUT_MS)
 
