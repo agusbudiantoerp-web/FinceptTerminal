@@ -1321,8 +1321,21 @@ def runtime_build_sha() -> str:
             return candidate
     except (OSError, subprocess.SubprocessError):
         pass
-    fallback = os.environ.get("GITHUB_SHA", "").strip().lower()
-    return fallback if len(fallback) == 40 else "unknown"
+    # Streamlit Community Cloud may not retain the .git directory. Accept
+    # common platform/CI commit variables, plus an explicit deployment secret.
+    for variable in (
+        "ULIL_BUILD_SHA",
+        "GIT_COMMIT_SHA",
+        "GIT_COMMIT",
+        "SOURCE_COMMIT",
+        "SOURCE_VERSION",
+        "COMMIT_SHA",
+        "GITHUB_SHA",
+    ):
+        fallback = os.environ.get(variable, "").strip().lower()
+        if len(fallback) == 40 and all(c in "0123456789abcdef" for c in fallback):
+            return fallback
+    return "unknown"
 
 
 def main():
