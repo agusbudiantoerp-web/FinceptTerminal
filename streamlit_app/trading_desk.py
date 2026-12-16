@@ -7,6 +7,7 @@ import os
 import sqlite3
 import uuid
 from pathlib import Path
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import requests
@@ -60,34 +61,106 @@ def clear_paper_orders() -> int:
 
 
 @st.cache_data(ttl=20, show_spinner=False)
+def _binance_number(value, label: str, *, allow_zero: bool = True) -> float:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"Binance {label} must be numeric, not boolean.")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"Binance {label} must be numeric.") from exc
+    if not math.isfinite(number) or (number < 0 if allow_zero else number <= 0):
+        qualifier = "non-negative" if allow_zero else "positive"
+        raise ValueError(f"Binance {label} must be finite and {qualifier}.")
+    return number
+
+
+def normalize_binance_crypto_snapshot(payload) -> pd.DataFrame:
+    """Normalize public Binance 24h ticker data; discard malformed instruments."""
+    if not isinstance(payload, list):
+        raise ValueError("Binance ticker response must be a list.")
+    rows = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        symbol = str(item.get("symbol", "")).strip().upper()
+        if not symbol.endswith("USDT") or not symbol[:-4].isalnum():
+            continue
+        try:
+            last = _binance_number(item.get("lastPrice"), "last price", allow_zero=False)
+            change = _binance_number(item.get("priceChangePercent", 0), "24h change")
+            high = _binance_number(item.get("highPrice"), "24h high", allow_zero=False)
+            low = _binance_number(item.get("lowPrice"), "24h low", allow_zero=False)
+            volume = _binance_number(item.get("volume", 0), "base volume")
+            quote_volume = _binance_number(item.get("quoteVolume", 0), "quote volume")
+            trades_raw = item.get("count", 0)
+            if isinstance(trades_raw, (bool, np.bool_)) or int(trades_raw) != float(trades_raw) or int(trades_raw) < 0:
+                continue
+            if high < low or not low <= last <= high:
+                continue
+            rows.append({
+                "Symbol": symbol, "Last": last, "Change 24h %": change,
+                "High 24h": high, "Low 24h": low, "Base volume": volume,
+                "Quote volume USDT": quote_volume, "Trades": int(trades_raw),
+            })
+        except (TypeError, ValueError, OverflowError):
+            continue
+    if not rows:
+        raise ValueError("Binance returned no valid USDT crypto ticker rows.")
+    return pd.DataFrame(rows).sort_values("Quote volume USDT", ascending=False).reset_index(drop=True)
+
+
+def normalize_binance_order_book(payload, limit: int = 20) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Validate depth levels and return bids descending and asks ascending."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit not in {5, 10, 20, 50, 100, 500, 1000}:
+        raise ValueError("Binance order-book limit must be one of 5, 10, 20, 50, 100, 500 or 1000.")
+    if not isinstance(payload, dict) or not isinstance(payload.get("bids"), list) or not isinstance(payload.get("asks"), list):
+        raise ValueError("Binance order-book response must contain bids and asks arrays.")
+    def levels(raw, label):
+        rows = []
+        for level in raw[:limit]:
+            if not isinstance(level, (list, tuple)) or len(level) < 2:
+                continue
+            try:
+                price = _binance_number(level[0], f"{label} price", allow_zero=False)
+                quantity = _binance_number(level[1], f"{label} quantity")
+            except ValueError:
+                continue
+            if quantity > 0:
+                rows.append({"Price": price, "Quantity": quantity})
+        frame = pd.DataFrame(rows, columns=["Price", "Quantity"])
+        return frame
+    bids, asks = levels(payload["bids"], "bid"), levels(payload["asks"], "ask")
+    if bids.empty or asks.empty:
+        raise ValueError("Binance order book has no valid bid or ask levels.")
+    bids = bids.sort_values("Price", ascending=False).head(limit).reset_index(drop=True)
+    asks = asks.sort_values("Price", ascending=True).head(limit).reset_index(drop=True)
+    if float(bids.iloc[0]["Price"]) > float(asks.iloc[0]["Price"]):
+        raise ValueError("Binance order book is crossed; reject inconsistent market depth.")
+    return bids, asks
+
+
 def crypto_market_snapshot() -> pd.DataFrame:
-    response = requests.get(f"{BINANCE}/api/v3/ticker/24hr", timeout=20)
+    response = requests.get(f"{BINANCE}/api/v3/ticker/24hr", timeout=20, allow_redirects=False)
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("Binance ticker redirects are blocked.")
     response.raise_for_status()
-    rows = [x for x in response.json() if str(x.get("symbol", "")).endswith("USDT")]
-    frame = pd.DataFrame([{
-        "Symbol": x.get("symbol"), "Last": float(x.get("lastPrice") or 0),
-        "Change 24h %": float(x.get("priceChangePercent") or 0),
-        "High 24h": float(x.get("highPrice") or 0),
-        "Low 24h": float(x.get("lowPrice") or 0),
-        "Base volume": float(x.get("volume") or 0),
-        "Quote volume USDT": float(x.get("quoteVolume") or 0),
-        "Trades": int(x.get("count") or 0),
-    } for x in rows])
-    return frame.sort_values("Quote volume USDT", ascending=False)
+    return normalize_binance_crypto_snapshot(response.json())
 
 
 @st.cache_data(ttl=10, show_spinner=False)
 def crypto_order_book(symbol: str, limit: int = 20) -> tuple[pd.DataFrame, pd.DataFrame]:
+    normalized = str(symbol).strip().upper()
+    if not normalized or len(normalized) > 24 or not normalized.isalnum():
+        raise ValueError("Crypto symbol must be a valid Binance alphanumeric pair.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit not in {5, 10, 20, 50, 100, 500, 1000}:
+        raise ValueError("Unsupported Binance order-book depth limit.")
     response = requests.get(f"{BINANCE}/api/v3/depth",
-                            params={"symbol": symbol, "limit": limit}, timeout=15)
+                            params={"symbol": normalized, "limit": limit}, timeout=15,
+                            allow_redirects=False)
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("Binance order-book redirects are blocked.")
     response.raise_for_status()
-    data = response.json()
-    bids = pd.DataFrame(data.get("bids", []), columns=["Price", "Quantity"])
-    asks = pd.DataFrame(data.get("asks", []), columns=["Price", "Quantity"])
-    for frame in (bids, asks):
-        for col in ["Price", "Quantity"]:
-            frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    return bids, asks
+    return normalize_binance_order_book(response.json(), limit)
 
 
 def _equity_quote(symbol: str) -> float | None:
@@ -103,6 +176,12 @@ def _paper_submit(asset_class: str, symbol: str, side: str, order_type: str,
                   quantity: float, reference: float, limit_price: float | None,
                   slippage_bps: float, stop_loss: float | None = None,
                   take_profit: float | None = None) -> dict:
+    numeric_inputs = {
+        "quantity": quantity, "reference price": reference, "slippage": slippage_bps,
+        "limit price": limit_price, "stop-loss": stop_loss, "take-profit": take_profit,
+    }
+    if any(isinstance(value, (bool, np.bool_)) for value in numeric_inputs.values() if value is not None):
+        raise ValueError("Paper order numeric inputs cannot be boolean.")
     quantity = float(quantity)
     reference = float(reference)
     slippage_bps = float(slippage_bps)
