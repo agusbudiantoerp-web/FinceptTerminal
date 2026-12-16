@@ -70,7 +70,7 @@ class ResearchReportBuilderTests(unittest.TestCase):
         import base64
         import re
         import zlib
-        pdf_streams = re.findall(rb"stream\\r?\\n(.*?)\\r?\\nendstream", artifacts["pdf"], re.S)
+        pdf_streams = re.findall(rb"stream\r?\n(.*?)\r?\nendstream", artifacts["pdf"], re.S)
         decoded_streams = []
         for stream in pdf_streams:
             try:
