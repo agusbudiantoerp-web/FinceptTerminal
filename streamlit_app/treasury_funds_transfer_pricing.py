@@ -45,10 +45,16 @@ def calculate_funds_transfer_pricing(curves: pd.DataFrame, positions: pd.DataFra
     if as_of.tzinfo is not None: as_of=as_of.tz_convert(None)
     if (p["Effective Date"]>as_of).any(): raise ValueError("Future-effective positions cannot be included.")
     p.loc[p["Maturity Date"]<as_of,"Status"]="MATURED"
-    merged=p.loc[p["Status"].eq("ACTIVE")].merge(c,on="Currency",how="left")
+    active=p.loc[p["Status"].eq("ACTIVE")].copy()
+    merged=active.merge(c,on="Currency",how="left")
     matched=merged["Min Tenor Days"].notna()&(merged["Tenor Days"]>=merged["Min Tenor Days"])&(merged["Tenor Days"]<merged["Max Tenor Days"])
-    if not matched.all(): raise ValueError("No unique FTP curve tenor match for active positions: "+", ".join(merged.loc[~matched,"Position ID"].astype(str)))
-    if merged["Position ID"].duplicated().any(): raise ValueError("Multiple FTP curve rows matched a position; resolve overlapping bands.")
+    matched_rows=merged.loc[matched].copy()
+    match_counts=matched_rows.groupby("Position ID")["Curve ID"].nunique()
+    unmatched=active.loc[~active["Position ID"].isin(match_counts.index),"Position ID"].astype(str).tolist()
+    multiple=match_counts[match_counts.ne(1)].index.astype(str).tolist()
+    if unmatched: raise ValueError("No unique FTP curve tenor match for active positions: "+", ".join(unmatched))
+    if multiple: raise ValueError("Multiple FTP curve rows matched a position; resolve overlapping bands: "+", ".join(multiple))
+    merged=matched_rows
     merged["FTP Rate (%)"]=merged[["Base Rate (%)"]+addons].sum(axis=1)
     merged["FTP Annual Amount"]=merged["Balance"]*merged["FTP Rate (%)"]/100
     merged["Customer Annual Amount"]=merged["Balance"]*merged["Customer Rate (%)"]/100

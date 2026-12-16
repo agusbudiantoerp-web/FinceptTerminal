@@ -37,6 +37,7 @@ def test_unavailable_action_is_not_used_and_currency_silos_preserved():
 
 def test_duplicate_scenarios_and_negative_resources_rejected():
     n, a = sample()
+    n.loc[1, "Currency"] = "USD"
     n.loc[1, "Scenario"] = "BASE"
     with pytest.raises(ValueError, match="unique"):
         build_contingency_funding_plan(n, a)

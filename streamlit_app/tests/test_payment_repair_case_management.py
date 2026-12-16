@@ -13,7 +13,7 @@ def event(eid, action, actor="maker1", role="OPS", evidence="EV-1", approval="")
 
 def test_sla_overdue_and_entity_currency_case_dimensions_are_reported():
     out = analyze_payment_repair_cases([case()], as_of="2026-01-01T05:00:00Z")["cases"].iloc[0]
-    assert out["SLA Overdue"] is True
+    assert bool(out["SLA Overdue"]) is True
     assert out["Entity"] == "ENT-A" and out["Currency"] == "USD"
 
 
@@ -21,21 +21,21 @@ def test_valid_maker_checker_approval_marks_ready_for_controlled_handling():
     events = [event("E1","INVESTIGATING"), event("E22","REPAIR_PROPOSED"), event("E333","PENDING_APPROVAL"), event("E4444","APPROVED","checker2","CHECKER","APPROVAL-EVIDENCE")]
     out = analyze_payment_repair_cases([case("APPROVED")], events, as_of="2026-01-01T03:00:00Z")
     # Approved is a valid gate but not yet marked ready; a separate transition is required.
-    assert out["cases"].iloc[0]["Approval Controls Passed"] is True
+    assert bool(out["cases"].iloc[0]["Approval Controls Passed"]) is True
     assert out["cases"].iloc[0]["Actionable"] is False
 
 
 def test_approval_by_same_actor_is_blocked():
     events = [event("E1","INVESTIGATING"), event("E22","REPAIR_PROPOSED"), event("E333","PENDING_APPROVAL"), event("E4444","APPROVED","maker1","CHECKER","APPROVAL-EVIDENCE")]
     out = analyze_payment_repair_cases([case("PENDING_APPROVAL")], events, as_of="2026-01-01T03:00:00Z")
-    assert out["cases"].iloc[0]["Approval Controls Passed"] is False
+    assert bool(out["cases"].iloc[0]["Approval Controls Passed"]) is False
     assert "MAKER_CHECKER_OR_EVIDENCE_BREAK" in set(out["event_audit"]["Control Result"])
 
 
 def test_resubmission_ready_requires_prior_approval():
     events = [event("E1","INVESTIGATING"), event("E22","REPAIR_PROPOSED"), event("E333","PENDING_APPROVAL"), event("E4444","APPROVED","checker2","CHECKER","APPROVAL-EVIDENCE"), event("E55555","RESUBMISSION_READY","ops2")]
     out = analyze_payment_repair_cases([case("RESUBMISSION_READY")], events, as_of="2026-01-01T03:00:00Z")
-    assert out["cases"].iloc[0]["Actionable"] is True
+    assert bool(out["cases"].iloc[0]["Actionable"]) is True
 
 
 def test_invalid_transition_duplicate_ids_and_bad_amount_rejected():

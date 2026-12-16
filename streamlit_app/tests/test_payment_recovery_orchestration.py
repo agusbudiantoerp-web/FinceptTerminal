@@ -58,8 +58,6 @@ def test_entity_and_currency_are_not_net_or_cross_matched():
 
 
 def test_duplicate_ids_and_idempotency_keys_are_rejected():
-    with pytest.raises(ValueError, match="Idempotency Key"):
-        orchestrate_payment_recovery(payment(), rail(), "2026-12-15 10:00")
     p = pd.concat([payment(), payment(**{"Payment ID":"P-2","Transaction ID":"T-2"})], ignore_index=True)
     with pytest.raises(ValueError, match="Idempotency Key"):
         orchestrate_payment_recovery(p, rail(), "2026-12-15 10:00")

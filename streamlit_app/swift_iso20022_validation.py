@@ -79,8 +79,8 @@ def parse_iso20022_message(xml_text: str) -> dict:
                 amount = float((amount_node.text or "").strip())
             except (TypeError, ValueError):
                 raise ValueError("Transaction amount must be numeric.")
-            if amount <= 0 or not pd.notna(amount):
-                raise ValueError("Transaction amount must be finite and positive.")
+            if not pd.notna(amount) or not float("-inf") < amount < float("inf") or amount <= 0:
+                raise ValueError("Transaction amount must be a finite positive amount.")
             if len(currency) != 3 or not currency.isalpha():
                 raise ValueError("Transaction amount must have a three-letter currency code.")
         pmt_id = _first_node(tx, "PmtId")
@@ -91,7 +91,8 @@ def parse_iso20022_message(xml_text: str) -> dict:
             "Message ID": message_id, "Message Type": message_type,
             "Instruction ID": instr_id, "EndToEnd ID": end_to_end, "Transaction ID": tx_id,
             "Amount": amount, "Currency": currency,
-            "Debtor": _first_text(tx, "Dbtr"), "Creditor": _first_text(tx, "Cdtr"),
+            "Debtor": _first_text(_first_node(tx, "Dbtr"), "Nm") if _first_node(tx, "Dbtr") is not None else "",
+            "Creditor": _first_text(_first_node(tx, "Cdtr"), "Nm") if _first_node(tx, "Cdtr") is not None else "",
             "Debtor BIC": _first_text(tx, "BICFI"), "IBAN": _first_text(tx, "IBAN"),
             "Transaction Status": _first_text(tx, "TxSts"),
         })

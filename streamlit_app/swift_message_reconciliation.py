@@ -35,7 +35,7 @@ def reconcile_swift_messages(expected, statuses, returns=None, amount_tolerance=
         if (values == "").any():
             raise ValueError(f"{label} cannot be blank.")
         if values.duplicated().any():
-            raise ValueError(f"Duplicate {label} values are not allowed.")
+            raise ValueError(f"{label} values must be unique; duplicates are not allowed.")
     for df, col in [(exp, "Original Message ID"), (exp, "Original Transaction ID"), (sts, "Original Message ID"), (sts, "Original Transaction ID"), (ret, "Original Message ID"), (ret, "Original Transaction ID")]:
         df[col] = df[col].fillna("").astype(str).str.strip()
     if exp["Original Message ID"].duplicated().any() or exp["Original Transaction ID"].duplicated().any():
@@ -53,8 +53,8 @@ def reconcile_swift_messages(expected, statuses, returns=None, amount_tolerance=
     results = []
     for _, row in exp.iterrows():
         key = (row["Original Message ID"], row["Original Transaction ID"])
-        matched = sts[sts["_key"] == key]
-        returned = ret[ret["_key"] == key]
+        matched = sts[sts["_key"].map(lambda value: value == key)]
+        returned = ret[ret["_key"].map(lambda value: value == key)]
         if matched.empty:
             status, latest, reason = "MISSING_STATUS_REPORT", "", ""
         else:
