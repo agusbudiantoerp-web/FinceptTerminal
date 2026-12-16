@@ -53,7 +53,13 @@ def main() -> int:
     proc = subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
     duration = round(time.monotonic() - started, 3)
 
+    # pytest may write absolute runner paths into JUnit XML while the
+    # acceptance matrix stores repository-relative paths. Match by exact path
+    # or a complete path suffix so valid test execution is not misreported as
+    # 48 empty feature results.
+    mapped_paths = set(file_to_features)
     file_results: dict[str, dict] = {}
+    unmapped_testcases = 0
     if JUNIT.exists():
         root = ET.parse(JUNIT).getroot()
         suites = list(root.iter("testsuite")) if root.tag != "testsuite" else [root]
@@ -61,11 +67,20 @@ def main() -> int:
             for case in suite.findall("testcase"):
                 source = case.attrib.get("file", "")
                 if not source:
+                    unmapped_testcases += 1
                     continue
                 normalized = Path(source).as_posix()
                 if normalized.startswith("./"):
                     normalized = normalized[2:]
-                item = file_results.setdefault(normalized, {
+                matches = [
+                    path for path in mapped_paths
+                    if normalized == path or normalized.endswith("/" + path)
+                ]
+                if len(matches) != 1:
+                    unmapped_testcases += 1
+                    continue
+                mapped_path = matches[0]
+                item = file_results.setdefault(mapped_path, {
                     "tests": 0, "failures": 0, "errors": 0, "skipped": 0,
                 })
                 item["tests"] += 1
@@ -105,6 +120,7 @@ def main() -> int:
         "feature_passed": passed_features,
         "feature_failed": len(records) - passed_features,
         "test_files_total": len(test_files),
+        "junit_testcases_unmapped": unmapped_testcases,
         "test_files_with_collected_tests": sum(
             1 for path in test_files if file_results.get(path, {}).get("tests", 0) > 0
         ),
@@ -130,7 +146,7 @@ def main() -> int:
         print(proc.stdout[-12000:])
     if proc.stderr:
         print(proc.stderr[-12000:], file=sys.stderr)
-    return 0 if proc.returncode == 0 and passed_features == 48 else 1
+    return 0 if proc.returncode == 0 and passed_features == 48 and unmapped_testcases == 0 else 1
 
 
 if __name__ == "__main__":
