@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import unittest
+import sys
+from pathlib import Path
 
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from excel_workbench import (
     _calculate_formula_column,
