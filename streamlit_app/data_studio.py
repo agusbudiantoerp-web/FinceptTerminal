@@ -311,6 +311,23 @@ def data_mapping_page():
         "EXPORT MAPPED CSV", mapped.to_csv(index=False).encode("utf-8"),
         "ulil_mapped_dataset.csv", "text/csv", disabled=mapped.empty,
     )
+    if not mapped.empty:
+        from core_workflow_handoff import publish_dataset_handoff
+        h1, h2 = st.columns(2)
+        with h1:
+            if st.button("SEND MAPPED DATASET TO EXCEL WORKBENCH", key="mapping_send_excel"):
+                try:
+                    publish_dataset_handoff(st.session_state, mapped, source_label, ("excel",))
+                    st.success("Validated dataset handed to Excel Workbench. Open Excel to continue editing.")
+                except ValueError as exc:
+                    st.error(str(exc))
+        with h2:
+            if st.button("SEND MAPPED DATASET TO REPORT BUILDER", key="mapping_send_report"):
+                try:
+                    publish_dataset_handoff(st.session_state, mapped, source_label, ("report",))
+                    st.success("Validated dataset handed to Report Builder. Open Report Builder to create Markdown, HTML and PDF outputs.")
+                except ValueError as exc:
+                    st.error(str(exc))
     if target_schema_name == "OHLCV":
         st.subheader("Market Data Warehouse handoff")
         st.caption("Publish only schema-clean OHLCV rows into the shared historical warehouse. Invalid rows and duplicate symbol/timestamp keys are blocked; this does not trigger trades.")
@@ -572,15 +589,25 @@ def build_research_report(
 def report_builder_page():
     st.title("RESEARCH REPORT BUILDER")
     st.caption("Build Markdown, HTML and PDF research reports from an uploaded dataset. No external data or unsupported claims are added.")
-    upload = st.file_uploader("Upload report dataset (CSV)", type=["csv"], key="report_builder_upload")
-    if upload is None:
-        st.info("Upload a dataset to build a report.")
-        return
-    try:
-        frame = pd.read_csv(upload)
-    except Exception as exc:
-        st.error(f"Unable to read CSV: {exc}")
-        return
+    from core_workflow_handoff import consume_dataset_handoff
+    handoff = consume_dataset_handoff(st.session_state, "report")
+    source_options = ["Upload CSV"] + (["Use latest workspace dataset"] if handoff else [])
+    source_mode = st.radio("Report data source", source_options, horizontal=True, key="report_data_source")
+    upload = None
+    if source_mode == "Use latest workspace dataset" and handoff:
+        frame, source_label = handoff
+        st.success(f"Using workspace dataset: {source_label} · {len(frame):,} rows.")
+    else:
+        upload = st.file_uploader("Upload report dataset (CSV)", type=["csv"], key="report_builder_upload")
+        if upload is None:
+            st.info("Upload a CSV or send a validated dataset from Data Mapping / Excel Workbench.")
+            return
+        try:
+            frame = pd.read_csv(upload)
+            source_label = upload.name
+        except Exception as exc:
+            st.error(f"Unable to read CSV: {exc}")
+            return
     if frame.empty:
         st.warning("Dataset is empty.")
         return
@@ -616,7 +643,7 @@ def report_builder_page():
         else:
             st.warning("The selected numeric field contains no finite numeric observations.")
     try:
-        artifacts = build_research_report(frame, title, description, metric_col, dimension, upload.name)
+        artifacts = build_research_report(frame, title, description, metric_col, dimension, source_label)
     except (ValueError, TypeError, ImportError) as exc:
         st.error(f"Report generation failed: {exc}")
         return

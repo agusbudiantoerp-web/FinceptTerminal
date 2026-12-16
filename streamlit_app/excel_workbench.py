@@ -170,15 +170,29 @@ def _merge_sheets(left: pd.DataFrame, right: pd.DataFrame,
 def excel_workbench_page() -> None:
     st.title("EXCEL & SPREADSHEET WORKBENCH")
     st.caption("Multi-sheet XLSX/CSV editing, data profiling, calculated columns, pivot tables, worksheet joins and workbook export. All changes remain in the active Streamlit session.")
-    upload = st.file_uploader("Import Excel workbook or CSV", type=["xlsx", "xlsm", "csv"], key="excel_upload")
-    if upload is not None:
-        try:
-            loaded = _read_workbook(upload.getvalue(), upload.name)
-            st.session_state["ulil_excel_sheets"] = loaded
-            st.session_state["ulil_excel_filename"] = upload.name
-            st.success(f"Loaded {len(loaded)} worksheet(s) from {upload.name}.")
-        except Exception as exc:
-            st.error(f"Workbook could not be opened: {type(exc).__name__}: {exc}")
+    from core_workflow_handoff import consume_dataset_handoff, publish_dataset_handoff
+    handoff = consume_dataset_handoff(st.session_state, "excel")
+    source_options = ["Upload workbook / CSV"] + (["Use latest mapped dataset"] if handoff else [])
+    source_mode = st.radio("Workbook input", source_options, horizontal=True, key="excel_input_source")
+    upload = None
+    if source_mode == "Use latest mapped dataset" and handoff:
+        handoff_frame, handoff_label = handoff
+        if st.button("LOAD LATEST MAPPED DATASET AS WORKSHEET", key="excel_load_mapping_handoff"):
+            st.session_state["ulil_excel_sheets"] = {"Mapped Data": handoff_frame}
+            st.session_state["ulil_excel_filename"] = handoff_label
+            st.success(f"Loaded mapped dataset from {handoff_label}.")
+            st.rerun()
+        st.caption(f"Available handoff: {handoff_label} · {len(handoff_frame):,} rows.")
+    else:
+        upload = st.file_uploader("Import Excel workbook or CSV", type=["xlsx", "xlsm", "csv"], key="excel_upload")
+        if upload is not None:
+            try:
+                loaded = _read_workbook(upload.getvalue(), upload.name)
+                st.session_state["ulil_excel_sheets"] = loaded
+                st.session_state["ulil_excel_filename"] = upload.name
+                st.success(f"Loaded {len(loaded)} worksheet(s) from {upload.name}.")
+            except Exception as exc:
+                st.error(f"Workbook could not be opened: {type(exc).__name__}: {exc}")
     sheets = st.session_state.get("ulil_excel_sheets", {})
     if not sheets:
         st.info("Upload a workbook to start. The workbench operates on the uploaded copy in this Streamlit session.")
@@ -324,4 +338,10 @@ def excel_workbench_page() -> None:
                        use_container_width=True)
     st.download_button("DOWNLOAD ACTIVE SHEET CSV", edited.to_csv(index=False).encode("utf-8"),
                        f"{selected.lower().replace(' ', '_')}.csv", "text/csv")
+    if not edited.empty and st.button("SEND ACTIVE WORKSHEET TO REPORT BUILDER", key="excel_send_report"):
+        try:
+            publish_dataset_handoff(st.session_state, edited, f"{st.session_state.get('ulil_excel_filename', 'Workbook')} · {selected}", ("report",))
+            st.success("Active worksheet sent to Report Builder.")
+        except ValueError as exc:
+            st.error(str(exc))
     st.caption("This is a spreadsheet data workbench, not a full Microsoft Excel formula engine. Macros, VBA and external links are not executed or preserved. Session data is temporary until downloaded.")
