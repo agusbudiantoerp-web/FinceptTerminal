@@ -66,16 +66,26 @@ def main() -> int:
         for suite in suites:
             for case in suite.findall("testcase"):
                 source = case.attrib.get("file", "")
-                if not source:
-                    unmapped_testcases += 1
-                    continue
-                normalized = Path(source).as_posix()
+                normalized = Path(source).as_posix() if source else ""
                 if normalized.startswith("./"):
                     normalized = normalized[2:]
                 matches = [
                     path for path in mapped_paths
-                    if normalized == path or normalized.endswith("/" + path)
+                    if normalized and (normalized == path or normalized.endswith("/" + path))
                 ]
+                # pytest JUnit output may omit the "file" attribute entirely.
+                # In that case, classname starts with the dotted test module path.
+                # Convert each mapped repository path to its module spelling and
+                # use a full module-prefix match (not a basename heuristic).
+                if not matches and not normalized:
+                    classname = case.attrib.get("classname", "")
+                    matches = [
+                        path for path in mapped_paths
+                        if classname == Path(path).with_suffix("").as_posix().replace("/", ".")
+                        or classname.startswith(
+                            Path(path).with_suffix("").as_posix().replace("/", ".") + "."
+                        )
+                    ]
                 if len(matches) != 1:
                     unmapped_testcases += 1
                     continue
