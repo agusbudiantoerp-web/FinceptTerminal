@@ -850,7 +850,25 @@ def ai_chat_page():
 
     st.title("ULIL AI CHAT")
     st.caption("Market-aware research conversation · Groq-compatible provider · Session-only history · No trade execution")
-    api_key, model, endpoint = _ai_connection_panel("ai_chat_api_key")
+    from ai_provider_gateway import generate_chat_response, PROVIDERS
+    provider = st.selectbox("AI provider", ["groq", "gemini"], format_func=lambda x: "Groq" if x == "groq" else "Google Gemini", key="ai_chat_provider")
+    provider_cfg = PROVIDERS[provider]
+    try:
+        saved_key = st.secrets.get(provider_cfg["secret_name"], "")
+    except Exception:
+        saved_key = os.getenv(provider_cfg["secret_name"], "")
+    with st.expander("AI provider connection", expanded=not bool(saved_key)):
+        api_key = st.text_input(f"{provider.title()} API key", value=saved_key, type="password", key="ai_chat_api_key_" + provider)
+        default_model = provider_cfg["default_model"]
+        if provider == "groq":
+            model_options = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+        else:
+            model_options = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+        model_choice = st.selectbox("Model", model_options, index=model_options.index(default_model), key="ai_chat_model_" + provider)
+        model = st.text_input("Custom model ID (optional)", value="", key="ai_chat_custom_model_" + provider)
+        if not model.strip():
+            model = model_choice
+        st.caption(f"Key can be supplied in this session or via Streamlit Secrets: {provider_cfg['secret_name']}. It is not written to the mapping store or chat history.")
     use_market = st.checkbox("Attach current ticker context from Yahoo Finance", value=True, key="ai_chat_use_market")
     ticker = st.text_input("Context ticker (optional)", "BBCA.JK", key="ai_chat_ticker").strip().upper() if use_market else ""
     context = {}
@@ -897,7 +915,11 @@ def ai_chat_page():
                       "and never claim to execute transactions.")
             with st.chat_message("assistant"):
                 with st.spinner("Ulil AI sedang menyusun jawaban…"):
-                    answer = _call_research_ai(chat_prompt, system, api_key, model, endpoint)
+                    answer = generate_chat_response(
+                        provider, api_key, model,
+                        [{"role":"system","content":system},{"role":"user","content":chat_prompt}],
+                        temperature=0.2, max_output_tokens=1800, timeout=90,
+                    )
                 st.markdown(answer)
             history = normalize_history(history + [{"role": "assistant", "content": answer}])
             st.session_state["ulil_ai_chat_history"] = history
