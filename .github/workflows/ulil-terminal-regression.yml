@@ -9,6 +9,7 @@ on:
       - "tests/**"
       - "requirements.txt"
       - ".github/workflows/ulil-terminal-regression.yml"
+      - ".github/scripts/**"
   pull_request:
     paths:
       - "streamlit_app/**"
@@ -57,6 +58,21 @@ jobs:
         env:
           PYTHONPATH: streamlit_app
         run: python -m pytest --import-mode=importlib -q streamlit_app/tests tests
+
+      - name: Run 48 feature-scoped acceptance workflows and generate evidence
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: python .github/scripts/run_feature_acceptance.py
+
+      - name: Upload 48-feature acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ulil-terminal-48-feature-acceptance
+          path: artifacts/feature-acceptance/
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Test native real-estate underwriting and REIT engine
         run: python -m pytest -q fincept-qt/scripts/Analytics/alternateInvestment/tests/test_real_estate_proforma.py

@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+MATRIX = ROOT / "streamlit_app" / "feature_acceptance_matrix.json"
+REPORT_DIR = ROOT / "artifacts" / "feature-acceptance"
+JUNIT = REPORT_DIR / "junit.xml"
+REPORT = REPORT_DIR / "report.json"
+
+
+def main() -> int:
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    matrix = json.loads(MATRIX.read_text(encoding="utf-8"))
+    features = matrix.get("features", [])
+    if len(features) != 48:
+        raise SystemExit(f"Expected exactly 48 feature records; found {len(features)}")
+
+    ids = [str(item.get("id", "")).strip() for item in features]
+    if any(not item for item in ids) or len(set(ids)) != 48:
+        raise SystemExit("Feature IDs must be 48 unique, non-empty values")
+
+    file_to_features: dict[str, set[str]] = defaultdict(set)
+    for feature in features:
+        paths = feature.get("test_files") or []
+        if not paths:
+            raise SystemExit(f"{feature['id']}: no acceptance test files mapped")
+        for raw_path in paths:
+            path = Path(raw_path)
+            if path.is_absolute() or ".." in path.parts:
+                raise SystemExit(f"{feature['id']}: unsafe test path {raw_path!r}")
+            full_path = ROOT / path
+            if not full_path.is_file():
+                raise SystemExit(f"{feature['id']}: mapped test file does not exist: {raw_path}")
+            file_to_features[raw_path].add(feature["id"])
+
+    test_files = sorted(file_to_features)
+    command = [
+        sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
+        f"--junitxml={JUNIT}", *test_files,
+    ]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "streamlit_app") + os.pathsep + env.get("PYTHONPATH", "")
+    started = time.monotonic()
+    proc = subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
+    duration = round(time.monotonic() - started, 3)
+
+    file_results: dict[str, dict] = {}
+    if JUNIT.exists():
+        root = ET.parse(JUNIT).getroot()
+        suites = list(root.iter("testsuite")) if root.tag != "testsuite" else [root]
+        for suite in suites:
+            for case in suite.findall("testcase"):
+                source = case.attrib.get("file", "")
+                if not source:
+                    continue
+                normalized = Path(source).as_posix()
+                if normalized.startswith("./"):
+                    normalized = normalized[2:]
+                item = file_results.setdefault(normalized, {
+                    "tests": 0, "failures": 0, "errors": 0, "skipped": 0,
+                })
+                item["tests"] += 1
+                item["failures"] += int(case.find("failure") is not None)
+                item["errors"] += int(case.find("error") is not None)
+                item["skipped"] += int(case.find("skipped") is not None)
+
+    records = []
+    for feature in features:
+        per_file = []
+        for path in feature["test_files"]:
+            stats = file_results.get(path, {
+                "tests": 0, "failures": 0, "errors": 0, "skipped": 0,
+            })
+            passed = stats["tests"] > 0 and stats["failures"] == 0 and stats["errors"] == 0
+            per_file.append({"path": path, **stats, "passed": passed})
+        has_collected_tests = any(item["tests"] > 0 for item in per_file)
+        all_passed = all(item["passed"] for item in per_file) and has_collected_tests
+        records.append({
+            "feature_id": feature["id"],
+            "group": feature.get("group", "unclassified"),
+            "status": "passed" if proc.returncode == 0 and all_passed else "failed",
+            "test_files": per_file,
+            "tests_collected": sum(item["tests"] for item in per_file),
+        })
+
+    passed_features = sum(item["status"] == "passed" for item in records)
+    summary = {
+        "schema_version": 1,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "commit": os.environ.get("GITHUB_SHA", "local"),
+        "branch": os.environ.get("GITHUB_REF_NAME", "local"),
+        "command": command,
+        "duration_seconds": duration,
+        "pytest_exit_code": proc.returncode,
+        "feature_total": len(records),
+        "feature_passed": passed_features,
+        "feature_failed": len(records) - passed_features,
+        "test_files_total": len(test_files),
+        "test_files_with_collected_tests": sum(
+            1 for path in test_files if file_results.get(path, {}).get("tests", 0) > 0
+        ),
+        "features": records,
+        "stdout_tail": proc.stdout[-12000:],
+        "stderr_tail": proc.stderr[-12000:],
+        "verification_note": (
+            "This report proves mapped test execution only. It does not certify production "
+            "deployment, native desktop parity, or an end-to-end workflow where the mapped "
+            "tests are unit-level."
+        ),
+    }
+    REPORT.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(json.dumps({
+        "feature_total": len(records),
+        "feature_passed": passed_features,
+        "feature_failed": len(records) - passed_features,
+        "test_files_total": len(test_files),
+        "report": str(REPORT.relative_to(ROOT)),
+        "pytest_exit_code": proc.returncode,
+    }, indent=2))
+    if proc.stdout:
+        print(proc.stdout[-12000:])
+    if proc.stderr:
+        print(proc.stderr[-12000:], file=sys.stderr)
+    return 0 if proc.returncode == 0 and passed_features == 48 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
