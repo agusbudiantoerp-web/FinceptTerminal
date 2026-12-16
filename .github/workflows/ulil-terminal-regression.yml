@@ -16,6 +16,7 @@ on:
       - "tests/**"
       - "requirements.txt"
       - ".github/workflows/ulil-terminal-regression.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 permissions:
