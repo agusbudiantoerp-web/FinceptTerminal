@@ -233,7 +233,8 @@ def data_sources_page() -> None:
                         response=requests.get("https://financialmodelingprep.com/stable/profile",params={"symbol":"AAPL","apikey":key},timeout=15)
                     else:
                         response=requests.get("https://www.alphavantage.co/query",params={"function":"GLOBAL_QUOTE","symbol":"IBM","apikey":key},timeout=15)
-                    response.raise_for_status(); detail=f"HTTP {response.status_code}; {len(response.content)} bytes; credentials hidden"
+                    if provider != "Google Gemini":
+                        response.raise_for_status(); detail=f"HTTP {response.status_code}; {len(response.content)} bytes; credentials hidden"
                 status="PASSED"
                 st.success(f"{provider}: {detail}")
             except Exception as exc:
