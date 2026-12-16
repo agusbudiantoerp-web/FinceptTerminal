@@ -10,6 +10,30 @@ import yfinance as yf
 
 
 DEFAULT_SYMBOLS = "BBCA.JK, BBRI.JK, BMRI.JK, TLKM.JK, ASII.JK, AAPL, MSFT, NVDA, SPY, QQQ"
+MAX_MARKET_DATA_SYMBOLS = 30
+ALLOWED_MARKET_PERIODS = {"1mo", "3mo", "6mo", "1y", "2y", "5y"}
+ALLOWED_MARKET_INTERVALS = {"1d", "1wk", "1mo"}
+
+
+def validate_market_data_request(symbols, period: str, interval: str) -> tuple[str, ...]:
+    """Validate provider request bounds before any outbound Yahoo Finance call."""
+    if not isinstance(symbols, (tuple, list)):
+        raise ValueError("Symbols must be supplied as a list or tuple.")
+    normalized = tuple(dict.fromkeys(str(item).strip().upper() for item in symbols if str(item).strip()))
+    if not normalized:
+        raise ValueError("Enter at least one ticker.")
+    if len(normalized) > MAX_MARKET_DATA_SYMBOLS:
+        raise ValueError(f"Yahoo Finance request is limited to {MAX_MARKET_DATA_SYMBOLS} unique tickers.")
+    import re
+    invalid = [symbol for symbol in normalized if len(symbol) > 32 or not re.fullmatch(r"[A-Z0-9.^=+_-]+", symbol)]
+    if invalid:
+        raise ValueError("Ticker contains unsupported characters or exceeds 32 characters.")
+    if period not in ALLOWED_MARKET_PERIODS:
+        raise ValueError("History period is not supported.")
+    if interval not in ALLOWED_MARKET_INTERVALS:
+        raise ValueError("Bar interval is not supported.")
+    return normalized
+
 
 
 def normalize_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
@@ -58,6 +82,7 @@ def normalize_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
 @st.cache_data(ttl=300, show_spinner=False)
 def fetch_market_history(symbols: tuple[str, ...], period: str = "1y", interval: str = "1d") -> tuple[pd.DataFrame, pd.DataFrame]:
     """Fetch normalized market bars and per-symbol provider diagnostics."""
+    symbols = validate_market_data_request(symbols, period, interval)
     frames: list[pd.DataFrame] = []
     diagnostics: list[dict] = []
     for symbol in symbols:
@@ -73,7 +98,8 @@ def fetch_market_history(symbols: tuple[str, ...], period: str = "1y", interval:
             diagnostics.append({"Symbol": symbol, "Status": status, "Rows": len(normalized), "Latest date": latest.strftime("%Y-%m-%d"), "Message": "Yahoo Finance · daily history"})
             frames.append(normalized)
         except Exception as exc:
-            diagnostics.append({"Symbol": symbol, "Status": "ERROR", "Rows": 0, "Latest date": None, "Message": f"{type(exc).__name__}: {str(exc)[:180]}"})
+            # Provider exception text may contain request URLs or account details.
+            diagnostics.append({"Symbol": symbol, "Status": "ERROR", "Rows": 0, "Latest date": None, "Message": f"{type(exc).__name__}: provider request failed; details redacted"})
     bars = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
         columns=["Date", "Symbol", "Open", "High", "Low", "Close", "Adj Close", "Volume"]
     )
@@ -344,6 +370,9 @@ def market_data_hub_page() -> None:
         symbols = _symbols(raw)
         if not symbols:
             st.warning("Enter at least one ticker.")
+            return
+        if len(symbols) > MAX_MARKET_DATA_SYMBOLS:
+            st.error(f"Yahoo Finance request is limited to {MAX_MARKET_DATA_SYMBOLS} unique tickers; reduce the list before fetching.")
             return
         if st.button("FETCH / REFRESH DATA", type="primary", key="mdh_fetch"):
             fetch_market_history.clear()
