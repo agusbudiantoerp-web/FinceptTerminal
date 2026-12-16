@@ -6,6 +6,10 @@ on:
     paths:
       - "streamlit_app/excel_workbench.py"
       - "tests/test_excel_workbench.py"
+      - "streamlit_app/tests/test_excel_formula_validation.py"
+      - "streamlit_app/tests/test_excel_report_lineage_e2e.py"
+      - "streamlit_app/tests/test_report_builder.py"
+      - "streamlit_app/core_workflow_handoff.py"
       - ".github/workflows/ulil-excel-workbench-tests.yml"
   pull_request:
     branches: [streamlit-web-terminal]
@@ -23,5 +27,6 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
-      - run: pip install pandas openpyxl streamlit pytest
-      - run: python -m pytest tests/test_excel_workbench.py -q
+      - run: pip install -r requirements.txt pytest
+      - run: python -m compileall -q streamlit_app
+      - run: python -m pytest tests/test_excel_workbench.py streamlit_app/tests/test_excel_formula_validation.py streamlit_app/tests/test_excel_report_lineage_e2e.py streamlit_app/tests/test_report_builder.py -q

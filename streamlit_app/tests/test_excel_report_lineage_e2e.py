@@ -13,6 +13,7 @@ from core_workflow_handoff import (
     publish_dataset_handoff,
 )
 from data_studio import build_research_report
+from excel_workbench import _merge_sheets, _validate_join_output
 
 
 def test_data_mapping_to_excel_to_report_builder_preserves_lineage():
@@ -69,3 +70,36 @@ def test_data_mapping_to_excel_to_report_builder_preserves_lineage():
     pd.testing.assert_frame_equal(mapped, mapped_before)
     pd.testing.assert_frame_equal(excel_frame, excel_before_publish)
     pd.testing.assert_frame_equal(report_frame, excel_before_publish)
+
+
+def test_validated_excel_join_to_report_builder_preserves_reconciliation_evidence():
+    state = {}
+    holdings = pd.DataFrame({"Ticker": ["BBCA.JK", "BMRI.JK", "BBRI.JK"], "Quantity": [10, 20, 30]})
+    reference = pd.DataFrame({"Code": ["BBCA.JK", "BMRI.JK", "TLKM.JK"], "Sector": ["Bank", "Bank", "Telecom"]})
+    joined = _merge_sheets(holdings, reference, "Ticker", "Code", "outer", "one_to_one")
+    reconciliation = _validate_join_output(joined, list(joined.columns))
+    assert reconciliation == {"both": 2, "left_only": 1, "right_only": 1}
+    clean = joined.drop(columns=["_merge"]).copy(deep=True)
+    provenance = {
+        "workflow": "Excel Workbench · Validated Join",
+        "left_worksheet": "Holdings",
+        "right_worksheet": "Reference",
+        "left_key": "Ticker",
+        "right_key": "Code",
+        "join_type": "outer",
+        "cardinality": "one_to_one",
+        "reconciliation": reconciliation,
+        "left_fingerprint": "c" * 64,
+        "right_fingerprint": "d" * 64,
+    }
+    publish_dataset_handoff(state, clean, "Excel Join · Holdings + Reference", ("report",), provenance)
+    report_frame, report_label = consume_dataset_handoff(state, "report")
+    manifest = get_dataset_handoff_provenance(state, "report")
+    artifacts = build_research_report(report_frame, "Validated Join Report", source_name=report_label, provenance=manifest)
+    assert manifest["provenance"]["reconciliation"] == reconciliation
+    assert manifest["provenance"]["left_fingerprint"] == "c" * 64
+    assert "right_only" in artifacts["markdown"]
+    assert "Excel Workbench" in artifacts["markdown"]
+    assert "left_fingerprint" in artifacts["html"]
+    assert b"d" * 64 in artifacts["pdf"]
+    assert "_merge" not in report_frame.columns
