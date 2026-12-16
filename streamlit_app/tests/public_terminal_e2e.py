@@ -44,34 +44,43 @@ def main():
         root = app_frame.locator("body")
         expect(root.get_by_text("ULIL FINANCIAL INTELLIGENCE TERMINAL", exact=True)).to_be_visible(timeout=TIMEOUT_MS)
         expect(root.get_by_text("WORKSPACE NAVIGATION", exact=True)).to_be_visible(timeout=TIMEOUT_MS)
-        combos = app_frame.get_by_role("combobox")
-        expect(combos).to_have_count(2, timeout=TIMEOUT_MS)
-        initial = combos.nth(1).input_value()
+
+        # The active workspace itself renders additional selectboxes (for example,
+        # instrument and chart range). Target the two navigation controls by their
+        # accessible labels instead of assuming there are only two comboboxes.
+        group_picker = app_frame.get_by_role("combobox", name="MODULE GROUP")
+        workspace_picker = app_frame.get_by_role("combobox", name="SELECT WORKSPACE")
+        expect(group_picker).to_be_visible(timeout=TIMEOUT_MS)
+        expect(workspace_picker).to_be_visible(timeout=TIMEOUT_MS)
+        initial = workspace_picker.input_value()
         if initial != "Advanced Market Monitor":
             raise AssertionError(f"Unexpected initial workspace: {initial!r}")
 
-        combos.nth(0).click()
-        app_frame.get_by_role("option", name="Research & Intelligence", exact=True).click()
-        expect(combos.nth(1)).to_have_value("Global Market Intelligence", timeout=TIMEOUT_MS)
-        combos.nth(1).click()
-        app_frame.get_by_role("option", name="Equity Research", exact=True).click()
-        expect(combos.nth(1)).to_have_value("Equity Research", timeout=TIMEOUT_MS)
-        page.wait_for_timeout(1800)
+        try:
+            group_picker.click()
+            app_frame.get_by_role("option", name="Research & Intelligence", exact=True).click()
+            expect(workspace_picker).to_have_value("Global Market Intelligence", timeout=TIMEOUT_MS)
+            workspace_picker.click()
+            app_frame.get_by_role("option", name="Equity Research", exact=True).click()
+            expect(workspace_picker).to_have_value("Equity Research", timeout=TIMEOUT_MS)
+            page.wait_for_timeout(1800)
 
-        body = root.inner_text()
-        if "Workspace route is not registered." in body:
-            raise AssertionError("Selected workspace fell through to the unregistered route handler")
-        if app_frame.locator('[data-testid="stException"]').count():
-            raise AssertionError("Streamlit rendered an uncaught exception on Equity Research")
-        if re.search(r"ModuleNotFoundError|ImportError|KeyError:", body):
-            raise AssertionError("Public app exposed a Python import/runtime error")
+            body = root.inner_text()
+            if "Workspace route is not registered." in body:
+                raise AssertionError("Selected workspace fell through to the unregistered route handler")
+            if app_frame.locator('[data-testid="stException"]').count():
+                raise AssertionError("Streamlit rendered an uncaught exception on Equity Research")
+            if re.search(r"ModuleNotFoundError|ImportError|KeyError:", body):
+                raise AssertionError("Public app exposed a Python import/runtime error")
 
-        page.screenshot(path="ulil-terminal-public-e2e.png", full_page=True)
-        print(
-            f"PASS public HTTP {response.status}; app shell in {app_frame.url}; "
-            f"group navigation; workspace selection; no uncaught Streamlit exception. "
-            f"Initial={initial}; final=Equity Research"
-        )
+            print(
+                f"PASS public HTTP {response.status}; app shell in {app_frame.url}; "
+                f"group navigation; workspace selection; no uncaught Streamlit exception. "
+                f"Initial={initial}; final=Equity Research"
+            )
+        finally:
+            # Preserve browser evidence even when an interaction assertion fails.
+            page.screenshot(path="ulil-terminal-public-e2e.png", full_page=True)
         browser.close()
 
 
