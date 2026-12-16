@@ -36,6 +36,38 @@ class SystemDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["unnamed"], 1)
         self.assertEqual(result["statuses"]["invalid"], 1)
 
+    def test_catalog_treats_null_names_and_non_object_entries_as_unnamed(self):
+        result = summarize_catalog({"modules": [
+            {"name": None, "status": "implemented"},
+            {"name": 42, "status": "partial"},
+            None,
+            "Markets",
+        ]})
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["unnamed"], 4)
+        self.assertEqual(result["statuses"]["invalid"], 2)
+
+    def test_catalog_rejects_non_list_and_empty_registers(self):
+        self.assertFalse(summarize_catalog({"modules": "Markets"})["valid"])
+        self.assertFalse(summarize_catalog({"modules": []})["valid"])
+        self.assertFalse(summarize_catalog(None)["valid"])
+
+    def test_secret_presence_ignores_whitespace_only_values(self):
+        self.assertEqual(configured_secret_names({
+            "GROQ_API_KEY": "  ", "GEMINI_API_KEY": "\\t", "FRED_API_KEY": " key "
+        }), ["FRED_API_KEY"])
+
+    def test_runtime_inspection_reports_missing_and_malformed_catalogs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing = inspect_runtime(root, env={})
+            self.assertFalse(any(missing["files"].values()))
+            self.assertIsNotNone(missing["catalog_error"])
+            (root / "fincept_feature_catalog.json").write_text("{broken", encoding="utf-8")
+            malformed = inspect_runtime(root, env={})
+            self.assertIsNotNone(malformed["catalog_error"])
+            self.assertFalse(malformed["catalog"]["valid"])
+
     def test_secret_check_returns_names_not_values(self):
         env = {"GROQ_API_KEY": "secret-value", "GEMINI_API_KEY": ""}
         result = configured_secret_names(env)

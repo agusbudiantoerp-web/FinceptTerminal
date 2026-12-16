@@ -27,8 +27,10 @@ def summarize_catalog(payload: Mapping) -> dict:
     modules = payload.get("modules", []) if isinstance(payload, Mapping) else []
     if not isinstance(modules, list):
         modules = []
-    names = [str(item.get("name", "")).strip().casefold()
-             for item in modules if isinstance(item, Mapping)]
+    names = []
+    for item in modules:
+        raw_name = item.get("name") if isinstance(item, Mapping) else None
+        names.append(raw_name.strip().casefold() if isinstance(raw_name, str) else "")
     statuses = {"implemented": 0, "partial": 0, "missing": 0, "invalid": 0}
     for item in modules:
         status = item.get("status") if isinstance(item, Mapping) else None
