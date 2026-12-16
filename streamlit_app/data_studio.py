@@ -480,6 +480,8 @@ def build_research_report(
     from datetime import datetime, timezone
     from html import escape
     from io import BytesIO
+    import hashlib
+    import json
 
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise ValueError("A non-empty DataFrame is required to build a report.")
@@ -497,6 +499,22 @@ def build_research_report(
 
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     missing_cells = int(frame.isna().sum().sum())
+    duplicate_rows = int(frame.duplicated().sum())
+    profile = pd.DataFrame({
+        "Field": [str(column) for column in frame.columns],
+        "Data type": [str(frame[column].dtype) for column in frame.columns],
+        "Missing": [int(frame[column].isna().sum()) for column in frame.columns],
+        "Missing %": [float(frame[column].isna().mean() * 100) for column in frame.columns],
+        "Distinct": [int(frame[column].nunique(dropna=True)) for column in frame.columns],
+    })
+    fingerprint_payload = {
+        "columns": [str(column) for column in frame.columns],
+        "dtypes": [str(dtype) for dtype in frame.dtypes],
+        "values_sha256": hashlib.sha256(pd.util.hash_pandas_object(frame, index=True).values.tobytes()).hexdigest(),
+    }
+    dataset_sha256 = hashlib.sha256(
+        json.dumps(fingerprint_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
     numeric_summary = pd.DataFrame()
     group_summary = pd.DataFrame()
     if metric_col not in (None, "—"):
@@ -515,9 +533,10 @@ def build_research_report(
     fields = [str(column) for column in frame.columns]
     markdown = [
         f"# {clean_title}", "", f"Generated: {generated}", f"Source file: {source_name}",
-        f"Rows: {len(frame):,} · Columns: {len(frame.columns)} · Missing cells: {missing_cells:,}",
-        "", "## Analyst commentary", commentary or "No analyst commentary supplied.",
-        "", "## Dataset fields", ", ".join(fields), "", "## Numeric summary",
+        f"Rows: {len(frame):,} · Columns: {len(frame.columns)} · Missing cells: {missing_cells:,} · Duplicate rows: {duplicate_rows:,}",
+        f"Dataset SHA-256: {dataset_sha256}", "", "## Analyst commentary", commentary or "No analyst commentary supplied.",
+        "", "## Dataset fields", ", ".join(fields), "", "## Field-level data quality",
+        profile.to_csv(index=False), "", "## Numeric summary",
         numeric_summary.to_csv() if not numeric_summary.empty else "No valid numeric metric selected.",
         "", "## Group summary",
         group_summary.to_csv(index=False) if not group_summary.empty else "No grouping summary selected.",
@@ -529,7 +548,8 @@ def build_research_report(
     preview_html = frame.head(100).to_html(index=False, border=0, escape=True, classes="data-table")
     numeric_html = numeric_summary.to_html(escape=True, border=0) if not numeric_summary.empty else "<p>No valid numeric metric selected.</p>"
     group_html = group_summary.to_html(index=False, escape=True, border=0) if not group_summary.empty else "<p>No grouping summary selected.</p>"
-    html_text = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(clean_title)}</title><style>body{{font:15px/1.55 Arial,sans-serif;max-width:1100px;margin:40px auto;padding:0 24px;color:#172033}}h1,h2{{color:#10243a}}.meta{{color:#536273}}table{{border-collapse:collapse;width:100%;font-size:13px;margin:16px 0}}th,td{{border:1px solid #d9e0e8;padding:7px;text-align:left}}th{{background:#eef3f8}}.note{{white-space:pre-wrap;background:#f6f8fa;padding:14px;border-left:3px solid #64748b}}.limit{{color:#596579;font-size:13px}}</style></head><body><h1>{escape(clean_title)}</h1><p class="meta">Generated {escape(generated)} · Source: {escape(source_name)}</p><p>{len(frame):,} rows · {len(frame.columns)} columns · {missing_cells:,} missing cells</p><h2>Analyst commentary</h2><div class="note">{escape(commentary or 'No analyst commentary supplied.')}</div><h2>Numeric summary</h2>{numeric_html}<h2>Group summary</h2>{group_html}<h2>Dataset preview (first 100 rows)</h2>{preview_html}<h2>Data limitations</h2><p class="limit">This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.</p></body></html>"""
+    profile_html = profile.to_html(index=False, escape=True, border=0, float_format=lambda value: f"{value:.2f}")
+    html_text = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(clean_title)}</title><style>body{{font:15px/1.55 Arial,sans-serif;max-width:1100px;margin:40px auto;padding:0 24px;color:#172033}}h1,h2{{color:#10243a}}.meta{{color:#536273}}table{{border-collapse:collapse;width:100%;font-size:13px;margin:16px 0}}th,td{{border:1px solid #d9e0e8;padding:7px;text-align:left}}th{{background:#eef3f8}}.note{{white-space:pre-wrap;background:#f6f8fa;padding:14px;border-left:3px solid #64748b}}.limit{{color:#596579;font-size:13px}}</style></head><body><h1>{escape(clean_title)}</h1><p class="meta">Generated {escape(generated)} · Source: {escape(source_name)}</p><p>{len(frame):,} rows · {len(frame.columns)} columns · {missing_cells:,} missing cells · {duplicate_rows:,} duplicate rows</p><p>Dataset SHA-256: <code>{dataset_sha256}</code></p><h2>Field-level data quality</h2>{profile_html}<h2>Analyst commentary</h2><div class="note">{escape(commentary or 'No analyst commentary supplied.')}</div><h2>Numeric summary</h2>{numeric_html}<h2>Group summary</h2>{group_html}<h2>Dataset preview (first 100 rows)</h2>{preview_html}<h2>Data limitations</h2><p class="limit">This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.</p></body></html>"""
 
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_LEFT
@@ -546,8 +566,14 @@ def build_research_report(
     styles.add(ParagraphStyle(name="SmallCell", parent=styles["BodyText"], fontSize=7, leading=9, alignment=TA_LEFT))
     story = [Paragraph(xml_escape(clean_title), styles["Title"]),
              Paragraph(f"Generated {xml_escape(generated)} · Source: {xml_escape(source_name)}", styles["Italic"]),
-             Paragraph(f"{len(frame):,} rows · {len(frame.columns)} columns · {missing_cells:,} missing cells", styles["BodyText"]),
-             Spacer(1, 8), Paragraph("Analyst commentary", styles["Heading2"]),
+             Paragraph(f"{len(frame):,} rows · {len(frame.columns)} columns · {missing_cells:,} missing cells · {duplicate_rows:,} duplicate rows", styles["BodyText"]),
+             Paragraph(f"Dataset SHA-256: {dataset_sha256}", styles["SmallCell"]),
+             Spacer(1, 8), Paragraph("Field-level data quality", styles["Heading2"]),
+             LongTable([profile.columns.tolist()] + profile.astype(str).values.tolist(), repeatRows=1, style=TableStyle([
+                 ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#e8eef5")),
+                 ("GRID", (0,0), (-1,-1), 0.35, colors.HexColor("#aab6c4")),
+                 ("FONTSIZE", (0,0), (-1,-1), 7), ("PADDING", (0,0), (-1,-1), 4),
+             ])), Spacer(1, 8), Paragraph("Analyst commentary", styles["Heading2"]),
              Paragraph(xml_escape(commentary or "No analyst commentary supplied.").replace("\\n", "<br/>"), styles["BodyText"]),
              Spacer(1, 8), Paragraph("Numeric summary", styles["Heading2"])]
     if not numeric_summary.empty:
@@ -583,7 +609,8 @@ def build_research_report(
     story.extend([Spacer(1, 10), Paragraph("Data limitations", styles["Heading2"]),
                   Paragraph("This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.", styles["BodyText"])])
     doc.build(story)
-    return {"markdown": markdown_text, "html": html_text, "pdf": pdf_buffer.getvalue()}
+    return {"markdown": markdown_text, "html": html_text, "pdf": pdf_buffer.getvalue(),
+            "dataset_sha256": dataset_sha256, "quality_profile": profile, "duplicate_rows": duplicate_rows}
 
 
 def report_builder_page():

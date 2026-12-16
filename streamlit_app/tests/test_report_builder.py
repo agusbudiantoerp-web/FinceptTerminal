@@ -29,6 +29,9 @@ class ResearchReportBuilderTests(unittest.TestCase):
         self.assertIn("Quarterly Research", artifacts["html"])
         self.assertIn("AAA", artifacts["html"])
         self.assertTrue(artifacts["pdf"].startswith(b"%PDF-"))
+        self.assertEqual(len(artifacts["dataset_sha256"]), 64)
+        self.assertIn("Field-level data quality", artifacts["markdown"])
+        self.assertIn("Duplicate rows: 0", artifacts["markdown"])
 
     def test_escapes_untrusted_html_and_preserves_source_fields(self):
         artifacts = build_research_report(
@@ -47,6 +50,23 @@ class ResearchReportBuilderTests(unittest.TestCase):
             build_research_report(duplicate_columns, "Report")
         with self.assertRaisesRegex(ValueError, "metric"):
             build_research_report(self.frame, "Report", metric_col="Missing")
+
+    def test_reports_duplicate_rows_and_field_quality_without_changing_source(self):
+        frame = pd.DataFrame({"Code": ["A", "A", "B"], "Value": [1.0, 1.0, None]})
+        before = frame.copy(deep=True)
+        artifacts = build_research_report(frame, "Quality")
+        self.assertEqual(artifacts["duplicate_rows"], 1)
+        self.assertEqual(int(artifacts["quality_profile"].loc[0, "Distinct"]), 2)
+        self.assertIn("Duplicate rows: 1", artifacts["markdown"])
+        self.assertIn("Dataset SHA-256:", artifacts["html"])
+        pd.testing.assert_frame_equal(frame, before)
+
+    def test_dataset_fingerprint_changes_when_data_changes(self):
+        first = build_research_report(self.frame, "Fingerprint A")["dataset_sha256"]
+        changed = self.frame.copy()
+        changed.loc[0, "Return"] = 0.99
+        second = build_research_report(changed, "Fingerprint B")["dataset_sha256"]
+        self.assertNotEqual(first, second)
 
     def test_handles_nonfinite_numeric_observations_without_fabricating_statistics(self):
         frame = pd.DataFrame({"Value": [float("inf"), float("nan")], "Group": ["A", "B"]})
