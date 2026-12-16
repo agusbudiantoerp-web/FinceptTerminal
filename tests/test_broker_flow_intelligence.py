@@ -54,6 +54,7 @@ def test_rejects_empty_missing_invalid_and_duplicate_columns():
 
 def test_rejects_boolean_negative_and_nonfinite_values():
     bad = sample()
+    bad["Buy Value"] = bad["Buy Value"].astype(object)
     bad.loc[0, "Buy Value"] = True
     with pytest.raises(ValueError, match="boolean"):
         normalize_broker_flow(bad)

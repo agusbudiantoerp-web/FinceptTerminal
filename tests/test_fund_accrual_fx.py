@@ -82,6 +82,7 @@ def test_generated_journal_rejects_boolean_and_negative_amounts():
     import pytest
     a = accruals()
     journal = build_accrual_journal(a, "USD")
+    journal["Debit"] = journal["Debit"].astype(object)
     journal.loc[0, "Debit"] = True
     assert any("finite numeric" in error for error in validate_generated_journals(journal, CODES))
     journal = build_accrual_journal(a, "USD")

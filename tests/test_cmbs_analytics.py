@@ -61,7 +61,7 @@ def test_cmbs_loan_tape_rejects_duplicate_columns_and_booleans():
 
 
 def test_cmbs_loan_terms_must_be_whole_and_consistent():
-    d=sample_cmbs_loans(); d.loc[0,"term_months"]=12.5
+    d=sample_cmbs_loans(); d["term_months"]=d["term_months"].astype(object); d.loc[0,"term_months"]=12.5
     with pytest.raises(ValueError): validate_cmbs_loans(d)
     d=sample_cmbs_loans(); d.loc[0,"term_months"]=400
     with pytest.raises(ValueError): validate_cmbs_loans(d)
@@ -76,9 +76,9 @@ def test_cmbs_projection_rejects_boolean_and_fractional_horizon():
 
 def test_cmbs_waterfall_rejects_bad_pool_and_tranche_values():
     d=sample_cmbs_loans(); pool=project_cmbs_pool(d,months=2); total=float(pool.opening_balance.iloc[0])
-    bad=tranche_stack(total); bad.loc[0,"coupon"]=True
+    bad=tranche_stack(total); bad["coupon"]=bad["coupon"].astype(object); bad.loc[0,"coupon"]=True
     with pytest.raises(ValueError): run_cmbs_tranche_waterfall(pool,bad)
-    bad_pool=pool.copy(); bad_pool.loc[0,"interest"]=True
+    bad_pool=pool.copy(); bad_pool["interest"]=bad_pool["interest"].astype(object); bad_pool.loc[0,"interest"]=True
     with pytest.raises(ValueError): run_cmbs_tranche_waterfall(bad_pool,tranche_stack(total))
 
 
