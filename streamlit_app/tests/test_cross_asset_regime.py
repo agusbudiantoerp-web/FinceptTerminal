@@ -56,9 +56,10 @@ def test_nonfinite_fx_values_do_not_leak():
 def test_fx_rates_transmission_matrix_aligns_without_forward_fill():
     from cross_asset_regime import build_cross_asset_transmission_matrix
     index = pd.date_range("2026-01-01", periods=30)
-    fx = pd.DataFrame({"USD/IDR": np.linspace(15000, 15300, 30),
-                       "EUR/USD": np.linspace(1.1, 1.2, 30)}, index=index)
-    rates = pd.DataFrame({"10Y": np.linspace(4.0, 4.3, 30)}, index=index)
+    increments = np.linspace(0.0005, 0.0020, 30)
+    fx = pd.DataFrame({"USD/IDR": 15000 * np.cumprod(1 + increments),
+                       "EUR/USD": 1.1 * np.cumprod(1 - increments)}, index=index)
+    rates = pd.DataFrame({"10Y": 4.0 + np.cumsum(increments * 10)}, index=index)
     result = build_cross_asset_transmission_matrix(fx, rates, min_observations=20)
     assert result.shape == (3, 3)
     assert result.loc["FX: USD/IDR return (%)", "Rates: 10Y change (bps)"] > 0.9
