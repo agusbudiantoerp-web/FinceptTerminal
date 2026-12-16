@@ -227,7 +227,7 @@
     {
       "name": "Excel",
       "category": "Tools",
-      "scope": "Multi-sheet XLSX/XLSM/CSV import, worksheet add/rename/delete, editable tables, numeric calculated columns, column-level missingness/distinct-value profiling, exact duplicate removal, configurable pivot tables, inner/left/right/outer worksheet joins with join-origin flags, multi-sheet XLSX and CSV export; session-scoped and not a full Excel formula/VBA engine.",
+      "scope": "Multi-sheet XLSX/XLSM/CSV import, worksheet add/rename/delete, editable tables, numeric calculated columns, column-level missingness/distinct-value profiling, exact duplicate removal, configurable pivot tables, inner/left/right/outer worksheet joins with join-origin flags, multi-sheet XLSX and CSV export; session-scoped and not a full Excel formula/VBA engine.; worksheet join cardinality enforcement (one-to-one, one-to-many, many-to-one or explicit many-to-many), rejects null join keys in strict processing, duplicate-key and unmatched-key diagnostics, matched/left-only/right-only output reconciliation",
       "status": "partial"
     },
     {

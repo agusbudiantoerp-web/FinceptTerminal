@@ -158,13 +158,44 @@ def _build_pivot(frame: pd.DataFrame, index_columns: list[str],
 
 
 def _merge_sheets(left: pd.DataFrame, right: pd.DataFrame,
-                  left_key: str, right_key: str, how: str = "inner") -> pd.DataFrame:
+                  left_key: str, right_key: str, how: str = "inner",
+                  validate: str | None = None) -> pd.DataFrame:
     if left_key not in left.columns or right_key not in right.columns:
         raise ValueError("Join keys must exist in both worksheets.")
     if how not in {"inner", "left", "right", "outer"}:
         raise ValueError("Unsupported join type.")
-    return left.merge(right, how=how, left_on=left_key, right_on=right_key,
-                      suffixes=("_left", "_right"), indicator=True)
+    if validate not in {None, "one_to_one", "one_to_many", "many_to_one", "many_to_many"}:
+        raise ValueError("Unsupported join cardinality.")
+    if left[left_key].isna().any() or right[right_key].isna().any():
+        raise ValueError("Join keys contain missing values; resolve them before joining.")
+    try:
+        return left.merge(right, how=how, left_on=left_key, right_on=right_key,
+                          suffixes=("_left", "_right"), indicator=True,
+                          validate=validate)
+    except pd.errors.MergeError as exc:
+        raise ValueError(f"Join cardinality check failed ({validate}): {exc}") from exc
+
+
+def _join_quality_summary(left: pd.DataFrame, right: pd.DataFrame,
+                          left_key: str, right_key: str,
+                          result: pd.DataFrame) -> dict[str, int]:
+    """Summarize key uniqueness and unmatched rows without mutating inputs."""
+    left_values = left[left_key]
+    right_values = right[right_key]
+    left_unique = set(left_values.dropna().tolist())
+    right_unique = set(right_values.dropna().tolist())
+    return {
+        "left_rows": int(len(left)),
+        "right_rows": int(len(right)),
+        "left_duplicate_key_rows": int(left_values.duplicated(keep=False).sum()),
+        "right_duplicate_key_rows": int(right_values.duplicated(keep=False).sum()),
+        "left_unmatched_keys": int(len(left_unique - right_unique)),
+        "right_unmatched_keys": int(len(right_unique - left_unique)),
+        "matched_output_rows": int((result["_merge"] == "both").sum()),
+        "left_only_output_rows": int((result["_merge"] == "left_only").sum()),
+        "right_only_output_rows": int((result["_merge"] == "right_only").sum()),
+        "output_rows": int(len(result)),
+    }
 
 
 def excel_workbench_page() -> None:
@@ -313,15 +344,38 @@ def excel_workbench_page() -> None:
                 with j1: left_key = st.selectbox("Left join key", left_cols, key="excel_join_left_key")
                 with j2: right_key = st.selectbox("Right join key", right_cols, key="excel_join_right_key")
                 with j3: join_type = st.selectbox("Join type", ["inner", "left", "right", "outer"], key="excel_join_type")
+                cardinality = st.selectbox(
+                    "Expected key cardinality",
+                    ["many_to_many (allow)", "one_to_one", "one_to_many", "many_to_one"],
+                    help="Choose the relationship expected between left and right keys. Strict modes reject duplicate-key relationships.",
+                    key="excel_join_cardinality",
+                )
                 if st.button("RUN WORKSHEET JOIN", key="excel_run_join"):
                     try:
-                        joined = _merge_sheets(sheets[left_sheet], sheets[right_sheet],
-                                               left_key, right_key, join_type)
+                        joined = _merge_sheets(
+                            sheets[left_sheet], sheets[right_sheet], left_key, right_key,
+                            join_type, None if cardinality.startswith("many_to_many") else cardinality,
+                        )
                         st.session_state["ulil_excel_join_result"] = joined
+                        st.session_state["ulil_excel_join_quality"] = _join_quality_summary(
+                            sheets[left_sheet], sheets[right_sheet], left_key, right_key, joined
+                        )
                     except Exception as exc:
                         st.error(f"Worksheet join failed: {type(exc).__name__}: {exc}")
                 joined = st.session_state.get("ulil_excel_join_result")
                 if joined is not None:
+                    quality = st.session_state.get("ulil_excel_join_quality", {})
+                    st.caption(
+                        f"Join output: {quality.get('output_rows', len(joined)):,} rows · "
+                        f"matched: {quality.get('matched_output_rows', 0):,} · "
+                        f"left-only: {quality.get('left_only_output_rows', 0):,} · "
+                        f"right-only: {quality.get('right_only_output_rows', 0):,}"
+                    )
+                    q1, q2, q3, q4 = st.columns(4)
+                    q1.metric("LEFT DUPLICATE KEY ROWS", quality.get("left_duplicate_key_rows", 0))
+                    q2.metric("RIGHT DUPLICATE KEY ROWS", quality.get("right_duplicate_key_rows", 0))
+                    q3.metric("LEFT UNMATCHED KEYS", quality.get("left_unmatched_keys", 0))
+                    q4.metric("RIGHT UNMATCHED KEYS", quality.get("right_unmatched_keys", 0))
                     st.dataframe(joined, use_container_width=True, hide_index=True)
                     st.download_button("DOWNLOAD JOIN RESULT CSV",
                                        joined.to_csv(index=False).encode("utf-8"),
