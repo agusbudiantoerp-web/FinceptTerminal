@@ -91,6 +91,9 @@ def create_agent_run(fingerprint: str, roles: list[str],
         raise ValueError("A run fingerprint and at least one agent role are required.")
     if len(planned) > 20:
         raise ValueError("Agent workflow is limited to 20 roles per run.")
+    if dependencies is None:
+        dependencies = {role: ([planned[index - 1]] if index else [])
+                       for index, role in enumerate(planned)}
     normalized = _normalize_agent_dependencies(planned, dependencies)
     return {
         "fingerprint": str(fingerprint),
@@ -188,7 +191,11 @@ def validate_agent_run(run: dict[str, Any]) -> None:
         raise ValueError("Agent checkpoint completed roles are out of sequence.")
     if any(role not in planned for role in completed):
         raise ValueError("Agent checkpoint contains an unknown completed role.")
-    dependencies = _normalize_agent_dependencies(planned, run.get("dependencies", {}))
+    legacy_dependencies = run.get("dependencies")
+    if legacy_dependencies is None:
+        legacy_dependencies = {role: ([planned[index - 1]] if index else [])
+                              for index, role in enumerate(planned)}
+    dependencies = _normalize_agent_dependencies(planned, legacy_dependencies)
     completed_so_far = set()
     for role in completed:
         if not all(dep in completed_so_far for dep in dependencies[role]):
