@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from io import BytesIO
 import ast
+import hashlib
+import json
 import operator
 import re
 
@@ -85,6 +87,8 @@ def _calculate_formula_column(frame: pd.DataFrame, expression: str,
         raise ValueError("Formula must contain 1-500 characters.")
     if not new_column or len(new_column) > 128:
         raise ValueError("Calculated column name must contain 1-128 characters.")
+    if new_column in frame.columns:
+        raise ValueError(f"Calculated column already exists: {new_column}")
     try:
         tree = ast.parse(expression, mode="eval")
     except (SyntaxError, ValueError) as exc:
@@ -125,6 +129,8 @@ def _calculate_formula_column(frame: pd.DataFrame, expression: str,
                 return _FORMULA_FUNCTIONS[name](*args)
         raise ValueError(f"Unsupported formula expression: {type(node).__name__}")
 
+    referenced_columns = sorted({node.id for node in ast.walk(tree) if isinstance(node, ast.Name)
+                                 and node.id in frame.columns})
     with np.errstate(all="ignore"):
         result = visit(tree)
     if np.isscalar(result):
@@ -133,6 +139,11 @@ def _calculate_formula_column(frame: pd.DataFrame, expression: str,
     finite = result.dropna().map(lambda value: bool(np.isfinite(value)))
     if not finite.all():
         raise ValueError("Formula produced infinite values; check division, logarithms or powers.")
+    if referenced_columns:
+        missing_inputs = frame[referenced_columns].isna().any(axis=1)
+        invalid_math = result.isna() & ~missing_inputs
+        if invalid_math.any():
+            raise ValueError(f"Formula produced {int(invalid_math.sum())} invalid mathematical result(s); check square roots, logarithms or powers.")
     output = frame.copy()
     output[new_column] = result
     return output
