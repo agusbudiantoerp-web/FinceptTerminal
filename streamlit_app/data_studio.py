@@ -652,6 +652,10 @@ def report_builder_page():
     source_options = ["Upload CSV"] + (["Use latest workspace dataset"] if handoff else [])
     source_mode = st.radio("Report data source", source_options, horizontal=True, key="report_data_source")
     handoff_provenance = get_dataset_handoff_provenance(st.session_state, "report") if source_mode == "Use latest workspace dataset" else {}
+    if source_mode == "Use latest workspace dataset" and handoff_provenance:
+        with st.expander("Upstream source lineage", expanded=True):
+            st.json(handoff_provenance)
+            st.caption("Lineage identifies the upstream worksheet snapshot and mapping manifest; it does not independently authenticate the original external source.")
     upload = None
     if source_mode == "Use latest workspace dataset" and handoff:
         frame, source_label = handoff
