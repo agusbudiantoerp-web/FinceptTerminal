@@ -184,7 +184,7 @@
       "id": "alt_investments",
       "group": "research_intelligence",
       "test_files": [
-        "streamlit_app/tests/test_real_estate_proforma.py"
+        "fincept-qt/scripts/Analytics/alternateInvestment/tests/test_real_estate_proforma.py"
       ],
       "acceptance_status": "existing_test_evidence",
       "gap": null
