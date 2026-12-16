@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -120,6 +121,21 @@ def _cast(value: Any, kind: str, *, decimal: str, date_format: str | None,
             return json.dumps(value, ensure_ascii=False, allow_nan=False)
         return json.dumps(json.loads(str(value)), ensure_ascii=False, allow_nan=False)
     raise ValueError(f"unsupported target type: {kind}")
+
+
+def frame_fingerprint(frame: pd.DataFrame) -> str:
+    """Return a deterministic SHA-256 fingerprint for a tabular evidence snapshot."""
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("A DataFrame is required for fingerprinting.")
+    payload = {
+        "columns": [str(column) for column in frame.columns],
+        "dtypes": [str(dtype) for dtype in frame.dtypes],
+        "data": json.loads(frame.to_json(orient="split", date_format="iso",
+                                        date_unit="ns", default_handler=str)),
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                         separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def apply_mapping(
@@ -258,8 +274,32 @@ def apply_mapping(
     issue_frame = pd.DataFrame(diagnostics, columns=[
         "source_row", "field", "source_column", "source_value", "issue"
     ])
+    final_output = output.reset_index(drop=True)
+    source_fingerprint = frame_fingerprint(source)
+    output_fingerprint = frame_fingerprint(final_output)
+    mapping_payload = {
+        "mapping": mapping, "field_types": field_types, "defaults": defaults,
+        "required_fields": sorted(required), "decimal": decimal,
+        "date_formats": date_formats, "transforms": transforms,
+        "scales": scales, "key_fields": keys,
+        "duplicate_policy": duplicate_policy, "drop_invalid_rows": bool(drop_invalid_rows),
+    }
+    mapping_fingerprint = hashlib.sha256(json.dumps(
+        mapping_payload, sort_keys=True, ensure_ascii=False, default=str,
+        separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")).hexdigest()
+    quality_summary = {
+        "rows_in": int(len(source)),
+        "rows_out": int(len(final_output)),
+        "invalid_rows": int(row_has_error.sum()),
+        "error_cells": int(sum(item["errors"] for item in field_stats.values())),
+        "duplicate_rows": int(duplicate_mask.sum()),
+        "issue_count": int(len(issue_frame)),
+        "invalid_row_rate": float(row_has_error.mean()) if len(row_has_error) else 0.0,
+        "output_retention_rate": float(len(final_output) / len(source)) if len(source) else 0.0,
+    }
     return {
-        "data": output.reset_index(drop=True),
+        "data": final_output,
         "issues": issue_frame,
         "field_stats": pd.DataFrame.from_dict(field_stats, orient="index").rename_axis("field").reset_index(),
         "rows_in": len(source),
@@ -268,4 +308,8 @@ def apply_mapping(
         "duplicate_rows": int(duplicate_mask.sum()),
         "invalid_rows": int(row_has_error.sum()),
         "clean": not diagnostics,
+        "quality_summary": quality_summary,
+        "source_fingerprint": source_fingerprint,
+        "output_fingerprint": output_fingerprint,
+        "mapping_fingerprint": mapping_fingerprint,
     }

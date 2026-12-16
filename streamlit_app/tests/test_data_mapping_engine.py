@@ -147,3 +147,40 @@ class DataMappingEngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_mapping_fingerprints_are_deterministic_and_change_with_evidence():
+    source = pd.DataFrame({"symbol": ["BBCA", "BMRI"], "price": ["9000", "5000"]})
+    first = apply_mapping(source, {"Symbol": "symbol", "Price": "price"},
+                          field_types={"Price": "number"})
+    second = apply_mapping(source.copy(deep=True), {"Symbol": "symbol", "Price": "price"},
+                           field_types={"Price": "number"})
+    assert first["source_fingerprint"] == second["source_fingerprint"]
+    assert first["output_fingerprint"] == second["output_fingerprint"]
+    assert first["mapping_fingerprint"] == second["mapping_fingerprint"]
+    changed = apply_mapping(source.assign(price=["9001", "5000"]),
+                            {"Symbol": "symbol", "Price": "price"},
+                            field_types={"Price": "number"})
+    assert changed["source_fingerprint"] != first["source_fingerprint"]
+    assert changed["output_fingerprint"] != first["output_fingerprint"]
+
+
+def test_mapping_fingerprint_tracks_rules_and_quality_summary():
+    source = pd.DataFrame({"amount": ["10", "bad", "30"]})
+    result = apply_mapping(source, {"Amount": "amount"},
+                           field_types={"Amount": "number"}, drop_invalid_rows=True)
+    assert result["quality_summary"]["rows_in"] == 3
+    assert result["quality_summary"]["rows_out"] == 2
+    assert result["quality_summary"]["invalid_rows"] == 1
+    assert result["quality_summary"]["issue_count"] == 1
+    assert result["quality_summary"]["output_retention_rate"] == 2 / 3
+    alternate = apply_mapping(source, {"Amount": "amount"},
+                              field_types={"Amount": "number"}, drop_invalid_rows=False)
+    assert result["mapping_fingerprint"] != alternate["mapping_fingerprint"]
+
+
+def test_frame_fingerprint_rejects_non_dataframe():
+    from data_mapping_engine import frame_fingerprint
+    with pytest.raises(ValueError, match="DataFrame"):
+        frame_fingerprint({"not": "a frame"})

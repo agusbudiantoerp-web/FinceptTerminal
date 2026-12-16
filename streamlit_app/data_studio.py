@@ -294,6 +294,15 @@ def data_mapping_page():
     c3.metric("Invalid rows", f"{result['invalid_rows']:,}")
     c4.metric("Error cells", f"{result['error_cells']:,}")
     c5.metric("Duplicate keys", f"{result['duplicate_rows']:,}")
+    with st.expander("Evidence provenance & reproducibility", expanded=False):
+        st.caption("SHA-256 fingerprints identify the exact source snapshot, mapping rules and mapped output. They are provenance checks, not digital signatures.")
+        st.code(
+            "Source: " + result["source_fingerprint"] + "\n"
+            + "Mapping rules: " + result["mapping_fingerprint"] + "\n"
+            + "Mapped output: " + result["output_fingerprint"],
+            language="text",
+        )
+        st.json(result["quality_summary"])
     if issues_frame.empty:
         st.success("No mapping or duplicate-key issues detected.")
     else:
