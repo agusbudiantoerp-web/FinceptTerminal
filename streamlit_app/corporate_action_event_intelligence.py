@@ -58,7 +58,7 @@ def normalize_event_register(frame: pd.DataFrame) -> pd.DataFrame:
                 normalized.append("")
                 continue
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-                raise ValueError(f"Tanggal {col} harus format YYYY-MM-DD.")
+                raise ValueError(f"tanggal {col} harus format YYYY-MM-DD.")
             try:
                 normalized.append(datetime.strptime(value, "%Y-%m-%d").date().isoformat())
             except ValueError as exc:

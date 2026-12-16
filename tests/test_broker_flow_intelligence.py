@@ -63,6 +63,7 @@ def test_rejects_boolean_negative_and_nonfinite_values():
     with pytest.raises(ValueError, match="cannot be negative"):
         normalize_broker_flow(bad)
     bad = sample()
+    bad["Foreign Buy Value"] = bad["Foreign Buy Value"].astype(object)
     bad.loc[0, "Foreign Buy Value"] = np.inf
     with pytest.raises(ValueError, match="finite"):
         normalize_broker_flow(bad)

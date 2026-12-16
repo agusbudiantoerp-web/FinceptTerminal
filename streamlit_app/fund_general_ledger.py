@@ -96,6 +96,8 @@ def build_financial_statements(trial: pd.DataFrame, start_date: str | date | Non
         pnl_journal = pnl_journal[pnl_journal["Date"] <= pd.Timestamp(end_date).date()]
     period_mov = pnl_journal.groupby("Account Code")[["Debit","Credit"]].sum()
     period = trial[["Account Code","Account Name","Account Type","Account Balance"]].copy()
+    # Do not propagate the DataFrame-valued period_journal attr into merge metadata.
+    period.attrs = {}
     period = period.merge(period_mov, left_on="Account Code", right_index=True, how="left")
     period[["Debit","Credit"]] = period[["Debit","Credit"]].fillna(0.0)
     period["Period Balance"] = np.where(period["Account Type"].eq("INCOME"), period["Credit"]-period["Debit"], period["Debit"]-period["Credit"])
