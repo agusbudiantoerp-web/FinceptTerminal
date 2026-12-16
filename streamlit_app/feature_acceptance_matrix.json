@@ -1,0 +1,454 @@
+{
+  "schema_version": 1,
+  "branch": "streamlit-web-terminal",
+  "features": [
+    {
+      "id": "dashboard",
+      "group": "markets",
+      "test_files": [
+        "streamlit_app/tests/test_market_data_hub.py",
+        "streamlit_app/tests/test_advanced_market_risk.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "markets",
+      "group": "markets",
+      "test_files": [
+        "streamlit_app/tests/test_market_breadth.py",
+        "streamlit_app/tests/test_market_microstructure.py",
+        "streamlit_app/tests/test_market_surveillance.py",
+        "streamlit_app/tests/test_market_data_hub.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "watchlist",
+      "group": "markets",
+      "test_files": [
+        "streamlit_app/tests/test_watchlist_alert_transitions.py",
+        "streamlit_app/tests/test_watchlist_performance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "news",
+      "group": "markets",
+      "test_files": [
+        "streamlit_app/tests/test_news_intelligence_workspace.py",
+        "streamlit_app/tests/test_news_feed_sanitization.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "crypto_center",
+      "group": "markets",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "crypto_trading",
+      "group": "trading",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "equity_trading",
+      "group": "trading",
+      "test_files": [
+        "streamlit_app/tests/test_trading_desk_paper_ledger.py",
+        "streamlit_app/tests/test_broker_connectivity.py",
+        "streamlit_app/tests/test_order_management_numeric_validation.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "algo_trading",
+      "group": "trading",
+      "test_files": [
+        "streamlit_app/tests/test_algo_trading_engine.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "backtesting",
+      "group": "trading",
+      "test_files": [
+        "streamlit_app/tests/test_native_backtesting_validation.py",
+        "streamlit_app/tests/test_backtest_performance_metrics.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "trade_viz",
+      "group": "trading",
+      "test_files": [
+        "streamlit_app/tests/test_trade_visualization.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "portfolio",
+      "group": "portfolio_risk",
+      "test_files": [
+        "streamlit_app/tests/test_portfolio_optimization_engine.py",
+        "streamlit_app/tests/test_portfolio_concentration.py",
+        "streamlit_app/tests/test_native_portfolio_risk_alignment.py",
+        "streamlit_app/tests/test_risk_budgeting.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "equity_research",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_fundamental_research_quality.py",
+        "streamlit_app/tests/test_financial_statement_intelligence.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "screener",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_advanced_factor_screener.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "calendars",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_ulil_economic_calendar.py",
+        "streamlit_app/tests/test_earnings_event_study.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "derivatives",
+      "group": "portfolio_risk",
+      "test_files": [
+        "streamlit_app/tests/test_derivatives_quant_engine.py",
+        "streamlit_app/tests/test_options_pricing_greeks_advanced.py",
+        "streamlit_app/tests/test_fixed_income_numeric_safety.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "fno",
+      "group": "portfolio_risk",
+      "test_files": [
+        "streamlit_app/tests/test_options_strategy_builder.py",
+        "streamlit_app/tests/test_option_strategy_payoff.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "surface_analytics",
+      "group": "portfolio_risk",
+      "test_files": [
+        "streamlit_app/tests/test_options_pricing_greeks_advanced.py",
+        "streamlit_app/tests/test_option_strategy_payoff.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "ma_analytics",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_corporate_finance_lbo_sensitivity.py",
+        "streamlit_app/tests/test_merger_accretion_dilution.py",
+        "streamlit_app/tests/test_mna_earnout_sensitivity.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "alt_investments",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_real_estate_proforma.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "quantlib",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_quantlib_curve_risk.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "ai_quant_lab",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_ai_quant_factor_discovery.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "alpha_arena",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_alpha_arena_consistency.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "agent_config",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_agent_config.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "agent_workbench",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_agent_workflow.py",
+        "streamlit_app/tests/test_agent_dataset_context.py",
+        "streamlit_app/tests/test_agent_tools.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "mcp_servers",
+      "group": "data_workspace",
+      "test_files": [
+        "streamlit_app/tests/test_mcp_servers.py",
+        "streamlit_app/tests/test_mcp_result_handoff.py",
+        "streamlit_app/tests/test_mcp_data_mapping_agent_e2e.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "ai_chat",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_ai_chat_engine.py",
+        "streamlit_app/tests/test_ai_provider_gateway.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "economics",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_macro_intelligence_validation.py",
+        "streamlit_app/tests/test_sovereign_macro_diagnostics.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "dbnomics",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_dbnomics_data.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "akshare",
+      "group": "data_workspace",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "asia_markets",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_asia_markets.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "geopolitics",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_geopolitics_analytics.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "gov_data",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_government_data_catalogue.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "maritime",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_maritime_intelligence.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "polymarket",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_prediction_markets_validation.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "relationship_map",
+      "group": "research_intelligence",
+      "test_files": [
+        "streamlit_app/tests/test_relationship_map_analytics.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "node_editor",
+      "group": "data_workspace",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "code_editor",
+      "group": "data_workspace",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "excel",
+      "group": "data_workspace",
+      "test_files": [
+        "streamlit_app/tests/test_excel_formula_validation.py",
+        "streamlit_app/tests/test_excel_join_controls.py",
+        "streamlit_app/tests/test_excel_report_lineage_e2e.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "report_builder",
+      "group": "data_workspace",
+      "test_files": [
+        "streamlit_app/tests/test_report_builder.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "data_sources",
+      "group": "data_workspace",
+      "test_files": [
+        "streamlit_app/tests/test_data_sources_security.py",
+        "streamlit_app/tests/test_etl_pipeline.py",
+        "streamlit_app/tests/test_market_data_reconciliation.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "data_mapping",
+      "group": "data_workspace",
+      "test_files": [
+        "streamlit_app/tests/test_data_mapping_engine.py",
+        "streamlit_app/tests/test_data_mapping_store.py",
+        "streamlit_app/tests/test_mapping_run_audit.py",
+        "streamlit_app/tests/test_mapping_spec_io.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "file_manager",
+      "group": "data_workspace",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "notes",
+      "group": "data_workspace",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "profile",
+      "group": "data_workspace",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "settings",
+      "group": "data_workspace",
+      "test_files": [
+        "streamlit_app/tests/test_system_diagnostics.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
+    },
+    {
+      "id": "support",
+      "group": "data_workspace",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "docs",
+      "group": "data_workspace",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    },
+    {
+      "id": "about",
+      "group": "data_workspace",
+      "test_files": [],
+      "acceptance_status": "gap_no_dedicated_test",
+      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+    }
+  ],
+  "notes": [
+    "This matrix links each target feature to existing focused test files; file linkage is not itself a pass result.",
+    "Features with empty test_files are explicit acceptance gaps and must not be marked Tested or Verified.",
+    "Shared test files may support multiple features only where their test scope genuinely overlaps."
+  ]
+}
