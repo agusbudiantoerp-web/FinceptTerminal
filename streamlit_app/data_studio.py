@@ -646,6 +646,7 @@ def report_builder_page():
     handoff_provenance = get_dataset_handoff_provenance(st.session_state, "report")
     source_options = ["Upload CSV"] + (["Use latest workspace dataset"] if handoff else [])
     source_mode = st.radio("Report data source", source_options, horizontal=True, key="report_data_source")
+    handoff_provenance = get_dataset_handoff_provenance(st.session_state, "report") if source_mode == "Use latest workspace dataset" else {}
     upload = None
     if source_mode == "Use latest workspace dataset" and handoff:
         frame, source_label = handoff

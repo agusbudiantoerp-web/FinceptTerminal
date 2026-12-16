@@ -207,6 +207,7 @@ def excel_workbench_page() -> None:
     handoff_provenance = get_dataset_handoff_provenance(st.session_state, "excel")
     source_options = ["Upload workbook / CSV"] + (["Use latest mapped dataset"] if handoff else [])
     source_mode = st.radio("Workbook input", source_options, horizontal=True, key="excel_input_source")
+    active_handoff_provenance = handoff_provenance if source_mode == "Use latest mapped dataset" else {}
     upload = None
     if source_mode == "Use latest mapped dataset" and handoff:
         handoff_frame, handoff_label = handoff
@@ -400,8 +401,8 @@ def excel_workbench_page() -> None:
     if not edited.empty and st.button("SEND ACTIVE WORKSHEET TO REPORT BUILDER", key="excel_send_report"):
         try:
             publish_dataset_handoff(st.session_state, edited, f"{st.session_state.get('ulil_excel_filename', 'Workbook')} · {selected}", ("report",),
-                                    {"workflow": "Excel Workbench", "upstream": handoff_provenance,
-                                     "upstream_dataset_sha256": handoff_provenance.get("dataset_sha256", "")})
+                                    {"workflow": "Excel Workbench", "upstream": active_handoff_provenance,
+                                     "upstream_dataset_sha256": active_handoff_provenance.get("dataset_sha256", "")})
             st.success("Active worksheet sent to Report Builder.")
         except ValueError as exc:
             st.error(str(exc))

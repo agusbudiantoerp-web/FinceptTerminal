@@ -16,9 +16,9 @@ HANDOFF_META_KEYS = {"excel": "ulil_excel_handoff_manifest", "report": "ulil_rep
 
 
 def _frame_sha256(frame: pd.DataFrame) -> str:
-    payload = pd.util.hash_pandas_object(frame, index=True).values.tobytes()
+    payload = frame.to_json(orient="split", date_format="iso", date_unit="ns", default_handler=str)
     columns = json.dumps({"columns": [str(c) for c in frame.columns], "dtypes": [str(d) for d in frame.dtypes]}, sort_keys=True)
-    return hashlib.sha256(columns.encode("utf-8") + payload).hexdigest()
+    return hashlib.sha256(columns.encode("utf-8") + payload.encode("utf-8")).hexdigest()
 
 
 def get_dataset_handoff_provenance(session_state: MutableMapping, destination: str) -> dict:
