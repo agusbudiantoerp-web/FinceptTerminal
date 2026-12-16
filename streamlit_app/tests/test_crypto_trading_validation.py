@@ -88,7 +88,7 @@ class PaperCryptoOrderValidationTests(unittest.TestCase):
     def test_paper_limit_order_never_fills_above_buy_limit(self):
         order = _paper_submit("Crypto", "BTCUSDT", "BUY", "LIMIT", 1, 100, 101, 500)
         self.assertEqual(order["Status"], "PAPER FILLED")
-        self.assertLessEqual(order["Fill price"], 101)
+        self.assertLessEqual(order["Paper fill price"], 101)
 
 
 if __name__ == "__main__":
