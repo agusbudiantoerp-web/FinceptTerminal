@@ -285,9 +285,11 @@
     {
       "id": "akshare",
       "group": "data_workspace",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_workspace_feature_acceptance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "asia_markets",
@@ -346,16 +348,20 @@
     {
       "id": "node_editor",
       "group": "data_workspace",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_workspace_feature_acceptance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "code_editor",
       "group": "data_workspace",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_workspace_feature_acceptance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "excel",
@@ -403,9 +409,11 @@
     {
       "id": "file_manager",
       "group": "data_workspace",
-      "test_files": [],
-      "acceptance_status": "gap_no_dedicated_test",
-      "gap": "No dedicated feature-level acceptance test located in current test inventory; implement a focused test before certification."
+      "test_files": [
+        "streamlit_app/tests/test_workspace_feature_acceptance.py"
+      ],
+      "acceptance_status": "existing_test_evidence",
+      "gap": null
     },
     {
       "id": "notes",
