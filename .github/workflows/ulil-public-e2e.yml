@@ -10,6 +10,7 @@ on:
     paths:
       - ".github/workflows/ulil-public-e2e.yml"
       - "streamlit_app/app.py"
+      - "streamlit_app/idx_market_ticker.py"
       - "streamlit_app/tests/public_terminal_e2e.py"
 
 permissions:
