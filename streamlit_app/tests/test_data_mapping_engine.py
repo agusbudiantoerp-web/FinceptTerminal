@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+import pytest
 from pathlib import Path
 
 import pandas as pd
