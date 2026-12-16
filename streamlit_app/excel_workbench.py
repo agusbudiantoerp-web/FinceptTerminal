@@ -209,6 +209,26 @@ def _join_quality_summary(left: pd.DataFrame, right: pd.DataFrame,
     }
 
 
+def _worksheet_fingerprint(frame: pd.DataFrame) -> str:
+    payload = frame.to_json(orient="split", date_format="iso", date_unit="ns", default_handler=str)
+    schema = json.dumps({"columns": [str(c) for c in frame.columns],
+                         "dtypes": [str(d) for d in frame.dtypes]}, sort_keys=True)
+    return hashlib.sha256((schema + payload).encode("utf-8")).hexdigest()
+
+
+def _validate_join_output(result: pd.DataFrame, expected_columns: list[str]) -> dict[str, int]:
+    if not isinstance(result, pd.DataFrame) or "_merge" not in result.columns:
+        raise ValueError("Join output is missing its reconciliation indicator.")
+    missing_columns = [column for column in expected_columns if column not in result.columns]
+    if missing_columns:
+        raise ValueError("Join output is missing expected columns: " + ", ".join(missing_columns))
+    counts = result["_merge"].value_counts()
+    summary = {key: int(counts.get(key, 0)) for key in ("both", "left_only", "right_only")}
+    if sum(summary.values()) != len(result):
+        raise ValueError("Join reconciliation counts do not equal the output row count.")
+    return summary
+
+
 def excel_workbench_page() -> None:
     st.title("EXCEL & SPREADSHEET WORKBENCH")
     st.caption("Multi-sheet XLSX/CSV editing, data profiling, calculated columns, pivot tables, worksheet joins and workbook export. All changes remain in the active Streamlit session.")
@@ -369,19 +389,36 @@ def excel_workbench_page() -> None:
                 )
                 if st.button("RUN WORKSHEET JOIN", key="excel_run_join"):
                     try:
+                        left_frame, right_frame = sheets[left_sheet], sheets[right_sheet]
                         joined = _merge_sheets(
-                            sheets[left_sheet], sheets[right_sheet], left_key, right_key,
+                            left_frame, right_frame, left_key, right_key,
                             join_type, None if cardinality.startswith("many_to_many") else cardinality,
                         )
-                        st.session_state["ulil_excel_join_result"] = joined
+                        reconciliation = _validate_join_output(joined, list(joined.columns))
+                        st.session_state["ulil_excel_join_result"] = joined.copy(deep=True)
                         st.session_state["ulil_excel_join_quality"] = _join_quality_summary(
-                            sheets[left_sheet], sheets[right_sheet], left_key, right_key, joined
+                            left_frame, right_frame, left_key, right_key, joined
+                        )
+                        st.session_state["ulil_excel_join_reconciliation"] = reconciliation
+                        st.session_state["ulil_excel_join_signature"] = (
+                            _worksheet_fingerprint(left_frame), _worksheet_fingerprint(right_frame),
+                            left_sheet, right_sheet, left_key, right_key, join_type, cardinality,
                         )
                     except Exception as exc:
                         st.error(f"Worksheet join failed: {type(exc).__name__}: {exc}")
                 joined = st.session_state.get("ulil_excel_join_result")
+                signature = st.session_state.get("ulil_excel_join_signature")
+                current_signature = (
+                    _worksheet_fingerprint(sheets[left_sheet]), _worksheet_fingerprint(sheets[right_sheet]),
+                    left_sheet, right_sheet, left_key, right_key, join_type, cardinality,
+                )
+                if joined is not None and signature != current_signature:
+                    st.warning("Join result is stale because a source worksheet or join setting changed. Run the join again before exporting or sending it to Report Builder.")
+                    joined = None
                 if joined is not None:
                     quality = st.session_state.get("ulil_excel_join_quality", {})
+                    reconciliation = st.session_state.get("ulil_excel_join_reconciliation", {})
+                    st.caption("Reconciliation check: {:,} classified rows of {:,} output rows.".format(sum(reconciliation.values()), len(joined)))
                     st.caption(
                         f"Join output: {quality.get('output_rows', len(joined)):,} rows · "
                         f"matched: {quality.get('matched_output_rows', 0):,} · "
@@ -397,6 +434,29 @@ def excel_workbench_page() -> None:
                     st.download_button("DOWNLOAD JOIN RESULT CSV",
                                        joined.to_csv(index=False).encode("utf-8"),
                                        "ulil_worksheet_join.csv", "text/csv")
+                    if st.button("SEND VALIDATED JOIN TO REPORT BUILDER", key="excel_send_join_report"):
+                        try:
+                            clean_join = joined.drop(columns=["_merge"]).copy(deep=True)
+                            provenance = {
+                                "workflow": "Excel Workbench · Validated Join",
+                                "left_worksheet": left_sheet,
+                                "right_worksheet": right_sheet,
+                                "left_key": left_key,
+                                "right_key": right_key,
+                                "join_type": join_type,
+                                "cardinality": cardinality,
+                                "reconciliation": reconciliation,
+                                "left_fingerprint": current_signature[0],
+                                "right_fingerprint": current_signature[1],
+                            }
+                            publish_dataset_handoff(
+                                st.session_state, clean_join,
+                                "Excel Join · {} + {}".format(left_sheet, right_sheet),
+                                ("report",), provenance,
+                            )
+                            st.success("Validated join result sent to Report Builder with source fingerprints and reconciliation evidence.")
+                        except ValueError as exc:
+                            st.error(str(exc))
             else:
                 st.info("Both worksheets need at least one column.")
         else:
