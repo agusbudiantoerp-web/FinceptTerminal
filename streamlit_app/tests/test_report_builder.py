@@ -67,7 +67,17 @@ class ResearchReportBuilderTests(unittest.TestCase):
         self.assertIn("Source provenance", artifacts["markdown"])
         self.assertIn("abc123", artifacts["markdown"])
         self.assertIn("abc123", artifacts["html"])
-        self.assertIn(b"abc123", artifacts["pdf"])
+        import base64
+        import re
+        import zlib
+        pdf_streams = re.findall(rb"stream\\r?\\n(.*?)\\r?\\nendstream", artifacts["pdf"], re.S)
+        decoded_streams = []
+        for stream in pdf_streams:
+            try:
+                decoded_streams.append(zlib.decompress(base64.a85decode(stream, adobe=True)))
+            except (ValueError, zlib.error):
+                continue
+        self.assertTrue(any(b"abc123" in stream for stream in decoded_streams))
         self.assertEqual(artifacts["provenance"], provenance)
 
     def test_dataset_fingerprint_changes_when_data_changes(self):
