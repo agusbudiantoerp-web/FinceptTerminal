@@ -353,7 +353,7 @@ def prepare_mapped_ohlcv_for_warehouse(frame: pd.DataFrame) -> pd.DataFrame:
     return data.sort_values(["Symbol", "Date"]).reset_index(drop=True)
 
 def _symbols(raw: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(part.strip().upper() for part in str(raw).replace("\n", ",").split(",") if part.strip()))[:30]
+    return tuple(dict.fromkeys(part.strip().upper() for part in str(raw).replace("\n", ",").split(",") if part.strip()))
 
 
 def market_data_hub_page() -> None:
