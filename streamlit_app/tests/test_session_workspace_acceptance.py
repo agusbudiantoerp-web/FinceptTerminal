@@ -74,7 +74,7 @@ class DocumentationAndAboutAcceptanceTests(unittest.TestCase):
         source = (ROOT / "streamlit_app" / "parity.py").read_text(encoding="utf-8")
         self.assertIn("not the native Fincept desktop application", source)
         self.assertIn("does not claim complete feature or runtime parity", source)
-        self.assertIn("no live order execution", source)
+        self.assertIn("No live order execution", source)
 
 
 if __name__ == "__main__":
