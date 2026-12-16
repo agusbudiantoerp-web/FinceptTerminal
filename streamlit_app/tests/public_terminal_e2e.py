@@ -1,5 +1,6 @@
 import os
 import re
+import time
 from playwright.sync_api import sync_playwright, expect
 
 BASE_URL = os.environ.get("ULIL_TERMINAL_URL", "https://ulilabsyorterminal.streamlit.app/").rstrip("/")
@@ -40,6 +41,34 @@ def main():
                 f"title={page.title()!r}; frames={frames!r}; "
                 f"console_errors={console_errors[-20:]!r}; failed_requests={failed_requests[-20:]!r}"
             )
+
+        # Verify the code actually serving the public URL, not merely the CI checkout.
+        expected_sha = os.environ.get("EXPECTED_BUILD_SHA", "").strip().lower()
+        build_match = None
+        deadline = time.monotonic() + int(os.environ.get("DEPLOYMENT_WAIT_SECONDS", "240"))
+        while True:
+            body_text = app_frame.locator("body").inner_text()
+            build_match = re.search(r"BUILD SHA\\s+([0-9a-f]{40})", body_text, re.IGNORECASE)
+            if build_match and (not expected_sha or build_match.group(1).lower() == expected_sha):
+                break
+            if time.monotonic() >= deadline:
+                observed = build_match.group(1) if build_match else "missing"
+                raise AssertionError(
+                    "Public deployment build SHA mismatch: "
+                    f"expected={expected_sha or 'any 40-char SHA'}, observed={observed}. "
+                    "The public app may still be serving an older build or has no Git metadata."
+                )
+            page.wait_for_timeout(10000)
+            response = page.reload(wait_until="domcontentloaded", timeout=TIMEOUT_MS)
+            if response is None or response.status >= 400:
+                raise AssertionError(f"Public app reload failed: HTTP {response.status if response else 'no response'}")
+            page.wait_for_timeout(5000)
+            app_frame = next((
+                frame for frame in page.frames
+                if "ULIL FINANCIAL INTELLIGENCE TERMINAL" in frame.locator("body").inner_text(timeout=5000)
+            ), None)
+            if app_frame is None:
+                raise AssertionError("ULIL app shell disappeared while waiting for the expected deployment SHA")
 
         root = app_frame.locator("body")
         expect(root.get_by_text("ULIL FINANCIAL INTELLIGENCE TERMINAL", exact=True)).to_be_visible(timeout=TIMEOUT_MS)
@@ -92,7 +121,7 @@ def main():
                 checked_workspaces.append(workspace_name)
 
             print(
-                f"PASS public HTTP {response.status}; app shell in {app_frame.url}; "
+                f"PASS public HTTP {response.status}; deployed SHA={build_match.group(1)}; app shell in {app_frame.url}; "
                 f"five real workspace routes interacted without uncaught Streamlit exceptions. "
                 f"Initial={initial}; checked={checked_workspaces}"
             )
