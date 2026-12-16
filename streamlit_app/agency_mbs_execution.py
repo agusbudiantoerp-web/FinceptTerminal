@@ -61,7 +61,7 @@ def dollar_roll(front_price: float, back_price: float, coupon_pct: float, days: 
     funding = front_price * annual_funding_pct / 100 * days / 360
     carry = monthly_carry_per_100 * days / 30
     net_drop = price_drop - coupon_carry + funding + carry + transaction_cost_per_100
-    implied_funding = (price_drop - coupon_carry + carry + transaction_cost_per_100) / front_price * 360 / days * 100
+    implied_funding = -(price_drop - coupon_carry + carry + transaction_cost_per_100) / front_price * 360 / days * 100
     result = {"front_price": front_price, "back_price": back_price, "price_drop": price_drop,
               "coupon_carry": coupon_carry, "funding_cost": funding, "other_carry": carry,
               "transaction_cost": transaction_cost_per_100, "net_roll_cost_per_100": net_drop,

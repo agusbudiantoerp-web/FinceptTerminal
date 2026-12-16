@@ -80,8 +80,8 @@ def test_rejects_derived_and_group_aggregation_overflow():
     with pytest.raises(ValueError, match="aggregation overflowed"):
         summarize_broker_flow(normalized, "Ticker")
     bad = sample()
-    bad.loc[0, "Buy Value"] = 1e308
-    bad.loc[0, "Sell Value"] = -1e308
+    bad["Buy Value"] = pd.Series([1e308, 200.0, 500.0], index=bad.index, dtype=float)
+    bad["Sell Value"] = pd.Series([-1e308, 300.0, 100.0], index=bad.index, dtype=float)
     with pytest.raises(ValueError, match="cannot be negative"):
         normalize_broker_flow(bad)
 
