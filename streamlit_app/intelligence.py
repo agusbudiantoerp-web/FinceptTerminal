@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import json
 import os
+from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -90,21 +91,50 @@ def _ai_credentials():
     return key or os.getenv("GROQ_API_KEY", ""), model, endpoint
 
 
+def _validate_groq_endpoint(endpoint: str) -> str:
+    """Prevent the Groq API key from being sent to arbitrary or redirected hosts."""
+    try:
+        parsed = urlsplit(str(endpoint).strip())
+        valid = (
+            parsed.scheme == "https"
+            and parsed.hostname == "api.groq.com"
+            and parsed.port in (None, 443)
+            and parsed.path.rstrip("/") == "/openai/v1/chat/completions"
+            and not parsed.username and not parsed.password
+            and not parsed.query and not parsed.fragment
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("Groq endpoint must be the canonical HTTPS chat-completions endpoint; custom hosts and redirects are blocked.")
+    return "https://api.groq.com/openai/v1/chat/completions"
+
+
 def _call_research_ai(prompt: str, system_prompt: str, api_key: str, model: str, endpoint: str) -> str:
-    if not api_key:
+    if not str(api_key or "").strip():
         raise ValueError("GROQ_API_KEY belum dikonfigurasi. Tambahkan di Streamlit Secrets atau masukkan API key pada panel modul.")
+    safe_endpoint = _validate_groq_endpoint(endpoint)
     response = requests.post(
-        endpoint,
+        safe_endpoint,
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={"model": model, "temperature": 0.2, "max_tokens": 1800,
               "messages": [{"role": "system", "content": system_prompt},
                            {"role": "user", "content": prompt}]},
         timeout=90,
+        allow_redirects=False,
     )
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("Groq provider redirects are blocked; verify the canonical API endpoint.")
     if response.status_code >= 400:
-        raise RuntimeError(f"AI provider error {response.status_code}: {response.text[:700]}")
-    payload = response.json()
-    return payload["choices"][0]["message"]["content"]
+        raise RuntimeError(f"Groq provider request failed with HTTP {response.status_code}; response details redacted.")
+    try:
+        payload = response.json()
+        content = payload["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Groq returned an invalid chat-completion response.") from exc
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError("Groq returned an empty research response.")
+    return content.strip()
 
 
 def _ai_connection_panel(key_name: str):
