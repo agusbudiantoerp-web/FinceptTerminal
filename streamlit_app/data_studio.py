@@ -326,14 +326,22 @@ def data_mapping_page():
         with h1:
             if st.button("SEND MAPPED DATASET TO EXCEL WORKBENCH", key="mapping_send_excel"):
                 try:
-                    publish_dataset_handoff(st.session_state, mapped, source_label, ("excel",))
+                    publish_dataset_handoff(st.session_state, mapped, source_label, ("excel",),
+                                            {"workflow": "Data Mapping", "target_schema": target_schema_name,
+                                             "source_fingerprint": result.get("source_fingerprint", ""),
+                                             "mapping_fingerprint": result.get("mapping_fingerprint", ""),
+                                             "output_fingerprint": result.get("output_fingerprint", "")})
                     st.success("Validated dataset handed to Excel Workbench. Open Excel to continue editing.")
                 except ValueError as exc:
                     st.error(str(exc))
         with h2:
             if st.button("SEND MAPPED DATASET TO REPORT BUILDER", key="mapping_send_report"):
                 try:
-                    publish_dataset_handoff(st.session_state, mapped, source_label, ("report",))
+                    publish_dataset_handoff(st.session_state, mapped, source_label, ("report",),
+                                            {"workflow": "Data Mapping", "target_schema": target_schema_name,
+                                             "source_fingerprint": result.get("source_fingerprint", ""),
+                                             "mapping_fingerprint": result.get("mapping_fingerprint", ""),
+                                             "output_fingerprint": result.get("output_fingerprint", "")})
                     st.success("Validated dataset handed to Report Builder. Open Report Builder to create Markdown, HTML and PDF outputs.")
                 except ValueError as exc:
                     st.error(str(exc))
@@ -484,6 +492,7 @@ def build_research_report(
     metric_col: str | None = None,
     dimension: str | None = None,
     source_name: str = "uploaded dataset",
+    provenance: dict | None = None,
 ) -> dict[str, bytes | str]:
     """Build consistent Markdown, HTML and PDF research outputs from a supplied dataset."""
     from datetime import datetime, timezone
@@ -501,6 +510,10 @@ def build_research_report(
         raise ValueError("Report title must contain 1–180 characters.")
     commentary = str(commentary or "").strip()
     source_name = str(source_name or "uploaded dataset").strip()[:240]
+    provenance = provenance if isinstance(provenance, dict) else {}
+    provenance_json = __import__("json").dumps(provenance, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    if len(provenance_json.encode("utf-8")) > 20_000:
+        raise ValueError("Report provenance exceeds the 20 KB safety limit.")
     if metric_col not in (None, "—") and metric_col not in frame.columns:
         raise ValueError("Selected numeric metric does not exist in the dataset.")
     if dimension not in (None, "—") and dimension not in frame.columns:
@@ -543,7 +556,7 @@ def build_research_report(
     markdown = [
         f"# {clean_title}", "", f"Generated: {generated}", f"Source file: {source_name}",
         f"Rows: {len(frame):,} · Columns: {len(frame.columns)} · Missing cells: {missing_cells:,} · Duplicate rows: {duplicate_rows:,}",
-        f"Dataset SHA-256: {dataset_sha256}", "", "## Analyst commentary", commentary or "No analyst commentary supplied.",
+        f"Dataset SHA-256: {dataset_sha256}", "", "## Source provenance", provenance_json if provenance else "No upstream handoff manifest supplied.", "", "## Analyst commentary", commentary or "No analyst commentary supplied.",
         "", "## Dataset fields", ", ".join(fields), "", "## Field-level data quality",
         profile.to_csv(index=False), "", "## Numeric summary",
         numeric_summary.to_csv() if not numeric_summary.empty else "No valid numeric metric selected.",
@@ -558,7 +571,7 @@ def build_research_report(
     numeric_html = numeric_summary.to_html(escape=True, border=0) if not numeric_summary.empty else "<p>No valid numeric metric selected.</p>"
     group_html = group_summary.to_html(index=False, escape=True, border=0) if not group_summary.empty else "<p>No grouping summary selected.</p>"
     profile_html = profile.to_html(index=False, escape=True, border=0, float_format=lambda value: f"{value:.2f}")
-    html_text = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(clean_title)}</title><style>body{{font:15px/1.55 Arial,sans-serif;max-width:1100px;margin:40px auto;padding:0 24px;color:#172033}}h1,h2{{color:#10243a}}.meta{{color:#536273}}table{{border-collapse:collapse;width:100%;font-size:13px;margin:16px 0}}th,td{{border:1px solid #d9e0e8;padding:7px;text-align:left}}th{{background:#eef3f8}}.note{{white-space:pre-wrap;background:#f6f8fa;padding:14px;border-left:3px solid #64748b}}.limit{{color:#596579;font-size:13px}}</style></head><body><h1>{escape(clean_title)}</h1><p class="meta">Generated {escape(generated)} · Source: {escape(source_name)}</p><p>{len(frame):,} rows · {len(frame.columns)} columns · {missing_cells:,} missing cells · {duplicate_rows:,} duplicate rows</p><p>Dataset SHA-256: <code>{dataset_sha256}</code></p><h2>Field-level data quality</h2>{profile_html}<h2>Analyst commentary</h2><div class="note">{escape(commentary or 'No analyst commentary supplied.')}</div><h2>Numeric summary</h2>{numeric_html}<h2>Group summary</h2>{group_html}<h2>Dataset preview (first 100 rows)</h2>{preview_html}<h2>Data limitations</h2><p class="limit">This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.</p></body></html>"""
+    html_text = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(clean_title)}</title><style>body{{font:15px/1.55 Arial,sans-serif;max-width:1100px;margin:40px auto;padding:0 24px;color:#172033}}h1,h2{{color:#10243a}}.meta{{color:#536273}}table{{border-collapse:collapse;width:100%;font-size:13px;margin:16px 0}}th,td{{border:1px solid #d9e0e8;padding:7px;text-align:left}}th{{background:#eef3f8}}.note{{white-space:pre-wrap;background:#f6f8fa;padding:14px;border-left:3px solid #64748b}}.limit{{color:#596579;font-size:13px}}</style></head><body><h1>{escape(clean_title)}</h1><p class="meta">Generated {escape(generated)} · Source: {escape(source_name)}</p><p>{len(frame):,} rows · {len(frame.columns)} columns · {missing_cells:,} missing cells · {duplicate_rows:,} duplicate rows</p><p>Dataset SHA-256: <code>{dataset_sha256}</code></p><h2>Source provenance</h2><pre>{escape(provenance_json if provenance else "No upstream handoff manifest supplied.")}</pre><h2>Field-level data quality</h2>{profile_html}<h2>Analyst commentary</h2><div class="note">{escape(commentary or 'No analyst commentary supplied.')}</div><h2>Numeric summary</h2>{numeric_html}<h2>Group summary</h2>{group_html}<h2>Dataset preview (first 100 rows)</h2>{preview_html}<h2>Data limitations</h2><p class="limit">This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.</p></body></html>"""
 
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_LEFT
@@ -617,16 +630,20 @@ def build_research_report(
         ])))
     story.extend([Spacer(1, 10), Paragraph("Data limitations", styles["Heading2"]),
                   Paragraph("This report summarizes only the uploaded dataset. It does not independently verify source provenance, accounting definitions, market-data entitlements, corporate actions, or investment suitability. It is not an investment recommendation.", styles["BodyText"])])
+    story.extend([Spacer(1, 8), Paragraph("Source provenance", styles["Heading2"]),
+                  Paragraph(xml_escape(provenance_json if provenance else "No upstream handoff manifest supplied."), styles["SmallCell"])])
     doc.build(story)
     return {"markdown": markdown_text, "html": html_text, "pdf": pdf_buffer.getvalue(),
-            "dataset_sha256": dataset_sha256, "quality_profile": profile, "duplicate_rows": duplicate_rows}
+            "dataset_sha256": dataset_sha256, "quality_profile": profile, "duplicate_rows": duplicate_rows,
+            "provenance": provenance}
 
 
 def report_builder_page():
     st.title("RESEARCH REPORT BUILDER")
     st.caption("Build Markdown, HTML and PDF research reports from an uploaded dataset. No external data or unsupported claims are added.")
-    from core_workflow_handoff import consume_dataset_handoff
+    from core_workflow_handoff import consume_dataset_handoff, get_dataset_handoff_provenance
     handoff = consume_dataset_handoff(st.session_state, "report")
+    handoff_provenance = get_dataset_handoff_provenance(st.session_state, "report")
     source_options = ["Upload CSV"] + (["Use latest workspace dataset"] if handoff else [])
     source_mode = st.radio("Report data source", source_options, horizontal=True, key="report_data_source")
     upload = None
@@ -679,7 +696,8 @@ def report_builder_page():
         else:
             st.warning("The selected numeric field contains no finite numeric observations.")
     try:
-        artifacts = build_research_report(frame, title, description, metric_col, dimension, source_label)
+        artifacts = build_research_report(frame, title, description, metric_col, dimension, source_label,
+                                          provenance=handoff_provenance)
     except (ValueError, TypeError, ImportError) as exc:
         st.error(f"Report generation failed: {exc}")
         return

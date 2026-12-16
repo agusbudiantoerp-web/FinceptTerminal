@@ -61,6 +61,15 @@ class ResearchReportBuilderTests(unittest.TestCase):
         self.assertIn("Dataset SHA-256:", artifacts["html"])
         pd.testing.assert_frame_equal(frame, before)
 
+    def test_report_preserves_upstream_handoff_provenance_in_all_formats(self):
+        provenance = {"source_label": "mapped.csv", "provenance": {"workflow": "Data Mapping", "mapping_fingerprint": "abc123"}}
+        artifacts = build_research_report(self.frame, "Lineage", provenance=provenance)
+        self.assertIn("Source provenance", artifacts["markdown"])
+        self.assertIn("abc123", artifacts["markdown"])
+        self.assertIn("abc123", artifacts["html"])
+        self.assertIn(b"abc123", artifacts["pdf"])
+        self.assertEqual(artifacts["provenance"], provenance)
+
     def test_dataset_fingerprint_changes_when_data_changes(self):
         first = build_research_report(self.frame, "Fingerprint A")["dataset_sha256"]
         changed = self.frame.copy()

@@ -7,7 +7,8 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from core_workflow_handoff import consume_dataset_handoff, publish_dataset_handoff
+from core_workflow_handoff import (consume_dataset_handoff, publish_dataset_handoff,
+                                   get_dataset_handoff_provenance)
 
 
 class CoreWorkflowHandoffTests(unittest.TestCase):
@@ -40,6 +41,25 @@ class CoreWorkflowHandoffTests(unittest.TestCase):
             publish_dataset_handoff(state, duplicate, "duplicate")
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             publish_dataset_handoff(state, pd.DataFrame({"x": [1]}), "sample", ("mcp",))
+
+    def test_handoff_manifest_tracks_fingerprint_and_provenance(self):
+        frame = pd.DataFrame({"symbol": ["BBCA.JK"], "close": [9000.0]})
+        state = {}
+        publish_dataset_handoff(state, frame, "mapped.csv", ("excel",),
+                                {"workflow": "Data Mapping", "mapping_fingerprint": "abc123"})
+        manifest = get_dataset_handoff_provenance(state, "excel")
+        self.assertEqual(manifest["row_count"], 1)
+        self.assertEqual(manifest["column_count"], 2)
+        self.assertEqual(len(manifest["dataset_sha256"]), 64)
+        self.assertEqual(manifest["provenance"]["mapping_fingerprint"], "abc123")
+        self.assertEqual(get_dataset_handoff_provenance(state, "report"), {})
+
+    def test_handoff_rejects_non_finite_or_oversized_provenance(self):
+        frame = pd.DataFrame({"value": [1]})
+        with self.assertRaisesRegex(ValueError, "finite JSON"):
+            publish_dataset_handoff({}, frame, "sample", ("excel",), {"bad": float("nan")})
+        with self.assertRaisesRegex(ValueError, "20 KB"):
+            publish_dataset_handoff({}, frame, "sample", ("excel",), {"large": "x" * 21000})
 
     def test_missing_handoff_is_non_destructive(self):
         state = {}
