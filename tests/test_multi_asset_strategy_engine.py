@@ -69,7 +69,7 @@ class MultiAssetStrategyExpansionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite positive total"):
             run_multi_asset_strategy(
                 self.prices, {"AAA": 1e308, "BBB": 1e308},
-                {"AAA": "Momentum", "BBB": "Momentum"},
+                {"AAA": "Momentum", "BBB": "Momentum"}, benchmark="SPY",
             )
 
     def test_rejects_duplicate_timestamps(self):

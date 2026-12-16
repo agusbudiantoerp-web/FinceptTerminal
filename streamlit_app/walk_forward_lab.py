@@ -33,7 +33,7 @@ def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(3
     if len(close) < 120 or not np.isfinite(close.to_numpy()).all() or (close <= 0).any():
         raise ValueError("Provide at least 120 valid, positive daily closing prices.")
     if any(isinstance(x, (bool, np.bool_)) or not float(x).is_integer() for x in list(short_windows) + list(long_windows)):
-        raise ValueError("Moving-average candidates must be whole numbers, not booleans.")
+        raise ValueError("Moving-average candidates must be whole-number integers, not booleans.")
     shorts = sorted(set(int(x) for x in short_windows))
     longs = sorted(set(int(x) for x in long_windows))
     if not shorts or not longs or min(shorts) < 2 or min(longs) < 3:
@@ -43,7 +43,7 @@ def run_walk_forward(prices: pd.Series, short_windows=(5,10,20), long_windows=(3
         raise ValueError("At least one short window must be smaller than a long window.")
     if any(isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, np.integer)) for x in (train_days, test_days, step_days)):
         raise ValueError("Training, test and step horizons must be whole-number days.")
-    if train_days < max(longs)+30 or test_days < 20 or step_days < 1:
+    if train_days < max(120, max(longs)+30) or test_days < 20 or step_days < 1:
         raise ValueError("Training window must exceed the longest moving average by 30 days; test window >=20 days.")
     if isinstance(cost_bps, (bool, np.bool_)) or not np.isfinite(cost_bps) or not 0 <= cost_bps <= 500:
         raise ValueError("Transaction cost must be between 0 and 500 bps.")
