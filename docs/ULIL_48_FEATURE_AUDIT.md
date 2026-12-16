@@ -1,7 +1,7 @@
 # ULIL Terminal — Audit Baseline 48 Fitur
 
 **Branch:** `streamlit-web-terminal`  
-**Baseline commit:** `56050736725c3d22d42d7c5e2805457912c30cef`  
+**Audit code commit:** `3ea55ceffddbd6bbade3170d65356634127fb7f8`  
 **Tanggal audit:** 16 Desember 2026
 
 ## Ruang lingkup
@@ -15,7 +15,9 @@ Target 48 adalah 48 komponen upstream yang dipetakan melalui `WEB_ROUTES` di `st
 - Pemetaan route workspace valid: **48/48**
 - Status register lokal: **47 Parsial, 1 Implemented**
 - Status **Tested**: belum diberikan secara massal; perlu bukti uji penerimaan per fitur.
-- Status **Verified**: **0/48** pada baseline audit ini.
+- Route/handler acceptance contract: **48/48 lulus** pada commit `3ea55ce`.
+- Status **Tested** untuk workflow bisnis masing-masing fitur: belum diberikan massal; tes route/handler tidak dianggap sebagai tes workflow penuh.
+- Status **Verified**: **0/48**.
 
 Lulusnya tes navigasi hanya membuktikan route terdaftar dan diarahkan ke handler. Itu bukan bukti bahwa setiap workflow fitur setara dengan perilaku desktop Fincept. Karena itu tidak ada status yang dinaikkan menjadi Tested atau Verified hanya karena menu tersedia atau suite umum lulus.
 
@@ -71,6 +73,18 @@ Lulusnya tes navigasi hanya membuktikan route terdaftar dan diarahkan ke handler
 | support | Support | Support | Parsial | Belum tersertifikasi end-to-end |
 | docs | Docs | Terminal Documentation | Parsial | Belum tersertifikasi end-to-end |
 | about | About | About ULIL Terminal | Parsial | Belum tersertifikasi end-to-end |
+
+## Bukti eksekusi terbaru
+
+Pada commit kode `3ea55ce`:
+- Regression Suite: **2.411 passed, 427 subtests passed, 0 failed** (64 warnings).
+- Streamlit Terminal Smoke Test: **success**.
+- Market Data Hub Tests: **success**.
+- Acceptance contract 48 fitur: 3 tes lulus; pemeriksaan per fitur berjalan sebagai subtests.
+- Provider guardrails: 6 tes lulus untuk batas Yahoo Finance dan pengamanan endpoint Groq.
+- Deployment publik: **belum terverifikasi**. Pemeriksaan URL Streamlit Cloud tidak dapat dijangkau dari lingkungan pemeriksaan ini; CI smoke test bukan bukti deployment Cloud.
+
+Peringatan pytest (64) tetap dicatat dan perlu ditinjau terpisah; tidak ada test failure pada run tersebut.
 
 ## Gerbang bukti
 
