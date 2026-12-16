@@ -61,21 +61,22 @@ def main():
             # Exercise several independently routed feature areas through the real
             # Streamlit navigation widgets. Each change causes a server rerun.
             scenarios = [
-                ("Research & Intelligence", "News & Market Intelligence", "Equity Research"),
-                ("AI & Quant Research", "AI Research Desk", "Quant Research"),
-                ("Portfolio & Risk", "Portfolio Analytics", "Portfolio Analytics"),
-                ("Crypto & Digital Assets", "Crypto & Digital Assets", "Crypto & Digital Assets"),
-                ("Data & Workspace", "Data Mapping Studio", "Data Mapping Studio"),
+                ("Research & Intelligence", "Equity Research"),
+                ("AI & Quant Research", "Quant Research"),
+                ("Portfolio & Risk", "Portfolio Analytics"),
+                ("Crypto & Digital Assets", "Crypto & Digital Assets"),
+                ("Data & Workspace", "Data Mapping Studio"),
             ]
-            for group_name, group_default, workspace_name in scenarios:
+            for group_name, workspace_name in scenarios:
                 if group_picker.input_value() != group_name:
+                    previous_workspace = workspace_picker.input_value()
                     group_picker.click()
                     app_frame.get_by_role("option", name=group_name, exact=True).click()
-                    # Streamlit reruns the script after changing a selectbox. Do not
-                    # open the dependent workspace picker until its new options and
-                    # default value have rendered.
+                    # Streamlit reruns the script and selects the first workspace
+                    # in the new group. Wait for that dependent control to change;
+                    # group defaults are derived from module ordering, not assumed.
                     expect(group_picker).to_have_value(group_name, timeout=TIMEOUT_MS)
-                    expect(workspace_picker).to_have_value(group_default, timeout=TIMEOUT_MS)
+                    expect(workspace_picker).not_to_have_value(previous_workspace, timeout=TIMEOUT_MS)
                 workspace_picker.click()
                 app_frame.get_by_role("option", name=workspace_name, exact=True).click()
                 expect(workspace_picker).to_have_value(workspace_name, timeout=TIMEOUT_MS)
