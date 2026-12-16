@@ -107,12 +107,16 @@ def main():
             if build_match and (not expected_sha or build_match.group(1).lower() == expected_sha):
                 break
             if time.monotonic() >= deadline:
-                observed = build_match.group(1) if build_match else "missing"
-                raise AssertionError(
+                observed = build_match.group(1).lower() if build_match else "missing"
+                evidence["deployment_sha_match"] = False
+                evidence["deployment_error"] = (
                     "Public deployment build SHA mismatch: "
                     f"expected={expected_sha or 'any 40-char SHA'}, observed={observed}. "
-                    "The public app may still be serving an older build or has no Git metadata."
+                    "Check the Streamlit Cloud app's repository, branch, and entrypoint settings."
                 )
+                evidence["public_body_at_deployment_check"] = body_text[:12000]
+                page.screenshot(path="ulil-terminal-public-e2e.png", full_page=True)
+                break
             page.wait_for_timeout(10000)
             response = page.reload(wait_until="domcontentloaded", timeout=TIMEOUT_MS)
             if response is None or response.status >= 400:
@@ -121,8 +125,11 @@ def main():
             if app_frame is None:
                 raise AssertionError("ULIL app shell disappeared while waiting for the expected deployment SHA")
 
-        deployed_sha = build_match.group(1).lower()
+        deployed_sha = build_match.group(1).lower() if build_match else None
         evidence["deployed_build_sha"] = deployed_sha
+        evidence.setdefault("deployment_sha_match", bool(
+            deployed_sha and (not expected_sha or deployed_sha == expected_sha)
+        ))
 
         root = app_frame.locator("body")
         expect(root.get_by_text("ULIL FINANCIAL INTELLIGENCE TERMINAL", exact=True)).to_be_visible(timeout=TIMEOUT_MS)
@@ -191,10 +198,15 @@ def main():
             evidence["console_errors"] = console_errors[-50:]
             evidence["failed_requests"] = failed_requests[-50:]
             print(
-                f"PASS public HTTP {response.status}; deployed SHA={deployed_sha}; "
+                f"Public HTTP {response.status}; deployed SHA={deployed_sha or 'not exposed'}; "
                 f"{len(checked_routes)} workspace routes exercised; "
                 f"{len(checked_features)}/48 mapped feature IDs covered."
             )
+            if not evidence["deployment_sha_match"]:
+                raise AssertionError(evidence.get(
+                    "deployment_error",
+                    f"Public deployment SHA {deployed_sha or 'missing'} does not match expected {expected_sha}.",
+                ))
         finally:
             EVIDENCE_PATH.write_text(json.dumps(evidence, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             page.screenshot(path="ulil-terminal-public-e2e.png", full_page=True)
