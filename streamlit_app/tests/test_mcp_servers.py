@@ -23,3 +23,31 @@ def test_audit_is_bounded_and_metadata_only():
 def test_audit_rejects_invalid_records():
     with pytest.raises(ValueError): _append_mcp_audit([], "https://example.com/mcp", "x", "pending", 1)
     with pytest.raises(ValueError): _append_mcp_audit([], "https://example.com/mcp", "x", "error", -1)
+
+
+def test_tool_arguments_reject_non_finite_json_numbers_at_any_depth():
+    from mcp_servers import _validate_tool_arguments
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "price": {"type": "number"},
+            "nested": {"type": "object", "properties": {
+                "weights": {"type": "array", "items": {"type": "number"}}
+            }},
+        },
+    }
+    for arguments in (
+        {"price": float("nan")},
+        {"price": float("inf")},
+        {"nested": {"weights": [1.0, float("-inf")]}},
+    ):
+        with pytest.raises(ValueError, match="finite JSON numbers"):
+            _validate_tool_arguments(arguments, schema)
+
+
+def test_tool_arguments_reject_non_json_values_even_when_schema_is_open():
+    from mcp_servers import _validate_tool_arguments
+
+    with pytest.raises(ValueError, match="non-JSON"):
+        _validate_tool_arguments({"payload": object()}, {"type": "object"})

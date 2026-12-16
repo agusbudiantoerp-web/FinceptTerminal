@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import json
 import socket
 import time
@@ -178,6 +179,27 @@ def _validate_tool_arguments(arguments: dict, schema: dict) -> None:
     """
     if not isinstance(arguments, dict):
         raise ValueError("Tool arguments must be a JSON object.")
+
+    def ensure_finite_json(value, path="arguments"):
+        if value is None or isinstance(value, (str, bool, int)):
+            return
+        if isinstance(value, float):
+            if not math.isfinite(value):
+                raise ValueError(f"{path} must contain only finite JSON numbers.")
+            return
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                ensure_finite_json(item, f"{path}[{index}]")
+            return
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise ValueError(f"{path} contains a non-string object key.")
+                ensure_finite_json(item, f"{path}.{key}")
+            return
+        raise ValueError(f"{path} contains a non-JSON value.")
+
+    ensure_finite_json(arguments)
     if not isinstance(schema, dict) or schema.get("type", "object") != "object":
         raise ValueError("MCP tool input schema must describe a JSON object.")
     properties = schema.get("properties", {})
