@@ -19,6 +19,8 @@ def data_mapping_page():
             horizontal=True,
             key="mapping_input_source",
         )
+    if source_mode != "Use latest native connector result":
+        st.session_state.pop("mapping_handoff_provenance", None)
     if source_mode == "Use latest native connector result":
         source = handoff_frame.copy()
         source_label = str(st.session_state.get("mapping_handoff_label", "Native connector"))
