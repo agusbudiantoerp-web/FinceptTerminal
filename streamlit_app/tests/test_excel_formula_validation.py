@@ -71,7 +71,7 @@ class ExcelFinancialFormulaTests(unittest.TestCase):
             "Investment": [100.0, 200.0],
             "Profit": [15.0, 30.0],
             "Beginning": [100.0, 100.0],
-            "Ending": [121.0, 146.4100],
+            "Ending": [121.0, 146.9328],
         })
         margin = _calculate_formula_column(frame, "round((Revenue - Cost) / Revenue * 100, 2)", "GrossMarginPct")
         roi = _calculate_formula_column(margin, "round(Profit / Investment * 100, 2)", "ROIPct")
