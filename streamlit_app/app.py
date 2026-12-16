@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import math
+import os
+import subprocess
+from pathlib import Path
 from datetime import datetime, timezone
 
 import numpy as np
@@ -1301,8 +1304,30 @@ def derivatives_fixed_income_page():
         else:
             st.error("Check face value, maturity, and yield inputs.")
 
+def runtime_build_sha() -> str:
+    """Return the exact source commit checked out by the running deployment."""
+    repo_root = Path(__file__).resolve().parents[1]
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        candidate = result.stdout.strip().lower()
+        if result.returncode == 0 and len(candidate) == 40 and all(c in "0123456789abcdef" for c in candidate):
+            return candidate
+    except (OSError, subprocess.SubprocessError):
+        pass
+    fallback = os.environ.get("GITHUB_SHA", "").strip().lower()
+    return fallback if len(fallback) == 40 else "unknown"
+
+
 def main():
-    st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
+    build_sha = runtime_build_sha()
+    st.markdown(f'<div class="terminal-head"><div><div class="brand">ULIL FINANCIAL INTELLIGENCE TERMINAL</div><div class="subbrand">GLOBAL MARKETS · EQUITY RESEARCH · PORTFOLIO RISK · QUANT BACKTEST · BUILD SHA {build_sha}</div></div><div class="status">● SYSTEM READY &nbsp; | &nbsp; {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}</div></div>',unsafe_allow_html=True)
     idx_market_ticker_strip()
     if "terminal_module" not in st.session_state:
         st.session_state.terminal_module="Advanced Market Monitor"
