@@ -1,7 +1,7 @@
 # ULIL Terminal — Audit Baseline 48 Fitur
 
 **Branch:** `streamlit-web-terminal`  
-**Audit code commit:** `3ea55ceffddbd6bbade3170d65356634127fb7f8`  
+**Audit code commit:** `3e9376dc625d4fe493f27e24b47591ebe7db39e7`  
 **Tanggal audit:** 16 Desember 2026
 
 ## Ruang lingkup
@@ -77,11 +77,11 @@ Lulusnya tes navigasi hanya membuktikan route terdaftar dan diarahkan ke handler
 ## Bukti eksekusi terbaru
 
 Pada commit kode `3ea55ce`:
-- Regression Suite: **2.411 passed, 427 subtests passed, 0 failed** (64 warnings).
+- Regression Suite: **2.412 passed, 427 subtests passed, 0 failed** (64 warnings).
 - Streamlit Terminal Smoke Test: **success**.
 - Market Data Hub Tests: **success**.
 - Acceptance contract 48 fitur: 3 tes lulus; pemeriksaan per fitur berjalan sebagai subtests.
-- Provider guardrails: 6 tes lulus untuk batas Yahoo Finance dan pengamanan endpoint Groq.
+- Provider guardrails: 7 tes lulus untuk batas Yahoo Finance dan pengamanan endpoint Groq, termasuk larangan truncation diam-diam saat ticker melebihi batas.
 - Deployment publik: **belum terverifikasi**. Pemeriksaan URL Streamlit Cloud tidak dapat dijangkau dari lingkungan pemeriksaan ini; CI smoke test bukan bukti deployment Cloud.
 
 Peringatan pytest (64) tetap dicatat dan perlu ditinjau terpisah; tidak ada test failure pada run tersebut.
