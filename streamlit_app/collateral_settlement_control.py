@@ -236,8 +236,12 @@ def analyze_settlement_receipt_liquidity(obligations: pd.DataFrame,
     if not obligation_keys.issubset(cash_keys):
         raise ValueError("Every obligation entity/currency pair requires an opening cash balance.")
     df["Receipt Confirmed"] = df["Receipt Status"].isin(CONFIRMED_RECEIPT_STATUSES)
+    # A confirmed receipt enters the cash ladder only when funds are available.
+    # Pending receipts are excluded and shown at their contractual cutoff, not at
+    # an unconfirmed forecast availability timestamp.
     df["Event Timestamp"] = np.where(
-        df["Direction"].eq("PAY"), df["Payment Cutoff"], df["Receipt Available At"]
+        df["Direction"].eq("PAY") | ~df["Receipt Confirmed"],
+        df["Payment Cutoff"], df["Receipt Available At"]
     )
     df["Event Timestamp"] = pd.to_datetime(df["Event Timestamp"], errors="coerce")
     df["Cash Impact"] = np.where(
