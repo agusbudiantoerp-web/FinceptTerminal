@@ -111,6 +111,22 @@ def read_open_options(frame, picker) -> list[str]:
     return list(dict.fromkeys(options))
 
 
+def select_option_by_search(frame, picker, option_name: str) -> None:
+    """Select a Streamlit option by filtering the combobox, not stale virtualized rows."""
+    picker.scroll_into_view_if_needed()
+    picker.click()
+    # Streamlit selectboxes expose a searchable combobox. Typing the exact label
+    # brings the target into the rendered option window even for long menus.
+    try:
+        picker.fill(option_name, timeout=10000)
+    except Exception:
+        picker.press_sequentially(option_name, delay=25)
+    option = frame.get_by_role("option", name=option_name, exact=True)
+    expect(option).to_be_visible(timeout=20000)
+    option.click(timeout=20000)
+    expect(picker).to_have_value(option_name, timeout=TIMEOUT_MS)
+
+
 def main():
     console_errors = []
     failed_requests = []
@@ -209,8 +225,7 @@ def main():
         for group_name in group_names:
             if group_picker.input_value() != group_name:
                 group_picker.click()
-                app_frame.get_by_role("option", name=group_name, exact=True).click()
-                expect(group_picker).to_have_value(group_name, timeout=TIMEOUT_MS)
+                select_option_by_search(app_frame, group_picker, group_name)
                 page.wait_for_timeout(500)
             for workspace_name in read_open_options(app_frame, workspace_picker):
                 workspace_to_group[workspace_name] = group_name
@@ -246,14 +261,12 @@ def main():
                 group_name = workspace_to_group[workspace_name]
                 if group_picker.input_value() != group_name:
                     group_picker.click()
-                    app_frame.get_by_role("option", name=group_name, exact=True).click()
-                    expect(group_picker).to_have_value(group_name, timeout=TIMEOUT_MS)
+                    select_option_by_search(app_frame, group_picker, group_name)
                     page.wait_for_timeout(500)
 
                 if workspace_picker.input_value() != workspace_name:
                     workspace_picker.click()
-                    app_frame.get_by_role("option", name=workspace_name, exact=True).click()
-                    expect(workspace_picker).to_have_value(workspace_name, timeout=TIMEOUT_MS)
+                    select_option_by_search(app_frame, workspace_picker, workspace_name)
                     page.wait_for_timeout(1000)
 
                 body = root.inner_text()
